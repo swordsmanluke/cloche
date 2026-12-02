@@ -24,11 +24,12 @@ func dockerImageOrSkip() error {
 func init() { registerScenarios(initDRANoSagaScenarios) }
 
 // trackedMentions lists tracked files under dir that mention term, via git grep so
-// untracked directories (e.g. .gitworktrees/) are never searched. features/, .cloche/
-// and node_modules are excluded; .git is implicit. Exit 1 (no matches) is not an error.
+// untracked directories (e.g. .gitworktrees/) are never searched. features/, .cloche/,
+// node_modules and the changelogs (release history quoting commit subjects) are
+// excluded; .git is implicit. Exit 1 (no matches) is not an error.
 func trackedMentions(dir, term string) ([]string, error) {
 	cmd := exec.Command("git", "grep", "-lI", term, "--", ".",
-		":!features", ":!.cloche", ":!node_modules")
+		":!features", ":!.cloche", ":!node_modules", ":!CHANGELOG.md", ":!docs/CHANGELOG-DETAILED.md")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	var ee *exec.ExitError
