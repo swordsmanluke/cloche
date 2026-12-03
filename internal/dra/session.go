@@ -20,9 +20,11 @@ type Session struct {
 	// --resume afterwards). Empty until the first wake-up.
 	ID string `json:"session_id,omitempty"`
 	// LastRunID is the run record of the latest wake-up, LastWakeAt when it
-	// started, LastResult how it ended ("running", "succeeded", "failed")
-	// and LastMode how the session was obtained ("created", "resumed" or
-	// "fallback": resume failed and a new session was started).
+	// started, LastResult how it ended ("running", "succeeded", "failed",
+	// "cancelled" after `cloche stop`, or "parked" by the budget cap) and
+	// LastMode how the session was obtained ("created", "resumed" or
+	// "fallback": resume failed and a new session was started). A stopped
+	// or parked wake-up keeps the previous ID and has no LastMode.
 	LastRunID  string    `json:"last_run_id,omitempty"`
 	LastWakeAt time.Time `json:"last_wake_at,omitempty"`
 	LastResult string    `json:"last_result,omitempty"`

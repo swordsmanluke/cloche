@@ -204,6 +204,18 @@ fresh  --success--> done
   `notes.md`, whose id replaces the stored one. A `resume` that fails because the
   agent itself reported failure also falls back; that costs one extra session, not
   correctness, since the notes are the memory.
+- **Stopping a wake-up.** `cloche stop` on a wake-up (or a budget park, which
+  stops it the same way) ends it: the agent's container is stopped and no further
+  agent starts, so a stopped `resume` does not fall back to `fresh`. The DRA is
+  free again, for `cloche dra wake` and for the triggers below, once the stopped
+  container's teardown (including the `notes.md` copy-back) is over, so a new
+  wake-up never races the old one's notes. Until then a new wake-up is refused as
+  already running. If the teardown hangs (a stuck Docker call), the DRA is freed
+  after 2 minutes anyway; that teardown is abandoned and its late `notes.md`
+  copy-back is dropped, so it cannot overwrite a newer wake-up's notes. Its record
+  in `dra-sessions.json` shows `last_result` `cancelled` (or `parked`), keeps the
+  previous session id and has no `last_mode`. A late end of the old run never
+  touches a newer wake-up's slot or record.
 - **Notes.** Both prompts tell the agent to read `notes.md` first and update it
   before stopping. The project is copied in from the live tree (a snapshot of `HEAD`
   would lack an untracked `notes.md`), and `notes.md` is copied back to

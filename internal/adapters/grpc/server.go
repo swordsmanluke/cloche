@@ -80,6 +80,7 @@ type ClocheServer struct {
 	draTrig         draTriggers                    // DRA wake-up triggers (dra_triggers.go)
 	draWaits        draWaitState                   // DRA waits (dra_waits.go)
 	wakeActive      map[string]string              // project+DRA -> run id of its running wake-up (see WakeDRA)
+	draTeardownWait time.Duration                  // bound on a stopped wake-up's teardown holding the DRA; 0 = default (dra_wake.go)
 	attemptCancels  map[string]context.CancelFunc  // attempt_id -> cancel fn (loop-dispatched main runs)
 	loops           map[string]*host.Loop          // project_dir -> orchestration loop
 	activityLoggers map[string]*activitylog.Logger // project_dir -> activity logger

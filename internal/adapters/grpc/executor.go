@@ -139,6 +139,29 @@ type DaemonExecutor struct {
 
 	// closed tracks whether Close() has already been called.
 	closed bool
+
+	// haltDispatch, when set, is the run's own context: once it is done no
+	// further sub-workflow starts. The engine keeps walking fail wires after
+	// a cancel (with a fresh context, so cleanup steps like unclaim run);
+	// for a DRA wake-up the fail wire of "resume" leads to "fresh", a new
+	// agent, which a stopped wake must not launch. Only WakeDRA sets it.
+	haltDispatch context.Context
+
+	// teardownCtx, when set, is the context container cleanup runs with
+	// instead of context.Background(). WakeDRA sets it to one carrying a
+	// docker.WriteBackGate, cancelled (and the gate closed) when a stopped
+	// wake-up's teardown outlives its bounded wait, so the abandoned
+	// teardown cannot copy notes.md over a newer wake-up's.
+	teardownCtx context.Context
+}
+
+// cleanupCtx is the context container cleanup runs with: teardownCtx if set,
+// else context.Background() (the run's own ctx may already be cancelled).
+func (d *DaemonExecutor) cleanupCtx() context.Context {
+	if d.teardownCtx != nil {
+		return d.teardownCtx
+	}
+	return context.Background()
 }
 
 // DaemonExecutorConfig holds configuration for constructing a DaemonExecutor.
@@ -286,10 +309,10 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 	if d.pool == nil {
 		return
 	}
-	ctx := context.Background()
 	for key := range d.poolKeys {
-		d.cleanupPoolKey(ctx, key, succeeded)
+		d.cleanupPoolKey(d.cleanupCtx(), key, succeeded)
 	}
+	ctx := context.Background()
 	if d.keptContainer {
 		d.updateHostRun(ctx, func(run *domain.Run) bool {
 			if run.ContainerKept {
@@ -598,6 +621,11 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	if targetName == "" {
 		return domain.StepResult{}, fmt.Errorf("workflow step %q missing workflow_name config", step.Name)
 	}
+	if d.haltDispatch != nil {
+		if err := d.haltDispatch.Err(); err != nil {
+			return domain.StepResult{}, fmt.Errorf("workflow step %q: run stopped: %w", step.Name, err)
+		}
+	}
 
 	// Resolve the slot through the bind scopes of the call stack carried by
 	// ctx, then push this call's frame so the child run (host or container)
@@ -645,8 +673,8 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		d.poolKeys[poolKey] = true
 		defer func() {
 			if !succeeded {
-				// Use background context: the original ctx may already be cancelled.
-				d.cleanupPoolKey(context.Background(), poolKey, false)
+				// Not ctx: the original ctx may already be cancelled.
+				d.cleanupPoolKey(d.cleanupCtx(), poolKey, false)
 			}
 		}()
 

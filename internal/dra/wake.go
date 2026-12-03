@@ -22,7 +22,9 @@ import (
 // session yet, and as the fallback when resuming fails (the session is gone,
 // compacted away, or the volume was lost). The session is disposable; the
 // notes are the memory, so both prompts say to read notes.md first and
-// update it before stopping.
+// update it before stopping. A stopped wake-up (cloche stop, budget park)
+// does not fall back: the daemon starts no further agent once the run is
+// cancelled (see DaemonExecutor.haltDispatch).
 
 // Wake-up request protocol over the RunWorkflow RPC (the proto has no
 // dedicated message): WorkflowName is WakeRequest, Env carries the DRA's name

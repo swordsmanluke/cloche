@@ -3,6 +3,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -264,12 +265,18 @@ func ApplyProfile(cfg *ports.ContainerConfig, workflow string, wfConfig map[stri
 // (stopped) container back to the same project-relative path on the host.
 // A path the agent never wrote comes back as the empty file the wrapper
 // created, which does not clobber existing notes: empty results are skipped.
+// A WriteBackGate carried by ctx (WithWriteBackGate) that is closed stops
+// the copy: nothing more is written to the host.
 func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *ContainerSession) error {
 	if sess.locked == nil || sess.hostProjectDir == "" {
 		return nil
 	}
+	gate := writeBackGateFrom(ctx)
 	var firstErr error
 	for _, w := range sess.locked.WritablePaths {
+		if gate.isClosed() {
+			return ErrWriteBackClosed
+		}
 		dst := filepath.Join(sess.hostProjectDir, filepath.FromSlash(w))
 		tmp, err := os.CreateTemp("", "cloche-writable-*")
 		if err != nil {
@@ -287,10 +294,16 @@ func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *Conta
 		if err != nil || len(data) == 0 {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		err = gate.do(func() error {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(dst, data, 0o644)
+		})
+		if errors.Is(err, ErrWriteBackClosed) {
 			return err
 		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil && firstErr == nil {
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
