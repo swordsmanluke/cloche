@@ -545,6 +545,24 @@ func (r *Runtime) TeardownSidecar(ctx context.Context, containerID string) {
 	teardownSidecarFor(ctx, containerID)
 }
 
+// RemoveEgressNetwork removes the egress network (and sidecar) of a stopped
+// locked container, if it had one, while keeping the container for debugging.
+// The container is disconnected first: docker will not remove a network that
+// still has containers attached. A kept container cannot be restarted
+// afterwards, but its logs and filesystem stay inspectable.
+func (r *Runtime) RemoveEgressNetwork(ctx context.Context, containerID string) {
+	network := egressNetworkOf(ctx, containerID)
+	if network == "" {
+		return
+	}
+	// Best-effort like the rest of egress teardown: the disconnect fails
+	// harmlessly when the container is already detached or gone, and if it
+	// fails otherwise the network rm below fails too, leaving the network for
+	// Remove to delete with the container.
+	_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "-f", network, containerID).Run()
+	teardownEgress(ctx, network)
+}
+
 func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 	cmd := exec.CommandContext(ctx, "docker", "stop", containerID)
 	var stderr bytes.Buffer

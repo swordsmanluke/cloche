@@ -220,3 +220,17 @@ func TestRemove_RemovesNetworkAfterSidecarGone(t *testing.T) {
 	assert.Contains(t, string(data), "network rm cloche-dra-x")
 	assert.Contains(t, string(data), "rm -f main1")
 }
+
+// RemoveEgressNetwork removes the sidecar and the network of a stopped,
+// kept container: it disconnects the container first and never removes it.
+func TestRemoveEgressNetwork_KeepsContainer(t *testing.T) {
+	log := fakeDockerLog(t)
+	(&Runtime{}).RemoveEgressNetwork(context.Background(), "main1")
+	data, _ := os.ReadFile(log)
+	calls := string(data)
+	assert.Contains(t, calls, "rm -f cloche-dra-x-egress")
+	assert.Contains(t, calls, "network disconnect -f cloche-dra-x main1")
+	assert.Contains(t, calls, "network rm cloche-dra-x")
+	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm"))
+	assert.NotContains(t, calls, "rm -f main1")
+}

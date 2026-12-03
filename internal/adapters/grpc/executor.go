@@ -132,6 +132,11 @@ type DaemonExecutor struct {
 	// for to that session's container ID, so cleanup can tell which
 	// containers the pool kept (see cleanupPoolKey).
 	sessionContainers map[string]string
+	// sessionErrs holds, per pool key, why the pool could not give a
+	// container step an agent session (the container exited or never became
+	// ready). The error carries the container's last output, which
+	// executeWorkflowStep writes to the step log so it reaches the run log.
+	sessionErrs map[string]error
 	// keptContainer is set once cleanup has left a stopped container behind
 	// for debugging; Close flags the host run ContainerKept so the console's
 	// containers dashboard lists it and can prune it.
@@ -643,6 +648,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			d.poolKeys = make(map[string]bool)
 		}
 		d.poolKeys[poolKey] = true
+		delete(d.sessionErrs, poolKey)
 		defer func() {
 			if !succeeded {
 				// Use background context: the original ctx may already be cancelled.
@@ -735,6 +741,8 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 					subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
 					d.indexSubworkflowLogs(bgCtx, d.hostExec.HostRunID, subDir)
 				}
+			} else {
+				d.writeSessionErrLog(poolKey, step.Name)
 			}
 		}
 		return domain.StepResult{Result: result}, nil
@@ -767,9 +775,16 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// worktree and copy logs to the host log directory.
 	if targetWF.Location == domain.LocationContainer {
 		// Get the session so we can access the container for extraction.
-		session, sessErr := d.pool.SessionFor(ctx, poolKey, ports.ContainerConfig{})
-		if sessErr != nil {
-			log.Printf("daemon executor: could not get session for extraction: %v", sessErr)
+		// GetSession, not SessionFor: when the container never gave an agent
+		// session there is nothing to extract, and SessionFor would start a
+		// new container from an empty config.
+		var session *docker.ContainerSession
+		if d.pool != nil {
+			session = d.pool.GetSession(poolKey)
+		}
+		if session == nil {
+			log.Printf("daemon executor: no container session for %s to extract from", poolKey)
+			d.writeSessionErrLog(poolKey, step.Name)
 		}
 
 		prepared, hasWorktrees := d.worktrees[poolKey]
@@ -1187,6 +1202,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	} else {
 		session, err = d.pool.SessionFor(ctx, poolKey, cfg)
 		if err != nil {
+			if d.sessionErrs == nil {
+				d.sessionErrs = make(map[string]error)
+			}
+			d.sessionErrs[poolKey] = err
 			return domain.StepResult{}, fmt.Errorf("daemon executor: getting container session for step %q: %w", step.Name, err)
 		}
 	}
@@ -1289,6 +1308,26 @@ func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, 
 	stepLog := filepath.Join(hostLogDir, stepName+".log")
 	if err := os.WriteFile(stepLog, data, 0644); err != nil {
 		log.Printf("daemon executor: failed to write %s: %v", stepLog, err)
+	}
+}
+
+// writeSessionErrLog writes why a container sub-workflow got no agent session
+// (see sessionErrs) to <stepName>.log in the host log directory, which the
+// host runner appends to the run log on step completion. Without it the
+// container's last output only reached the daemon's own log.
+func (d *DaemonExecutor) writeSessionErrLog(poolKey, stepName string) {
+	sessErr := d.sessionErrs[poolKey]
+	if sessErr == nil || d.taskID == "" || d.attemptID == "" {
+		return
+	}
+	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
+		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
+		return
+	}
+	msg := "container did not start an agent: " + sessErr.Error() + "\n"
+	if err := os.WriteFile(filepath.Join(hostLogDir, stepName+".log"), []byte(msg), 0644); err != nil {
+		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
 	}
 }
 

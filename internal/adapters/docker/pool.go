@@ -410,6 +410,13 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		delete(p.attempts, attemptID)
 		delete(p.containerAttempt, containerID)
 		p.mu.Unlock()
+		// The entry is gone, so no later CleanupAttempt will find this
+		// container: release its egress here. The exited container is kept
+		// for debugging, and nothing is copied out of it — its agent never
+		// ran, so its notes.md is older than the host's.
+		if cfg.Locked != nil {
+			p.releaseEgress(context.WithoutCancel(ctx), containerID)
+		}
 		return nil, fmt.Errorf("session for attempt %s: %w", attemptID, entry.exitErr)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("waiting for AgentReady for attempt %s: %w", attemptID, ctx.Err())
@@ -419,6 +426,9 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		logs, _ := p.runtime.Logs(bgCtx, containerID)
 		if stopErr := p.runtime.Stop(bgCtx, containerID); stopErr != nil {
 			log.Printf("pool: stopping timed-out container %s: %v", containerID, stopErr)
+		}
+		if cfg.Locked != nil {
+			p.releaseEgress(bgCtx, containerID)
 		}
 		p.mu.Lock()
 		delete(p.containerAttempt, containerID)
@@ -705,6 +715,25 @@ type sidecarTearer interface {
 	TeardownSidecar(ctx context.Context, containerID string)
 }
 
+// egressNetworkRemover is an optional runtime capability for removing a
+// locked container's egress network while the (stopped) container is kept.
+// Each wake gets its own network; leaking them exhausts docker's address pools.
+type egressNetworkRemover interface {
+	RemoveEgressNetwork(ctx context.Context, containerID string)
+}
+
+// releaseEgress removes a locked container's egress sidecar and network once
+// the container has stopped, leaving the container itself alone. Safe to call
+// more than once.
+func (p *ContainerPool) releaseEgress(ctx context.Context, containerID string) {
+	if t, ok := p.runtime.(sidecarTearer); ok {
+		t.TeardownSidecar(ctx, containerID)
+	}
+	if n, ok := p.runtime.(egressNetworkRemover); ok {
+		n.RemoveEgressNetwork(ctx, containerID)
+	}
+}
+
 // CleanupAttempt stops and optionally removes all containers for attemptID.
 // Containers are always stopped on terminal states. They are only removed
 // when succeeded is true (the workflow reached done). On failure or abort
@@ -741,12 +770,13 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 			log.Printf("pool: stopping container %s: %v", sess.ContainerID, err)
 		}
 		// A DRA's notes.md is its memory: copy it back out before the
-		// container can be removed.
+		// container can be removed. The stopped container needs no egress.
 		if sess.locked != nil {
 			if err := copyWritableOut(ctx, p.runtime, sess); err != nil {
 				log.Printf("pool: copying writable paths out of %s: %v", sess.ContainerID, err)
 				errs = append(errs, err)
 			}
+			p.releaseEgress(context.WithoutCancel(ctx), sess.ContainerID)
 		}
 		// Only remove on success; keep stopped containers for debugging on failure.
 		if succeeded {

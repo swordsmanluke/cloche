@@ -1,38 +1,321 @@
 package features_test
 
-import "github.com/cucumber/godog"
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cucumber/godog"
+	grpclib "google.golang.org/grpc"
+
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	clochegrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/dra"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
 
 // Step definitions for dra_wake_container_exit.feature (wrapped_cloche-02m).
 //
-// All steps are pending stubs. L1 (wrapped_cloche-02m.1) implements the
-// fake-runtime scenarios: early exit, ready timeout, success and cancel
-// teardown. L2 (wrapped_cloche-02m.2) implements the mid-step exit scenarios and
-// the @docker scenarios against the real docker adapter.
+// L1 (wrapped_cloche-02m.1) drives a real ClocheServer, ContainerPool, host
+// runner, sqlite store and DRA session file over exitingRuntime, a fake
+// container runtime (no Docker). L2 (wrapped_cloche-02m.2) implements the
+// mid-step exit scenarios and the @docker scenarios against the real docker
+// adapter. L3 settles wakes a daemon restart interrupted.
 
 func init() { registerScenarios(initDRAWakeContainerExitScenarios) }
 
-type draWakeExitCtx struct{}
+// wakeExitReadyTimeout stands in for the pool's 2-minute AgentReady timeout.
+const wakeExitReadyTimeout = 300 * time.Millisecond
+
+// How a fake agent container behaves after Start.
+type wakeExitMode int
+
+const (
+	modeExitAtOnce  wakeExitMode = iota // container exits before the agent is ready
+	modeNeverReady                      // container runs, agent never sends AgentReady
+	modeAgentResult                     // agent is ready and reports a result
+	modeAgentHangs                      // agent is ready and never reports a result
+)
+
+// exitingRuntime is a fake ports.ContainerRuntime standing in for Docker.
+// Depending on mode its containers exit at once (code 97, canned logs), never
+// become ready, or connect an agent to the pool. It records Stop, Remove,
+// TeardownSidecar and RemoveEgressNetwork calls.
+//
+// TODO(wrapped_cloche-02m.2): the @docker scenarios replace this with the real
+// docker adapter.
+type exitingRuntime struct {
+	pool     *docker.ContainerPool
+	mode     wakeExitMode
+	exitCode int
+	logs     string
+	result   string // result the agent reports in modeAgentResult
+
+	mu       sync.Mutex
+	n        int
+	started  []string
+	stopped  []string
+	removed  []string
+	torn     []string // TeardownSidecar
+	networks []string // RemoveEgressNetwork
+	exited   map[string]chan struct{}
+	once     map[string]*sync.Once
+}
+
+func (r *exitingRuntime) Start(_ context.Context, _ ports.ContainerConfig) (string, error) {
+	r.mu.Lock()
+	r.n++
+	id := fmt.Sprintf("fake-dra-%d", r.n)
+	r.started = append(r.started, id)
+	if r.exited == nil {
+		r.exited = map[string]chan struct{}{}
+		r.once = map[string]*sync.Once{}
+	}
+	r.exited[id] = make(chan struct{})
+	r.once[id] = &sync.Once{}
+	r.mu.Unlock()
+
+	switch r.mode {
+	case modeExitAtOnce:
+		r.exit(id)
+	case modeAgentResult, modeAgentHangs:
+		go r.pool.NotifyReadyWithStream(id, func(msg *pb.DaemonMessage) error {
+			if es := msg.GetExecuteStep(); es != nil && r.mode == modeAgentResult {
+				go r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: r.result})
+			}
+			return nil
+		})
+	}
+	return id, nil
+}
+
+func (r *exitingRuntime) exit(id string) {
+	r.mu.Lock()
+	ch, once := r.exited[id], r.once[id]
+	r.mu.Unlock()
+	if once != nil {
+		once.Do(func() { close(ch) })
+	}
+}
+
+func (r *exitingRuntime) Stop(_ context.Context, id string) error {
+	r.mu.Lock()
+	r.stopped = append(r.stopped, id)
+	r.mu.Unlock()
+	r.exit(id)
+	return nil
+}
+
+func (r *exitingRuntime) Wait(ctx context.Context, id string) (int, error) {
+	r.mu.Lock()
+	ch := r.exited[id]
+	r.mu.Unlock()
+	if ch == nil {
+		return -1, fmt.Errorf("no such container %s", id)
+	}
+	select {
+	case <-ch:
+		return r.exitCode, nil
+	case <-ctx.Done():
+		return -1, ctx.Err()
+	}
+}
+
+func (r *exitingRuntime) Logs(context.Context, string) (string, error) { return r.logs, nil }
+
+func (r *exitingRuntime) Remove(_ context.Context, id string) error {
+	r.mu.Lock()
+	r.removed = append(r.removed, id)
+	r.mu.Unlock()
+	return nil
+}
+
+// CopyFrom writes a container-side copy of any file asked for, so a copy of
+// notes.md out of the container is visible on the host.
+func (r *exitingRuntime) CopyFrom(_ context.Context, _, src, dst string) error {
+	if strings.HasSuffix(src, "notes.md") {
+		return os.WriteFile(dst, []byte("stale container notes\n"), 0o644)
+	}
+	return nil
+}
+
+func (r *exitingRuntime) Inspect(_ context.Context, id string) (*ports.ContainerStatus, error) {
+	r.mu.Lock()
+	ch := r.exited[id]
+	r.mu.Unlock()
+	select {
+	case <-ch:
+		return &ports.ContainerStatus{Running: false, ExitCode: r.exitCode, FinishedAt: time.Now()}, nil
+	default:
+		return &ports.ContainerStatus{Running: true}, nil
+	}
+}
+
+func (r *exitingRuntime) AttachOutput(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+func (r *exitingRuntime) Attach(context.Context, string) (io.ReadWriteCloser, error) {
+	return nil, fmt.Errorf("not supported")
+}
+
+func (r *exitingRuntime) TeardownSidecar(_ context.Context, id string) {
+	r.mu.Lock()
+	r.torn = append(r.torn, id)
+	r.mu.Unlock()
+}
+
+func (r *exitingRuntime) RemoveEgressNetwork(_ context.Context, id string) {
+	r.mu.Lock()
+	r.networks = append(r.networks, id)
+	r.mu.Unlock()
+}
+
+func (r *exitingRuntime) calls() (started, stopped, removed, torn, networks []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cp := func(s []string) []string { return append([]string(nil), s...) }
+	return cp(r.started), cp(r.stopped), cp(r.removed), cp(r.torn), cp(r.networks)
+}
+
+type draWakeExitCtx struct {
+	dir    string
+	dra    string
+	rt     *exitingRuntime
+	srv    *clochegrpc.ClocheServer
+	store  *sqlite.Store
+	ending string
+	runID  string
+	woken  time.Time
+	extra  []string // run ids of later wakes, waited for at cleanup
+}
+
+func (c *draWakeExitCtx) setup(name string, rt *exitingRuntime) error {
+	dir, err := os.MkdirTemp("", "cloche-dra-exit-")
+	if err != nil {
+		return err
+	}
+	c.dir, c.dra, c.rt = dir, name, rt
+	d := filepath.Join(dir, ".cloche", "dras", name)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(d, "charter.md"), []byte("# Games\n\nWatch the games.\n"), 0o644); err != nil {
+		return err
+	}
+	store, err := sqlite.NewStore(":memory:")
+	if err != nil {
+		return err
+	}
+	c.store = store
+	c.srv = clochegrpc.NewClocheServerWithCaptures(store, store, rt, "")
+	pool := docker.NewContainerPool(rt)
+	pool.SetAgentReadyTimeout(wakeExitReadyTimeout)
+	rt.pool = pool
+	c.srv.SetContainerPool(pool)
+	return nil
+}
+
+func (c *draWakeExitCtx) cleanup() {
+	if c.srv != nil {
+		for _, id := range append([]string{c.runID}, c.extra...) {
+			if id != "" {
+				_ = c.waitEnded(id, 30*time.Second)
+			}
+		}
+		// The session update follows the run's end; let it land.
+		_ = waitFor(5*time.Second, func() bool { return c.sessionResult() != "running" })
+	}
+	if c.store != nil {
+		c.store.Close()
+	}
+	if c.dir != "" {
+		os.RemoveAll(c.dir)
+	}
+}
+
+func waitFor(d time.Duration, cond func() bool) error {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("timed out after %s", d)
+}
+
+func (c *draWakeExitCtx) runState(runID string) domain.RunState {
+	run, err := c.store.GetRun(context.Background(), runID)
+	if err != nil || run == nil {
+		return ""
+	}
+	return run.State
+}
+
+func terminal(s domain.RunState) bool {
+	return s == domain.RunStateSucceeded || s == domain.RunStateFailed || s == domain.RunStateCancelled
+}
+
+// waitEnded waits until the run is terminal and the DRA's session file no
+// longer says "running" (the wake goroutine writes it right after).
+func (c *draWakeExitCtx) waitEnded(runID string, d time.Duration) error {
+	if err := waitFor(d, func() bool { return terminal(c.runState(runID)) }); err != nil {
+		return fmt.Errorf("run %s still %q: %w", runID, c.runState(runID), err)
+	}
+	return waitFor(5*time.Second, func() bool {
+		s, _ := dra.LoadSessions(c.dir)
+		return s[c.dra].LastRunID != runID || s[c.dra].LastResult != "running"
+	})
+}
+
+func (c *draWakeExitCtx) sessionResult() string {
+	if c.dir == "" {
+		return ""
+	}
+	s, _ := dra.LoadSessions(c.dir)
+	return s[c.dra].LastResult
+}
 
 // ─── Given ───────────────────────────────────────────────────────────────────
 
-func (c *draWakeExitCtx) aDRAWhoseContainerExitsAtOnce(dra string, code int) error {
-	return godog.ErrPending // pending: L1
+func (c *draWakeExitCtx) aDRAWhoseContainerExitsAtOnce(name string, code int) error {
+	return c.setup(name, &exitingRuntime{mode: modeExitAtOnce, exitCode: code,
+		logs: "cloche-dra: applying lock-down\nlock-down failed\n"})
 }
 
-func (c *draWakeExitCtx) aDRAWhoseContainerPrintsAndExitsAtOnce(dra, output string, code int) error {
-	return godog.ErrPending // pending: L1
+func (c *draWakeExitCtx) aDRAWhoseContainerPrintsAndExitsAtOnce(name, output string, code int) error {
+	return c.setup(name, &exitingRuntime{mode: modeExitAtOnce, exitCode: code,
+		logs: "cloche-dra: applying lock-down\n" + output + "\n"})
 }
 
 func (c *draWakeExitCtx) theHostNotesContain(file, text string) error {
-	return godog.ErrPending // pending: L1
+	p := filepath.Join(c.dir, ".cloche", "dras", c.dra, file)
+	return os.WriteFile(p, []byte(text+"\n"), 0o644)
 }
 
-func (c *draWakeExitCtx) aDRAWhoseContainerNeverBecomesReady(dra string) error {
-	return godog.ErrPending // pending: L1
+func (c *draWakeExitCtx) aDRAWhoseContainerNeverBecomesReady(name string) error {
+	return c.setup(name, &exitingRuntime{mode: modeNeverReady, exitCode: 137, logs: "waiting for daemon...\n"})
 }
 
-func (c *draWakeExitCtx) aDRAWhoseWakeWillEndBy(dra, ending string) error {
-	return godog.ErrPending // pending: L1
+func (c *draWakeExitCtx) aDRAWhoseWakeWillEndBy(name, ending string) error {
+	c.ending = ending
+	switch ending {
+	case "agent success":
+		return c.setup(name, &exitingRuntime{mode: modeAgentResult, result: "success"})
+	case "user cancel":
+		return c.setup(name, &exitingRuntime{mode: modeAgentHangs, exitCode: 137})
+	}
+	return fmt.Errorf("unknown ending %q", ending)
 }
 
 func (c *draWakeExitCtx) aDRAWhoseAgentIsWorkingOnAStep(dra string) error {
@@ -54,15 +337,39 @@ func (c *draWakeExitCtx) aDRAWhoseContainerExitsWhen(dra string, code int, when 
 // ─── When ────────────────────────────────────────────────────────────────────
 
 func (c *draWakeExitCtx) theDRAIsWoken() error {
-	return godog.ErrPending // pending: L1
+	c.woken = time.Now()
+	runID, err := c.srv.WakeDRA(context.Background(), c.dir, c.dra, "a game finished", true)
+	if err != nil {
+		return err
+	}
+	c.runID = runID
+	if c.ending == "user cancel" {
+		// Cancel once the agent is at work, as `cloche stop` would.
+		if err := waitFor(10*time.Second, func() bool {
+			started, _, _, _, _ := c.rt.calls()
+			return len(started) > 0
+		}); err != nil {
+			return fmt.Errorf("agent container never started: %w", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		run, err := c.store.GetRun(context.Background(), runID)
+		if err != nil {
+			return err
+		}
+		if _, err := c.srv.StopRun(context.Background(), &pb.StopRunRequest{TaskId: run.TaskID}); err != nil {
+			return fmt.Errorf("stopping the wake: %w", err)
+		}
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theWakesRunHasEnded() error {
-	return godog.ErrPending // pending: L1
+	return c.waitEnded(c.runID, 60*time.Second)
 }
 
 func (c *draWakeExitCtx) theReadyTimeoutPasses() error {
-	return godog.ErrPending // pending: L1
+	time.Sleep(wakeExitReadyTimeout)
+	return c.waitEnded(c.runID, 60*time.Second)
 }
 
 func (c *draWakeExitCtx) theContainerPrintsAndExitsMidStep(output string, code int) error {
@@ -80,47 +387,158 @@ func (c *draWakeExitCtx) theAgentReportsAndExits(result string, code int) error 
 // ─── Then ────────────────────────────────────────────────────────────────────
 
 func (c *draWakeExitCtx) theRunEndsAsWithin(status string, seconds int) error {
-	return godog.ErrPending // pending: L1
+	limit := time.Duration(seconds) * time.Second
+	if err := c.waitEnded(c.runID, limit-time.Since(c.woken)); err != nil {
+		return err
+	}
+	return c.theRunEndsAs(status)
 }
 
 func (c *draWakeExitCtx) theRunEndsAs(status string) error {
-	return godog.ErrPending // pending: L1
+	if err := c.waitEnded(c.runID, 60*time.Second); err != nil {
+		return err
+	}
+	if got := c.runState(c.runID); string(got) != status {
+		return fmt.Errorf("run %s ended %q, want %q", c.runID, got, status)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theWakesStepEndsAs(result string) error {
-	return godog.ErrPending // pending: L1
+	// Step outcomes are persisted as captures: a start row (no result) and a
+	// completion row per step.
+	caps, err := c.store.GetCaptures(context.Background(), c.runID)
+	if err != nil {
+		return err
+	}
+	var done int
+	for _, se := range caps {
+		if se.Result == "" {
+			continue
+		}
+		done++
+		if se.Result != result {
+			return fmt.Errorf("step %q ended %q, want %q", se.StepName, se.Result, result)
+		}
+	}
+	if done == 0 {
+		return fmt.Errorf("run %s recorded no completed steps", c.runID)
+	}
+	return nil
 }
 
+// logStream collects what StreamLogs (the handler behind `cloche logs`) sends.
+type logStream struct {
+	grpclib.ServerStream
+	entries []*pb.LogEntry
+}
+
+func (l *logStream) Send(e *pb.LogEntry) error { l.entries = append(l.entries, e); return nil }
+func (l *logStream) Context() context.Context  { return context.Background() }
+
 func (c *draWakeExitCtx) clocheLogsContains(text string) error {
-	return godog.ErrPending // pending: L1
+	ls := &logStream{}
+	if err := c.srv.StreamLogs(&pb.StreamLogsRequest{RunId: c.runID}, ls); err != nil {
+		return err
+	}
+	var all strings.Builder
+	for _, e := range ls.entries {
+		all.WriteString(e.Message)
+		all.WriteString("\n")
+	}
+	if !strings.Contains(all.String(), text) {
+		return fmt.Errorf("cloche logs for %s does not contain %q:\n%s", c.runID, text, all.String())
+	}
+	return nil
+}
+
+// everyStarted reports whether every container the wake started is in got.
+func everyStarted(started, got []string) error {
+	if len(started) == 0 {
+		return fmt.Errorf("no container was started")
+	}
+	have := map[string]bool{}
+	for _, id := range got {
+		have[id] = true
+	}
+	for _, id := range started {
+		if !have[id] {
+			return fmt.Errorf("container %s: not torn down (got %v)", id, got)
+		}
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theSidecarHasBeenRemoved() error {
-	return godog.ErrPending // pending: L1
+	started, _, _, torn, _ := c.rt.calls()
+	if err := everyStarted(started, torn); err != nil {
+		return fmt.Errorf("egress sidecar: %w", err)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theNetworkHasBeenRemoved() error {
-	return godog.ErrPending // pending: L1
+	started, _, _, _, networks := c.rt.calls()
+	if err := everyStarted(started, networks); err != nil {
+		return fmt.Errorf("docker network: %w", err)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theAgentContainerIsKept() error {
-	return godog.ErrPending // pending: L1
+	_, _, removed, _, _ := c.rt.calls()
+	if len(removed) > 0 {
+		return fmt.Errorf("agent containers were removed: %v", removed)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) draListShowsLastResult(result string) error {
-	return godog.ErrPending // pending: L1
+	bin, err := questionsBinary()
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command(bin, "dra", "list", "--project", c.dir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("cloche dra list: %v\n%s", err, out)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 0 && f[0] == c.dra {
+			if strings.Contains(line, c.runID+" "+result) {
+				return nil
+			}
+			return fmt.Errorf("cloche dra list row for %s lacks %q:\n%s", c.dra, c.runID+" "+result, out)
+		}
+	}
+	return fmt.Errorf("cloche dra list has no row for %s:\n%s", c.dra, out)
 }
 
 func (c *draWakeExitCtx) sessionFileRecordsLastResult(result string) error {
-	return godog.ErrPending // pending: L1
+	if got := c.sessionResult(); got != result {
+		return fmt.Errorf("session last_result = %q, want %q", got, result)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) aSecondWakeIsAccepted() error {
-	return godog.ErrPending // pending: L1
+	runID, err := c.srv.WakeDRA(context.Background(), c.dir, c.dra, "another game finished", true)
+	if err != nil {
+		return fmt.Errorf("second wake refused: %w", err)
+	}
+	c.extra = append(c.extra, runID)
+	return nil
 }
 
 func (c *draWakeExitCtx) theHostNotesStillContain(file, text string) error {
-	return godog.ErrPending // pending: L1
+	data, err := os.ReadFile(filepath.Join(c.dir, ".cloche", "dras", c.dra, file))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), text) {
+		return fmt.Errorf("host %s = %q, want it to still contain %q", file, data, text)
+	}
+	return nil
 }
 
 func (c *draWakeExitCtx) theStepEndsAsWithin(result string, seconds int) error {
@@ -139,10 +557,40 @@ func (c *draWakeExitCtx) dockerNetworkLsListsNoNetwork() error {
 	return godog.ErrPending // pending: L2
 }
 
+// ─── L3: daemon restart ──────────────────────────────────────────────────────
+
+func (c *draWakeExitCtx) aSessionRunningForAStaleRun(dra string) error {
+	return godog.ErrPending // pending: L3
+}
+
+func (c *draWakeExitCtx) leftBehindEgress() error {
+	return godog.ErrPending // pending: L3
+}
+
+func (c *draWakeExitCtx) theDaemonStartsUp() error {
+	return godog.ErrPending // pending: L3
+}
+
+func (c *draWakeExitCtx) leftBehindEgressRemoved() error {
+	return godog.ErrPending // pending: L3
+}
+
+func (c *draWakeExitCtx) stoppedContainerStillThere() error {
+	return godog.ErrPending // pending: L3
+}
+
 // ─── Scenario initializer ────────────────────────────────────────────────────
 
 func initDRAWakeContainerExitScenarios(ctx *godog.ScenarioContext) {
 	c := &draWakeExitCtx{}
+	ctx.Before(func(cx context.Context, _ *godog.Scenario) (context.Context, error) {
+		*c = draWakeExitCtx{}
+		return cx, nil
+	})
+	ctx.After(func(cx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
+		c.cleanup()
+		return cx, err
+	})
 
 	ctx.Step(`^a DRA "([^"]*)" whose agent container exits at once with code (\d+)$`, c.aDRAWhoseContainerExitsAtOnce)
 	ctx.Step(`^a DRA "([^"]*)" whose agent container prints "([^"]*)" and exits at once with code (\d+)$`, c.aDRAWhoseContainerPrintsAndExitsAtOnce)
@@ -176,4 +624,10 @@ func initDRAWakeContainerExitScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the step ends as "([^"]*)"$`, c.theStepEndsAs)
 	ctx.Step(`^"docker ps -a" lists no egress container for the run$`, c.dockerPsListsNoEgressContainer)
 	ctx.Step(`^"docker network ls" lists no cloche-dra network for the run$`, c.dockerNetworkLsListsNoNetwork)
+
+	ctx.Step(`^a DRA "([^"]*)" whose session file records last_result "running" for a run the store holds as running$`, c.aSessionRunningForAStaleRun)
+	ctx.Step(`^an egress sidecar and network left behind by a wake whose agent container has stopped$`, c.leftBehindEgress)
+	ctx.Step(`^the daemon starts up$`, c.theDaemonStartsUp)
+	ctx.Step(`^the left-behind egress sidecar and network have been removed$`, c.leftBehindEgressRemoved)
+	ctx.Step(`^the stopped agent container is still there$`, c.stoppedContainerStillThere)
 }

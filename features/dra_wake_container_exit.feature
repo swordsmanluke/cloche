@@ -101,3 +101,17 @@ Feature: A DRA wake ends when its agent container exits (wrapped_cloche-02m)
       | when              |
       | at once           |
       | during a step     |
+
+  # ── L3: a daemon restart during a wake (wrapped_cloche-02m L3) ──
+
+  Scenario: A daemon restart during a wake marks the DRA's last result failed
+    Given a DRA "games" whose session file records last_result "running" for a run the store holds as running
+    When the daemon starts up
+    Then the DRA session file records last_result "failed"
+    And "cloche dra list" shows the DRA's last result as "failed"
+
+  Scenario: A daemon restart removes the egress resources of interrupted wakes
+    Given an egress sidecar and network left behind by a wake whose agent container has stopped
+    When the daemon starts up
+    Then the left-behind egress sidecar and network have been removed
+    And the stopped agent container is still there
