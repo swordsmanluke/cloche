@@ -1605,7 +1605,7 @@ cloche dra waits
 
 `list` prints each DRA's name, its session id (`-` until its first wake-up), its last wake-up (run id, result, how the session was obtained, time) and the first heading of its charter.
 
-`wake` starts a wake-up by hand: a container run in the DRA image that resumes the DRA's named Claude Code session, or starts a new one if there is none or resuming fails. It is refused while that DRA already has a wake-up running, and is never blocked by the daily budget cap (only warned). See [`docs/dras.md`](dras.md#wake-ups).
+`wake` starts a wake-up by hand: a container run in the DRA image that resumes the DRA's named Claude Code session, or starts a new one if there is none or resuming fails. It is refused while that DRA already has a wake-up running (a wake-up stopped with `cloche stop` counts until its container teardown finishes, at most 2 minutes), and is never blocked by the daily budget cap (only warned). See [`docs/dras.md`](dras.md#wake-ups).
 
 `heartbeat` queues an event for the DRA instead of waking it directly; the daemon delivers queued events together in one wake-up (a heartbeat wakes the DRA only if its interval, default 4h, has passed). See [`docs/dras.md`](dras.md#triggers).
 
