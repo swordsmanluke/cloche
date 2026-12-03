@@ -43,6 +43,53 @@ type ContainerSession struct {
 	mu      sync.Mutex
 	send    func(*pb.DaemonMessage) error
 	pending map[string]chan *pb.StepResult
+
+	// exitedCh is closed once the container has exited on its own (not
+	// through CleanupAttempt); exitErr then says how, with its last output.
+	// A pending or later ExecuteStep fails at once instead of waiting for a
+	// result an exited agent can never send — the agent's gRPC stream may
+	// stay open through the egress sidecar, so its closing is no signal.
+	exitOnce sync.Once
+	exitedCh chan struct{}
+	exitErr  error
+	// stopWatch ends the container exit watcher; CleanupAttempt calls it
+	// before stopping the container on purpose.
+	stopWatch context.CancelFunc
+}
+
+func (cs *ContainerSession) exitedChan() chan struct{} {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.exitedCh == nil {
+		cs.exitedCh = make(chan struct{})
+	}
+	return cs.exitedCh
+}
+
+// markExited records that the container exited on its own and fails every
+// pending ExecuteStep.
+func (cs *ContainerSession) markExited(err error) {
+	ch := cs.exitedChan()
+	cs.exitOnce.Do(func() {
+		cs.mu.Lock()
+		cs.exitErr = err
+		cs.mu.Unlock()
+		close(ch)
+	})
+	cs.failAllPending()
+}
+
+// ExitErr reports why the container exited on its own while its session was
+// in use (with the tail of its output), or nil if it has not.
+func (cs *ContainerSession) ExitErr() error {
+	select {
+	case <-cs.exitedChan():
+		cs.mu.Lock()
+		defer cs.mu.Unlock()
+		return cs.exitErr
+	default:
+		return nil
+	}
 }
 
 // ExecuteStep sends an ExecuteStep command to the in-container agent and blocks
@@ -70,6 +117,13 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 	sendFn := cs.send
 	cs.mu.Unlock()
 
+	exited := cs.exitedChan()
+	select {
+	case <-exited:
+		return domain.StepResult{Result: "fail"}, nil
+	default:
+	}
+
 	if sendFn == nil {
 		return domain.StepResult{}, fmt.Errorf("container session %s: send function not registered (agent not ready)", cs.ContainerID)
 	}
@@ -91,26 +145,41 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 	select {
 	case <-ctx.Done():
 		return domain.StepResult{}, ctx.Err()
-	case result := <-ch:
-		var usage *domain.TokenUsage
-		if result.TokenUsage != nil {
-			agentName := result.TokenUsage.AgentName
-			if agentName == "" {
-				// Backward compatibility with older cloche-agent builds that
-				// didn't report their own agent name over the wire.
-				agentName = step.Config["agent_command"]
+	case <-exited:
+		// A result the agent sent just before exiting wins.
+		select {
+		case result := <-ch:
+			if result.Result != "fail" {
+				return cs.stepResult(step, result), nil
 			}
-			if agentName == "" {
-				agentName = domain.UnattributedAgent
-			}
-			usage = &domain.TokenUsage{
-				InputTokens:  result.TokenUsage.InputTokens,
-				OutputTokens: result.TokenUsage.OutputTokens,
-				AgentName:    agentName,
-			}
+		default:
 		}
-		return domain.StepResult{Result: result.Result, Usage: usage, Skipped: result.Skipped}, nil
+		return domain.StepResult{Result: "fail"}, nil
+	case result := <-ch:
+		return cs.stepResult(step, result), nil
 	}
+}
+
+// stepResult converts the agent's StepResult to a domain.StepResult.
+func (cs *ContainerSession) stepResult(step *domain.Step, result *pb.StepResult) domain.StepResult {
+	var usage *domain.TokenUsage
+	if result.TokenUsage != nil {
+		agentName := result.TokenUsage.AgentName
+		if agentName == "" {
+			// Backward compatibility with older cloche-agent builds that
+			// didn't report their own agent name over the wire.
+			agentName = step.Config["agent_command"]
+		}
+		if agentName == "" {
+			agentName = domain.UnattributedAgent
+		}
+		usage = &domain.TokenUsage{
+			InputTokens:  result.TokenUsage.InputTokens,
+			OutputTokens: result.TokenUsage.OutputTokens,
+			AgentName:    agentName,
+		}
+	}
+	return domain.StepResult{Result: result.Result, Usage: usage, Skipped: result.Skipped}
 }
 
 // failAllPending sends a synthetic "fail" StepResult to every pending channel,
@@ -234,6 +303,9 @@ type ContainerPool struct {
 	// SessionFor tears down the container and returns a fast failure with
 	// the container's logs included. Defaults to agentReadyTimeoutDefault.
 	agentReadyTimeout time.Duration
+	// onExit is called when a ready container exits on its own (see
+	// OnContainerExit).
+	onExit func(containerID string)
 }
 
 // NewContainerPool creates a ContainerPool backed by the given runtime.
@@ -370,30 +442,16 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		})
 	}
 
-	// Watch for early container exit. If the container exits before the
-	// in-container agent sends AgentReady, close exitCh so the select below
-	// fails fast with logs instead of blocking until the step timeout.
-	go func() {
-		_, waitErr := p.runtime.Wait(ctx, containerID)
-		if ctx.Err() != nil {
-			// Context cancelled — the ctx.Done() case in the select handles this.
-			return
-		}
-		_ = waitErr
-		logs, _ := p.runtime.Logs(context.Background(), containerID)
-		msg := fmt.Sprintf("container %s exited before agent was ready", containerID)
-		if logs != "" {
-			const maxLog = 2000
-			if len(logs) > maxLog {
-				logs = "...\n" + logs[len(logs)-maxLog:]
-			}
-			msg += "\nContainer logs:\n" + logs
-		}
-		entry.exitOnce.Do(func() {
-			entry.exitErr = errors.New(msg)
-			close(entry.exitCh)
-		})
-	}()
+	// Watch the container for as long as its session lives, not just until
+	// AgentReady: an agent that dies mid-step never sends its result, and its
+	// gRPC stream may stay open through the egress sidecar, so the stream
+	// closing cannot be relied on. The watch outlives ctx (one step's) and
+	// ends in CleanupAttempt, before the container is stopped on purpose.
+	watchCtx, stopWatch := context.WithCancel(context.WithoutCancel(ctx))
+	sess.mu.Lock()
+	sess.stopWatch = stopWatch
+	sess.mu.Unlock()
+	go p.watchExit(watchCtx, entry, sess)
 
 	// Wait for the agent inside the container to call back with AgentReady.
 	// Use a dedicated short timeout rather than blocking until the step's
@@ -422,6 +480,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		return nil, fmt.Errorf("waiting for AgentReady for attempt %s: %w", attemptID, ctx.Err())
 	case <-readyTimer.C:
 		// Tear down the container and collect its logs for diagnostics.
+		stopWatch()
 		bgCtx := context.Background()
 		logs, _ := p.runtime.Logs(bgCtx, containerID)
 		if stopErr := p.runtime.Stop(bgCtx, containerID); stopErr != nil {
@@ -441,6 +500,134 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		}
 		return nil, fmt.Errorf("%s", msg)
 	}
+}
+
+// exitGrace is how long the watcher waits, after a container exits 0, before
+// failing its pending steps: a well-behaved agent sends its result and then
+// exits, and the result may still be in flight.
+var exitGrace = 2 * time.Second
+
+// watchExit waits for sess's container to exit on its own. Before AgentReady
+// it closes entry.exitCh so SessionFor fails fast; in either case it marks the
+// session exited, which fails any pending or later ExecuteStep, and calls the
+// exit hook so the server can settle the run's in-flight steps.
+func (p *ContainerPool) watchExit(ctx context.Context, entry *poolEntry, sess *ContainerSession) {
+	containerID := sess.ContainerID
+	var code int
+	for {
+		var err error
+		code, err = p.runtime.Wait(ctx, containerID)
+		if ctx.Err() != nil {
+			return // stopped on purpose, or SessionFor gave up waiting
+		}
+		if err == nil {
+			break
+		}
+		// A failed `docker wait` is not an exit: only give up on the
+		// container when docker says it is not running.
+		st, ierr := p.runtime.Inspect(ctx, containerID)
+		if ierr != nil || st == nil || !st.Running {
+			code = -1
+			if st != nil {
+				code = st.ExitCode
+			}
+			break
+		}
+		log.Printf("pool: waiting on container %s: %v; retrying", containerID, err)
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return
+		}
+	}
+
+	ready := false
+	select {
+	case <-entry.readyCh:
+		ready = true
+	default:
+	}
+	if ready && code == 0 {
+		select {
+		case <-time.After(exitGrace):
+		case <-ctx.Done():
+			return
+		}
+	}
+
+	// Logs are best-effort diagnostics: without them the exit is still
+	// reported, just without the container's last output.
+	logs, _ := p.runtime.Logs(context.Background(), containerID)
+	when := "before agent was ready"
+	if ready {
+		when = "while its agent was running"
+	}
+	msg := fmt.Sprintf("container %s exited %s (exit code %d)", containerID, when, code)
+	if logs != "" {
+		const maxLog = 2000
+		if len(logs) > maxLog {
+			logs = "...\n" + logs[len(logs)-maxLog:]
+		}
+		msg += "\nContainer logs:\n" + logs
+	}
+	exitErr := errors.New(msg)
+	if !ready {
+		entry.exitOnce.Do(func() {
+			entry.exitErr = exitErr
+			close(entry.exitCh)
+		})
+	}
+	// Marked even before AgentReady: if ready wins SessionFor's select
+	// anyway, the step must still not wait on a dead agent.
+	sess.markExited(exitErr)
+	if ready {
+		log.Printf("pool: %s", strings.SplitN(msg, "\n", 2)[0])
+		p.mu.Lock()
+		hook := p.onExit
+		p.mu.Unlock()
+		if hook != nil {
+			hook(containerID)
+		}
+	}
+}
+
+// exitRecordWait bounds how long ExitErr waits for the watcher to record the
+// exit of a container that is no longer running.
+var exitRecordWait = 10 * time.Second
+
+// ExitErr reports why sess's container exited on its own (with its last
+// output), or nil if it is still running or was stopped on purpose. A step
+// can fail on the agent's stream closing before the exit watcher has
+// collected the logs, so for a container that is no longer running it waits
+// briefly for the watcher.
+func (p *ContainerPool) ExitErr(ctx context.Context, sess *ContainerSession) error {
+	if err := sess.ExitErr(); err != nil {
+		return err
+	}
+	// An Inspect failure leaves us unable to tell whether the container
+	// exited; report no exit rather than block on one that may not come.
+	st, err := p.runtime.Inspect(ctx, sess.ContainerID)
+	if err != nil || st == nil || st.Running {
+		return nil
+	}
+	select {
+	case <-sess.exitedChan():
+		return sess.ExitErr()
+	case <-time.After(exitRecordWait):
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// OnContainerExit registers fn to be called with the container ID when a
+// container exits on its own after its agent was ready. The server uses it
+// to fail the run's in-flight steps without waiting for the agent's stream
+// to close.
+func (p *ContainerPool) OnContainerExit(fn func(containerID string)) {
+	p.mu.Lock()
+	p.onExit = fn
+	p.mu.Unlock()
 }
 
 // NotifyReadyWithStream signals that the agent running in containerID has sent
@@ -531,7 +718,9 @@ func (p *ContainerPool) FailPendingRequests(containerID string) {
 	if attemptID != "" {
 		if entry, ok := p.attempts[attemptID]; ok {
 			for _, s := range entry.sessions {
-				if s.ContainerID == containerID {
+				// containerID may be the 12-char hostname the agent
+				// reports while sessions hold the full 64-char ID.
+				if s.ContainerID == containerID || (len(containerID) >= 12 && strings.HasPrefix(s.ContainerID, containerID)) {
 					sess = s
 					break
 				}
@@ -756,6 +945,13 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 
 	var errs []error
 	for _, sess := range sessions {
+		// Containers stopped from here on are stopped on purpose.
+		sess.mu.Lock()
+		stopWatch := sess.stopWatch
+		sess.mu.Unlock()
+		if stopWatch != nil {
+			stopWatch()
+		}
 		if keepContainer {
 			log.Printf("pool: keeping container %s for attempt %s (--keep-container)", sess.ContainerID, attemptID)
 			// The run is over: a locked container's egress proxy must not

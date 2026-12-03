@@ -287,6 +287,36 @@ func (s *ClocheServer) SetShutdownFunc(fn func()) {
 // register agent streams for step dispatch by the DaemonExecutor.
 func (s *ClocheServer) SetContainerPool(pool *docker.ContainerPool) {
 	s.pool = pool
+	if pool == nil {
+		return
+	}
+	// An agent container can exit while its stream stays open (the egress
+	// sidecar holds the connection), so its run's in-flight steps are failed
+	// when the pool sees the container exit, not only when the stream closes.
+	pool.OnContainerExit(func(containerID string) {
+		if rid := s.runForContainer(containerID); rid != "" {
+			s.failInFlightSteps(context.Background(), rid)
+		}
+	})
+}
+
+// runForContainer returns the run a container was started for, or "".
+// containerID may be the short 12-char hostname an agent reports, while
+// containerRun is keyed by the full 64-char Docker ID.
+func (s *ClocheServer) runForContainer(containerID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rid := s.containerRun[containerID]; rid != "" {
+		return rid
+	}
+	if len(containerID) >= 12 {
+		for fullID, rid := range s.containerRun {
+			if strings.HasPrefix(fullID, containerID) {
+				return rid
+			}
+		}
+	}
+	return ""
 }
 
 // SetHelpRouter attaches the help channel router, enabling AskHelp,
@@ -366,22 +396,9 @@ func (s *ClocheServer) AgentSession(stream pb.ClocheService_AgentSessionServer) 
 	// so we re-check on each message until found.
 	var runID string
 	resolveRunID := func() string {
-		if runID != "" {
-			return runID
+		if runID == "" {
+			runID = s.runForContainer(containerID)
 		}
-		s.mu.Lock()
-		runID = s.containerRun[containerID]
-		// The containerRun map is keyed by full 64-char Docker ID, but
-		// containerID here is the short hostname. Fall back to prefix match.
-		if runID == "" && len(containerID) >= 12 {
-			for fullID, rid := range s.containerRun {
-				if strings.HasPrefix(fullID, containerID) {
-					runID = rid
-					break
-				}
-			}
-		}
-		s.mu.Unlock()
 		return runID
 	}
 

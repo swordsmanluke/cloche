@@ -737,6 +737,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			if session := d.pool.GetSession(poolKey); session != nil {
 				bgCtx := context.Background()
 				d.extractContainerLogs(bgCtx, session.ContainerID, step.Name)
+				d.appendContainerExitLog(bgCtx, session, step.Name)
 				if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
 					subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
 					d.indexSubworkflowLogs(bgCtx, d.hostExec.HostRunID, subDir)
@@ -827,6 +828,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// and they survive container cleanup.
 		if session != nil {
 			d.extractContainerLogs(ctx, session.ContainerID, step.Name)
+			if !succeeded {
+				d.appendContainerExitLog(ctx, session, step.Name)
+			}
 			if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
 				subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
 				d.indexSubworkflowLogs(ctx, d.hostExec.HostRunID, subDir)
@@ -1308,6 +1312,37 @@ func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, 
 	stepLog := filepath.Join(hostLogDir, stepName+".log")
 	if err := os.WriteFile(stepLog, data, 0644); err != nil {
 		log.Printf("daemon executor: failed to write %s: %v", stepLog, err)
+	}
+}
+
+// appendContainerExitLog appends to <stepName>.log in the host log directory
+// why the session's container exited on its own mid-step, with its last
+// output, if it did. extractContainerLogs has just written the agent's own
+// full.log there; an agent that crashed may not have logged the reason.
+func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *docker.ContainerSession, stepName string) {
+	if d.taskID == "" || d.attemptID == "" {
+		return
+	}
+	exitErr := d.pool.ExitErr(ctx, session)
+	if exitErr == nil {
+		return
+	}
+	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
+		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(hostLogDir, stepName+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		log.Printf("daemon executor: failed to open %s.log: %v", stepName, err)
+		return
+	}
+	_, err = fmt.Fprintf(f, "\n%s\n", exitErr)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
 	}
 }
 
