@@ -56,8 +56,8 @@ fails the install:
   the prompt, `make install` prints a `WARNING` naming the init script it did
   not install and carries on: the binaries are installed and the daemon is
   started as usual (with `nohup`, logging to `/tmp/cloched.log`).
-- If writing or enabling the service fails, the half-written file is removed
-  and the same `WARNING` is printed.
+- If writing or enabling the service fails, the same `WARNING` is printed;
+  a file written before a failed enable is removed again.
 
 To skip the step entirely (no detection, no `sudo` prompt):
 
@@ -69,9 +69,10 @@ make install NO_INIT_SCRIPT=1
 
 Once a `cloched` unit or init.d script exists, `make install` stops and starts
 the daemon through the service manager (`systemctl stop`/`start
-cloched.service`, or `service cloched stop`/`start`) instead of
-`cloche shutdown` + `nohup`, so a service-managed copy and a hand-started copy
-never fight over the ports. This uses `sudo`, so on upgrades you may be
+cloched.service`, or `service cloched stop`/`start`) instead of `nohup`, so a
+service-managed copy and a hand-started copy never fight over the ports.
+`cloche shutdown` still runs after the service stop to catch any copy started
+by hand. This uses `sudo`, so on upgrades you may be
 prompted before the binaries are installed. If the service manager cannot
 start it, `make install` warns and starts `cloched` with `nohup` instead.
 
