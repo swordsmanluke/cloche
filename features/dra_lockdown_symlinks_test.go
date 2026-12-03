@@ -12,6 +12,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // Step definitions for dra_lockdown_symlinks.feature (wrapped_cloche-h4p).
@@ -308,11 +309,129 @@ func lockdownTreeNonWritable() error {
 	})
 }
 
-func lockdownDockerAvailable() error        { return godog.ErrPending } // pending: L2
-func lockdownRealProject() error            { return godog.ErrPending } // pending: L2
-func lockdownStartRealContainer() error     { return godog.ErrPending } // pending: L2
-func lockdownContainerExit(int) error       { return godog.ErrPending } // pending: L2
-func lockdownRealRootOwned() error          { return godog.ErrPending } // pending: L2
-func lockdownAgentCannotWrite() error       { return godog.ErrPending } // pending: L2
-func lockdownAgentCannotReplaceLink() error { return godog.ErrPending } // pending: L2
-func lockdownOutwardTargetUntouched() error { return godog.ErrPending } // pending: L2
+// L2 world: a real locked DRA container on a temp project. The container's
+// command is a probe run as the agent user; it reports what it sees and can
+// do as key=value lines, which the Then steps check. The probe must contain no
+// single quote (it is passed through the wrapper as sh -c '<probe>').
+type realLockdownWorld struct {
+	proj     string
+	baseline string // owner:mode of /home/agent in the image, before any lock-down
+	code     int
+	logs     string
+	probe    map[string]string
+}
+
+var realLockdownW *realLockdownWorld
+
+const realLockdownProbe = `echo file_owner=$(stat -c %u /workspace/README.md)
+echo link_owner=$(stat -c %u /workspace/data/audio/x.wav)
+if echo x >> /workspace/README.md 2>/dev/null; then echo file_write=allowed; else echo file_write=denied; fi
+if touch /workspace/data/audio/new.wav 2>/dev/null; then echo new_file=allowed; else echo new_file=denied; fi
+if ln -sfn /tmp/elsewhere /workspace/data/audio/x.wav 2>/dev/null; then echo link_replace=allowed; else echo link_replace=denied; fi
+if rm -f /workspace/data/audio/x.wav 2>/dev/null; then echo link_remove=allowed; else echo link_remove=denied; fi
+echo outward_target=$(stat -c %U:%a /home/agent)
+exit 0`
+
+func lockdownDockerAvailable() error {
+	if err := dockerImageOrSkip(); err != nil {
+		return err
+	}
+	realLockdownW = &realLockdownWorld{}
+	return nil
+}
+
+// The outward link points at /home/agent, which is agent-owned in the image:
+// a lock-down that followed it would make it root-owned and non-writable.
+func lockdownRealProject() error {
+	w := realLockdownW
+	out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "stat", docker.DRAImage, "-c", "%U:%a", "/home/agent").Output()
+	if err != nil {
+		return fmt.Errorf("reading /home/agent baseline: %w", err)
+	}
+	w.baseline = strings.TrimSpace(string(out))
+	if w.proj, err = os.MkdirTemp("", "dra-lockdown-real-"); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(w.proj, "data", "audio"), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(w.proj, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.Symlink("../../missing/x.wav", filepath.Join(w.proj, "data", "audio", "x.wav")); err != nil {
+		return err
+	}
+	return os.Symlink("/home/agent", filepath.Join(w.proj, "agent-home"))
+}
+
+func lockdownStartRealContainer() error {
+	w := realLockdownW
+	// Best-effort: a leftover temp dir cannot affect any scenario's result.
+	defer os.RemoveAll(w.proj)
+	rt, err := docker.NewRuntime()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	cid, err := rt.Start(ctx, ports.ContainerConfig{
+		Image: docker.DRAImage, RunID: "bdd-lock-sym", ProjectDir: w.proj,
+		Cmd:    []string{"sh", "-c", "'" + realLockdownProbe + "'"},
+		Locked: &ports.LockedConfig{WritablePaths: []string{"notes.md"}},
+	})
+	if err != nil {
+		return err
+	}
+	defer rt.Remove(ctx, cid)
+	if w.code, err = rt.Wait(ctx, cid); err != nil {
+		return err
+	}
+	if w.logs, err = rt.Logs(ctx, cid); err != nil {
+		return err
+	}
+	w.probe = map[string]string{}
+	for _, line := range strings.Split(w.logs, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			w.probe[k] = v
+		}
+	}
+	return nil
+}
+
+func lockdownContainerExit(want int) error {
+	if w := realLockdownW; w.code != want {
+		return fmt.Errorf("container exited %d, want %d (97 = lock-down failed); logs:\n%s", w.code, want, w.logs)
+	}
+	return nil
+}
+
+func (w *realLockdownWorld) expect(key, want string) error {
+	if got := w.probe[key]; got != want {
+		return fmt.Errorf("%s = %q, want %q; logs:\n%s", key, got, want, w.logs)
+	}
+	return nil
+}
+
+func lockdownRealRootOwned() error {
+	if err := realLockdownW.expect("file_owner", "0"); err != nil {
+		return err
+	}
+	return realLockdownW.expect("link_owner", "0")
+}
+
+func lockdownAgentCannotWrite() error {
+	if err := realLockdownW.expect("file_write", "denied"); err != nil {
+		return err
+	}
+	return realLockdownW.expect("new_file", "denied")
+}
+
+func lockdownAgentCannotReplaceLink() error {
+	if err := realLockdownW.expect("link_replace", "denied"); err != nil {
+		return err
+	}
+	return realLockdownW.expect("link_remove", "denied")
+}
+
+func lockdownOutwardTargetUntouched() error {
+	return realLockdownW.expect("outward_target", realLockdownW.baseline)
+}
