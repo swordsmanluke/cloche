@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,13 +76,33 @@ func draEnvArgs(secret []byte, httpAddr string, cfg ports.ContainerConfig) []str
 	if tok == "" {
 		return nil
 	}
-	addr := strings.Replace(httpAddr, "127.0.0.1:", "host.docker.internal:", 1)
-	addr = strings.Replace(addr, "0.0.0.0:", "host.docker.internal:", 1)
 	return []string{
-		"-e", "CLOCHE_DRA_URL=http://" + addr,
+		"-e", "CLOCHE_DRA_URL=http://" + draContainerHTTPAddr(httpAddr),
 		"-e", "CLOCHE_DRA_TOKEN=" + tok,
 		"-e", "CLOCHE_DRA_NAME=" + cfg.DRA,
 	}
+}
+
+// draContainerHTTPAddr maps the daemon's HTTP listen address to the address
+// a DRA container dials. A listen address on this host (loopback, a wildcard
+// or no host: "127.0.0.1:8080", "localhost:8080", "0.0.0.0:8080", ":8080")
+// means nothing inside the container; there host.docker.internal resolves to
+// the egress sidecar, which forwards the same port to the daemon (DRAProfile).
+// Any other host is returned unchanged.
+func draContainerHTTPAddr(httpAddr string) string {
+	addr := strings.TrimPrefix(httpAddr, "http://")
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	switch host {
+	case "", "localhost", "0.0.0.0", "::":
+	default:
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return addr
+		}
+	}
+	return net.JoinHostPort("host.docker.internal", port)
 }
 
 func (r *Runtime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {

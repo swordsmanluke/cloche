@@ -63,3 +63,15 @@ func TestDRAEnvArgs(t *testing.T) {
 		}
 	}
 }
+
+// CLOCHE_DRA_URL must name the sidecar's forward for every listen form the
+// daemon's HTTP config can hold; a loopback or wildcard host means nothing
+// inside the container.
+func TestDRAEnvArgs_URLForEveryListenForm(t *testing.T) {
+	cfg := ports.ContainerConfig{RunID: "wake-1", ProjectDir: "/p", DRA: "auth"}
+	for _, listen := range []string{"127.0.0.1:8080", "0.0.0.0:8080", "localhost:8080", ":8080", "[::1]:8080", "[::]:8080", "http://localhost:8080"} {
+		assert.Contains(t, draEnvArgs([]byte("secret"), listen, cfg), "CLOCHE_DRA_URL=http://host.docker.internal:8080", listen)
+	}
+	// A host the daemon names explicitly is kept.
+	assert.Contains(t, draEnvArgs([]byte("secret"), "10.0.0.5:8080", cfg), "CLOCHE_DRA_URL=http://10.0.0.5:8080")
+}

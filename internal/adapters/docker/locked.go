@@ -34,7 +34,10 @@ const (
 
 // DRAProfile builds the locked profile for a DRA: writable notes.md, network
 // to the model API and the daemon. DRAs ask questions through the daemon
-// (`cloche questions`), so there is no other egress route.
+// (`cloche questions`), so there is no other egress route. The daemon is
+// forwarded on both its gRPC port (CLOCHE_ADDR) and its HTTP port
+// (CLOCHE_HTTP): `cloche tasks ...` uses the DRA API on the HTTP listener,
+// at the CLOCHE_DRA_URL draEnvArgs points into the sidecar.
 func DRAProfile(notesPath string) *ports.LockedConfig {
 	lc := &ports.LockedConfig{
 		WritablePaths: []string{notesPath},
@@ -60,6 +63,9 @@ func DRAProfile(notesPath string) *ports.LockedConfig {
 		lc.ForwardAddrs = append(lc.ForwardAddrs, fwd)
 	}
 	add(daemon)
+	if httpAddr := os.Getenv("CLOCHE_HTTP"); httpAddr != "" {
+		add(strings.TrimPrefix(httpAddr, "http://"))
+	}
 	return lc
 }
 

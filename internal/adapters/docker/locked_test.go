@@ -51,8 +51,29 @@ func TestApplyProfile_Rejects(t *testing.T) {
 
 func TestDRAProfile_Forwards(t *testing.T) {
 	t.Setenv("CLOCHE_ADDR", "127.0.0.1:50051")
+	t.Setenv("CLOCHE_HTTP", "")
 	lc := DRAProfile(".cloche/dras/a/notes.md")
 	assert.Equal(t, []string{"host.docker.internal:50051"}, lc.ForwardAddrs)
+}
+
+// The DRA API (`cloche tasks ...`) lives on the HTTP listener, so the sidecar
+// must forward that port as well as gRPC, once each.
+func TestDRAProfile_ForwardsHTTPPort(t *testing.T) {
+	t.Setenv("CLOCHE_ADDR", "0.0.0.0:50051")
+	for _, httpAddr := range []string{"127.0.0.1:8080", "0.0.0.0:8080", "localhost:8080", ":8080", "http://localhost:8080"} {
+		t.Setenv("CLOCHE_HTTP", httpAddr)
+		argv, err := egressCmd(DRAProfile("n.md"))
+		require.NoError(t, err, httpAddr)
+		assert.Contains(t, strings.Join(argv, " "),
+			"--forward :50051=host.docker.internal:50051 --forward :8080=host.docker.internal:8080", httpAddr)
+	}
+
+	// Same port for both: one sidecar listener, not two.
+	t.Setenv("CLOCHE_ADDR", "0.0.0.0:8080")
+	t.Setenv("CLOCHE_HTTP", "localhost:8080")
+	argv, err := egressCmd(DRAProfile("n.md"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(strings.Join(argv, " "), "--forward"), argv)
 }
 
 func TestLockedWrapperCmd(t *testing.T) {

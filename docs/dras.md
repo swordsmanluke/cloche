@@ -90,10 +90,17 @@ the only way out:
 |---|---|
 | Model API (`api.anthropic.com:443`) | HTTPS CONNECT proxy (`HTTPS_PROXY`), allowlist enforced |
 | Daemon gRPC port | TCP forward, `host.docker.internal` resolves to the sidecar |
+| Daemon HTTP API (DRA API, `/api/dra/...`) | TCP forward on the daemon's HTTP port (`[daemon] http`); `CLOCHE_DRA_URL` points at it. Used by `cloche tasks`, `cloche questions` and the other DRA commands under the DRA credential (`CLOCHE_DRA_TOKEN`), scoped to the DRA's own domain |
 
 Anything else gets `403 egress denied` from the proxy, or no route. The container runs
 unprivileged (no `--privileged`, no `NET_ADMIN`) with `no-new-privileges`. The daemon
 gRPC port is the same one runs use; narrowing what a DRA may call on it is separate work.
+
+The sidecar forwards to `host.docker.internal`, which on Linux is Docker's host gateway, not
+the host's loopback. The gRPC listener binds `0.0.0.0` by default, but the HTTP default is
+`localhost:8080`, which a DRA cannot reach there. `cloche doctor` warns about this in a
+project with a DRA; bind the HTTP listener where the gateway reaches it (for example
+`http = "0.0.0.0:8080"`, which also exposes the dashboard on your other interfaces).
 
 When the run ends the sidecar is stopped and removed, even if the main container is kept
 (failed runs, `--keep-container`); a stopped container needs no proxy. The network is removed

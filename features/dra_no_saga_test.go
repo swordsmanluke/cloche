@@ -10,6 +10,7 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -43,6 +44,26 @@ func trackedMentions(dir, term string) ([]string, error) {
 		}
 	}
 	return res, nil
+}
+
+// onlyDaemonForwards reports whether every sidecar forward is one of the
+// daemon's own ports: gRPC (CLOCHE_ADDR) or HTTP (CLOCHE_HTTP, the DRA API).
+func onlyDaemonForwards(forwards []string) bool {
+	ok := map[string]bool{}
+	for _, addr := range []string{os.Getenv("CLOCHE_ADDR"), strings.TrimPrefix(os.Getenv("CLOCHE_HTTP"), "http://"), config.DefaultAddr()} {
+		if i := strings.LastIndex(addr, ":"); i >= 0 {
+			ok["host.docker.internal:"+addr[i+1:]] = true
+		}
+	}
+	if len(forwards) == 0 {
+		return false
+	}
+	for _, f := range forwards {
+		if !ok[f] {
+			return false
+		}
+	}
+	return true
 }
 
 // Step bindings for the DRA/no-Saga feature, grouped by the layer that added them.
@@ -141,7 +162,7 @@ func initDRANoSagaScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^its egress allowlist contains no Saga address$`, func() error {
 		all := strings.ToLower(strings.Join(append(append([]string{}, lc.AllowHosts...), lc.ForwardAddrs...), ","))
-		if strings.Contains(all, "saga") || len(lc.ForwardAddrs) != 1 {
+		if strings.Contains(all, "saga") || !onlyDaemonForwards(lc.ForwardAddrs) {
 			return fmt.Errorf("unexpected egress entries: hosts=%v forwards=%v", lc.AllowHosts, lc.ForwardAddrs)
 		}
 		return nil
