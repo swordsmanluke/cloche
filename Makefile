@@ -50,13 +50,24 @@ install-sh: build docker-build
 	@echo "==> Installing to $(PREFIX)/bin/"
 	@install bin/cloche bin/cloched bin/cloche-agent $(PREFIX)/bin/
 
+# The boot-time service helper. `$(INIT_SCRIPT) managed` succeeds when a
+# cloched systemd unit / init.d script is installed (and NO_INIT_SCRIPT is not
+# set); then the daemon is stopped and started through the service manager so
+# it and a nohup copy never fight over the ports.
+INIT_SCRIPT = PREFIX="$(PREFIX)" NO_INIT_SCRIPT="$(NO_INIT_SCRIPT)" bash scripts/install-init-script.sh
+
 install: build docker-build
-	@# Stop running daemon (graceful via CLI, fallback to kill), then wait for
+	@# If a service unit is installed, stop cloched through the service manager
+	@# first so it does not restart the daemon behind our back.
+	@# Then stop any remaining daemon (graceful via CLI, fallback to kill), then wait for
 	@# it to actually exit rather than assuming a fixed sleep is enough. A
 	@# daemon hung in shutdown can survive well past 1s, still holding its
 	@# ports — starting the new daemon while that's true causes its web
 	@# listener to fail to bind (see serveWebWithRetry in cmd/cloched).
 	@echo "==> Stopping cloched..."
+	@if $(INIT_SCRIPT) managed; then \
+		$(INIT_SCRIPT) stop || echo "==> WARNING: stopping cloched through the service manager failed"; \
+	fi
 	@cloche shutdown 2>/dev/null || pkill -x cloched 2>/dev/null || true
 	@for i in $$(seq 1 30); do \
 		pgrep -x cloched > /dev/null || break; \
@@ -79,11 +90,21 @@ install: build docker-build
 	@echo "==> Installing to $(PREFIX)/bin/"
 	@install bin/cloche bin/cloched bin/cloche-agent $(PREFIX)/bin/
 	@# Register cloched to start on boot (systemd unit or init.d script).
-	@# Asks for sudo only here; never fails the install. NO_INIT_SCRIPT=1 skips.
-	@PREFIX="$(PREFIX)" NO_INIT_SCRIPT="$(NO_INIT_SCRIPT)" bash scripts/install-init-script.sh || true
-	@# Restart daemon
+	@# Never fails the install; NO_INIT_SCRIPT=1 skips it. Unless a unit was
+	@# already installed (restart via the service manager), sudo is first
+	@# requested here, after the binaries are installed.
+	@$(INIT_SCRIPT) || true
+	@# Restart daemon: through the service manager when a unit is installed,
+	@# otherwise (or if that fails) directly with nohup.
 	@echo "==> Starting cloched..."
-	@nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 &
+	@if $(INIT_SCRIPT) managed; then \
+		$(INIT_SCRIPT) start || { \
+			echo "==> WARNING: starting cloched through the service manager failed, starting it directly"; \
+			nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 & \
+		}; \
+	else \
+		nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 & \
+	fi
 	@sleep 1
 	@pgrep -x cloched > /dev/null && echo "==> cloched running (pid $$(pgrep -x cloched))" || (echo "==> ERROR: cloched failed to start, check /tmp/cloched.log" && exit 1)
 	@echo "==> Done"

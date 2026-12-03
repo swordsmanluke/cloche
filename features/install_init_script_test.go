@@ -76,12 +76,15 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 // scripts/install-init-script.sh against a fake host:
 //
 //	<dir>/repo     copy of Makefile + the script, with fake bin/ binaries
-//	<dir>/fakebin  fake sudo, id, pgrep, pkill and cloche (first on PATH)
+//	<dir>/fakebin  fake sudo, id, pgrep, pkill, cloche and service managers
+//	               (systemctl, update-rc.d, service), first on PATH
 //	<dir>/toolbin  symlinks to the real coreutils the recipe needs
 //	<dir>/root     fake filesystem root (CLOCHE_INIT_ROOT)
 //	<dir>/prefix   install PREFIX
 //	<dir>/home     installing user's HOME
-//	<dir>/state    fake daemon / sudo bookkeeping
+//	<dir>/state    fake daemon / sudo / service-manager bookkeeping:
+//	               procs (one line per running cloched: "nohup" or "service"),
+//	               sudo.log, service.log ("<root|user> <cmd> <args>")
 //
 // Nothing touches the real host: `make install` runs with -o build -o
 // docker-build, the daemon, pgrep/pkill and sudo are fakes, and the init-script
@@ -152,16 +155,32 @@ func installBuildSandbox() error {
 		return err
 	}
 	state := w.p("state")
+	// Service-manager fakes log "<root|user> <cmd> <args>" (root = run via
+	// the fake sudo) and refuse to change anything unless run as root.
+	svcPrelude := fmt.Sprintf(`#!/bin/sh
+who=user; [ "${FAKE_SUDO:-}" = 1 ] && who=root
+echo "$who $(basename "$0") $*" >> %q/service.log
+[ $who = root ] || { echo "$(basename "$0"): access denied" >&2; exit 1; }
+`, state)
+	svcStartStop := fmt.Sprintf(`  start) echo service >> %q/procs ;;
+  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;
+`, state, state, state)
 	fakes := map[string]string{
-		// Fake daemon: records that it was started and "runs" until pkill/shutdown.
-		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started %q/running\n", state, state),
+		// Fake daemon: records that it was started and "runs" (one line in
+		// state/procs) until pkill/shutdown.
+		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\necho nohup >> %q/procs\n", state, state),
 		"repo/bin/cloche":       "#!/bin/sh\nexit 0\n",
 		"repo/bin/cloche-agent": "#!/bin/sh\nexit 0\n",
-		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\n[ -f %q/running ] || exit 1\necho 4242\n", state),
-		"fakebin/pkill":         fmt.Sprintf("#!/bin/sh\n[ -f %q/running ] || exit 1\nrm -f %q/running\n", state, state),
-		"fakebin/cloche":        fmt.Sprintf("#!/bin/sh\n[ \"$1\" = shutdown ] && [ -f %q/running ] || exit 1\nrm -f %q/running\n", state, state),
+		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\nsed -n '=' %q/procs | sed 's/^/424/'\n", state, state),
+		"fakebin/pkill":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
+		"fakebin/cloche":        fmt.Sprintf("#!/bin/sh\n[ \"$1\" = shutdown ] && [ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
 		"fakebin/id": "#!/bin/sh\ncase \"$1\" in\n  -u) echo 1000 ;;\n  -un|-nu) echo " + installUser +
-			" ;;\n  *) echo 'uid=1000(" + installUser + ")' ;;\nesac\n",
+			" ;;\n  -gn|-ng) echo " + installUser + " ;;\n  *) echo 'uid=1000(" + installUser + ")' ;;\nesac\n",
+		"fakebin/systemctl": svcPrelude + fmt.Sprintf(`case "$1" in
+  enable) if [ -f %q/enable-fails ]; then echo "Failed to enable unit" >&2; exit 1; fi ;;
+`, state) + svcStartStop + "esac\n",
+		"fakebin/update-rc.d": svcPrelude,
+		"fakebin/service":     svcPrelude + "case \"$2\" in\n" + svcStartStop + "esac\n",
 	}
 	switch w.sudoMode {
 	case "allow", "deny":
@@ -182,7 +201,7 @@ case "$1" in
   -n) [ "$2" = true ] && exit 0; shift ;;
   -v) exit 0 ;;
 esac
-exec "$@"
+FAKE_SUDO=1 exec "$@"
 `, w.p("prefix", "bin", "cloched"), state, deny)
 	}
 	for rel, content := range fakes {
@@ -190,7 +209,7 @@ exec "$@"
 			return err
 		}
 	}
-	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr"} {
+	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename"} {
 		real, err := exec.LookPath(tool)
 		if err != nil {
 			continue
@@ -224,29 +243,72 @@ func installSnapshotRoot() (map[string]string, error) {
 	return snap, err
 }
 
-// installRenderedService returns the service file content the install step
-// produced.
-// TODO(wrapped_cloche-0jz L2): read the installed file from the fake root
-// instead of the fakeServiceInstall dry-run output.
+// installRenderedService returns the service file the install step wrote to
+// the fake root (systemd unit or init.d script).
 func installRenderedService() (string, error) {
-	var b strings.Builder
-	in := false
-	for _, line := range strings.Split(installW.out, "\n") {
-		if strings.HasPrefix(line, "==> [dry-run] would write ") {
-			in = true
-			continue
+	for _, rel := range []string{"etc/systemd/system/cloched.service", "etc/init.d/cloched"} {
+		b, err := os.ReadFile(installW.p("root", rel))
+		if err == nil {
+			return string(b), nil
 		}
-		if in && strings.HasPrefix(line, "==>") {
-			break
-		}
-		if in {
-			b.WriteString(strings.TrimPrefix(line, "    ") + "\n")
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
 	}
-	if b.Len() == 0 {
-		return "", fmt.Errorf("make install output shows no rendered service file:\n%s", installW.out)
+	return "", fmt.Errorf("make install wrote no service file:\n%s", installW.out)
+}
+
+// installServiceLog returns the fake service managers' call log.
+func installServiceLog() (string, error) {
+	b, err := os.ReadFile(installW.p("state", "service.log"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
 	}
-	return b.String(), nil
+	return string(b), err
+}
+
+// installServiceLogInOrder checks that the service log has each wanted line,
+// in order.
+func installServiceLogInOrder(want ...string) error {
+	log, err := installServiceLog()
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(log, "\n")
+	i := 0
+	for _, line := range lines {
+		if i < len(want) && line == want[i] {
+			i++
+		}
+	}
+	if i < len(want) {
+		return fmt.Errorf("service manager calls missing %q (in order %q):\n%s\nmake install output:\n%s", want[i], want, log, installW.out)
+	}
+	return nil
+}
+
+// installServiceFileMode checks the installed service file is a regular file
+// with the given mode that launches the installed cloched.
+func installServiceFileMode(path string, mode fs.FileMode, launchLine string) error {
+	full := installW.p("root", strings.TrimPrefix(path, "/"))
+	fi, err := os.Lstat(full)
+	if err != nil {
+		return fmt.Errorf("%s not installed: %w\n%s", path, err, installW.out)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file: %v", path, fi.Mode())
+	}
+	if fi.Mode().Perm() != mode {
+		return fmt.Errorf("%s has mode %v, want %v", path, fi.Mode().Perm(), mode)
+	}
+	b, err := os.ReadFile(full)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(b), launchLine) {
+		return fmt.Errorf("%s does not contain %q:\n%s", path, launchLine, b)
+	}
+	return nil
 }
 
 func installOutputHas(re string) error {
@@ -279,7 +341,14 @@ func installSystemdHostExistingUnit(path string) error {
 }
 
 func installSystemdHostUnitRunning() error {
-	return godog.ErrPending // pending: L2
+	if err := installSetupHost("systemd"); err != nil {
+		return err
+	}
+	unit := "[Service]\nUser=" + installUser + "\nExecStart=" + installW.p("prefix", "bin", "cloched") + "\n"
+	if err := os.WriteFile(installW.p("root", "etc/systemd/system/cloched.service"), []byte(unit), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(installW.p("state", "procs"), []byte("service\n"), 0o644)
 }
 
 func installUserCanSudo() error {
@@ -298,7 +367,7 @@ func installSudoAbsent() error {
 }
 
 func installEnableFails() error {
-	return godog.ErrPending // pending: L2
+	return os.WriteFile(installW.p("state", "enable-fails"), nil, 0o644)
 }
 
 // --- When ---
@@ -398,11 +467,17 @@ func installSudoNeverRequested() error {
 }
 
 func installUnitInstalledAndEnabled(path string) error {
-	return godog.ErrPending // pending: L2
+	if err := installServiceFileMode(path, 0o644, "ExecStart="+installW.p("prefix", "bin", "cloched")+"\n"); err != nil {
+		return err
+	}
+	return installServiceLogInOrder("root systemctl daemon-reload", "root systemctl enable cloched.service")
 }
 
 func installInitdScriptInstalledAndEnabled(path string) error {
-	return godog.ErrPending // pending: L2
+	if err := installServiceFileMode(path, 0o755, `DAEMON="`+installW.p("prefix", "bin", "cloched")+`"`+"\n"); err != nil {
+		return err
+	}
+	return installServiceLogInOrder("root update-rc.d cloched defaults")
 }
 
 func installUnitUnchanged(path string) error {
@@ -503,11 +578,19 @@ func installDaemonStartedViaNohup() error {
 }
 
 func installRestartedViaServiceManager() error {
-	return godog.ErrPending // pending: L2
+	return installServiceLogInOrder("root systemctl stop cloched.service", "root systemctl start cloched.service")
 }
 
 func installExactlyOneCloched() error {
-	return godog.ErrPending // pending: L2
+	b, err := os.ReadFile(installW.p("state", "procs"))
+	if err != nil {
+		return err
+	}
+	procs := strings.Fields(string(b))
+	if len(procs) != 1 {
+		return fmt.Errorf("want exactly one cloched running, got %q:\n%s", procs, installW.out)
+	}
+	return nil
 }
 
 func installDocsDescribeStep() error {
