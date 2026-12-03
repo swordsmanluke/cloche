@@ -77,8 +77,6 @@ user. The one writable project path is the DRA's `notes.md`: created if missing,
 copied back to the same path in the host project when the attempt ends. The file can be
 edited in place but not replaced, and nothing else in its directory is writable. (The
 run's own `.cloche/runs` and `.cloche/output` state stays writable, as for any run.)
-Symlinks are locked as links: the link becomes root-owned and its target is never followed,
-so a dangling link (say, in a gitignored data folder) does not stop the DRA from starting.
 
 ### Network
 
