@@ -57,8 +57,8 @@ func TestDRAProfile_Forwards(t *testing.T) {
 
 func TestLockedWrapperCmd(t *testing.T) {
 	cmd := lockedWrapperCmd([]string{"cloche-agent"}, []string{".cloche/dras/a/notes.md"})
-	assert.Contains(t, cmd, "chown root:root")
-	assert.Contains(t, cmd, "chmod go-w,u-w")
+	assert.Contains(t, cmd, "-exec chown -h root:root {} +")
+	assert.Contains(t, cmd, "! -type l -exec chmod go-w,u-w {} +")
 	assert.Contains(t, cmd, "chown agent:agent '/workspace/.cloche/dras/a/notes.md'")
 	assert.NotContains(t, cmd, "chown -R agent:agent /workspace ")
 	assert.NotContains(t, cmd, "; exec")
