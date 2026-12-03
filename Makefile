@@ -78,6 +78,9 @@ install: build docker-build
 	@mkdir -p $(PREFIX)/bin
 	@echo "==> Installing to $(PREFIX)/bin/"
 	@install bin/cloche bin/cloched bin/cloche-agent $(PREFIX)/bin/
+	@# Register cloched to start on boot (systemd unit or init.d script).
+	@# Asks for sudo only here; never fails the install. NO_INIT_SCRIPT=1 skips.
+	@PREFIX="$(PREFIX)" NO_INIT_SCRIPT="$(NO_INIT_SCRIPT)" bash scripts/install-init-script.sh || true
 	@# Restart daemon
 	@echo "==> Starting cloched..."
 	@nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 &

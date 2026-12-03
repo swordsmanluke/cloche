@@ -29,6 +29,39 @@ prefix:
 make install PREFIX=/usr/local
 ```
 
+### Starting cloched on boot
+
+After installing the binaries, `make install` registers `cloched` to
+start on boot:
+
+- On a **systemd** host (`/run/systemd/system` exists, or PID 1 is systemd) it
+  installs and enables `/etc/systemd/system/cloched.service`.
+- Otherwise it falls back to an **init.d** script, `/etc/init.d/cloched`,
+  enabled with `update-rc.d`.
+
+The output names the mechanism it chose. The service runs `cloched` as the
+user who ran `make install` (not root), with that user's `HOME` and `PATH`.
+
+This is the only part of `make install` that needs `sudo`, and it asks only at
+this point, after the binaries are installed. The step never fails the install:
+
+- If a `cloched` unit or init.d script already exists, it is left untouched.
+  Edit or remove it yourself if you want it regenerated.
+- If `sudo` is not installed, the password is refused, or you press Ctrl-C at
+  the prompt, `make install` prints a `WARNING` naming the init script it did
+  not install and carries on: the binaries are installed and the daemon is
+  started as usual.
+
+To skip the step entirely (no detection, no `sudo` prompt):
+
+```
+make install NO_INIT_SCRIPT=1
+```
+
+> **Note:** the service install is currently a dry run: `make install` prints
+> the unit or script it would write and the command that would enable it, but
+> does not write or enable anything yet.
+
 Make sure the install prefix is on your `PATH`:
 
 ```
