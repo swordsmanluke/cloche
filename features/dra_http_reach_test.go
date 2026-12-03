@@ -8,6 +8,7 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker/drawaketest"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -15,42 +16,96 @@ import (
 // wake container reaches the daemon's HTTP API through the egress sidecar.
 //
 // L1 ships the sidecar HTTP forward, CLOCHE_DRA_URL rewriting and the docs
-// table row. L2 ships the Docker-backed in-container scenarios and the docs
-// Tests mention.
+// table row. L2 ships the Docker-backed in-container scenarios (skipped
+// without Docker or the DRA image) and the docs Tests mention.
 
 func init() { registerScenarios(initDRAHTTPReachScenarios) }
 
 func initDRAHTTPReachScenarios(ctx *godog.ScenarioContext) {
-	// In-container path (real container + sidecar + DRA API handler).
-	ctx.Step(`^a DRA wake container for the domain "([^"]*)" with its egress sidecar$`, func(domain string) error {
-		return godog.ErrPending // pending: L2
+	// In-container path: a real DRA wake container, egress sidecar and DRA
+	// API handler (drawaketest); only the tracker behind the API is fake.
+	// Skipped when Docker or the DRA image is unavailable.
+	var (
+		wake      *drawaketest.Wake
+		taskID    string
+		cmdOut    string
+		cmdCode   int
+		probeLine string
+	)
+	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		if wake != nil {
+			wake.Close()
+			wake = nil
+		}
+		return c, nil
+	})
+	ctx.Step(`^a DRA wake container for the domain "([^"]*)" with its egress sidecar$`, func(c context.Context, domain string) error {
+		if drawaketest.Available() != nil {
+			return godog.ErrSkip
+		}
+		w, err := drawaketest.Start(c, domain, nil)
+		if err != nil {
+			return err
+		}
+		wake = w
+		return nil
 	})
 	ctx.Step(`^the daemon has a task labelled "([^"]*)" that is not ready$`, func(label string) error {
-		return godog.ErrPending // pending: L2
+		taskID = label + "-1"
+		wake.Tracker.Add(taskID, label)
+		return nil
 	})
-	ctx.Step(`^the wake runs "cloche tasks update" on that task adding the "([^"]*)" label$`, func(label string) error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^the wake runs "cloche tasks update" on that task adding the "([^"]*)" label$`, func(c context.Context, label string) error {
+		var err error
+		cmdOut, cmdCode, err = wake.UpdateTask(c, taskID, label)
+		return err
 	})
 	ctx.Step(`^the command succeeds inside the wake container$`, func() error {
-		return godog.ErrPending // pending: L2
+		if cmdCode != 0 {
+			return fmt.Errorf("cloche tasks update exited %d: %s", cmdCode, cmdOut)
+		}
+		if s := wake.LastStatus("POST", "/api/dra/tasks/update"); s != 200 {
+			return fmt.Errorf("DRA API answered %d, want 200", s)
+		}
+		return nil
 	})
 	ctx.Step(`^the daemon's task carries the "([^"]*)" label$`, func(label string) error {
-		return godog.ErrPending // pending: L2
+		if !wake.Tracker.HasLabel(taskID, label) {
+			return fmt.Errorf("task %s labels %v lack %q", taskID, wake.Tracker.Labels(taskID), label)
+		}
+		return nil
 	})
 	ctx.Step(`^the command fails inside the wake container with HTTP (\d+)$`, func(code int) error {
-		return godog.ErrPending // pending: L2
+		if cmdCode == 0 {
+			return fmt.Errorf("cloche tasks update succeeded, want a refusal: %s", cmdOut)
+		}
+		if s := wake.LastStatus("POST", "/api/dra/tasks/update"); s != code {
+			return fmt.Errorf("DRA API answered %d, want %d (output: %s)", s, code, cmdOut)
+		}
+		return nil
 	})
 	ctx.Step(`^the refusal names the DRA domain "([^"]*)"$`, func(domain string) error {
-		return godog.ErrPending // pending: L2
+		if !strings.Contains(cmdOut, `"`+domain+`"`) {
+			return fmt.Errorf("refusal does not name the domain %q: %s", domain, cmdOut)
+		}
+		return nil
 	})
 	ctx.Step(`^the daemon's task does not carry the "([^"]*)" label$`, func(label string) error {
-		return godog.ErrPending // pending: L2
+		if wake.Tracker.HasLabel(taskID, label) {
+			return fmt.Errorf("task %s carries %q: %v", taskID, label, wake.Tracker.Labels(taskID))
+		}
+		return nil
 	})
-	ctx.Step(`^the wake makes a request to a host that is not allowlisted$`, func() error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^the wake makes a request to a host that is not allowlisted$`, func(c context.Context) error {
+		var err error
+		probeLine, err = wake.ConnectDisallowed(c)
+		return err
 	})
 	ctx.Step(`^the wake's request is refused by the egress sidecar$`, func() error {
-		return godog.ErrPending // pending: L2
+		if !strings.Contains(probeLine, " 403") {
+			return fmt.Errorf("egress sidecar answered %q, want 403", probeLine)
+		}
+		return nil
 	})
 
 	// Wake setup: sidecar forwards and CLOCHE_DRA_URL. The daemon's listen
@@ -162,11 +217,31 @@ func initDRAHTTPReachScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
+	var testsSection string
 	ctx.Step(`^docs/dras\.md is read for the DRA tests$`, func() error {
-		return godog.ErrPending // pending: L2
+		b, err := os.ReadFile("../docs/dras.md")
+		if err != nil {
+			return err
+		}
+		text := string(b)
+		i := strings.Index(text, "### Tests")
+		if i < 0 {
+			return fmt.Errorf("docs/dras.md has no Tests section")
+		}
+		text = text[i:]
+		if j := strings.Index(text[4:], "\n#"); j >= 0 {
+			text = text[:j+4]
+		}
+		testsSection = text
+		return nil
 	})
 	ctx.Step(`^the Tests section describes a Docker-backed test of a DRA wake reaching the HTTP API through the sidecar$`, func() error {
-		return godog.ErrPending // pending: L2
+		for _, want := range []string{"TestDRAWake_ReachesHTTPAPIThroughSidecar", "HTTP API", "sidecar", "Docker", "403"} {
+			if !strings.Contains(testsSection, want) {
+				return fmt.Errorf("Tests section does not mention %q:\n%s", want, testsSection)
+			}
+		}
+		return nil
 	})
 }
 

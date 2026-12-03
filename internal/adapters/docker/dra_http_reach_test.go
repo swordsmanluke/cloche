@@ -1,0 +1,56 @@
+package docker_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/swordsmanluke/cloche/internal/adapters/docker/drawaketest"
+)
+
+// A real DRA wake container (DRA image, locked profile, egress sidecar)
+// reaches the daemon's DRA API on the HTTP port through the sidecar's
+// forward, under its DRA credential (wrapped_cloche-9xy). Only the tracker
+// behind the API is fake. Without the sidecar's HTTP forward the update
+// cannot connect and the first case fails. Skipped without Docker or the
+// image, like the other Docker-backed tests here.
+func TestDRAWake_ReachesHTTPAPIThroughSidecar(t *testing.T) {
+	if err := drawaketest.Available(); err != nil {
+		t.Skip(err.Error())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	w, err := drawaketest.Start(ctx, "games", map[string][]string{
+		"games-1":   {"games"},
+		"billing-1": {"billing"},
+	})
+	require.NoError(t, err)
+	defer w.Close()
+
+	t.Run("own domain task marked ready", func(t *testing.T) {
+		out, code, err := w.UpdateTask(ctx, "games-1", "ready")
+		require.NoError(t, err)
+		require.Equal(t, 0, code, "cloche tasks update inside the wake: %s", out)
+		assert.Equal(t, http.StatusOK, w.LastStatus("POST", "/api/dra/tasks/update"))
+		assert.True(t, w.Tracker.HasLabel("games-1", "ready"), "labels: %v", w.Tracker.Labels("games-1"))
+	})
+
+	t.Run("other domain task refused with 403", func(t *testing.T) {
+		out, code, err := w.UpdateTask(ctx, "billing-1", "ready")
+		require.NoError(t, err)
+		assert.NotEqual(t, 0, code, "update of another domain's task must fail: %s", out)
+		assert.Equal(t, http.StatusForbidden, w.LastStatus("POST", "/api/dra/tasks/update"), out)
+		assert.Contains(t, out, `"games"`, "the refusal names the DRA's domain")
+		assert.False(t, w.Tracker.HasLabel("billing-1", "ready"))
+	})
+
+	t.Run("host outside the allowlist refused by the sidecar", func(t *testing.T) {
+		line, err := w.ConnectDisallowed(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, line, " 403", "sidecar CONNECT response: %q", line)
+	})
+}

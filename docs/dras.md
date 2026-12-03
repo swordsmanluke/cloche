@@ -113,6 +113,16 @@ refused and never dialed). `internal/adapters/docker` tests the Dockerfile has n
 tools, and, when Docker and the image are available, that the built image lacks
 `go`/`gcc`/`make` and that writes to the project fail while `notes.md` is writable.
 
+`TestDRAWake_ReachesHTTPAPIThroughSidecar` (`internal/adapters/docker/dra_http_reach_test.go`)
+starts a real DRA wake container with its egress sidecar, also only when Docker and the image are
+available. The DRA API handler serves on a host port that stands in for the daemon's HTTP
+listener. From inside the container, `cloche tasks update <task> --add-label ready` reaches the
+HTTP API through the sidecar's forward, under the DRA credential. It succeeds on a task in the
+DRA's domain. On another domain's task it is refused with 403, and the refusal names the DRA's
+domain. A CONNECT to a host outside the allowlist is refused by the sidecar. Only the task tracker
+behind the API is fake (`drawaketest.FakeTracker`). The `features/dra_http_reach.feature`
+scenarios run the same harness (`internal/adapters/docker/drawaketest`).
+
 ## Daemon access (the wake-up credential)
 
 A DRA container reaches the daemon only through its **DRA API** (`/api/dra/...`
