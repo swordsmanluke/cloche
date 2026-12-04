@@ -527,6 +527,46 @@ order:
 1. A declared image name (or `default`): built if stale, then the run uses its tag.
 2. Anything else is a raw Docker reference used as-is: pulled if missing, **never built**.
 
+**KV-templated images.** An `image` value may contain `{{ $key }}`, which reads `key`
+from the run's KV store. This is the same store `cloche set` writes and host prompt
+templates read. A host step can then pick the image for a later container workflow in
+the same run:
+
+```
+step choose {
+  run     = "cloche set image web"
+  results = [success]
+}
+```
+
+```
+workflow develop {
+  container {
+    image = "{{ $image }}"
+  }
+  ...
+}
+```
+
+The key is read when a step that uses the image is about to start. For a step-level
+image, that is when that step starts, not when the workflow starts. The resolved value
+then follows the two rules above, so `web` builds the declared image and `alpine:3.20`
+is pulled. A template can be part of a value, for example `python:{{ $ver }}-slim`.
+Unlike prompt templates, image templates read only the KV store. Built-ins such as
+`$task_id` are not available. Containers are tracked per resolved image, so two runs
+with different values run in different images. A resume reads the resumed run's KV
+and reuses the container it pre-started for that image.
+
+If a key is not set, the step fails before any image is built or pulled and before
+any container starts:
+
+```
+image "{{ $image }}": KV key "image" is not set
+```
+
+`cloche validate` cannot know KV values, so it skips the image-name check for
+templated values.
+
 Rule 2 changes how an undeclared name behaves: Cloche used to build any `container { image }`
 tag from `.cloche/Dockerfile`. If a workflow names an undeclared image that matches a
 local tag Cloche built, `cloche validate` warns and tells you to declare it with an

@@ -1439,9 +1439,12 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 	// The resume step's container { image } (else the workflow's) resolves
 	// against it (a declared image builds, a raw reference is pulled). A
 	// templated image whose KV key is unset fails the resume before any
-	// container is pre-started.
-	// TODO(wrapped_cloche-9v3.2): read the run's real KV, not fakeUnsetImageKV.
-	ref, err := resolveImageTemplate(stepImageRef(wf, wf.Steps[stepName], allWFs), fakeUnsetImageKV)
+	// container is pre-started. The new attempt has no KV of its own, so
+	// both this and the resumed executor read the resumed run's KV: the
+	// resolved name is in the pre-started container's pool key, which the
+	// executor rebuilds for the resume step.
+	imageKV := s.resumedRunImageKV(run)
+	ref, err := resolveImageTemplate(ctx, stepImageRef(wf, wf.Steps[stepName], allWFs), imageKV)
 	if err != nil {
 		// err goes back to the caller; only the status write is logged here.
 		newRun.Fail(err.Error())
@@ -1491,9 +1494,36 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		snapshotPath = latestSnapshotPath(run.ProjectDir, run.TaskID, run.AttemptID)
 	}
 
-	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, poolImageName(spec), image, committedImages, snapshotPath)
+	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, poolImageName(spec), image, committedImages, snapshotPath, imageKV)
 
 	return &pb.RunWorkflowResponse{RunId: newRunID, AttemptId: newAttempt.ID}, nil
+}
+
+// resumedRunImageKV is the KV a resume of run resolves templated images
+// against: run's own scope, then — for a sub-workflow run, whose executor
+// read its host run's KV — its parent run's. host.NewKVReader is the reader
+// host prompt templates use; the store falls back from each run scope to
+// its attempt's and task's.
+func (s *ClocheServer) resumedRunImageKV(run *domain.Run) ports.KVReader {
+	kv := firstFoundKV{host.NewKVReader(s.store, run.TaskID, run.AttemptID, run.ID)}
+	if run.ParentRunID != "" {
+		kv = append(kv, host.NewKVReader(s.store, run.TaskID, run.AttemptID, run.ParentRunID))
+	}
+	return kv
+}
+
+// firstFoundKV reads a key from each reader in turn and returns the first
+// value found.
+type firstFoundKV []ports.KVReader
+
+func (kv firstFoundKV) Get(ctx context.Context, key string) (string, bool, error) {
+	for _, r := range kv {
+		v, ok, err := r.Get(ctx, key)
+		if err != nil || ok {
+			return v, ok, err
+		}
+	}
+	return "", false, nil
 }
 
 // ensureResumeImage rebuilds the project image if the runtime supports it and
@@ -1643,6 +1673,7 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 	image string,
 	committedImages map[string]string,
 	snapshotPath string,
+	imageKV ports.KVReader,
 ) {
 	ctx := context.Background()
 
@@ -1710,6 +1741,7 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 		Image:      execImage,
 		AllWFs:     allWFs,
 		ResumeMode: true,
+		ImageKV:    imageKV,
 	})
 	eng := engine.New(exec)
 	eng.SetPreloadedResults(preloaded)
@@ -1882,13 +1914,23 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	// .cloche/Dockerfile, a declared image name from its image block (both
 	// rebuilt when stale), and anything else is a raw reference to pull.
 	// A templated image whose KV key is unset fails the run before any
-	// build or container start.
-	// TODO(wrapped_cloche-9v3.2): read the run's real KV, not fakeUnsetImageKV.
-	resolved, err := resolveImageTemplate(image, fakeUnsetImageKV)
+	// build or container start. Keys are read from the run's KV (falling
+	// back to its attempt's and task's).
+	var imageKV ports.KVReader
+	kvRun, runErr := s.store.GetRun(ctx, runID)
+	if kvRun != nil {
+		imageKV = host.NewKVReader(s.store, kvRun.TaskID, kvRun.AttemptID, kvRun.ID)
+	}
+	resolved, err := resolveImageTemplate(ctx, image, imageKV)
 	if err != nil {
-		if run, _ := s.store.GetRun(ctx, runID); run != nil {
-			run.Fail(err.Error())
-			if uerr := s.store.UpdateRun(ctx, run); uerr != nil {
+		if runErr != nil {
+			// Without the run its KV could not be read: say so rather
+			// than leave only "not set".
+			err = fmt.Errorf("%w (loading run KV: %v)", err, runErr)
+		}
+		if kvRun != nil {
+			kvRun.Fail(err.Error())
+			if uerr := s.store.UpdateRun(ctx, kvRun); uerr != nil {
 				log.Printf("run %s: recording failure: %v", runID, uerr)
 			}
 		}

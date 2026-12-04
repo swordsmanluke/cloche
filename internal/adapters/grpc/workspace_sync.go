@@ -48,21 +48,38 @@ func stepImageRef(wf *domain.Workflow, step *domain.Step, allWFs map[string]*dom
 }
 
 // resolveImageTemplate substitutes every `{{ $key }}` in a container
-// { image } value (ref) with kv(key). A ref without a template is returned
-// unchanged. The first key kv reports unset fails the whole ref, so the step
-// fails before any container starts:
+// { image } value (ref) with the run KV value kv reports for key. A ref
+// without a template is returned unchanged (kv is not consulted). The first
+// key kv reports unset fails the whole ref, so the step fails before any
+// container starts:
 //
 //	image "{{ $image }}": KV key "image" is not set
-func resolveImageTemplate(ref string, kv func(key string) (string, bool)) (string, error) {
+//
+// A nil kv reports every key unset. A KV read error fails the ref too.
+func resolveImageTemplate(ctx context.Context, ref string, kv ports.KVReader) (string, error) {
 	var unset string
+	var readErr error
 	out := images.TemplatePattern.ReplaceAllStringFunc(ref, func(m string) string {
+		if unset != "" || readErr != nil {
+			return m
+		}
 		key := images.TemplatePattern.FindStringSubmatch(m)[1]
-		v, ok := kv(key)
-		if !ok && unset == "" {
+		if kv == nil {
+			unset = key
+			return m
+		}
+		v, ok, err := kv.Get(ctx, key)
+		switch {
+		case err != nil:
+			readErr = fmt.Errorf("image %q: reading KV key %q: %w", ref, key, err)
+		case !ok:
 			unset = key
 		}
 		return v
 	})
+	if readErr != nil {
+		return "", readErr
+	}
 	if unset != "" {
 		return "", fmt.Errorf("image %q: KV key %q is not set", ref, unset)
 	}

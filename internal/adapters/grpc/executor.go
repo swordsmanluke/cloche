@@ -107,11 +107,9 @@ type DaemonExecutor struct {
 	// docker.ExtractResults unless the config substitutes one.
 	extractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
 
-	// imageKV looks up the KV keys a templated container { image } names
-	// (see resolveImageTemplate). TODO(wrapped_cloche-9v3.2): production
-	// sets fakeUnsetImageKV, which fails every templated image closed;
-	// replace it with the run's real KV.
-	imageKV func(key string) (string, bool)
+	// imageKV, when non-nil, is the KV a templated container { image }
+	// resolves against instead of this run's own (see imageKVReader).
+	imageKV ports.KVReader
 
 	// onContainerStart is called after a container is started with (containerID).
 	// The server uses this to register the container → run mapping so the
@@ -241,6 +239,11 @@ type DaemonExecutorConfig struct {
 	// worktree branch. Nil uses docker.ExtractResults; tests without Docker
 	// substitute their own.
 	ExtractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
+	// ImageKV overrides the KV a templated container { image } resolves
+	// `{{ $key }}` against. Nil reads this run's KV (Store, TaskID,
+	// AttemptID and the host run). A resume sets it to the resumed run's
+	// KV, since its new attempt has none of its own.
+	ImageKV ports.KVReader
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
@@ -282,7 +285,7 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		workspaceSyncer:       syncer,
 		workspaceOwners:       make(map[string]string),
 		extractResults:        extract,
-		imageKV:               fakeUnsetImageKV,
+		imageKV:               cfg.ImageKV,
 	}
 }
 
@@ -400,13 +403,28 @@ func (d *DaemonExecutor) cleanupPoolKey(ctx context.Context, key string, succeed
 	delete(d.sessionContainers, key)
 }
 
+// imageKVReader returns the KV a templated container { image } resolves
+// against: d.imageKV when set, else this run's KV through host.NewKVReader
+// (the reader host prompt templates use), scoped to the task, attempt and
+// host run — where a host step's `cloche set` writes. Nil (every key unset)
+// when the executor has no store or task.
+func (d *DaemonExecutor) imageKVReader() ports.KVReader {
+	if d.imageKV != nil {
+		return d.imageKV
+	}
+	if d.store == nil || d.taskID == "" {
+		return nil
+	}
+	return host.NewKVReader(d.store, d.taskID, d.attemptID, d.kvRunID())
+}
+
 // imageSpecFor resolves the image step runs in: the step's container
 // { image } when set, else its workflow's (see stepImageRef), with any
-// `{{ $key }}` substituted from d.imageKV, against d.image (the project's
-// default image) as a declared image or a raw reference. An unset KV key is
-// an error (resolveImageTemplate).
-func (d *DaemonExecutor) imageSpecFor(wf *domain.Workflow, step *domain.Step) (ports.ImageSpec, error) {
-	ref, err := resolveImageTemplate(stepImageRef(wf, step, d.allWFs), d.imageKV)
+// `{{ $key }}` substituted from the run's KV (imageKVReader), against
+// d.image (the project's default image) as a declared image or a raw
+// reference. An unset KV key is an error (resolveImageTemplate).
+func (d *DaemonExecutor) imageSpecFor(ctx context.Context, wf *domain.Workflow, step *domain.Step) (ports.ImageSpec, error) {
+	ref, err := resolveImageTemplate(ctx, stepImageRef(wf, step, d.allWFs), d.imageKVReader())
 	if err != nil {
 		return ports.ImageSpec{}, err
 	}
@@ -417,8 +435,8 @@ func (d *DaemonExecutor) imageSpecFor(wf *domain.Workflow, step *domain.Step) (p
 // image is templated on an unset KV key, the key names the unresolved value
 // instead: no container is ever started under it, because every step that
 // would run in that image fails first in executeContainerStep.
-func (d *DaemonExecutor) workflowPoolKey(wf *domain.Workflow) string {
-	spec, err := d.imageSpecFor(wf, nil)
+func (d *DaemonExecutor) workflowPoolKey(ctx context.Context, wf *domain.Workflow) string {
+	spec, err := d.imageSpecFor(ctx, wf, nil)
 	if err != nil {
 		return containerPoolKey(d.attemptID, wf.ContainerID(), stepImageRef(wf, nil, d.allWFs))
 	}
@@ -434,11 +452,11 @@ func (d *DaemonExecutor) workspaceSlot(containerID string) string {
 // extractionKey is the pool key extraction reads for wf's container id: the
 // workspace owner (the container that ran its latest step), or the
 // workflow-level key before any step ran.
-func (d *DaemonExecutor) extractionKey(wf *domain.Workflow) string {
+func (d *DaemonExecutor) extractionKey(ctx context.Context, wf *domain.Workflow) string {
 	if key, ok := d.workspaceOwners[d.workspaceSlot(wf.ContainerID())]; ok {
 		return key
 	}
-	return d.workflowPoolKey(wf)
+	return d.workflowPoolKey(ctx, wf)
 }
 
 // WorkspaceOwner returns the pool key of the container that holds
@@ -790,7 +808,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// workspace, and extraction reads whichever container owns it last
 		// (see extractionKey and executeContainerStep).
 		slot = d.workspaceSlot(targetWF.ContainerID())
-		d.trackPoolKey(d.workflowPoolKey(targetWF))
+		d.trackPoolKey(d.workflowPoolKey(ctx, targetWF))
 		defer func() {
 			if !succeeded {
 				// Not ctx: the original ctx may already be cancelled.
@@ -878,7 +896,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// extraction if a session actually exists (i.e. the container started
 		// before the failure).
 		if targetWF.Location == domain.LocationContainer && d.pool != nil {
-			if session := d.pool.GetSession(d.extractionKey(targetWF)); session != nil {
+			if session := d.pool.GetSession(d.extractionKey(d.cleanupCtx(), targetWF)); session != nil {
 				bgCtx := context.Background()
 				d.extractContainerLogs(bgCtx, session.ContainerID, step.Name)
 				if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
@@ -918,7 +936,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	if targetWF.Location == domain.LocationContainer && d.pool != nil {
 		// Extract from the workspace owner: the container that ran this
 		// container id's latest step, whichever image it uses.
-		session, sessErr := d.pool.SessionFor(ctx, d.extractionKey(targetWF), ports.ContainerConfig{})
+		session, sessErr := d.pool.SessionFor(ctx, d.extractionKey(ctx, targetWF), ports.ContainerConfig{})
 		if sessErr != nil {
 			log.Printf("daemon executor: could not get session for extraction: %v", sessErr)
 		}
@@ -1254,7 +1272,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	// { image } (else the workflow's) resolves against it to a declared
 	// image (built by the pool when stale) or a raw reference (pulled when
 	// missing, never built).
-	spec, err := d.imageSpecFor(wf, step)
+	spec, err := d.imageSpecFor(ctx, wf, step)
 	if err != nil {
 		// A templated image whose KV key is unset: fail the step before
 		// any container is created.

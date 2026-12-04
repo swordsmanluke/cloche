@@ -378,6 +378,14 @@ func (h *hostKVReader) Get(ctx context.Context, key string) (string, bool, error
 	return h.store.GetContextKey(ctx, h.taskID, h.attemptID, h.runID, key)
 }
 
+// NewKVReader returns the reader host prompt templates resolve {{ $key }}
+// against, bound to the run KV scope (taskID, attemptID, runID). Other
+// consumers of run KV — the daemon's templated container { image } — use it
+// so they see exactly what a host prompt would.
+func NewKVReader(store ports.RunStore, taskID, attemptID, runID string) ports.KVReader {
+	return &hostKVReader{store: store, taskID: taskID, attemptID: attemptID, runID: runID}
+}
+
 // executeAgent runs an agent command on the host using the prompt adapter.
 func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.StepResult, error) {
 	adapter := prompt.New()
@@ -419,12 +427,7 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 
 	// Wire the real KVReader so {{ $var }} directives can resolve KV-store values.
 	if e.Store != nil && e.TaskID != "" {
-		adapter.KV = &hostKVReader{
-			store:     e.Store,
-			taskID:    e.TaskID,
-			attemptID: e.AttemptID,
-			runID:     e.HostRunID,
-		}
+		adapter.KV = NewKVReader(e.Store, e.TaskID, e.AttemptID, e.HostRunID)
 		e.seedIntentKV(ctx, step)
 		e.recordPromptRevisionKV(ctx, step)
 	}
