@@ -16,6 +16,9 @@ package features_test
 //     scenario can see which step each sync preceded, then runs the real one.
 //   - fakeExtractResults stands in for docker cp: it commits the extracted
 //     container's in-memory /workspace to the real git worktree branch.
+//
+// The one exception is the L3 scenario, which runs the real sync against
+// real Docker containers (step_level_images_docker_test.go).
 
 import (
 	"archive/tar"
@@ -729,6 +732,7 @@ func simgNoExtraContainer(image string) error {
 
 func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		simgDockerCleanup()
 		if simg != nil {
 			if simg.store != nil {
 				simg.store.Close()
@@ -1068,26 +1072,4 @@ func simgNoContainerRemains() error {
 		}
 	}
 	return nil
-}
-
-// ── L3 stubs: real-Docker sync harness (wrapped_cloche-xoc L3) ──────────
-
-func simgDockerContainers(a, b string) error {
-	return godog.ErrPending // pending: L3
-}
-
-func simgDockerEdits(image string) error {
-	return godog.ErrPending // pending: L3
-}
-
-func simgDockerSync(from, to string) error {
-	return godog.ErrPending // pending: L3
-}
-
-func simgDockerMatches(target, owner string) error {
-	return godog.ErrPending // pending: L3
-}
-
-func simgDockerOwners(image string) error {
-	return godog.ErrPending // pending: L3
 }

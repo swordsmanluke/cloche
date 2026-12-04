@@ -82,6 +82,8 @@ Feature: Step-level images with workspace sync
     Then no simg container for the attempt remains
 
   # ── L3: the same sync against real Docker ─────────────────────────────────
+  # Opt-in: runs only with CLOCHE_DOCKER_TESTS=1 and a reachable Docker daemon
+  # (debian:bookworm-slim -> alpine:3.20); skipped otherwise.
 
   Scenario: a workspace sync between real Docker containers carries edits, deletions and owners
     Given simg docker containers running images "web" and "cli" for one container id

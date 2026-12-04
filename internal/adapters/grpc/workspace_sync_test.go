@@ -262,7 +262,10 @@ func TestRebaseTar(t *testing.T) {
 		&tar.Header{Name: "workspace/a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
 		&tar.Header{Name: "workspace/b.txt", Typeflag: tar.TypeLink, Linkname: "workspace/a.txt"},
 		&tar.Header{Name: "workspace/l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
-	), &out, "workspace"))
+		&tar.Header{Name: "workspace/sub/in", Typeflag: tar.TypeSymlink, Linkname: "../a.txt"},
+		&tar.Header{Name: "workspace/sub/top", Typeflag: tar.TypeSymlink, Linkname: ".."},
+		&tar.Header{Name: "workspace/sub/out", Typeflag: tar.TypeSymlink, Linkname: "../../etc/hostname"},
+	), &out, "/workspace"))
 
 	tr := tar.NewReader(&out)
 	var got []string
@@ -274,9 +277,13 @@ func TestRebaseTar(t *testing.T) {
 		require.NoError(t, err)
 		got = append(got, hdr.Name+" -> "+hdr.Linkname)
 	}
-	assert.Equal(t, []string{"a.txt -> ", "b.txt -> a.txt", "l -> /etc/passwd"}, got,
-		"the top directory is dropped, names and hard links are rebased, symlink targets are left for docker cp")
+	assert.Equal(t, []string{
+		"a.txt -> ", "b.txt -> a.txt", "l -> /etc/passwd",
+		"sub/in -> ../a.txt", "sub/top -> ..", "sub/out -> /etc/hostname",
+	}, got,
+		"the top directory is dropped, names and hard links are rebased; symlinks inside /workspace are kept, "+
+			"a relative one escaping it is made absolute because docker cp refuses to extract it")
 
-	err := rebaseTar(build(&tar.Header{Name: "etc/passwd", Typeflag: tar.TypeReg, Mode: 0o644}), io.Discard, "workspace")
+	err := rebaseTar(build(&tar.Header{Name: "etc/passwd", Typeflag: tar.TypeReg, Mode: 0o644}), io.Discard, "/workspace")
 	assert.ErrorContains(t, err, "outside workspace/")
 }

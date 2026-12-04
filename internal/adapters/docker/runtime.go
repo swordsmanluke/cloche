@@ -793,13 +793,19 @@ func (r *Runtime) CopyTarTo(ctx context.Context, containerID string, rd io.Reade
 }
 
 // emptyDirScript deletes everything inside $1 but not $1 itself, which may
-// be a mount point.
-const emptyDirScript = `find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} +`
+// be a mount point. The three globs cover plain names, dotfiles and
+// "..name"; a glob that matches nothing stays literal and rm -f ignores it.
+// Shell globs rather than find, so images need neither findutils nor a
+// busybox built with `find -exec {} +`.
+const emptyDirScript = `cd "$1" && rm -rf -- * .[!.]* ..?*`
 
 // matchDirOwnerScript gives everything under $1 the owner of $1. Files
 // "docker cp -" writes are owned by root; the container's start-up wrapper
-// already chowned /workspace itself to the agent user.
-const matchDirOwnerScript = `chown -R "$(stat -c %u:%g "$1")" "$1"`
+// already chowned /workspace itself to the agent user. -h makes every
+// chown (GNU or busybox, whatever its -R default) change a symlink itself,
+// never its target: the script runs as root, and a copied symlink to, say,
+// /etc/shadow must not hand that file to the agent user.
+const matchDirOwnerScript = `chown -R -h "$(stat -c %u:%g "$1")" "$1"`
 
 // EmptyDir removes the contents of dir inside the container, running as
 // root so files of any owner go.

@@ -141,7 +141,7 @@ func (s poolWorkspaceSyncer) Sync(ctx context.Context, ownerContainerID, targetC
 	pr, pw := io.Pipe()
 	rebased := make(chan error, 1)
 	go func() {
-		err := rebaseTar(tmp, pw, path.Base(workspaceDir))
+		err := rebaseTar(tmp, pw, workspaceDir)
 		pw.CloseWithError(err)
 		rebased <- err
 	}()
@@ -160,12 +160,20 @@ func (s poolWorkspaceSyncer) Sync(ctx context.Context, ownerContainerID, targetC
 	return nil
 }
 
-// rebaseTar copies the tar archive in r to w with the leading top/ component
-// stripped from every entry, and drops the entry for top itself. `docker cp
-// <id>:/workspace -` names entries "workspace/..."; rebased, they extract
-// into /workspace instead of over it. Hard-link targets are rebased too. An
-// entry outside top/ is an error.
-func rebaseTar(r io.Reader, w io.Writer, top string) error {
+// rebaseTar copies the tar archive in r, taken of dir with `docker cp`, to
+// w with the leading base(dir)/ component stripped from every entry, and
+// drops the entry for dir itself. `docker cp <id>:/workspace -` names
+// entries "workspace/..."; rebased, they extract into dir instead of over
+// it. Hard-link targets are rebased too. An entry outside base(dir)/ is an
+// error.
+//
+// A relative symlink whose target lies outside dir is made absolute
+// (/workspace/a/l -> ../../etc/x becomes /etc/x): docker cp refuses to
+// extract a symlink that resolves outside the extraction directory
+// ("invalid symlink"), which would fail the whole sync. dir has the same
+// path in every container, so the link still points at the same place.
+func rebaseTar(r io.Reader, w io.Writer, dir string) error {
+	top := path.Base(dir)
 	tr := tar.NewReader(r)
 	tw := tar.NewWriter(w)
 	rebase := func(name string) (string, bool) {
@@ -198,6 +206,12 @@ func rebaseTar(r io.Reader, w io.Writer, top string) error {
 				return fmt.Errorf("archive hard link %q -> %q is outside %s/", hdr.Name, hdr.Linkname, top)
 			}
 			hdr.Linkname = link
+		}
+		if hdr.Typeflag == tar.TypeSymlink && !path.IsAbs(hdr.Linkname) {
+			target := path.Join(dir, path.Dir(name), hdr.Linkname)
+			if target != dir && !strings.HasPrefix(target, dir+"/") {
+				hdr.Linkname = target
+			}
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err

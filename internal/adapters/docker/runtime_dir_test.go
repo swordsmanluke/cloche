@@ -26,13 +26,14 @@ func TestEmptyDirScript_RemovesContentsKeepsDir(t *testing.T) {
 	}
 	outside := filepath.Join(filepath.Dir(dir), "keep.txt")
 	require.NoError(t, os.WriteFile(outside, []byte("x"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Dir(dir), filepath.Join(dir, "up")))
 
 	runDirScript(t, emptyDirScript, dir)
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err, "the directory itself stays (it may be a mount point)")
 	assert.Empty(t, entries, "dotfiles included")
-	assert.FileExists(t, outside)
+	assert.FileExists(t, outside, "a symlink is removed, not followed")
 
 	runDirScript(t, emptyDirScript, dir) // already empty: still succeeds
 }
