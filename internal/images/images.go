@@ -6,6 +6,7 @@ package images
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -95,6 +96,18 @@ func Resolve(projectDir, projectImage, ref string, declared []domain.Image) port
 		}
 	}
 	return ports.ImageSpec{Tag: ref}
+}
+
+// TemplatePattern matches one `{{ $key }}` KV reference in a container
+// { image } value; submatch 1 is the key. The value is resolved from the
+// run's KV store when the container is about to start (see
+// resolveImageTemplate in internal/adapters/grpc).
+var TemplatePattern = regexp.MustCompile(`\{\{\s*\$([A-Za-z0-9_.-]+)\s*\}\}`)
+
+// IsTemplated reports whether ref contains a `{{ $key }}` KV reference, so
+// its image name is only known at run time.
+func IsTemplated(ref string) bool {
+	return TemplatePattern.MatchString(ref)
 }
 
 // ResolveProject is Resolve against the images declared in projectDir.

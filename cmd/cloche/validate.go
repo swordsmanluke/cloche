@@ -474,7 +474,9 @@ func extractScriptRef(val string) string {
 }
 
 // validateCrossContainerIDs checks that container workflows sharing the same container id
-// have consistent configurations. Exactly one of the following must hold for any group:
+// and image have consistent configurations. Each (id, image) pair runs in its own
+// container, so workflows with different images may differ in other keys too.
+// Exactly one of the following must hold for any group:
 //
 //	(a) all blocks share the exact same config
 //	(b) one has full config and the others only declare id (or use the implicit default)
@@ -487,8 +489,11 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 		hasConfig bool              // true if any container config key beyond id
 	}
 
-	// Group container workflows by their effective container id.
-	groups := make(map[string][]*wfContainerInfo)
+	// Group container workflows by their effective container id and declared
+	// image. A workflow declaring only the id has no image and no config, so it
+	// cannot conflict with any group.
+	type groupKey struct{ id, image string }
+	groups := make(map[groupKey][]*wfContainerInfo)
 	for _, wfi := range workflows {
 		wf := wfi.workflow
 		if wf.Location != domain.LocationContainer {
@@ -507,7 +512,8 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 			}
 		}
 
-		groups[containerID] = append(groups[containerID], &wfContainerInfo{
+		key := groupKey{containerID, cfg["container.image"]}
+		groups[key] = append(groups[key], &wfContainerInfo{
 			wfName:    wf.Name,
 			file:      wfi.file,
 			config:    cfg,
@@ -515,16 +521,9 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 		})
 	}
 
-	// Sort container ids for deterministic output.
-	containerIDs := make([]string, 0, len(groups))
-	for id := range groups {
-		containerIDs = append(containerIDs, id)
-	}
-	sort.Strings(containerIDs)
-
 	var errs []string
-	for _, containerID := range containerIDs {
-		infos := groups[containerID]
+	for key, infos := range groups {
+		containerID := key.id
 		if len(infos) <= 1 {
 			continue
 		}
@@ -737,7 +736,7 @@ func imageNotes(images []domain.Image) []string {
 // undeclared image that matches a local Cloche-built tag. Undeclared names are
 // raw Docker references (pulled, never built), so a project that relied on
 // Cloche building that tag from .cloche/Dockerfile must declare it.
-func validateImageWarnings(projectDir string, images []domain.Image, workflows map[string]*workflowFileInfo) []string {
+func validateImageWarnings(projectDir string, declaredImages []domain.Image, workflows map[string]*workflowFileInfo) []string {
 	tags := localImageTags(projectDir)
 	if len(tags) == 0 {
 		return nil
@@ -747,13 +746,15 @@ func validateImageWarnings(projectDir string, images []domain.Image, workflows m
 		local[t] = true
 	}
 	declared := map[string]bool{domain.DefaultImageName: true}
-	for _, img := range images {
+	for _, img := range declaredImages {
 		declared[img.Name] = true
 	}
 	var warns []string
 	for _, wfi := range workflows {
 		ref := wfi.workflow.Config["container.image"]
-		if ref == "" || declared[ref] {
+		// A templated value ({{ $key }}) names its image only at run time,
+		// from the run's KV, so there is no name to check here.
+		if ref == "" || declared[ref] || images.IsTemplated(ref) {
 			continue
 		}
 		if local[ref] || (!strings.Contains(ref, ":") && local[ref+":latest"]) {

@@ -180,6 +180,8 @@ func TestValidateProjectWarnings_NoImageWarning(t *testing.T) {
 		"default image":        {ref: "default", tags: []string{"default"}},
 		"no matching tag":      {ref: "alpine:3.20", tags: []string{"legacy-tools"}},
 		"no local tags (mock)": {ref: "legacy-tools"},
+		// A templated value is skipped outright, even if a tag matched it.
+		"templated image": {ref: "{{ $image }}", tags: []string{"{{ $image }}", "{{ $image }}:latest"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := setupValidProject(t)
@@ -192,5 +194,37 @@ func TestValidateProjectWarnings_NoImageWarning(t *testing.T) {
 				t.Errorf("expected no image warning, got: %v", warns)
 			}
 		})
+	}
+}
+
+// The cross-workflow group check compares templated image values as opaque
+// strings: the same template text is one group, a different value another.
+func TestValidateProject_ContainerID_TemplatedImageIsOpaque(t *testing.T) {
+	wf := func(name, image, agent string) string {
+		return fmt.Sprintf(`workflow %s {
+  container {
+    id = "shared"
+    image = "%s"
+    agent_command = "%s"
+  }
+  step a {
+    run = "true"
+    results = [success]
+  }
+  a:success -> done
+}`, name, image, agent)
+	}
+
+	dir := setupValidProject(t)
+	writeCloche(t, dir, "a.cloche", wf("a", "{{ $image }}", "claude"))
+	writeCloche(t, dir, "b.cloche", wf("b", "web", "codex"))
+	if errs := validateProject(dir, ""); len(errs) > 0 {
+		t.Errorf("a templated and a plain image are different groups, got: %v", errs)
+	}
+
+	writeCloche(t, dir, "b.cloche", wf("b", "{{ $image }}", "codex"))
+	errs := validateProject(dir, "")
+	if len(errs) == 0 || !strings.Contains(strings.Join(errs, "\n"), "conflicts") {
+		t.Errorf("the same template text is one group and must conflict, got: %v", errs)
 	}
 }

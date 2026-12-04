@@ -520,7 +520,8 @@ For example, `image web` in a project whose image is `myproj-cloche-agent` is ta
 `myproj-cloche-agent-web`. `default` keeps the project's existing tag, so a project with
 only `.cloche/Dockerfile` sees no change.
 
-**Selecting an image.** A workflow's `container { image = "<value>" }` resolves in this
+**Selecting an image.** A workflow's or step's `container { image = "<value>" }` (see
+[step-level `container {}`](#workflow-level-configuration-blocks)) resolves in this
 order:
 
 1. A declared image name (or `default`): built if stale, then the run uses its tag.
@@ -594,9 +595,30 @@ resolution order is: step-level > agent declaration > workflow-level block >
 `CLOCHE_AGENT_COMMAND` env var > default `claude`.
 
 **Step-level `container {}`** — A `container { … }` block may also appear inside an
-individual step body. The parser accepts it and stores the keys with a `"container."`
-prefix on the step's config map, but the container start code currently reads only the
-workflow-level `container {}` block, so step-level keys do not override anything.
+individual step body. The parser stores its keys with a `"container."` prefix on the
+step's config map. Only `image` takes effect: the step runs in that image instead of the
+workflow's, resolved by the same rules (a declared image name, `default`, or a raw Docker
+reference; see [Image Blocks](#image-blocks)). Other step-level container keys are ignored.
+
+Each (container id, image) pair gets its own container per attempt. In the example below,
+`research` runs in a `my-project:research` container and `implement` in a
+`my-project:latest` container. Later steps on either image reuse that image's container.
+A step with no `image` runs in the workflow's image, as before.
+
+When a step runs in a different container than the step before it (an image switch), the
+workspace is handed over first. The container that ran the previous step is the
+**workspace owner**. Cloche copies the owner's whole `/workspace` into the new container,
+replacing what was there, so the step sees every earlier edit and deletion. The new
+container then becomes the owner. Steps in the same container never sync. The copy is a
+plain full copy with no size cap, so switching images in a very large checkout is slow.
+
+If the copy fails, the step fails with a `workspace sync` error. The owner's workspace is
+untouched and it stays the owner. A prompt step that switches containers starts a fresh
+agent session. Agent sessions stay in the container they ran in. KV and `temp_file_dir`
+need no sync.
+
+Results are extracted from the final owner: the container that ran the container id's last
+step, whichever image it uses.
 
 ```
 workflow develop {
@@ -630,7 +652,10 @@ workflow develop {
 Every container workflow has a **container id** that identifies which shared container it
 uses for a given run attempt. The id is set via the `id` key in the `container {}` block.
 If no `id` is declared, the workflow uses the implicit default id `_default`. All
-container workflows sharing the same id run inside the same container per attempt.
+container workflows sharing the same id and image run inside the same container per
+attempt. Under one id, each image gets its own container, and `/workspace` is synced
+between them when the image switches (see
+[step-level `container {}`](#workflow-level-configuration-blocks)).
 
 ```
 workflow develop {
@@ -651,9 +676,10 @@ workflow review {
 
 ### Cross-Workflow Validation
 
-`cloche validate` enforces that all workflows sharing a container id have consistent
-configuration. Exactly one of the following must hold for any group of workflows with
-the same id:
+`cloche validate` enforces that all workflows sharing a container id **and image** have
+consistent configuration. The rules apply per (id, image) pair, because each pair runs in
+its own container. Exactly one of the following must hold for any group of workflows with
+the same id and image:
 
 **(a) All have full config and it is identical** — every workflow in the group provides
 the same set of container config keys with the same values.
@@ -664,8 +690,13 @@ the image and agent settings; the rest reference the id with no other config.
 **(c) All declare only `id`** — none of the workflows provide any container config
 beyond the id field itself.
 
-Any other combination (e.g. two workflows sharing an id with different `image` values)
-is a validation error.
+Any other combination (e.g. two workflows sharing an id and image with different
+`agent_command` values) is a validation error. Two workflows sharing an id with different
+`image` values are valid: each image gets its own container.
+
+A workflow that declares only the id runs in the image the other workflows of that id
+declare (case (b)), so it keeps sharing their container. If those workflows declare
+different images, it runs in the `default` image.
 
 ## Host Workflow Example
 

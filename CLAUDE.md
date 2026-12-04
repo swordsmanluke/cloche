@@ -75,7 +75,8 @@ the same contract. Swap trackers by editing `project.cloche` only. See `docs/mod
 
 ## Container Model
 
-One container per workflow run (not per step). The entire project root is copied into the
+One container per container id and image per attempt (not per step); when steps switch
+images, `/workspace` is synced into the next image's container. The entire project root is copied into the
 container at `/workspace/`, then override files from `.cloche/overrides/` are applied on
 top. Results are extracted to git branches. Network is allowlisted.
 

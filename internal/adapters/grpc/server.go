@@ -1436,9 +1436,21 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 
 	// Resolve the base image from project config (then server default). This is
 	// the image rebuild/clean modes use so Dockerfile fixes are picked up.
-	// The resumed workflow's own container { image } resolves against it
-	// (a declared image builds, a raw reference is pulled).
-	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), wf.Config["container.image"])
+	// The resume step's container { image } (else the workflow's) resolves
+	// against it (a declared image builds, a raw reference is pulled). A
+	// templated image whose KV key is unset fails the resume before any
+	// container is pre-started.
+	// TODO(wrapped_cloche-9v3.2): read the run's real KV, not fakeUnsetImageKV.
+	ref, err := resolveImageTemplate(stepImageRef(wf, wf.Steps[stepName], allWFs), fakeUnsetImageKV)
+	if err != nil {
+		// err goes back to the caller; only the status write is logged here.
+		newRun.Fail(err.Error())
+		if uerr := s.store.UpdateRun(ctx, newRun); uerr != nil {
+			log.Printf("run %s: recording resume failure: %v", newRunID, uerr)
+		}
+		return nil, err
+	}
+	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), ref)
 	image := spec.Tag
 
 	if modeUsesCommit(mode) {
@@ -1479,7 +1491,7 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		snapshotPath = latestSnapshotPath(run.ProjectDir, run.TaskID, run.AttemptID)
 	}
 
-	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, image, committedImages, snapshotPath)
+	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, poolImageName(spec), image, committedImages, snapshotPath)
 
 	return &pb.RunWorkflowResponse{RunId: newRunID, AttemptId: newAttempt.ID}, nil
 }
@@ -1620,11 +1632,14 @@ func lastLines(lines []string, n int) []string {
 // container workflow. It pre-starts a container from the committed image via
 // the pool so that AgentSession can register the container-run mapping for log
 // forwarding, then runs the engine. On success, committed images are removed.
+// imageName is the resume step's image (poolImageName); it goes in the pool
+// key so the engine's first step finds the pre-started session.
 func (s *ClocheServer) runResumedContainerWorkflow(
 	run *domain.Run,
 	wf *domain.Workflow,
 	allWFs map[string]*domain.Workflow,
 	preloaded map[string]string,
+	imageName string,
 	image string,
 	committedImages map[string]string,
 	snapshotPath string,
@@ -1632,9 +1647,10 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 	ctx := context.Background()
 
 	// Pre-start the container so we know its ID before the engine launches.
-	// Using the same pool-key format as DaemonExecutor.executeContainerStep so
-	// the engine reuses this session without starting a second container.
-	poolKey := run.AttemptID + ":" + wf.ContainerID()
+	// containerPoolKey is the key DaemonExecutor.executeContainerStep builds
+	// for the resume step, so the engine reuses this session without
+	// starting a second container.
+	poolKey := containerPoolKey(run.AttemptID, wf.ContainerID(), imageName)
 	cfg := ports.ContainerConfig{
 		Image:        image,
 		WorkflowName: wf.Name,
@@ -1679,12 +1695,19 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 		}
 	}
 
-	// Run the engine with the DaemonExecutor in resume mode.
+	// Run the engine with the DaemonExecutor in resume mode. Its Image is
+	// the project image other steps' images resolve against; image is the
+	// resume step's tag, so it is right only for a committed image, which
+	// every new container of a reuse-mode resume starts from.
+	execImage := image
+	if len(committedImages) == 0 {
+		execImage = s.projectImage(run.ProjectDir)
+	}
 	exec := NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:       s.pool,
 		ProjectDir: run.ProjectDir,
 		AttemptID:  run.AttemptID,
-		Image:      image,
+		Image:      execImage,
 		AllWFs:     allWFs,
 		ResumeMode: true,
 	})
@@ -1858,6 +1881,24 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	// Resolve the image: the project image or `default` is built from
 	// .cloche/Dockerfile, a declared image name from its image block (both
 	// rebuilt when stale), and anything else is a raw reference to pull.
+	// A templated image whose KV key is unset fails the run before any
+	// build or container start.
+	// TODO(wrapped_cloche-9v3.2): read the run's real KV, not fakeUnsetImageKV.
+	resolved, err := resolveImageTemplate(image, fakeUnsetImageKV)
+	if err != nil {
+		if run, _ := s.store.GetRun(ctx, runID); run != nil {
+			run.Fail(err.Error())
+			if uerr := s.store.UpdateRun(ctx, run); uerr != nil {
+				log.Printf("run %s: recording failure: %v", runID, uerr)
+			}
+		}
+		if s.logBroadcast != nil {
+			s.logBroadcast.Finish(runID)
+		}
+		log.Printf("run %s: %v", runID, err)
+		return
+	}
+	image = resolved
 	spec := images.ResolveProject(req.ProjectDir, s.projectImage(req.ProjectDir), image)
 	image = spec.Tag
 	if ensurer, ok := s.container.(ports.ImageEnsurer); ok {
