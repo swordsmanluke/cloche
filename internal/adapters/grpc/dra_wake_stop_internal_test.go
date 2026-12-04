@@ -162,8 +162,13 @@ func (r *fakeAgentRuntime) CopyFrom(_ context.Context, id, src, dst string) erro
 
 func (r *fakeAgentRuntime) Logs(context.Context, string) (string, error)           { return "", nil }
 func (r *fakeAgentRuntime) Remove(context.Context, string) error                   { return nil }
-func (r *fakeAgentRuntime) Inspect(context.Context, string) (*ports.ContainerStatus, error) {
-	return &ports.ContainerStatus{}, nil
+// Inspect reports a container running until it is stopped, as Docker does;
+// the pool's exit check waits on a container that reads as not running.
+func (r *fakeAgentRuntime) Inspect(_ context.Context, id string) (*ports.ContainerStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, running := r.stops[id]
+	return &ports.ContainerStatus{Running: running}, nil
 }
 func (r *fakeAgentRuntime) Attach(context.Context, string) (io.ReadWriteCloser, error) {
 	return nil, nil

@@ -151,6 +151,11 @@ type DaemonExecutor struct {
 	// for to that session's container ID, so cleanup can tell which
 	// containers the pool kept (see cleanupPoolKey).
 	sessionContainers map[string]string
+	// sessionErrs holds, per pool key, why the pool could not give a
+	// container step an agent session (the container exited or never became
+	// ready). The error carries the container's last output, which
+	// executeWorkflowStep writes to the step log so it reaches the run log.
+	sessionErrs map[string]error
 	// keptContainer is set once cleanup has left a stopped container behind
 	// for debugging; Close flags the host run ContainerKept so the console's
 	// containers dashboard lists it and can prune it.
@@ -772,6 +777,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// (see extractionKey and executeContainerStep).
 		slot = d.workspaceSlot(targetWF.ContainerID())
 		d.trackPoolKey(d.workflowPoolKey(targetWF))
+		for _, key := range d.containerPoolKeys(targetWF.ContainerID()) {
+			delete(d.sessionErrs, key)
+		}
 		defer func() {
 			if !succeeded {
 				// Not ctx: the original ctx may already be cancelled.
@@ -862,10 +870,17 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			if session := d.pool.GetSession(d.extractionKey(targetWF)); session != nil {
 				bgCtx := context.Background()
 				d.extractContainerLogs(bgCtx, session.ContainerID, step.Name)
+				// A stopped or timed-out run's container did not exit on its
+				// own; asking would wait out exitRecordWait and delay the stop.
+				if ctx.Err() == nil {
+					d.appendContainerExitLog(bgCtx, session, step.Name)
+				}
 				if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
 					subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
 					d.indexSubworkflowLogs(bgCtx, d.hostExec.HostRunID, subDir)
 				}
+			} else {
+				d.writeSessionErrLog(d.extractionKey(targetWF), step.Name)
 			}
 		}
 		return domain.StepResult{Result: result}, nil
@@ -896,12 +911,20 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 
 	// For container sub-workflows, extract the workspace into the pre-created
 	// worktree and copy logs to the host log directory.
-	if targetWF.Location == domain.LocationContainer && d.pool != nil {
+	if targetWF.Location == domain.LocationContainer {
 		// Extract from the workspace owner: the container that ran this
 		// container id's latest step, whichever image it uses.
-		session, sessErr := d.pool.SessionFor(ctx, d.extractionKey(targetWF), ports.ContainerConfig{})
-		if sessErr != nil {
-			log.Printf("daemon executor: could not get session for extraction: %v", sessErr)
+		// GetSession, not SessionFor: when the container never gave an agent
+		// session there is nothing to extract, and SessionFor would start a
+		// new container from an empty config.
+		ownerKey := d.extractionKey(targetWF)
+		var session *docker.ContainerSession
+		if d.pool != nil {
+			session = d.pool.GetSession(ownerKey)
+		}
+		if session == nil {
+			log.Printf("daemon executor: no container session for %s to extract from", ownerKey)
+			d.writeSessionErrLog(ownerKey, step.Name)
 		}
 
 		prepared, hasWorktrees := d.worktrees[slot]
@@ -944,6 +967,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// and they survive container cleanup.
 		if session != nil {
 			d.extractContainerLogs(ctx, session.ContainerID, step.Name)
+			if !succeeded {
+				d.appendContainerExitLog(ctx, session, step.Name)
+			}
 			if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
 				subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
 				d.indexSubworkflowLogs(ctx, d.hostExec.HostRunID, subDir)
@@ -1325,6 +1351,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	} else {
 		session, err = d.pool.SessionFor(ctx, poolKey, cfg)
 		if err != nil {
+			if d.sessionErrs == nil {
+				d.sessionErrs = make(map[string]error)
+			}
+			d.sessionErrs[poolKey] = err
 			return domain.StepResult{}, fmt.Errorf("daemon executor: getting container session for step %q: %w", step.Name, err)
 		}
 	}
@@ -1460,6 +1490,57 @@ func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, 
 	stepLog := filepath.Join(hostLogDir, stepName+".log")
 	if err := os.WriteFile(stepLog, data, 0644); err != nil {
 		log.Printf("daemon executor: failed to write %s: %v", stepLog, err)
+	}
+}
+
+// appendContainerExitLog appends to <stepName>.log in the host log directory
+// why the session's container exited on its own mid-step, with its last
+// output, if it did. extractContainerLogs has just written the agent's own
+// full.log there; an agent that crashed may not have logged the reason.
+func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *docker.ContainerSession, stepName string) {
+	if d.taskID == "" || d.attemptID == "" {
+		return
+	}
+	exitErr := d.pool.ExitErr(ctx, session)
+	if exitErr == nil {
+		return
+	}
+	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
+		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(hostLogDir, stepName+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		log.Printf("daemon executor: failed to open %s.log: %v", stepName, err)
+		return
+	}
+	_, err = fmt.Fprintf(f, "\n%s\n", exitErr)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
+	}
+}
+
+// writeSessionErrLog writes why a container sub-workflow got no agent session
+// (see sessionErrs) to <stepName>.log in the host log directory, which the
+// host runner appends to the run log on step completion. Without it the
+// container's last output only reached the daemon's own log.
+func (d *DaemonExecutor) writeSessionErrLog(poolKey, stepName string) {
+	sessErr := d.sessionErrs[poolKey]
+	if sessErr == nil || d.taskID == "" || d.attemptID == "" {
+		return
+	}
+	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
+		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
+		return
+	}
+	msg := "container did not start an agent: " + sessErr.Error() + "\n"
+	if err := os.WriteFile(filepath.Join(hostLogDir, stepName+".log"), []byte(msg), 0644); err != nil {
+		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
 	}
 }
 

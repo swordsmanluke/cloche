@@ -100,9 +100,13 @@ the host's loopback. The gRPC listener binds `0.0.0.0` by default, but the HTTP 
 project with a DRA; bind the HTTP listener where the gateway reaches it (for example
 `http = "0.0.0.0:8080"`, which also exposes the dashboard on your other interfaces).
 
-When the run ends the sidecar is stopped and removed, even if the main container is kept
-(failed runs, `--keep-container`); a stopped container needs no proxy. The network is removed
-with the main container.
+When the run ends (or the main container exits, or never becomes ready) the sidecar is
+stopped and removed, even if the main container is kept (failed runs, `--keep-container`);
+a stopped container needs no proxy. The network is removed too, except with
+`--keep-container`, where it goes with the main container. A stopped container kept for
+debugging is disconnected from the network first, so it cannot be restarted, but its logs
+and filesystem stay inspectable. On startup the daemon removes any `cloche-dra-*` sidecar
+and network a restart left behind, unless a container on that network is still running.
 
 ### Tests
 
@@ -220,7 +224,15 @@ fresh  --success--> done
   before stopping. The project is copied in from the live tree (a snapshot of `HEAD`
   would lack an untracked `notes.md`), and `notes.md` is copied back to
   `.cloche/dras/<name>/notes.md` when the container is cleaned up, whether the run
-  succeeded or failed. A DRA never changes code, so nothing else is extracted.
+  succeeded or failed. A container whose agent never became ready is not copied
+  from (its notes are older than the host's). A DRA never changes code, so nothing
+  else is extracted.
+- **Container exit.** If the agent container exits on its own, before or during a step,
+  the step fails at once and the container's last output is written to the run log. A
+  result the agent reported just before exiting still counts. If the daemon restarts
+  during a wake-up, the run is failed on startup and the DRA's last result in
+  `dra-sessions.json` is set from it, so `cloche dra list` does not show `running`
+  forever.
 - **One at a time.** A second wake-up of a DRA that already has one running is
   **refused**, not queued: the message names the running run. A queue would replay a
   stale message after the DRA has already looked at the current state.

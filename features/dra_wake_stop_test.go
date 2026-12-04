@@ -146,8 +146,13 @@ func (r *wakeStopRuntime) CopyFrom(_ context.Context, id, _, dst string) error {
 }
 func (r *wakeStopRuntime) Logs(context.Context, string) (string, error) { return "", nil }
 func (r *wakeStopRuntime) Remove(context.Context, string) error         { return nil }
-func (r *wakeStopRuntime) Inspect(context.Context, string) (*ports.ContainerStatus, error) {
-	return &ports.ContainerStatus{}, nil
+// Inspect reports a container running until it is stopped, as Docker does;
+// the pool's exit check waits on a container that reads as not running.
+func (r *wakeStopRuntime) Inspect(_ context.Context, id string) (*ports.ContainerStatus, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, running := r.stops[id]
+	return &ports.ContainerStatus{Running: running}, nil
 }
 func (r *wakeStopRuntime) Attach(context.Context, string) (io.ReadWriteCloser, error) {
 	return nil, nil

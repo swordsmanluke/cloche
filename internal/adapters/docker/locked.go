@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/egress"
@@ -308,4 +309,69 @@ func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *Conta
 		}
 	}
 	return firstErr
+}
+
+// SweepOrphanedEgress removes the egress sidecars and networks that wakes
+// interrupted by a daemon restart left behind: the pool that would have torn
+// them down died with the old daemon, and each leaked network brings docker
+// closer to running out of address pools. A cloche-dra-* network (or a
+// sidecar whose network is gone) is removed unless a main container on it is
+// still running. Stopped main containers are kept for debugging but
+// disconnected first, as RemoveEgressNetwork does. It returns the networks
+// swept; err reports only a failure to list docker's networks or containers.
+func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
+	const prefix = "cloche-dra-"
+	candidates := map[string]bool{}
+	out, err := dockerRun(ctx, "network", "ls", "--filter", "name="+prefix, "--format", "{{.Name}}")
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range strings.Fields(out) {
+		if strings.HasPrefix(n, prefix) {
+			candidates[n] = true
+		}
+	}
+	out, err = dockerRun(ctx, "ps", "-a", "--filter", "name="+prefix, "--format", "{{.Names}}")
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range strings.Fields(out) {
+		if strings.HasPrefix(c, prefix) && strings.HasSuffix(c, "-egress") {
+			candidates[strings.TrimSuffix(c, "-egress")] = true
+		}
+	}
+
+	var swept []string
+	for network := range candidates {
+		out, err := dockerRun(ctx, "ps", "-a", "--filter", "label="+labelEgressNet+"="+network,
+			"--format", "{{.Names}} {{.State}}")
+		if err != nil {
+			log.Printf("egress sweep: listing containers on %s: %v", network, err)
+			continue
+		}
+		var mains []string
+		running := false
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Fields(line)
+			if len(f) == 0 {
+				continue
+			}
+			mains = append(mains, f[0])
+			if len(f) > 1 && f[1] == "running" {
+				running = true
+			}
+		}
+		if running {
+			continue
+		}
+		// Best-effort, as in RemoveEgressNetwork: a failed disconnect makes
+		// the network rm fail too, and the next startup tries again.
+		for _, m := range mains {
+			_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "-f", network, m).Run()
+		}
+		teardownEgress(ctx, network)
+		swept = append(swept, network)
+	}
+	sort.Strings(swept)
+	return swept, nil
 }

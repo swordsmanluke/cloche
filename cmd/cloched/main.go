@@ -28,6 +28,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -81,6 +82,13 @@ func main() {
 	} else if n > 0 {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale run(s) as failed\n", n)
 	}
+	// A DRA wake interrupted by the restart never recorded its outcome in the
+	// project's session file; settle it from the (now failed) run.
+	if n, err := dra.SettleInterruptedWakes(context.Background(), store); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to settle interrupted DRA wakes: %v\n", err)
+	} else if n > 0 {
+		fmt.Fprintf(os.Stderr, "startup: marked %d interrupted DRA wake(s) as ended\n", n)
+	}
 
 	// Signals only need to live long enough to dedupe and audit; drop old rows
 	// (each can hold up to 64 KB of evidence).
@@ -111,6 +119,15 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to init runtime: %v\n", err)
 		os.Exit(1)
+	}
+	// The egress sidecars and networks of wakes the restart interrupted were
+	// owned by the old daemon's pool; remove them before any new wake starts.
+	if _, ok := runtime.(*docker.Runtime); ok {
+		if swept, err := docker.SweepOrphanedEgress(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: failed to sweep orphaned egress resources: %v\n", err)
+		} else if len(swept) > 0 {
+			fmt.Fprintf(os.Stderr, "startup: removed %d orphaned DRA egress network(s): %s\n", len(swept), strings.Join(swept, ", "))
+		}
 	}
 
 	defaultImage := envOrConfig("CLOCHE_IMAGE", globalCfg.Daemon.Image, "cloche-agent:latest")
