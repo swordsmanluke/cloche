@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
+	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/module"
@@ -88,6 +90,22 @@ type DaemonExecutor struct {
 	// parkedImage is the committed image tag to start the parked container
 	// id's session from (see parkedContainerID).
 	parkedImage string
+	// parkedImageName is the image name (poolImageName) of the parked
+	// container. Only steps of parkedContainerID on that image start from
+	// parkedImage. Empty (a run parked before per-image pool keys) matches
+	// any image.
+	parkedImageName string
+
+	// workspaceSyncer copies /workspace between the containers of one
+	// container id when consecutive steps switch images.
+	workspaceSyncer WorkspaceSyncer
+	// workspaceOwners maps "<attempt>:<container id>" to the pool key of the
+	// container that ran the most recent step of that container id.
+	workspaceOwners map[string]string
+	// firstSessionKeys maps "<attempt>:<container id>" to the pool key of the
+	// first container started for that container id. Extraction reads it.
+	// TODO(wrapped_cloche-xoc.2): extract from the owner instead.
+	firstSessionKeys map[string]string
 
 	// onContainerStart is called after a container is started with (containerID).
 	// The server uses this to register the container → run mapping so the
@@ -206,10 +224,20 @@ type DaemonExecutorConfig struct {
 	// Leave both empty for normal (non-resume) execution.
 	ParkedContainerID string
 	ParkedImage       string
+	// ParkedImageName is the image name the parked container ran (the
+	// third part of its pool key); see DaemonExecutor.parkedImageName.
+	ParkedImageName string
+	// WorkspaceSyncer copies /workspace between image containers of one
+	// container id. Nil uses the production syncer.
+	WorkspaceSyncer WorkspaceSyncer
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
 func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
+	syncer := cfg.WorkspaceSyncer
+	if syncer == nil {
+		syncer = loggingWorkspaceSyncer{} // TODO(wrapped_cloche-xoc.2): real sync
+	}
 	return &DaemonExecutor{
 		hostExec:              cfg.HostExec,
 		pool:                  cfg.Pool,
@@ -233,6 +261,10 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		worktrees:             make(map[string][]repoWorktree),
 		parkedContainerID:     cfg.ParkedContainerID,
 		parkedImage:           cfg.ParkedImage,
+		parkedImageName:       cfg.ParkedImageName,
+		workspaceSyncer:       syncer,
+		workspaceOwners:       make(map[string]string),
+		firstSessionKeys:      make(map[string]string),
 	}
 }
 
@@ -348,6 +380,49 @@ func (d *DaemonExecutor) cleanupPoolKey(ctx context.Context, key string, succeed
 		d.keptContainer = true
 	}
 	delete(d.sessionContainers, key)
+}
+
+// imageSpecFor resolves the image step runs in: the step's container
+// { image } when set, else its workflow's (see stepImageRef), against
+// d.image (the project's default image) as a declared image or a raw
+// reference.
+func (d *DaemonExecutor) imageSpecFor(wf *domain.Workflow, step *domain.Step) ports.ImageSpec {
+	return images.ResolveProject(d.projectDir, d.image, stepImageRef(wf, step, d.allWFs))
+}
+
+// workflowPoolKey is the pool key of wf's workflow-level image.
+func (d *DaemonExecutor) workflowPoolKey(wf *domain.Workflow) string {
+	return containerPoolKey(d.attemptID, wf.ContainerID(), poolImageName(d.imageSpecFor(wf, nil)))
+}
+
+// extractionKey is the pool key extraction reads for wf's container id: the
+// first container started for it, or the workflow-level key before any.
+func (d *DaemonExecutor) extractionKey(wf *domain.Workflow) string {
+	if key, ok := d.firstSessionKeys[d.attemptID+":"+wf.ContainerID()]; ok {
+		return key
+	}
+	return d.workflowPoolKey(wf)
+}
+
+// trackPoolKey remembers key so Close cleans it up.
+func (d *DaemonExecutor) trackPoolKey(key string) {
+	if d.poolKeys == nil {
+		d.poolKeys = make(map[string]bool)
+	}
+	d.poolKeys[key] = true
+}
+
+// containerPoolKeys returns every tracked pool key (one per image) of
+// containerID in this attempt.
+func (d *DaemonExecutor) containerPoolKeys(containerID string) []string {
+	var keys []string
+	for key := range d.poolKeys {
+		if att, cid, _ := splitPoolKey(key); att == d.attemptID && cid == containerID {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // recordSessionContainer notes the container backing a pool key and
@@ -666,15 +741,17 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	succeeded := false
 	var poolKey string
 	if targetWF.Location == domain.LocationContainer && d.pool != nil {
-		poolKey = d.attemptID + ":" + targetWF.ContainerID()
-		if d.poolKeys == nil {
-			d.poolKeys = make(map[string]bool)
-		}
-		d.poolKeys[poolKey] = true
+		// The workflow-level image's key names the extraction worktrees for
+		// this container id. Its steps may run in other per-image keys; see
+		// extractionKey and executeContainerStep.
+		poolKey = d.workflowPoolKey(targetWF)
+		d.trackPoolKey(poolKey)
 		defer func() {
 			if !succeeded {
 				// Not ctx: the original ctx may already be cancelled.
-				d.cleanupPoolKey(d.cleanupCtx(), poolKey, false)
+				for _, key := range d.containerPoolKeys(targetWF.ContainerID()) {
+					d.cleanupPoolKey(d.cleanupCtx(), key, false)
+				}
 			}
 		}()
 
@@ -756,7 +833,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// extraction if a session actually exists (i.e. the container started
 		// before the failure).
 		if targetWF.Location == domain.LocationContainer && d.pool != nil {
-			if session := d.pool.GetSession(poolKey); session != nil {
+			if session := d.pool.GetSession(d.extractionKey(targetWF)); session != nil {
 				bgCtx := context.Background()
 				d.extractContainerLogs(bgCtx, session.ContainerID, step.Name)
 				if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
@@ -793,9 +870,11 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 
 	// For container sub-workflows, extract the workspace into the pre-created
 	// worktree and copy logs to the host log directory.
-	if targetWF.Location == domain.LocationContainer {
+	if targetWF.Location == domain.LocationContainer && d.pool != nil {
 		// Get the session so we can access the container for extraction.
-		session, sessErr := d.pool.SessionFor(ctx, poolKey, ports.ContainerConfig{})
+		// Still the first session's container for this container id.
+		// TODO(wrapped_cloche-xoc.2): extract from the workspace owner.
+		session, sessErr := d.pool.SessionFor(ctx, d.extractionKey(targetWF), ports.ContainerConfig{})
 		if sessErr != nil {
 			log.Printf("daemon executor: could not get session for extraction: %v", sessErr)
 		}
@@ -1126,22 +1205,27 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		return domain.StepResult{}, fmt.Errorf("daemon executor: attemptID not set for container step %q", step.Name)
 	}
 
-	// Use the workflow's container ID as part of the pool key so that workflows
-	// sharing the same container ID reuse the same session within an attempt.
-	poolKey := d.attemptID + ":" + wf.ContainerID()
+	// d.image is the project's default image; the step's container
+	// { image } (else the workflow's) resolves against it to a declared
+	// image (built by the pool when stale) or a raw reference (pulled when
+	// missing, never built).
+	spec := d.imageSpecFor(wf, step)
+	imageName := poolImageName(spec)
+
+	// The pool key holds the workflow's container ID and the image, so
+	// workflows sharing a container ID and image reuse one session within
+	// an attempt, and each image of a container ID gets its own container.
+	poolKey := containerPoolKey(d.attemptID, wf.ContainerID(), imageName)
+	d.trackPoolKey(poolKey)
 
 	var hostRunID string
 	if d.hostExec != nil {
 		hostRunID = d.hostExec.HostRunID
 	}
 
-	image := d.image
-	if wfImage, ok := wf.Config["container.image"]; ok && wfImage != "" {
-		image = wfImage
-	}
-
 	cfg := ports.ContainerConfig{
-		Image:          image,
+		Image:          spec.Tag,
+		ImageSpec:      &spec,
 		WorkflowName:   wf.Name,
 		ProjectDir:     d.containerProjectDir(ctx, wf),
 		HostProjectDir: d.projectDir,
@@ -1207,7 +1291,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 
 	var session *docker.ContainerSession
 	var err error
-	if d.parkedImage != "" && d.parkedContainerID == wf.ContainerID() {
+	if d.parkedImage != "" && d.parkedContainerID == wf.ContainerID() && (d.parkedImageName == "" || d.parkedImageName == imageName) {
 		session, err = d.pool.StartFromImage(ctx, poolKey, d.parkedImage, cfg)
 		if err != nil {
 			return domain.StepResult{}, fmt.Errorf("daemon executor: starting parked container for step %q: %w", step.Name, err)
@@ -1224,12 +1308,22 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	}
 	d.recordSessionContainer(ctx, poolKey, session.ContainerID)
 
+	// Hand the workspace over when this step runs in a different container
+	// of the same container ID than the previous step (an image switch).
+	switched, err := d.syncWorkspace(ctx, wf.ContainerID(), poolKey, session.ContainerID)
+	if err != nil {
+		return domain.StepResult{}, fmt.Errorf("daemon executor: workspace sync before step %q: %w", step.Name, err)
+	}
+
 	if step.Type == domain.StepTypeAgent {
 		d.seedIntentKV(ctx, step, wf, hostRunID)
 		d.recordPromptRevisionKV(ctx, step, wf.Name, hostRunID)
 	}
 
-	result, err := session.ExecuteStep(ctx, step, d.resumeMode)
+	// An agent session does not follow a step into another container: a
+	// step that just switched containers starts a fresh session even when
+	// this executor resumes a previous conversation.
+	result, err := session.ExecuteStep(ctx, step, d.resumeMode && !switched)
 	if err != nil {
 		return result, err
 	}
@@ -1237,6 +1331,31 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		d.handleStepParked(ctx, session.ContainerID, poolKey, step.Name)
 	}
 	return result, nil
+}
+
+// syncWorkspace makes the container behind poolKey the workspace owner of
+// containerID, first syncing /workspace into it from the previous owner when
+// that is a different container (switched=true). On a sync error the
+// previous owner stays the owner.
+func (d *DaemonExecutor) syncWorkspace(ctx context.Context, containerID, poolKey, targetContainer string) (switched bool, err error) {
+	ownerSlot := d.attemptID + ":" + containerID
+	if _, ok := d.firstSessionKeys[ownerSlot]; !ok {
+		d.firstSessionKeys[ownerSlot] = poolKey
+	}
+	owner, hasOwner := d.workspaceOwners[ownerSlot]
+	if !hasOwner || owner == poolKey {
+		d.workspaceOwners[ownerSlot] = poolKey
+		return false, nil
+	}
+	if ownerContainer, ok := d.sessionContainers[owner]; ok {
+		if err := d.workspaceSyncer.Sync(ctx, ownerContainer, targetContainer); err != nil {
+			return true, err
+		}
+	} else {
+		log.Printf("daemon executor: workspace owner %s of %s has no live container; %s keeps its own workspace", owner, ownerSlot, poolKey)
+	}
+	d.workspaceOwners[ownerSlot] = poolKey
+	return true, nil
 }
 
 // handleStepParked commits the parked container to an image tagged
@@ -1272,9 +1391,10 @@ func (d *DaemonExecutor) handleStepParked(ctx context.Context, containerID, pool
 	delete(d.sessionContainers, poolKey)
 
 	if d.store != nil && d.taskID != "" {
-		_, containerWFID, _ := strings.Cut(poolKey, ":")
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "_help.park_image", tag)
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "_help.park_container_id", containerWFID)
+		_, containerWFID, imageName := splitPoolKey(poolKey)
+		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkImage, tag)
+		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkContainerID, containerWFID)
+		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkImageName, imageName)
 		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "_help.park_inner_step", stepName)
 	}
 }

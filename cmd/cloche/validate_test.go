@@ -522,7 +522,8 @@ func TestValidateProject_ContainerID_AllIDOnly(t *testing.T) {
 }
 
 func TestValidateProject_ContainerID_ConflictingConfig(t *testing.T) {
-	// Invalid: two workflows share the same container id with different configs.
+	// Invalid: two workflows share the same container id and image with
+	// different configs.
 	dir := t.TempDir()
 	clocheDir := filepath.Join(dir, ".cloche")
 	os.MkdirAll(clocheDir, 0755)
@@ -531,6 +532,7 @@ func TestValidateProject_ContainerID_ConflictingConfig(t *testing.T) {
   container {
     id = "shared"
     image = "image-a:latest"
+    agent_command = "claude"
   }
   step code {
     run = "echo a"
@@ -542,7 +544,8 @@ func TestValidateProject_ContainerID_ConflictingConfig(t *testing.T) {
 	os.WriteFile(filepath.Join(clocheDir, "b.cloche"), []byte(`workflow test {
   container {
     id = "shared"
-    image = "image-b:latest"
+    image = "image-a:latest"
+    agent_command = "codex"
   }
   step run {
     run = "echo b"
@@ -595,7 +598,8 @@ func TestValidateProject_ContainerID_DefaultSharedValid(t *testing.T) {
 }
 
 func TestValidateProject_ContainerID_DefaultConflict(t *testing.T) {
-	// Multiple container workflows with no explicit id, conflicting configs — invalid.
+	// Multiple container workflows with no explicit id and the same image,
+	// conflicting configs — invalid.
 	dir := t.TempDir()
 	clocheDir := filepath.Join(dir, ".cloche")
 	os.MkdirAll(clocheDir, 0755)
@@ -603,6 +607,7 @@ func TestValidateProject_ContainerID_DefaultConflict(t *testing.T) {
 	os.WriteFile(filepath.Join(clocheDir, "a.cloche"), []byte(`workflow dev {
   container {
     image = "image-a:latest"
+    agent_command = "claude"
   }
   step code {
     run = "echo a"
@@ -613,7 +618,8 @@ func TestValidateProject_ContainerID_DefaultConflict(t *testing.T) {
 
 	os.WriteFile(filepath.Join(clocheDir, "b.cloche"), []byte(`workflow test {
   container {
-    image = "image-b:latest"
+    image = "image-a:latest"
+    agent_command = "codex"
   }
   step run {
     run = "echo b"
@@ -631,6 +637,46 @@ func TestValidateProject_ContainerID_DefaultConflict(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected container id conflict error for default id, got: %v", errs)
+	}
+}
+
+// TestValidateProject_ContainerID_DifferentImagesValid: the cross-workflow
+// rules apply per (container id, image) pair, and each pair runs in its own
+// container, so workflows sharing an id with different images (and other
+// settings) do not conflict.
+func TestValidateProject_ContainerID_DifferentImagesValid(t *testing.T) {
+	dir := t.TempDir()
+	clocheDir := filepath.Join(dir, ".cloche")
+	os.MkdirAll(clocheDir, 0755)
+
+	os.WriteFile(filepath.Join(clocheDir, "a.cloche"), []byte(`workflow dev {
+  container {
+    id = "shared"
+    image = "image-a:latest"
+    agent_command = "claude"
+  }
+  step code {
+    run = "echo a"
+    results = [success]
+  }
+  code:success -> done
+}`), 0644)
+
+	os.WriteFile(filepath.Join(clocheDir, "b.cloche"), []byte(`workflow test {
+  container {
+    id = "shared"
+    image = "image-b:latest"
+    agent_command = "codex"
+  }
+  step run {
+    run = "echo b"
+    results = [success]
+  }
+  run:success -> done
+}`), 0644)
+
+	if errs := validateProject(dir, ""); len(errs) > 0 {
+		t.Errorf("expected no errors for different images under one container id, got: %v", errs)
 	}
 }
 

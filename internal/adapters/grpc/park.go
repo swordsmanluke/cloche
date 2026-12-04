@@ -17,6 +17,7 @@ import (
 const (
 	kvParkImage       = "_help.park_image"
 	kvParkContainerID = "_help.park_container_id"
+	kvParkImageName   = "_help.park_image_name"
 	kvParkInnerStep   = "_help.park_inner_step"
 	kvPendingAnswer   = "_help.pending_answer"
 	kvPendingThreadID = "_help.pending_thread_id"
@@ -85,6 +86,7 @@ func (s *ClocheServer) resumeParkedRun(ctx context.Context, run *domain.Run, thr
 
 	parkImage, _, _ := s.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, kvParkImage)
 	parkContainerID, _, _ := s.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, kvParkContainerID)
+	parkImageName, _, _ := s.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, kvParkImageName)
 	if parkImage == "" {
 		log.Printf("resume: run %s has no parked image recorded; cannot resume the container", run.ID)
 		return
@@ -103,7 +105,7 @@ func (s *ClocheServer) resumeParkedRun(ctx context.Context, run *domain.Run, thr
 		Captures:     s.captures,
 		LogBroadcast: s.logBroadcast,
 		ActivityLog:  s.activityLoggerFor(run.ProjectDir),
-		Executor:     s.daemonExecutorForResume(run.ProjectDir, run.TaskID, run.AttemptID, parkContainerID, parkImage),
+		Executor:     s.daemonExecutorForResume(run.ProjectDir, run.TaskID, run.AttemptID, parkContainerID, parkImageName, parkImage),
 		TaskID:       run.TaskID,
 		AttemptID:    run.AttemptID,
 	}
@@ -121,10 +123,11 @@ func (s *ClocheServer) resumeParkedRun(ctx context.Context, run *domain.Run, thr
 
 // daemonExecutorForResume is like daemonExecutorFor but configures the
 // executor to resume a parked container workflow: the sub-workflow whose
-// ContainerID() matches parkedContainerID starts from parkedImage instead of
+// ContainerID() matches parkedContainerID, on image parkedImageName (any
+// image when empty), starts from parkedImage instead of
 // a fresh container, and resume=true is set on every ExecuteStep so the
 // in-container agent (e.g. the prompt adapter) continues its prior session.
-func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, parkedContainerID, parkedImage string) *DaemonExecutor {
+func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, parkedContainerID, parkedImageName, parkedImage string) *DaemonExecutor {
 	allWFs, _ := host.FindAllWorkflows(projectDir)
 	image := s.defaultImage
 	if projCfg, err := config.Load(projectDir); err == nil && projCfg.Daemon.Image != "" {
@@ -155,6 +158,7 @@ func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, pa
 		ResumeMode:            true,
 		ParkedContainerID:     parkedContainerID,
 		ParkedImage:           parkedImage,
+		ParkedImageName:       parkedImageName,
 		OnContainerStart: func(containerID string) {
 			runID := ""
 			if de.hostExec != nil {

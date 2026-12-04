@@ -485,6 +485,70 @@ step implement {
 disable injection everywhere, and `token_budget` to cap the injected block's size
 (defaults to ~2000 tokens).
 
+## Image Blocks
+
+A project can declare **named images**, each with its own Dockerfile, build context and
+build args. `image` is a top-level statement, accepted in any `.cloche` file but
+conventionally in `.cloche/project.cloche`:
+
+```
+image web {
+  dockerfile = "services/web/Dockerfile"   // relative to the project root
+  context    = "services/web"              // default: the project root
+  args.PYTHON_VERSION = "3.12"             // optional build args, one per args.NAME
+}
+
+image cli {
+  dockerfile = ".cloche/cli.Dockerfile"
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `dockerfile` | yes | Path to the Dockerfile, relative to the project root. |
+| `context` | no | Build context directory, relative to the project root. Defaults to the project root. |
+| `args.NAME` | no | A `--build-arg NAME=value`. Values are quoted strings. |
+| `prewarm` | no | A non-negative integer. Parsed and validated, but it has **no effect yet**; `cloche validate` prints a note when it is set. |
+
+**Names.** An image name is an identifier. `default` is reserved: it is the implicit
+image built from `.cloche/Dockerfile` and cannot be redeclared. Each name may be
+declared once across all of the project's `.cloche` files.
+
+**Tags.** Cloche tags each declared image `<project-image>-<name>`, where
+`<project-image>` is the project's image tag (the one built from `.cloche/Dockerfile`).
+For example, `image web` in a project whose image is `myproj-cloche-agent` is tagged
+`myproj-cloche-agent-web`. `default` keeps the project's existing tag, so a project with
+only `.cloche/Dockerfile` sees no change.
+
+**Selecting an image.** A workflow's or step's `container { image = "<value>" }` (see
+[step-level `container {}`](#workflow-level-configuration-blocks)) resolves in this
+order:
+
+1. A declared image name (or `default`): built if stale, then the run uses its tag.
+2. Anything else is a raw Docker reference used as-is: pulled if missing, **never built**.
+
+Rule 2 changes how an undeclared name behaves: Cloche used to build any `container { image }`
+tag from `.cloche/Dockerfile`. If a workflow names an undeclared image that matches a
+local tag Cloche built, `cloche validate` warns and tells you to declare it with an
+`image` block.
+
+**Caching.** Each image is cached under its own tag. Cloche rebuilds it when its
+Dockerfile contents or build args change (the `cloche.dockerfile.hash` label covers the
+Dockerfile plus the args sorted by name, so reordering `args` lines does not rebuild),
+when it was built from another project directory, or when its local base image changed.
+Changes to other files in the build context do not trigger a rebuild. Build args are
+passed to `docker build` as `--build-arg NAME=value`.
+
+### Validation
+
+`cloche validate` reports these errors, naming the file and the image:
+
+- `image default { ... }`: `"default" is reserved for .cloche/Dockerfile`.
+- The same name declared twice: reported in the later file (`project.cloche` is read
+  first, then the other files in name order).
+- No `dockerfile` key.
+- A negative `prewarm` (a non-integer `prewarm` is a parse error).
+
 ## Workflow-Level Configuration Blocks
 
 Workflows support a configuration block at the workflow level to set defaults for all
@@ -503,7 +567,7 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to; see `docs/dras.md`.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to; see `docs/dras.md`.
 
 > **Note:** `network_allow` and `memory` are parsed and stored but have no effect at runtime —
 > containers currently run with unrestricted network access and no memory limit.
@@ -531,9 +595,25 @@ resolution order is: step-level > agent declaration > workflow-level block >
 `CLOCHE_AGENT_COMMAND` env var > default `claude`.
 
 **Step-level `container {}`** — A `container { … }` block may also appear inside an
-individual step body. The parser accepts it and stores the keys with a `"container."`
-prefix on the step's config map, but the container start code currently reads only the
-workflow-level `container {}` block, so step-level keys do not override anything.
+individual step body. The parser stores its keys with a `"container."` prefix on the
+step's config map. Only `image` takes effect: the step runs in that image instead of the
+workflow's, resolved by the same rules (a declared image name, `default`, or a raw Docker
+reference; see [Image Blocks](#image-blocks)). Other step-level container keys are ignored.
+
+Each (container id, image) pair gets its own container per attempt. In the example below,
+`research` runs in a `my-project:research` container and `implement` in a
+`my-project:latest` container. Later steps on either image reuse that image's container.
+A step with no `image` runs in the workflow's image, as before.
+
+When a step runs in a different container than the step before it (an image switch), the
+workspace is handed over first. The container that ran the previous step is the
+**workspace owner**, and the new container becomes the owner. Steps in the same container
+never sync. A prompt step that switches containers starts a fresh agent session. Agent
+sessions stay in the container they ran in.
+
+> **Status:** the handover does not copy files yet. A step in a new image container sees
+> that container's own start-up copy of the project, not the previous step's edits. Results
+> are extracted from the first container started for the container id.
 
 ```
 workflow develop {
@@ -588,9 +668,10 @@ workflow review {
 
 ### Cross-Workflow Validation
 
-`cloche validate` enforces that all workflows sharing a container id have consistent
-configuration. Exactly one of the following must hold for any group of workflows with
-the same id:
+`cloche validate` enforces that all workflows sharing a container id **and image** have
+consistent configuration. The rules apply per (id, image) pair, because each pair runs in
+its own container. Exactly one of the following must hold for any group of workflows with
+the same id and image:
 
 **(a) All have full config and it is identical** — every workflow in the group provides
 the same set of container config keys with the same values.
@@ -601,8 +682,13 @@ the image and agent settings; the rest reference the id with no other config.
 **(c) All declare only `id`** — none of the workflows provide any container config
 beyond the id field itself.
 
-Any other combination (e.g. two workflows sharing an id with different `image` values)
-is a validation error.
+Any other combination (e.g. two workflows sharing an id and image with different
+`agent_command` values) is a validation error. Two workflows sharing an id with different
+`image` values are valid: each image gets its own container.
+
+A workflow that declares only the id runs in the image the other workflows of that id
+declare (case (b)), so it keeps sharing their container. If those workflows declare
+different images, it runs in the `default` image.
 
 ## Host Workflow Example
 

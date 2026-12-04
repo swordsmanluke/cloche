@@ -30,6 +30,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/host"
+	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -1435,10 +1436,10 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 
 	// Resolve the base image from project config (then server default). This is
 	// the image rebuild/clean modes use so Dockerfile fixes are picked up.
-	image := s.defaultImage
-	if projCfg, err := config.Load(run.ProjectDir); err == nil && projCfg.Daemon.Image != "" {
-		image = projCfg.Daemon.Image
-	}
+	// The resume step's container { image } (else the workflow's) resolves
+	// against it (a declared image builds, a raw reference is pulled).
+	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), stepImageRef(wf, wf.Steps[stepName], allWFs))
+	image := spec.Tag
 
 	if modeUsesCommit(mode) {
 		// Legacy behavior: commit the failed attempt's containers to images and
@@ -1462,7 +1463,7 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		if s.logBroadcast != nil {
 			s.logBroadcast.Start(newRunID)
 		}
-		if err := s.ensureResumeImage(ctx, newRunID, newRun, run.ProjectDir, image); err != nil {
+		if err := s.ensureResumeImage(ctx, newRunID, newRun, run.ProjectDir, spec); err != nil {
 			newRun.Fail(err.Error())
 			_ = s.store.UpdateRun(ctx, newRun)
 			if s.logBroadcast != nil {
@@ -1478,7 +1479,7 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		snapshotPath = latestSnapshotPath(run.ProjectDir, run.TaskID, run.AttemptID)
 	}
 
-	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, image, committedImages, snapshotPath)
+	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, poolImageName(spec), image, committedImages, snapshotPath)
 
 	return &pb.RunWorkflowResponse{RunId: newRunID, AttemptId: newAttempt.ID}, nil
 }
@@ -1488,15 +1489,27 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 // build the same live-streamed/persisted output and detailed failure message
 // as a fresh dispatch (see ensureImageForRun). No-op if the runtime doesn't
 // support ImageEnsurer.
-func (s *ClocheServer) ensureResumeImage(ctx context.Context, runID string, run *domain.Run, projectDir, image string) error {
+func (s *ClocheServer) ensureResumeImage(ctx context.Context, runID string, run *domain.Run, projectDir string, spec ports.ImageSpec) error {
 	ensurer, ok := s.container.(ports.ImageEnsurer)
 	if !ok {
 		return nil
 	}
-	return s.ensureImageForRun(ctx, runID, run, ensurer, projectDir, image)
+	return s.ensureImageForRun(ctx, runID, run, ensurer, projectDir, spec)
 }
 
-// ensureImageForRun runs EnsureImage for a dispatched or resumed run,
+// projectImage returns the tag of projectDir's default image (built from
+// .cloche/Dockerfile): the project config's [daemon] image, else the
+// server default.
+func (s *ClocheServer) projectImage(projectDir string) string {
+	if projCfg, err := config.Load(projectDir); err == nil && projCfg.Daemon.Image != "" {
+		return projCfg.Daemon.Image
+	}
+	return s.defaultImage
+}
+
+// ensureImageForRun runs EnsureImage on spec (built from its Dockerfile when
+// it is a declared or default image, pulled when it is a raw reference) for
+// a dispatched or resumed run,
 // publishing docker build output live to the run's log broadcast as an
 // "image-build" pseudo-step (so the console log pane and step-scoped view
 // show the build before the agent container ever starts), persisting the
@@ -1508,7 +1521,8 @@ func (s *ClocheServer) ensureResumeImage(ctx context.Context, runID string, run 
 // what actually broke instead of a bare "exit status 1". Callers are
 // responsible for calling run.Fail with this error and Finish-ing the
 // broadcast; ensureImageForRun does not mutate run state itself.
-func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run *domain.Run, ensurer ports.ImageEnsurer, projectDir, image string) error {
+func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run *domain.Run, ensurer ports.ImageEnsurer, projectDir string, spec ports.ImageSpec) error {
+	image := spec.Tag
 	var lines []string
 	publish := func(typ, content string) {
 		if s.logBroadcast == nil {
@@ -1530,9 +1544,9 @@ func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run 
 	var built bool
 	var buildErr error
 	if eo, ok := ensurer.(ports.ImageEnsurerWithOutput); ok {
-		built, buildErr = eo.EnsureImageWithOutput(ctx, projectDir, image, onLine)
+		built, buildErr = eo.EnsureImageWithOutput(ctx, projectDir, spec, onLine)
 	} else {
-		buildErr = ensurer.EnsureImage(ctx, projectDir, image)
+		buildErr = ensurer.EnsureImage(ctx, projectDir, spec)
 	}
 
 	// Persist whatever output was captured, even on success, so the
@@ -1606,11 +1620,14 @@ func lastLines(lines []string, n int) []string {
 // container workflow. It pre-starts a container from the committed image via
 // the pool so that AgentSession can register the container-run mapping for log
 // forwarding, then runs the engine. On success, committed images are removed.
+// imageName is the resume step's image (poolImageName); it goes in the pool
+// key so the engine's first step finds the pre-started session.
 func (s *ClocheServer) runResumedContainerWorkflow(
 	run *domain.Run,
 	wf *domain.Workflow,
 	allWFs map[string]*domain.Workflow,
 	preloaded map[string]string,
+	imageName string,
 	image string,
 	committedImages map[string]string,
 	snapshotPath string,
@@ -1618,9 +1635,10 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 	ctx := context.Background()
 
 	// Pre-start the container so we know its ID before the engine launches.
-	// Using the same pool-key format as DaemonExecutor.executeContainerStep so
-	// the engine reuses this session without starting a second container.
-	poolKey := run.AttemptID + ":" + wf.ContainerID()
+	// containerPoolKey is the key DaemonExecutor.executeContainerStep builds
+	// for the resume step, so the engine reuses this session without
+	// starting a second container.
+	poolKey := containerPoolKey(run.AttemptID, wf.ContainerID(), imageName)
 	cfg := ports.ContainerConfig{
 		Image:        image,
 		WorkflowName: wf.Name,
@@ -1665,12 +1683,19 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 		}
 	}
 
-	// Run the engine with the DaemonExecutor in resume mode.
+	// Run the engine with the DaemonExecutor in resume mode. Its Image is
+	// the project image other steps' images resolve against; image is the
+	// resume step's tag, so it is right only for a committed image, which
+	// every new container of a reuse-mode resume starts from.
+	execImage := image
+	if len(committedImages) == 0 {
+		execImage = s.projectImage(run.ProjectDir)
+	}
 	exec := NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:       s.pool,
 		ProjectDir: run.ProjectDir,
 		AttemptID:  run.AttemptID,
-		Image:      image,
+		Image:      execImage,
 		AllWFs:     allWFs,
 		ResumeMode: true,
 	})
@@ -1841,10 +1866,14 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		s.logBroadcast.Start(runID)
 	}
 
-	// Auto-rebuild image if the project Dockerfile has changed since last build.
+	// Resolve the image: the project image or `default` is built from
+	// .cloche/Dockerfile, a declared image name from its image block (both
+	// rebuilt when stale), and anything else is a raw reference to pull.
+	spec := images.ResolveProject(req.ProjectDir, s.projectImage(req.ProjectDir), image)
+	image = spec.Tag
 	if ensurer, ok := s.container.(ports.ImageEnsurer); ok {
 		run, _ := s.store.GetRun(ctx, runID)
-		if err := s.ensureImageForRun(ctx, runID, run, ensurer, req.ProjectDir, image); err != nil {
+		if err := s.ensureImageForRun(ctx, runID, run, ensurer, req.ProjectDir, spec); err != nil {
 			if run != nil {
 				run.Fail(err.Error())
 				_ = s.store.UpdateRun(ctx, run)
@@ -5180,14 +5209,11 @@ func (s *ClocheServer) Console(stream pb.ClocheService_ConsoleServer) error {
 	agentCmd := resolveConsoleAgentCommand(start.AgentCommand, projectDir)
 
 	ctx := context.Background()
-	image := s.defaultImage
-	if projCfg, err := config.Load(projectDir); err == nil && projCfg.Daemon.Image != "" {
-		image = projCfg.Daemon.Image
-	}
+	image := s.projectImage(projectDir)
 
 	// Rebuild image if the Dockerfile has changed.
 	if ensurer, ok := s.container.(ports.ImageEnsurer); ok {
-		if err := ensurer.EnsureImage(ctx, projectDir, image); err != nil {
+		if err := ensurer.EnsureImage(ctx, projectDir, images.Default(projectDir, image)); err != nil {
 			return fmt.Errorf("ensuring image: %w", err)
 		}
 	}

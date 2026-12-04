@@ -875,8 +875,8 @@ func TestDaemonExecutor_WorkflowStep_ExtractsLogsOnContextError(t *testing.T) {
 
 	// Pre-establish a container session to simulate a container that was
 	// already running when the context timed out. The pool key matches what
-	// DaemonExecutor constructs: attemptID + ":" + workflow.ContainerID().
-	poolKey := "att-timeout:" + containerWF.ContainerID()
+	// DaemonExecutor constructs for the workflow's (default) image.
+	poolKey := containerPoolKey("att-timeout", containerWF.ContainerID(), "default")
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		pool.NotifyReady(rt.containerID)
@@ -1051,7 +1051,7 @@ func TestDaemonExecutor_WorkflowStep_PreCreatesWorktree(t *testing.T) {
 	// produces a single-element slice with an unnamed repo and writes the bare
 	// child_branch key for back-compat.
 	assert.Equal(t, 1, prepareCalls, "first invocation should call prepare once")
-	poolKey := "att-pre:" + containerWF.ContainerID()
+	poolKey := containerPoolKey("att-pre", containerWF.ContainerID(), "default")
 	prepared, exists := de.worktrees[poolKey]
 	require.True(t, exists, "worktree should be tracked for pool key")
 	require.Len(t, prepared, 1, "legacy single-tree mode should produce one worktree")
@@ -1091,7 +1091,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_RecordsBaseSHA(t *testing.T) {
 		AllWFs:     map[string]*domain.Workflow{"develop": containerWF},
 	})
 
-	poolKey := "att-base:" + containerWF.ContainerID()
+	poolKey := containerPoolKey("att-base", containerWF.ContainerID(), "default")
 	require.NoError(t, de.prepareExtractWorktrees(context.Background(), poolKey, containerWF))
 
 	// Move HEAD after the worktree is prepared, as a concurrent host commit would.
@@ -1192,7 +1192,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_MultiRepo(t *testing.T) {
 
 	store := &recordingRunStore{ctxKeys: map[string]string{}}
 	containerWF := buildContainerWFForTest("develop")
-	poolKey := "att-multi:" + containerWF.ContainerID()
+	poolKey := containerPoolKey("att-multi", containerWF.ContainerID(), "default")
 
 	de := NewDaemonExecutor(DaemonExecutorConfig{
 		Store:      store,
@@ -1253,7 +1253,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_RollbackOnFailure(t *testing.T) 
 
 	store := &recordingRunStore{ctxKeys: map[string]string{}}
 	containerWF := buildContainerWFForTest("develop")
-	poolKey := "att-rollback:" + containerWF.ContainerID()
+	poolKey := containerPoolKey("att-rollback", containerWF.ContainerID(), "default")
 
 	de := NewDaemonExecutor(DaemonExecutorConfig{
 		Store:      store,
@@ -1294,7 +1294,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_SingleRepoBackCompat(t *testing.
 
 	store := &recordingRunStore{ctxKeys: map[string]string{}}
 	containerWF := buildContainerWFForTest("develop")
-	poolKey := "att-compat:" + containerWF.ContainerID()
+	poolKey := containerPoolKey("att-compat", containerWF.ContainerID(), "default")
 
 	de := NewDaemonExecutor(DaemonExecutorConfig{
 		Store:      store,

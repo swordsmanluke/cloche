@@ -314,7 +314,7 @@ type failingEnsureRuntime struct {
 	ensureErr error
 }
 
-func (r *failingEnsureRuntime) EnsureImage(_ context.Context, _, _ string) error {
+func (r *failingEnsureRuntime) EnsureImage(_ context.Context, _ string, _ ports.ImageSpec) error {
 	return r.ensureErr
 }
 
