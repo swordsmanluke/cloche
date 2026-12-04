@@ -1,17 +1,27 @@
 # Multitenant Cloche: Design
 
-Status: **part 1 of 5 (tenancy model), complete.** Five Saga batches are
-answered: CLOCHE-B37 (CLOCHE-Q163 to CLOCHE-Q170), CLOCHE-B42
-(CLOCHE-Q188 to CLOCHE-Q192), CLOCHE-B48 (CLOCHE-Q201, CLOCHE-Q202),
-CLOCHE-B50 (CLOCHE-Q204 to CLOCHE-Q206) and CLOCHE-B51 (CLOCHE-Q207). Their
-rulings are applied below and cited by answer id (`CLOCHE-Ann`). No question
-for this part is open.
+Status: **parts 1 and 2 of 5 (tenancy model; identity and access),
+complete.** No question for either part is open.
+
+Part 1: five Saga batches are answered: CLOCHE-B37 (CLOCHE-Q163 to
+CLOCHE-Q170), CLOCHE-B42 (CLOCHE-Q188 to CLOCHE-Q192), CLOCHE-B48
+(CLOCHE-Q201, CLOCHE-Q202), CLOCHE-B50 (CLOCHE-Q204 to CLOCHE-Q206) and
+CLOCHE-B51 (CLOCHE-Q207). Their rulings are applied below and cited by answer
+id (`CLOCHE-Ann`). No question for part 1 is open.
+
+Part 2: one Saga batch is answered: CLOCHE-B52 (CLOCHE-Q208 to CLOCHE-Q215).
+Its rulings are applied in sections 9 to 14 and listed in section 16.
 
 Parts of the design:
 
-1. **Tenancy model: tenants, project ownership, users** (this section)
-2. User roles, authentication and API keys for the remote CLI
+1. **Tenancy model: tenants, project ownership, users** (sections 1 to 6)
+2. **User roles, authentication and API keys for the remote CLI** (sections 7
+   to 16)
 3. to 5. To be written by later tasks
+
+(The part 2 task edited this status block and the parts list above, and the
+two forward references to part 2 in 4.5 and 4.1. Nothing else in part 1 was
+changed.)
 
 ---
 
@@ -120,7 +130,7 @@ Tenant 1 ──< Project 1 ──< Task ──< Attempt ──< Run ──< Step
 |---|---|---|
 | `tenants` | `id` (opaque, e.g. `t_…`), `slug` (unique, human) | Owns projects, credentials, help-channel config. |
 | `users` | `id`, unique login handle | Identity only. How users authenticate is part 2. |
-| `memberships` | `(tenant_id, user_id)` | Many-to-many: a user may belong to several tenants (CLOCHE-A183). A role column is reserved for part 2. |
+| `memberships` | `(tenant_id, user_id)` | Many-to-many: a user may belong to several tenants (CLOCHE-A183). Its `role` column is defined in part 2 (section 9). |
 | `projects` | `id` (opaque), `tenant_id`, `slug` (unique per tenant) | New table. Replaces "a project is whatever `project_dir` appears in `runs`". Holds the config-repo source (4.3). |
 | `project_repos` | `(project_id, name)` | The code repos linked to a project (4.3). A read-only mirror of `[[repositories]]` in the project repo's `config.toml`, which is the source of truth (CLOCHE-A197). |
 | `credentials` | `id`, `tenant_id`, `kind` (`anthropic_api_key`, `claude_login`, `git_ssh_key`, …) | Secret material, encrypted at rest with a key from a host key file (4.6, CLOCHE-A198). Agent credentials carry a budget (4.7). |
@@ -359,8 +369,8 @@ long-lived container per tenant (CLOCHE-A195). The container:
 - mounts only that tenant's `<data_root>/tenants/<tenant_id>/` checkouts, and
   gets only that tenant's credentials;
 - reaches the daemon only through the authenticated API, with a credential
-  scoped to the tenant (its form belongs to part 2), never through the
-  database DSN or the Docker socket;
+  scoped to the tenant (its form is defined in part 2, section 12.3), never
+  through the database DSN or the Docker socket;
 - runs on the tenant's Docker network;
 - starts on demand and is stopped when idle.
 
@@ -534,3 +544,539 @@ tenant selection are left to part 2 (section 3).
 | CLOCHE-Q205 Where a new project repo lives on a laptop | CLOCHE-A210: the user makes it; `cloche init` runs in an empty or new directory, `cloche repo add` links code repos | 4.3, 4.4 |
 | CLOCHE-Q206 Does a split remove `.cloche/` from the code repo? | CLOCHE-A211: no; leave it, `cloche doctor` and run output warn until the user removes it | 4.3, 4.8 |
 | CLOCHE-Q207 Where the migration puts split project repos | CLOCHE-A212: the install script prompts per project, suggesting `../<repo>-cloche/`; `--yes` or a non-interactive run accepts the suggestions | 4.3, 4.8 |
+
+---
+
+# Part 2: Identity and access
+
+Part 2 builds on part 1's tenants, users and memberships (4.1). It defines who
+may do what (roles), how people prove who they are (web login, CLI API keys),
+how the CLI finds and talks to a remote daemon, and how the daemon's own
+workloads (containers, DRAs, host steps, runners) authenticate. It also gives
+each existing token mechanism a disposition.
+
+Questions I1 to I8 were asked in Saga batch CLOCHE-B52 and are all answered.
+Each section cites the ruling it relies on, and section 16 lists them. Seven
+rulings took the recommended option. One did not: the operator is a
+superuser who can see and act in every tenant (CLOCHE-A213, section 9.1).
+
+## 7. Problem: what authenticates today
+
+| Mechanism | Where | What it proves | Gap in a shared daemon |
+|---|---|---|---|
+| **None (gRPC)** | `cloched` gRPC on `0.0.0.0:50051` (`config.DefaultAddr`, bound to all interfaces so containers reach it via `host.docker.internal`). Every client uses `insecure.NewCredentials()` (`cmd/cloche/main.go`, `cmd/clo/main.go`, `internal/agent/session.go`) | Nothing | Anyone on the network can run, stop, purge or `Shutdown`. Container RPCs (`AgentSession`, `Get/SetContextKey`, `GetStepInputs`, `AskHelp`, `Complete`) trust the `task_id`/`attempt_id`/`run_id` the caller sends, so one container can write another run's context |
+| **None (dashboard)** | HTTP listener (`[daemon] http`, default `localhost:8080`), `internal/adapters/web` | Nothing. `docs/SAFETY.md` says to bind it to loopback | Anyone who reaches it can stop, delete and start runs |
+| **Dashboard token** | *Removed.* Added in `cae6ee6` (daemon-wide token, login page, Origin check, `cloche dashboard token`) and removed in `80d176c` ("auth comes back as its own story") | n/a | This part is that story |
+| **Signal token** | `internal/signal/token.go`: one random `clo_sig_…` token per project, a `0600` file under `~/.config/cloche/signal-tokens/`, shown and rotated by `cloche signals token [--rotate]` | Caller may post signals and use `tasks/create|update` and `questions/*` for that project | Keyed by host path, which part 1 removes (4.3). Lives on the daemon's disk, so a remote user or a tenant host container cannot read it. Not tied to a person, so nothing records who used it |
+| **MCP run token** (`internal/mcpauth`) | `hex(HMAC-SHA256(secret, run_id))`, given to containers as `CLOCHE_MCP_TOKEN` for `POST /mcp` (`ask_user`) | Caller is that run | Sound. Carries no tenant, so it relies on the run lookup |
+| **DRA credential** (`internal/draauth`) | Signed claims `{run, project (a path), dra}`, domain-separated (`cloche-dra-v1`), given as `CLOCHE_DRA_TOKEN` for `/api/dra/*`, honoured only while the run is active | Caller is that DRA wake-up | Sound. `project` is a host path. Part 1 (4.2) already adds the project ID |
+
+Both HMACs use one secret that `cloched` generates at each start
+(`cmd/cloched/main.go`, `mcpSecret`). A restart therefore invalidates them,
+which is harmless, because startup fails stale runs (`FailStaleRuns`).
+
+## 8. Goals and non-goals
+
+Goals:
+
+- A1. Every request to the daemon, over gRPC or HTTP, is authenticated and
+  carries an **identity** (a user, a service key, or a run) and **one tenant**
+  (4.1). The store scope of 4.2 is derived from that, never from a request
+  field.
+- A2. A **role per membership** decides what a user may do in a tenant, and an
+  explicit operator capability covers daemon-wide actions and, per
+  CLOCHE-A213, every tenant.
+- A3. **Web UI login** with server-side sessions.
+- A4. **API keys** for the CLI, with a defined lifecycle: issue, list, expiry,
+  rotation, revocation, storage on both sides.
+- A5. The CLI can **target a remote daemon** and choose a tenant, over an
+  encrypted connection.
+- A6. Containers, DRAs, host steps and (in part 3) runners authenticate with
+  short-lived, narrowly scoped credentials that the daemon mints.
+- A7. A laptop install stays as simple as part 1 promised (CLOCHE-A184): the
+  install script and `cloche init` set up the local credential, and the user
+  never handles it by hand.
+
+Non-goals:
+
+- Fine-grained, per-project permissions or custom roles.
+- Federation between daemons.
+- The UI screens themselves (user lists, key pages). This part defines the
+  model and API they use.
+- The runner protocol. Part 3 defines it; section 12.5 only fixes how a runner
+  proves who it is.
+- A KMS for the master key (CLOCHE-A198 keeps a key file).
+
+## 9. Roles and permissions
+
+### 9.1 Roles
+
+Two kinds of authority are kept apart:
+
+- **Tenant roles** live on `memberships.role`. A user has exactly one role in
+  each tenant they belong to (CLOCHE-A183). The roles are `admin`, `member`
+  and `viewer` (CLOCHE-A214):
+  - **viewer** reads projects, runs, logs and usage. It covers stakeholders
+    and auditors who should watch but never spend the tenant's budget.
+  - **member** also starts and stops runs, drives the loop, answers
+    questions, creates tasks and registers projects.
+  - **admin** also manages members, credentials, budget caps, service keys,
+    tenant settings and project purge.
+- **Operator** is a flag on `users` (`users.operator`), not a tenant role. It
+  covers daemon-wide administration (tenants, user accounts, daemon health
+  and shutdown) and, per **CLOCHE-A213**, it is a **superuser**: an operator
+  can see and act in every tenant with the rights of that tenant's `admin`,
+  without being a member. This makes support easy for a self-hosted team.
+
+**Consequences of CLOCHE-A213**, settled here from the ruling and part 1:
+
+- An operator acting in a tenant goes through the same scoped store path as
+  anyone else (4.2): the request's principal carries the chosen tenant, and
+  the adapter sets `cloche.tenant_id` to it. Operator access is *not* the
+  RLS-bypassing maintenance role, so a missed scope still returns nothing.
+- Operator access does not appear in the tenant's member list. What an
+  operator *changes* is attributed to them, as any action is (a run's
+  starter, a revoked key's revoker), and it is written to the daemon-wide
+  audit log and the tenant's (14). Operator *reads* are not reported to the tenant; that is
+  the trade the ruling accepted.
+- Nobody, an operator included, can read back a stored credential's secret
+  (4.6). The superuser can replace a credential, not exfiltrate it through
+  the application.
+- **Known gap for hosted use.** A superuser operator does not fit the
+  hostile-tenant model of CLOCHE-A182: tenants cannot know who reads their
+  code. As with the shared runtime (4.5), this is acceptable for the
+  self-hosted shape and must change before Cloche is offered to unrelated
+  customers. The permission table (below) keeps operator access as one
+  separate column, so that later change is a change to one column, not to
+  every check.
+
+A tenant always has at least one `admin`. Removing or demoting the last one is
+refused.
+
+On a `single_user` daemon (4.4) the install-created user is both the
+tenant's `admin` and an operator, so nothing is ever refused to them.
+
+### 9.2 Permission matrix
+
+✓ = allowed. "Own" = only the caller's own items. Roles per CLOCHE-A214; the
+operator column per CLOCHE-A213. "Operator" means an operator acting without
+a membership; an operator who is also a member gets the union of both.
+
+| Action | viewer | member | admin | operator |
+|---|---|---|---|---|
+| View projects, tasks, runs, logs, diffs, usage, ledger, attention, intent docs | ✓ | ✓ | ✓ |✓ |
+| Stream logs, open run console read-only | ✓ | ✓ | ✓ |✓ |
+| Start, stop, resume and extract runs; `run-once`, `trigger`, release/close tasks | | ✓ | ✓ |✓ |
+| Enable, disable, resume the loop; quiesce runs | | ✓ | ✓ |✓ |
+| Answer questions and help threads; reply to threads | | ✓ | ✓ |✓ |
+| Create and update tasks; post signals | | ✓ | ✓ |✓ |
+| Read/write context keys | | ✓ | ✓ |✓ |
+| Delete containers of the tenant's runs | | ✓ | ✓ |✓ |
+| Register a project, `set-remote`, `repo add` (registration side), trigger sync | | ✓ | ✓ |✓ |
+| Purge a project, delete a project | | | ✓ |✓ |
+| Create, replace, delete agent and git credentials; set budget caps (4.6, 4.7) | | | ✓ |✓ |
+| See that a credential exists (kind, name, created, last used) | | ✓ | ✓ |✓ |
+| Read a credential's secret value | | | | |
+| Invite, remove members; change roles | | | ✓ |✓ |
+| Create, list, revoke **service keys** of the tenant (10.4, CLOCHE-A218) | | | ✓ | ✓ |
+| Tenant settings (help channels, git identity, concurrency) | | | ✓ |✓ |
+| Manage own API keys and own web sessions | ✓ | ✓ | ✓ | ✓ |
+| Create, rename, suspend, delete tenants | | | | ✓ |
+| Create, suspend, delete user accounts; set operator flag | | | | ✓ |
+| Add the first admin to a new tenant | | | | ✓ |
+| Daemon status, version, `Shutdown`, daemon-wide maintenance | | | | ✓ |
+| Read and act in any tenant without being a member (CLOCHE-A213) | | | | ✓ |
+
+Nobody, including an admin or an operator, can read back a stored
+credential's secret (4.6). It can only be replaced.
+
+Every gRPC method and HTTP route maps to exactly one row. The mapping is a
+table in code (method name → required permission), checked by one
+interceptor (gRPC) and one middleware (HTTP). A method missing from the table
+is refused, so a new RPC cannot ship unauthenticated by accident. A test
+enumerates the registered gRPC methods and HTTP routes and fails on any that
+is not in the table.
+
+## 10. API keys
+
+### 10.1 Shape and storage on the daemon
+
+An API key is a random secret with a visible prefix and lookup ID:
+
+```
+clo_<kind>_<key_id>_<secret>
+    kind:   u (user key), s (service key)
+    key_id: 12 base32 chars, public, used for lookup and display
+    secret: 32 random bytes, base32
+```
+
+The prefix makes leaked keys easy to find with secret scanners and in logs.
+The daemon stores only `key_id` and `SHA-256(secret)` (a slow hash buys
+nothing for 256-bit random secrets), and compares in constant time, as the
+signal token does today. A key cannot be shown again after it is issued.
+
+`api_keys` table:
+
+| Column | Meaning |
+|---|---|
+| `key_id` | public ID, primary key |
+| `secret_hash` | SHA-256 of the secret |
+| `kind` | `user` or `service` |
+| `user_id` | owner, for user keys |
+| `tenant_id` | the one tenant the key acts in (CLOCHE-A216); null only for an operator key (10.2) |
+| `role` | the most the key may do: for a user key at most the owner's current role in that tenant (or `admin` if the owner is an operator, CLOCHE-A213), checked on every request, so demoting a user demotes their keys |
+| `project_id` | optional, service keys only: confines the key to one project |
+| `scopes` | optional, service keys only: `signals:write`, `tasks:write`, `questions:write`, `read` (CLOCHE-A218) |
+| `name` | human label, e.g. `laptop`, `ci-github` |
+| `created_at`, `created_by`, `expires_at`, `last_used_at`, `last_used_ip`, `revoked_at` | lifecycle and audit |
+
+API keys are a tenant table and carry RLS like the rest (4.2), except that
+the authentication lookup by `key_id` runs before a tenant is known, in the
+daemon-only role.
+
+### 10.2 Scope
+
+**A user key acts in exactly one tenant** (CLOCHE-A216). A user in three
+tenants holds three keys, one per CLI profile (11.1). A stolen key exposes one
+tenant, and the tenant's admin can see and revoke it (member keys are listed
+on the tenant's member page). The profile fixes the tenant, so no `--tenant`
+flag is needed on each call.
+
+Operator keys follow the same rule:
+
+- Daemon-wide operator methods (tenants, accounts, `Shutdown`, 9.2) need a
+  key with **no tenant** (`tenant_id` null), owned by an operator. It can
+  call only operator methods.
+- To act inside a tenant, an operator who is not a member creates a key for
+  that tenant like anyone else (`cloche login` picks the tenant, 11.2). Its
+  role is `admin` while the owner keeps the operator flag (CLOCHE-A213), and
+  it is listed on that tenant's key page like any other key acting there, so
+  the tenant's admins can see and revoke it. Clearing the operator flag
+  demotes such keys to nothing, and they stop working.
+- On a `single_user` daemon, the one local key is issued with both the
+  tenant and the operator capability, so the laptop user has one key.
+
+### 10.3 Lifecycle
+
+- **Issue.** From the CLI login flow (11.2, CLOCHE-A219), from the web UI (key page), or
+  `cloche auth key create --name <n> [--role viewer] [--expires 90d]`. A key
+  is shown once.
+- **Expiry** (CLOCHE-A217). Every key has an expiry, 90 days by default. A
+  tenant admin may set a tenant maximum (default 1 year), and the CLI warns
+  from 14 days before expiry. Tenantless operator keys use a daemon-wide
+  maximum with the same default, set in the daemon config. The laptop key from the install
+  script is the exception: it does not expire, because it never leaves the
+  machine and a laptop user should not be locked out by a calendar.
+- **Rotation.** `cloche auth rotate [--profile p]` creates a new key with the
+  same tenant, role and name, stores it in the profile, then revokes the old
+  one. There is no overlap window for user keys: the CLI swaps atomically.
+  Service keys rotate with an optional overlap (`--grace 24h`), so an
+  external system can be updated before the old key stops working.
+- **Revocation.** `cloche auth key revoke <key_id>`, or the web UI. It takes
+  effect on the next request: there is no cache of key validity longer than
+  a few seconds. Who can revoke: the owner (own keys), a tenant admin (any
+  key acting in the tenant), an operator (any key, CLOCHE-A213; recorded in
+  the daemon-wide audit log and in the tenant's).
+- **Removal of a member** revokes their keys for that tenant. Suspending a
+  user account revokes all their keys and sessions.
+- **Last use** (`last_used_at`, IP) is updated at most once a minute per key
+  and shown in key lists, so stale keys are easy to spot.
+
+### 10.4 Service keys
+
+Some callers are not people: a GitHub webhook relay posting signals, CI
+creating tasks, a script answering questions. Today they use the per-project
+signal token. **Tenant-owned service keys** replace it (CLOCHE-A218). A
+service key belongs to the tenant, not to a person, so it survives people
+leaving. It can be confined to one project and to scopes (`signals:write`,
+`tasks:write`, `questions:write`, `read`), and its role is at most `member`.
+A tenant admin creates, lists, rotates and revokes them. Signal intake,
+`tasks/create|update` and `questions/*` accept a service key with the
+matching scope, or a user key with `member` or above.
+
+### 10.5 Storage on the client
+
+The CLI keeps keys in `~/.config/cloche/credentials` (TOML, one table per
+profile), created with mode `0600` in a `0700` directory, the same pattern as
+`signal-tokens/` today. It never writes a key to `config`, the project repo,
+or the environment of a run. `CLOCHE_API_KEY` in the environment overrides
+the file, for CI. OS keychain storage is not in this part. It can be added
+later behind the same lookup.
+
+## 11. The CLI and a remote daemon
+
+### 11.1 Profiles and targeting
+
+The CLI's connection settings move from `CLOCHE_ADDR` alone to **profiles** in
+`~/.config/cloche/config`:
+
+```toml
+default_profile = "work"
+
+[profile.local]
+url    = "https://127.0.0.1:50051"   # written by the install script
+tenant = "me"
+
+[profile.work]
+url    = "https://cloche.example.org"
+tenant = "platform"
+```
+
+Resolution, first match wins: flags (`--profile`, `--url`, `--tenant`), then
+environment (`CLOCHE_PROFILE`, `CLOCHE_URL`, `CLOCHE_TENANT`, and
+`CLOCHE_ADDR` as a deprecated alias of `CLOCHE_URL`), then
+`default_profile`. The key comes from the profile's entry in `credentials`,
+or `CLOCHE_API_KEY`. The key already fixes the tenant (CLOCHE-A216), so `tenant` in a profile is a check, not a
+choice: a mismatch is an error that names both.
+
+`cloche status` and `cloche doctor` print the profile, URL, tenant, user and
+key expiry they used.
+
+**Which project.** Remote users have no meaningful cwd (4.3). The CLI names
+a project with `--project <slug>`. Without it, it looks for a project repo
+in the cwd (a directory with `.cloche/`) and asks the daemon for the
+tenant's project whose `config_url` matches that repo's `origin` URL or, on a
+`single_user` daemon, its path (CLOCHE-A206). No match, or more than one, is
+an error that lists the candidates. The CLI no longer sends `project_dir`.
+
+### 11.2 Login flow
+
+**Browser approval, with paste as a fallback** (CLOCHE-A219).
+
+```
+$ cloche login https://cloche.example.org
+Open https://cloche.example.org/cli-login?code=WDJB-MJHT and approve.
+Waiting... approved by alice in tenant "platform".
+Saved profile "cloche-example-org" (key clo_u_7Q2M…, expires 2027-03-04).
+```
+
+1. The CLI calls an unauthenticated `StartCLILogin` with a key name and its
+   hostname, and gets a short user code, a device code and a poll interval.
+2. The user opens the URL, logs in to the web UI if needed (12.1), picks a
+   tenant (if they are in several; an operator may pick any tenant,
+   CLOCHE-A213) and a role (at most their own), and
+   approves. The page shows the code, the CLI hostname and the request time,
+   so the user can tell it is their own request.
+3. The CLI polls `PollCLILogin` with the device code and receives the new key
+   once. Codes expire after 10 minutes and are single-use.
+
+Fallback: `cloche login <url> --key -` reads a key that the user created on
+the web key page, for machines without a browser.
+
+On a laptop, the install script creates the user and tenant (4.4) and
+writes the `local` profile and its key directly. There is no login step
+(CLOCHE-A184). `cloche init` checks that the profile works, and repairs it by
+issuing a new local key if the daemon's database has none for it (it runs on
+the daemon's host as the daemon's OS user, which is what authorises it).
+
+### 11.3 Transport security
+
+API keys and session cookies are bearer credentials, so they must not cross
+a network in clear. **The daemon serves TLS itself** on both the gRPC and
+HTTP listeners (CLOCHE-A220).
+
+- An operator configures `[daemon.tls] cert` and `key` (their own CA or a
+  public certificate), or puts a reverse proxy in front and binds the daemon
+  to loopback.
+- The daemon **refuses to start** with a non-loopback listener in plain text,
+  unless `[daemon.tls] insecure_behind_proxy = true` declares that a proxy
+  terminates TLS (then it trusts `X-Forwarded-*` only from configured proxy
+  addresses).
+- On a laptop, the install script generates a self-signed certificate for
+  `localhost`, `127.0.0.1` and `host.docker.internal`, and pins it in the
+  `local` profile (`ca = …`), so laptop traffic is encrypted with no user
+  step. Containers get the same CA.
+- The CLI verifies certificates normally, and a profile may pin a CA file for
+  private CAs. There is no "skip verification" flag.
+
+The gRPC listener must stay reachable from containers (that is why it binds
+`0.0.0.0` today). With every RPC authenticated (9.2) and TLS on, that
+exposure no longer hands out control of the daemon.
+
+## 12. Authentication of each kind of caller
+
+Every request ends up with a **principal**: `{kind, user_id | key_id |
+run_id, tenant_id, project_id?, role or scopes}`. The gRPC interceptor and
+the HTTP middleware build it, the permission table (9.2) checks it, and the
+store scope (4.2) comes from it.
+
+| Caller | Presents | Principal |
+|---|---|---|
+| CLI user | `authorization: Bearer clo_u_…` (gRPC metadata or HTTP header) | user, key's tenant and role |
+| Web UI user | session cookie (12.1) | user, the tenant selected in the UI, membership role (`admin` for an operator, CLOCHE-A213) |
+| External system | `Bearer clo_s_…` | service key, tenant, optional project, scopes |
+| Container step, DRA wake-up | run credential (12.2) | run, its tenant and project, run scopes |
+| Host step | run credential (12.3) | run, its tenant and project, host-run scopes |
+| Runner (part 3) | runner key over TLS (12.5) | runner |
+
+### 12.1 Web UI login
+
+**Local passwords now, OIDC as a second login provider later**, both feeding
+the same session model (CLOCHE-A215). OIDC (Google, Okta, Keycloak) is a
+later provider that creates the same sessions; it is not built in this part.
+
+- Passwords are hashed with argon2id. Login attempts are rate-limited per
+  account and per source address. Accounts are created by invitation: an
+  operator (new tenant's first admin) or a tenant admin creates an invite,
+  which yields a one-time link, valid 7 days, where the invitee sets a
+  password. An existing account that is invited to a second tenant just gets
+  the membership (CLOCHE-A183).
+- Password reset is an operator or tenant-admin action that issues a fresh
+  one-time link. There is no email in this part, so links are passed on by
+  hand.
+- On a laptop the user never types a password: `cloche dashboard` (an
+  authenticated CLI call) asks the daemon for a one-time login link, valid 60
+  seconds, and opens it. This works on every daemon, so a CLI user can always
+  reach the UI without a password.
+- **Sessions** are random IDs in an `HttpOnly`, `Secure`, `SameSite=Lax`
+  cookie, stored server-side (`web_sessions`: hashed ID, user, selected
+  tenant, created, last seen, expiry). Idle timeout 12 hours, absolute 7
+  days. Logout and revocation delete the row. A user can list and end their
+  sessions.
+- **CSRF.** State-changing routes require a matching `Origin` (as the removed
+  `cae6ee6` implementation did) and a JSON content type. Bearer-key requests
+  are exempt, because a browser cannot attach them by itself.
+- **Tenant switching.** The UI shows a tenant picker for users with several
+  memberships, and for operators, whose picker lists every tenant
+  (CLOCHE-A213). The selected tenant is part of the session, and every page
+  and API call is scoped by it. Project URLs carry the tenant slug
+  (`/t/<tenant>/<project>/…`), so a shared link opens the right tenant or
+  fails with *not found*.
+
+### 12.2 Containers and DRAs: the run credential
+
+Today two HMAC credentials (MCP and DRA) cover HTTP, and container gRPC calls
+have none. This part unifies them into one **run credential** and puts it on
+every call a run makes:
+
+- `internal/runauth` (replacing `mcpauth` and `draauth`) mints signed claims
+  `{v, run_id, attempt_id, task_id, tenant_id, project_id, kind, dra?,
+  scopes}` with a per-kind domain-separation prefix, under the daemon's
+  start-time secret as today. `kind` is `container`, `dra` or `host`.
+- The daemon injects one token, `CLOCHE_RUN_TOKEN`, into every container.
+  `cloche-agent`, `clo` and the agent session client send it as gRPC
+  metadata. The `/mcp` endpoint and `/api/dra/*` accept it in place of
+  `CLOCHE_MCP_TOKEN` and `CLOCHE_DRA_TOKEN`, which stay as aliases for one
+  release.
+- Container RPCs (`AgentSession`, `GetContextKey`, `SetContextKey`,
+  `ListContextKeys`, `GetStepInputs`, `AskHelp`, `Complete`) take `run_id`,
+  `task_id` and `attempt_id` **from the credential**, and ignore or reject
+  request fields that disagree. This closes the cross-run gap in section 7.
+- A run credential is honoured only while its run is active (as `draauth`
+  is today) and can call only the methods for its `kind`. A container
+  credential cannot start runs, list projects or read another run. A `dra`
+  credential keeps today's DRA API scope.
+- The secret stays per daemon start. A restart fails running runs anyway.
+
+### 12.3 Host steps and the tenant host container
+
+Host steps call the CLI (`cloche run`, `cloche tasks create`, `cloche
+questions ask`, …) and today authenticate, where they do at all, with the
+signal token read from the daemon's disk.
+
+- Every host step process gets `CLOCHE_RUN_TOKEN` of kind `host`, plus
+  `CLOCHE_URL`, in its environment. The CLI uses it when no user key is
+  configured. A `host` credential acts as `member` in the run's tenant,
+  limited to the run's project, for as long as the host run is active. That
+  is what the autonomous loop needs (start child runs, create and update
+  tasks, ask questions), and no more: it cannot manage members, keys or
+  credentials, or purge.
+- This is identical on a `single_user` daemon (steps on the host) and in a
+  **tenant host container** (CLOCHE-A195). The tenant host container itself
+  holds no standing credential: the daemon starts each host step in it with
+  that step's run credential. This is the "credential scoped to the tenant"
+  that 4.5 asked part 2 to define.
+- Scripts that today run `cloche signals token` to get a bearer for
+  `curl` use `$CLOCHE_RUN_TOKEN` instead.
+
+### 12.4 Daemon-internal calls
+
+The daemon calling itself (the engine dispatching through its own gRPC
+server, the orchestration loop) does not go over the network and needs no
+token. Daemon-wide maintenance keeps the separate RLS-bypassing role of 4.2.
+
+### 12.5 Runners (part 3)
+
+Part 3 designs remote workflow runners. For identity, this part fixes only:
+
+- A runner **enrols** with a one-time enrolment code (valid 1 hour) created
+  by whoever may own runners, and receives a **runner key**
+  (`clo_r_<key_id>_<secret>`, stored hashed like API keys, rotatable and
+  revocable, `last_used` tracked).
+- The runner connects out to the daemon over TLS (11.3) and presents the
+  runner key. The daemon never trusts a runner's claims about tenants: it
+  sends each job with its run credentials (12.2), which the runner passes to
+  the job's containers unchanged.
+- Whether runners belong to a tenant or to the operator, and so who creates
+  enrolment codes, is a part 3 question. It does not change the mechanism.
+
+## 13. Disposition of existing mechanisms
+
+| Mechanism | Disposition |
+|---|---|
+| Unauthenticated gRPC | **Replaced.** Every method needs a principal (12) and a permission (9.2). Clients switch from `insecure.NewCredentials()` to TLS (11.3) plus a bearer key |
+| Unauthenticated dashboard | **Replaced** by web sessions (12.1). `docs/SAFETY.md` "bind it to loopback" advice is rewritten |
+| Dashboard token (`cae6ee6`, removed in `80d176c`) | **Not revived.** Its Origin check carries into 12.1. Its daemon-wide shared token is replaced by per-user login |
+| Signal token (`internal/signal/token.go`, `cloche signals token`) | **Replaced** by service keys (10.4, CLOCHE-A218) for external systems and by `CLOCHE_RUN_TOKEN` (12.3) for host steps. The migration (4.8) turns each existing project token into a service key of that project with scopes `signals:write`, `tasks:write`, `questions:write`, *keeping the same secret value accepted* under its old `clo_sig_` form (looked up by its hash, since it has no key ID) until it is rotated, so configured webhooks keep working. `cloche signals token` becomes `cloche auth service-key …`, with the old command printing the replacement for one release |
+| `internal/mcpauth` | **Absorbed** into `internal/runauth` (12.2). `CLOCHE_MCP_TOKEN` stays as an alias for one release |
+| `internal/draauth` | **Absorbed** into `internal/runauth` as kind `dra`, with tenant and project IDs instead of the path (4.2). `CLOCHE_DRA_TOKEN` stays as an alias for one release |
+| Slack app tokens (`[[help.channel]] app_token_env`) | **Not an inbound credential**, so out of this mechanism. They become tenant credentials (4.6) with the per-tenant help config (4.5) |
+
+## 14. Migration and laptop installs
+
+Added to part 1's migration (4.8) and install script (4.4):
+
+1. The install-created user gets the tenant's `admin` role and the operator
+   flag (9.1, CLOCHE-A213, CLOCHE-A214).
+2. The install script generates the local TLS certificate (11.3), issues a
+   non-expiring local user key (10.3, exempt from CLOCHE-A217), and writes the `local` profile and
+   `credentials` file (11.1). The user sees no prompt beyond 4.4's.
+3. Each signal token in `signal-tokens/` becomes a service key (13), mapped
+   to its project through the same `project_dir` mapping as step 3 of 4.8.
+   The directory is kept as a backup and no longer read.
+4. Old CLIs (no key, plain gRPC) get a clear error naming `cloche login` or
+   the install script.
+
+An audit log (`auth_events`: logins, failed logins, key created, rotated,
+revoked, role changes, invitations) is written per tenant, and operator-level
+events daemon-wide. Every state-changing action an operator takes inside a
+tenant without being a member is written to both. Operator reads are not
+logged to the tenant (9.1, CLOCHE-A213). Tenant admins see their tenant's
+events in the UI.
+
+## 15. Open questions for part 2
+
+None. Questions I1 to I8 were asked in Saga batch CLOCHE-B52 and answered:
+I1 (CLOCHE-A213), I2 (CLOCHE-A214), I3 (CLOCHE-A215), I4 (CLOCHE-A216), I5
+(CLOCHE-A217), I6 (CLOCHE-A218), I7 (CLOCHE-A219), I8 (CLOCHE-A220).
+
+Settled here without a question, because existing code, docs or rulings
+already decide them:
+
+- Every request is authenticated, laptop included: the gRPC port binds all
+  interfaces so containers can reach it (`config.DefaultAddr`), so
+  "loopback is trusted" does not hold, and CLOCHE-A184 already expects
+  `cloche init` to set up local credentials.
+- Keys are stored hashed on the daemon and in a `0600` file on the client,
+  following the signal token's existing pattern (`internal/signal/token.go`,
+  `docs/SAFETY.md`).
+- Run credentials stay stateless HMACs under a per-start secret, the design
+  `mcpauth` and `draauth` already use, extended with tenant and project IDs
+  as 4.2 requires.
+- How a superuser operator reaches a tenant (9.1, 10.2): through the normal
+  scoped path with that tenant's ID, never the RLS-bypassing maintenance
+  role, and through ordinary one-tenant keys. Both follow from CLOCHE-A213
+  together with 4.2 and CLOCHE-A216.
+
+## 16. Rulings applied (part 2)
+
+| Question | Ruling | Applied in |
+|---|---|---|
+| CLOCHE-Q208 Cross-tenant operator? | CLOCHE-A213: operator is a superuser who can see and act in every tenant; known gap for hosted use | A2, 9.1, 9.2, 10.1, 10.2, 10.3, 11.2, 12, 12.1, 14 |
+| CLOCHE-Q209 Tenant roles | CLOCHE-A214: `admin`, `member`, `viewer` | 9.1, 9.2, 14 |
+| CLOCHE-Q210 Web UI login | CLOCHE-A215: argon2id passwords by invite link now, OIDC later on the same sessions | 12.1 |
+| CLOCHE-Q211 Key bound to one tenant? | CLOCHE-A216: one tenant per key | 10.1, 10.2, 11.1 |
+| CLOCHE-Q212 Key expiry | CLOCHE-A217: 90 days default, tenant maximum (default 1 year), 14-day warning, laptop key exempt | 10.3, 14 |
+| CLOCHE-Q213 Replacement for signal tokens | CLOCHE-A218: tenant service keys, optionally per project, scoped, at most `member` | 9.2, 10.1, 10.4, 13, 14 |
+| CLOCHE-Q214 Getting a key into the CLI | CLOCHE-A219: browser approval, `--key -` paste fallback | 10.3, 11.2 |
+| CLOCHE-Q215 TLS | CLOCHE-A220: the daemon serves TLS; refuses plain text off loopback; self-signed and pinned on laptops | 11.3 |
