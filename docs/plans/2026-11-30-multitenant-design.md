@@ -1,7 +1,7 @@
 # Multitenant Cloche: Design
 
-Status: **parts 1 and 2 of 5 (tenancy model; identity and access),
-complete.** No question for either part is open.
+Status: **parts 1 to 3 of 5 (tenancy model; identity and access; remote
+workflow runners) complete.**
 
 Part 1: five Saga batches are answered: CLOCHE-B37 (CLOCHE-Q163 to
 CLOCHE-Q170), CLOCHE-B42 (CLOCHE-Q188 to CLOCHE-Q192), CLOCHE-B48
@@ -12,16 +12,28 @@ id (`CLOCHE-Ann`). No question for part 1 is open.
 Part 2: one Saga batch is answered: CLOCHE-B52 (CLOCHE-Q208 to CLOCHE-Q215).
 Its rulings are applied in sections 9 to 14 and listed in section 16.
 
+Part 3: two Saga batches are answered: CLOCHE-B53 (CLOCHE-Q216 to
+CLOCHE-Q219) and CLOCHE-B54 (CLOCHE-Q220 to CLOCHE-Q226). Their rulings are
+applied in sections 17 to 27 and listed in section 29. No question for part 3
+is open.
+
 Parts of the design:
 
 1. **Tenancy model: tenants, project ownership, users** (sections 1 to 6)
 2. **User roles, authentication and API keys for the remote CLI** (sections 7
    to 16)
-3. to 5. To be written by later tasks
+3. **Remote workflow runners** (sections 17 to 29)
+4. to 5. To be written by later tasks
 
 (The part 2 task edited this status block and the parts list above, and the
-two forward references to part 2 in 4.5 and 4.1. Nothing else in part 1 was
-changed.)
+two forward references to part 2 in 4.5 and 4.1. The part 3 task edited this
+status block and parts list again. Nothing else in parts 1 and 2 was
+changed, except two rows part 3 adds to the matrix of 9.2 for runner pools
+(CLOCHE-A226; marked there). Part 3 also replaces the `RuntimeFor` lookup
+that 4.5 names, turns 4.5's tenant host container into a host environment,
+and relaxes 4.6's "credentials only per container" for host environments
+(CLOCHE-A228); it says so in 19.3, 25.1 and 25.3 instead of editing 4.5 and
+4.6.)
 
 ---
 
@@ -680,6 +692,8 @@ a membership; an operator who is also a member gets the union of both.
 | Invite, remove members; change roles | | | ✓ |✓ |
 | Create, list, revoke **service keys** of the tenant (10.4, CLOCHE-A218) | | | ✓ | ✓ |
 | Tenant settings (help channels, git identity, concurrency) | | | ✓ |✓ |
+| Create, configure, drain, delete the tenant's **own runner pools**; create their enrolment codes; revoke their runners (21.1; second phase, CLOCHE-A226) *(added by part 3)* | | | ✓ | ✓ |
+| Create, configure, drain, delete **operator runner pools**; choose the tenants they serve; revoke any runner (21.1, CLOCHE-A226) *(added by part 3)* | | | | ✓ |
 | Manage own API keys and own web sessions | ✓ | ✓ | ✓ | ✓ |
 | Create, rename, suspend, delete tenants | | | | ✓ |
 | Create, suspend, delete user accounts; set operator flag | | | | ✓ |
@@ -1080,3 +1094,1058 @@ already decide them:
 | CLOCHE-Q213 Replacement for signal tokens | CLOCHE-A218: tenant service keys, optionally per project, scoped, at most `member` | 9.2, 10.1, 10.4, 13, 14 |
 | CLOCHE-Q214 Getting a key into the CLI | CLOCHE-A219: browser approval, `--key -` paste fallback | 10.3, 11.2 |
 | CLOCHE-Q215 TLS | CLOCHE-A220: the daemon serves TLS; refuses plain text off loopback; self-signed and pinned on laptops | 11.3 |
+
+---
+
+# Part 3: Remote workflow runners
+
+Part 3 lets a deployed Cloche run workflows on machines other than the
+daemon's. It defines the runner model and its connection types, how runners
+enrol, are scheduled and fail, how source, results, logs, container-to-daemon
+traffic and secrets move between daemon and runner, where host workflows run,
+and how tenants are kept apart on a runner. It builds on part 1's tenants and
+isolation table (4.5) and on part 2's runner identity (12.5), TLS (11.3) and
+run credentials (12.2).
+
+**Status of this part: complete.** Both batches are answered: CLOCHE-B53
+(CLOCHE-Q216 to CLOCHE-Q219) and CLOCHE-B54 (CLOCHE-Q220 to CLOCHE-Q226).
+CLOCHE-A221 and CLOCHE-A223 shape the architecture: the daemon manages
+local and remote runners through one abstraction, and a tenant's host
+environment is a container image with a command-and-control shim that can
+live on a machine other than the daemon's. The second batch settles the
+rest: the daemon's own machine is reached through a local `cloche-runner`
+too (CLOCHE-A225); pools are owned by operators first and by tenants in a
+second phase (CLOCHE-A226); one host environment per tenant (CLOCHE-A227),
+holding its own working copies and its tenant's host credentials
+(CLOCHE-A228), on an extensible image (CLOCHE-A229), placeable on remote
+runners from v1 (CLOCHE-A230); and the `local` pool serves tenants by
+default (CLOCHE-A231). Section 29 lists every ruling.
+
+## 17. Problem: where runs execute today
+
+Every container a run uses, and every host step, runs on the daemon's own
+machine:
+
+- **One runtime, chosen at start.** `cmd/cloched/main.go:initRuntime` picks
+  one `ports.ContainerRuntime` from `[daemon] runtime` / `CLOCHE_RUNTIME`:
+  `docker` (`internal/adapters/docker`) or `local`
+  (`internal/adapters/local`, which runs `cloche-agent` as a plain host
+  process, with no container). The gRPC server and the container pool
+  (`internal/adapters/docker/pool.go`) hold that one value.
+- **The Docker adapter is the `docker` CLI on the daemon host.** Every
+  operation is `exec.Command("docker", …)`: `create`, `cp`, `start`, `logs
+  -f`, `wait`, `commit` (`runtime.go`, `extract.go`, `build.go`).
+- **It assumes a shared filesystem.** `ports.ContainerConfig` carries host
+  paths: `ProjectDir` (a clean-snapshot clone, tarred into `/workspace` by
+  `copyProjectToContainer`), `HostProjectDir` (bind-mounted as
+  `.cloche/runs/<run-id>`), `ExtraDirs` (local-path modules copied in),
+  `Volumes` (a DRA's named session volume). Results come back the same way:
+  `CopyFrom` of `.cloche/output` (`executor.go`), `CopyTarFrom` of
+  `/workspace` for per-step snapshots (`snapshot.go`), and `docker cp` into a
+  host worktree for extraction (`extract.go`). Images are built from the
+  project's Dockerfile on the daemon host (`build.go:EnsureImageWithOutput`).
+- **Containers dial back to the daemon.** The in-container agent opens the
+  `AgentSession` stream and calls `GetContextKey`, `SetContextKey`,
+  `GetStepInputs`, `AskHelp` and `Complete` on the daemon's gRPC port,
+  reached as `host.docker.internal:50051` through `--add-host
+  host.docker.internal:host-gateway` (`runtime.go`). The prompt adapter calls
+  `/mcp`, and DRA wake-ups call `/api/dra/*`, on the HTTP port. Locked (DRA)
+  containers reach those ports through their egress sidecar's
+  `ForwardAddrs` (`ports.LockedConfig`).
+- **Host steps are processes of the daemon.** `internal/host/executor.go`
+  runs script and poll steps with `exec.CommandContext(ctx, "sh", "-c", …)`
+  in the project directory, and agent steps through the prompt adapter, all
+  inside `cloched`. The same executor writes run context straight into the
+  store (`Store.SetContextKey`) and registers poll steps with the in-process
+  `PollCoordinator`. Part 1 moves these processes into a tenant host
+  container on shared daemons (4.5, CLOCHE-A195), still on the daemon host.
+- **Credentials come from the daemon's environment.** `ANTHROPIC_API_KEY`
+  is passed through from the daemon's environment, and the filtered
+  `~/.claude` is `docker cp`'d in (`authfiles.go`). Part 1 replaces these
+  with per-tenant credentials (4.6, CLOCHE-A188).
+- **Containers outlive a run on the same host.** Failed runs and
+  `--keep-container` runs keep their container for inspection, `DeleteContainer`
+  and resume (`Commit` turns it into an image). DRA wake-ups reuse a named
+  volume between wake-ups.
+
+So one machine's CPU, memory and disk cap every tenant's concurrency, and
+every tenant's code runs next to the daemon's database, data root and master
+key file (4.6).
+
+## 18. Goals and non-goals
+
+Goals:
+
+- W1. Containers of a run, and a tenant's host steps, can execute on
+  **remote machines (runners)**, with the engine, executor decisions and
+  workflow DSL unchanged.
+- W2. **One runner abstraction in the daemon** that manages local and remote
+  runners alike (CLOCHE-A221), reached through several **connection types**
+  (local, static, SSH now; AWS, GCP next, CLOCHE-A222), with a stated way to
+  add more.
+- W3. Defined **enrolment, authentication, scheduling, capacity and failure
+  handling** for runners.
+- W4. A defined path for each kind of data: source, images, secrets, run
+  files, logs, container-to-daemon traffic (KV, agent session, MCP, DRA),
+  results and snapshots.
+- W5. **Host and container workflows stay separate**, but a tenant's **host
+  environment** is a container image driven by a shim, placed like any other
+  environment, so it may live off the daemon's machine (CLOCHE-A223).
+  **Tenant isolation on runners** holds the line part 1 drew (4.5,
+  CLOCHE-A186).
+- W6. A laptop install behaves exactly as today: everything runs on the
+  laptop, with no network hop and no setup (CLOCHE-A184).
+
+Non-goals:
+
+- Changing the workflow DSL or the container image contract (as in part 1).
+- An image registry. Runners build images themselves (23.3). A registry can
+  be added later as a cache.
+- Kubernetes or Nomad as a runner type. Section 20.3 shows how such a type
+  would be added; none is designed here.
+- Moving the daemon itself, its database or its own project clones off the
+  daemon host. High availability stays out of scope (section 3).
+- Running the host workflow *engine* outside the daemon. The daemon keeps
+  deciding which host step runs next; only the step's processes move (19.5).
+- The web UI screens for runners and pools. This part defines the model and
+  API they use (part 4 builds tenant administration screens).
+
+## 19. Runner architecture
+
+### 19.1 Terms
+
+| Term | Meaning |
+|---|---|
+| **Environment** | A place where a workflow's processes execute, driven through a shim. Two kinds: a **run container** (one per run of a container workflow, today's agent container) and a **host environment** (long-lived, runs a tenant's host workflows, CLOCHE-A223). |
+| **Shim** | The process inside an environment that the daemon commands. In a run container it is today's `cloche-agent`. In a host environment it is `cloche-agent host` (19.5). Both talk to the daemon only over the run-credential-authenticated session (12.2, 12.3). |
+| **Runner** | A `cloche-runner` process on a machine with a Docker engine. It creates, supervises and removes environments on that machine for the daemon. A runner is a principal of its own (12.5). |
+| **Runner manager** | The daemon component (`internal/runners`) that is the single abstraction over every runner, local or remote (CLOCHE-A221): it tracks runners, places environments, and starts and stops machines through providers. |
+| **Pool** | A named set of runners with one connection type and one owner, and the settings to grow and shrink it. Placement picks a pool, then a runner in it. |
+| **Connection type** | How a pool's runners come to exist and reach the daemon: `local`, `static`, `ssh`, `aws`, `gcp` (section 20). Implemented by a *provider*. |
+| **Placement** | The runner an environment is bound to. Fixed when it starts, kept for its life (22.3). |
+
+### 19.2 Overview
+
+CLOCHE-A221 asks that runners be managed by a process local to the Cloche
+host, while what they execute may be local or on another machine (an EC2
+instance, an SSH host), with one daemon abstraction for both. CLOCHE-A223
+asks that a tenant's host environment follow the same model as container
+environments: an image with a shim for command and control, which may sit on
+a machine separate from the main Cloche service. The architecture has four
+layers:
+
+1. **Daemon** (`cloched`). The engine, the container executor and the host
+   executor decide what runs, exactly as today. They no longer start
+   processes or containers themselves: they ask the runner manager for an
+   environment.
+2. **Runner manager**, in the daemon. One interface for every runner. It
+   holds the runner connections, the pools and the providers, and chooses
+   placements (section 22).
+3. **Runners**. One `cloche-runner` per machine. The daemon's own machine
+   has one too (the `local` pool), started by `cloched` as a child process
+   (CLOCHE-A225).
+4. **Shims**, one per environment, which run the actual steps and talk back
+   to the daemon through the runner's relay (23.4).
+
+```
+                     ┌──────────────────── daemon host ─────────────────────┐
+ CLI / web UI ─TLS─▶ │ cloched                                              │
+                     │  ├─ engine, container executor, host executor        │
+                     │  │      │ "give me an environment for this run"      │
+                     │  │      ▼                                            │
+                     │  ├─ runner manager ─ pools, placement, providers     │
+                     │  │      │  (static, ssh; aws, gcp next)              │
+                     │  │      │ RunnerService (one protocol, 23.1)         │
+                     │  ├─ PostgreSQL, data_root, master key file           │
+                     │  │      │                                            │
+                     │  └──────┼── unix socket ──▶ cloche-runner (local) ───┼─▶ run containers,
+                     │         │                     (CLOCHE-A225)          │   host environments
+                     └─────────┼────────────────────────────────────────────┘   (same as below)
+                               │  remote runners dial out:
+                               │  one TLS stream each, multiplexed
+             ┌─────────────────▼──────── runner host (static / ssh / EC2) ──────┐
+             │ cloche-runner                                                    │
+             │  ├─ docker adapter (same code as the daemon's today)             │
+             │  ├─ image cache (built here, keyed by content hash)              │
+             │  ├─ relay: one endpoint per tenant network (23.4)                │
+             │  └─ log spool (survives disconnects)                             │
+             │                                                                  │
+             │  ┌──── tenant A network ─────────────┐  ┌── tenant B network ──┐ │
+             │  │ host environment A                │  │ run containers       │ │
+             │  │   shim: cloche-agent host         │  │   shim: cloche-agent │ │
+             │  │ run containers                    │  │                      │ │
+             │  │   shim: cloche-agent              │  │                      │ │
+             │  │      │ gRPC + HTTP                │  │      │               │ │
+             │  │      ▼                            │  │      ▼               │ │
+             │  │ relay endpoint A ─────────────────┼┐ │ relay endpoint B ────┼┐│
+             │  └───────────────────────────────────┘│ └──────────────────────┘││
+             │                                       └───────────┬─────────────┘│
+             │                 tunnelled over the runner's stream to the daemon │
+             └──────────────────────────────────────────────────────────────────┘
+```
+
+The daemon keeps everything authoritative: the database, its clones,
+logs, extraction worktrees, credentials at rest and the master key. A runner
+keeps what its live environments need, a rebuildable image cache, spooled
+log bytes not yet acknowledged, and (for a host environment) the volume that
+holds that environment's working copies and the tenant host credentials the
+environment carries while it runs (25.3, CLOCHE-A228).
+
+### 19.3 Daemon side: one manager, environments resolved per run
+
+Part 1 (4.5) replaced the one global runtime with a `RuntimeFor(tenantID)`
+lookup, as the seam for a separate runtime per tenant (CLOCHE-A186). This
+part replaces that lookup with the runner manager. *(This changes the lookup
+that 4.5 names; 4.5 itself is left unchanged, and its tenant-level mapping
+becomes the pool eligibility of 22.1.)*
+
+- **Container workflows.** The container executor and the container pool ask
+  `RuntimeFor(run)`, which returns a `ports.ContainerRuntime` bound to the
+  run's placement. It is implemented once, by a **runner-backed adapter**
+  (`internal/adapters/runner`), which implements `ports.ContainerRuntime`
+  and the optional interfaces the executor uses (`ImageEnsurerWithOutput`,
+  `ContainerCommitter`, `ContainerCopier`, `TerminalResizer`,
+  `ContainerSizer`, and the pool's `CopyTarFrom`/`CopyTarTo`) by sending
+  commands over the runner's stream (23.1).
+- **Host workflows.** The host executor asks `HostEnvFor(run)` for a new
+  port, `ports.HostEnvironment`, bound to the host environment that serves
+  the run (25.2). Its one essential method is `Exec(ctx, ExecSpec)
+  (Process, error)`: run a command line in a directory with an environment,
+  stream its output, return its exit code. `executeScript`,
+  `runSkipScript`, `runPollScript` and the prompt adapter of
+  `executeAgent` call it in place of `exec.CommandContext`.
+- **What does not change.** The engine, the executors' decisions, the
+  store writes the host executor makes (`SetContextKey`, step results), the
+  `PollCoordinator` and the orchestration loop all stay in the daemon, as
+  they are today. Only process and container execution moves.
+- **No daemon paths cross the boundary.** `ContainerConfig` and `ExecSpec`
+  no longer carry host paths the runtime must open itself. The runner-backed
+  adapter turns each path into a stream before it leaves the daemon (23.2).
+
+Every runner, local or remote, is reached through this one adapter and one
+protocol (CLOCHE-A225). Today's in-process `docker.Runtime` and the process
+runtime become code that `cloche-runner` runs, not code the daemon calls.
+So every laptop exercises the same path a remote runner uses, and the
+difference between working with local and remote environments is kept to
+the transport under the stream (CLOCHE-A231's note). The one behaviour a
+user can see differ is live run-file sharing with a running container: the
+local runner shares the daemon's filesystem and keeps today's bind mount of
+`.cloche/runs/<run-id>`, so laptops see no change (W6, CLOCHE-A184), while
+a remote runner copies the run directory in and back (23.2).
+
+### 19.4 The runner process
+
+`cloche-runner` is a new binary built from this repo. It links the existing
+Docker adapter, so a container started on a runner is created with exactly
+the same `docker create` arguments, wrapper (`gosu`), locked profile and
+egress sidecar as on the daemon host today. It:
+
+- connects to the daemon and keeps one multiplexed gRPC stream open: a
+  remote runner dials out over TLS (12.5); the local runner is started by
+  `cloched` as a supervised child process and connects over a Unix socket in
+  `data_root`, with no key and no TLS (CLOCHE-A225). If it exits, `cloched`
+  restarts it with backoff and treats the gap as a disconnect (24.1);
+- reports its version, OS/architecture, Docker version, capacity and free
+  disk (22.2);
+- creates run containers and host environments, executes the commands the
+  daemon sends for them, and streams their output back;
+- runs a **relay** that carries container-to-daemon traffic over its own
+  connection (23.4), so environments never need a route to the daemon;
+- builds and caches images (23.3);
+- spools output to local disk until the daemon acknowledges it (24.1).
+
+A remote runner holds no database, no daemon clone and no master key. The
+only secret it stores on its own account is its runner key, in a `0600`
+file. The one tenant secret a runner holds beyond a single container or step
+is the host credential set of a host environment it runs, for that
+environment's lifetime (25.3, CLOCHE-A228).
+
+The runner and daemon exchange versions at connect. A runner whose protocol
+major version differs is refused with a message naming the daemon's version.
+The local runner is the daemon's own binary set and never drifts. The `ssh`
+provider (and later `aws` and `gcp`) installs the matching runner binary
+itself (20.1).
+
+**Process mode.** On a `single_user` daemon the local runner can also run
+environments as plain processes of the daemon's user, with no Docker: this
+is today's `CLOCHE_RUNTIME=local` and today's host steps. It is accepted only
+on `single_user` daemons (CLOCHE-A195, 4.4). A shared daemon refuses to start
+a runner in process mode.
+
+### 19.5 The shims
+
+**Run containers** keep today's shim, `cloche-agent`, unchanged: it runs the
+container workflow inside the container and calls back over `AgentSession`.
+
+**Host environments** get a new shim mode, `cloche-agent host`
+(CLOCHE-A223). Unlike a run container, a host environment does not run a
+workflow by itself. It opens a `HostSession` stream to the daemon (through
+the relay) and waits for commands:
+
+| Daemon → shim | Shim → daemon |
+|---|---|
+| `Exec` (step ID, command line, working directory, environment, stdin, timeout, the step's run credential and agent credential) | output chunks with byte offsets, exit code |
+| `Signal` (step ID, TERM/KILL) | acknowledgement |
+| `Sync` (repositories to fetch to a commit, 25.3) | progress, resulting commit IDs |
+| `PutFiles` / `GetFiles` (tar streams of the run directory, 23.2) | tar stream |
+| `Ping` | `Pong` (busy steps, free disk) |
+
+The daemon keeps the host engine and the store, so the decision of what runs
+next, the KV writes, the poll coordinator and the loop's concurrency stay
+exactly where `internal/host` has them today. The shim only executes. This
+reading of "a shim for command and control" (CLOCHE-A223) keeps the host
+executor's direct store and coordinator calls (17) working without a remote
+store API, which running the whole host engine inside the environment, as
+`cloche-agent` does for containers, would need.
+
+The shim authenticates its session with a host-environment credential
+minted by the daemon when it starts the environment, valid only while that
+environment exists and only from its runner (23.4). Each `Exec` carries that
+step's own `host` run credential (12.3) in `CLOCHE_RUN_TOKEN`, so the CLI
+calls a host step makes are authenticated per run, as part 2 designed.
+
+On a `single_user` daemon in process mode, the host shim runs as a process
+of the daemon's user, in the daemon's own clones, so host steps behave as
+they do today (W6, CLOCHE-A184).
+
+## 20. Connection types
+
+### 20.1 The types
+
+All types run the same `cloche-runner` and speak the same protocol (23.1).
+They differ only in how a runner comes to exist and who starts it.
+
+| Type | What it is | Who starts runners | Grows and shrinks | Ships |
+|---|---|---|---|---|
+| `local` | A runner on the daemon's own machine, using its Docker engine (or process mode on `single_user`) | `cloched`, as a child process | No | v1 |
+| `static` | Any machine where someone installed `cloche-runner` and enrolled it with a code (21.1). The baseline every other remote type builds on. | A person, by hand or with their own automation | No | v1 |
+| `ssh` | Hosts listed in the pool by address, SSH user and host key. The daemon SSHes in, installs or upgrades `cloche-runner`, enrols it with a fresh code and starts it as a service. Docker must already be on the host. SSH is used only to bootstrap and repair: the runner still dials out to the daemon over TLS, as every remote runner does (12.5). | The daemon, over SSH | No: a fixed host list | v1 |
+| `aws` | EC2 instances launched from a pool template (AMI or launch template, instance type, subnet, security group, instance profile). The user-data installs Docker if needed and `cloche-runner`, and enrols with a one-time code. | The daemon, through the EC2 API | Yes (22.4) | next |
+| `gcp` | Compute Engine instances, the same shape as `aws` (image, machine type, network, service account, startup script). | The daemon, through the Compute API | Yes (22.4) | next |
+
+Per CLOCHE-A222, `local`, `static` and `ssh` ship in the first version, and
+`aws` and `gcp` follow. Both cloud types are designed here (20.1, 22.4) so
+the provider interface, pool fields and leak sweep are fixed now and the
+follow-up adds only the two providers.
+
+The `ssh`, `aws` and `gcp` providers need credentials of their own: an SSH
+private key, AWS or GCP API credentials. They are stored as credentials of
+the pool's owner (4.6), encrypted under the master key (CLOCHE-A198), and are
+used only by the runner manager on the daemon host. They never reach a
+runner, a host environment or a run container. For an operator pool they are
+operator credentials, held by the daemon outside any tenant and encrypted
+under the master key; for a tenant-owned pool (second phase, 20.2) they are
+credentials of that tenant (4.6), managed by its admins (CLOCHE-A226).
+
+### 20.2 Pools
+
+A pool record holds:
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | Identity |
+| `type` | `local`, `static`, `ssh`, `aws`, `gcp` |
+| `owner` | `operator`, or a tenant ID for a tenant-owned pool (see below) |
+| `tenants` | Operator pools: `all`, or a list of tenants it serves (22.1). Tenant-owned pools: always the owner alone |
+| `serves` | Which environment kinds it accepts: `run`, `host`, or both (default both) |
+| `provider_config` | The type's own settings (host list, launch template, region, …). Secrets in it are credential references (4.6), never inline values |
+| `min_runners`, `max_runners`, `idle_timeout` | Elastic types only (22.4) |
+| `slots_per_runner` | Default capacity a runner of this pool offers, overridable by the runner's own report (22.2) |
+| `priority` | Order in which eligible pools are tried (22.1) |
+
+**Ownership (CLOCHE-A226).** Pools have two owner kinds, built in two
+phases:
+
+1. **Operator pools, first.** Operators create and manage them with operator
+   provider credentials (20.1). Each serves all tenants or a listed set, so
+   one pool can be shared by several tenants or dedicated to one. The
+   `local` pool is always an operator pool. This phase is built and
+   validated before the second begins, as CLOCHE-A226 asks.
+2. **Tenant-owned pools, second.** A tenant's admins enrol their own
+   machines (`static`, `ssh`; later their own cloud accounts) with the
+   tenant's own provider credentials. A tenant-owned pool serves only its
+   owner, so it is always dedicated (26.2). The model is the same: the
+   `owner` field, the permission rows added to 9.2, and tenant RLS on the
+   pool tables (27) are designed now, so the second phase adds UI, CLI and
+   checks but no new schema.
+
+Who may do what follows the two rows part 3 adds to the matrix of 9.2:
+operators manage operator pools and any runner; tenant `admin`s manage their
+own tenant's pools. Members and viewers of a tenant see the pools and
+runners that serve it by name and state only (22.5).
+
+A `single_user` daemon has exactly one pool, `local`, and offers no runner
+commands unless the user adds a pool. Nothing about a laptop install
+changes (W6, CLOCHE-A184).
+
+### 20.3 Adding a connection type
+
+A connection type is a **provider**: a `ports.RunnerProvider` implementation,
+registered with the runner manager under its type name.
+
+```go
+type RunnerProvider interface {
+    // Validate checks a pool's provider_config before it is saved.
+    Validate(ctx context.Context, cfg ProviderConfig) error
+    // Provision brings up n new runners for the pool. Each must enrol with
+    // the one-time code it is given; Provision returns the machine handles.
+    Provision(ctx context.Context, pool Pool, codes []EnrolCode) ([]MachineRef, error)
+    // Deprovision tears a machine down (terminate the instance, stop the
+    // service). Called after the runner has drained (24.3).
+    Deprovision(ctx context.Context, pool Pool, m MachineRef) error
+    // List reports the machines the provider believes exist, so the daemon
+    // can find and remove leaked ones.
+    List(ctx context.Context, pool Pool) ([]MachineRef, error)
+}
+```
+
+The protocol, placement, data flow and isolation are the same for every
+type, so a new type (Kubernetes, Nomad, Proxmox, Azure) is only a provider:
+how to start a machine that runs `cloche-runner` with an enrolment code, and
+how to stop it. `static` is the provider whose `Provision` does nothing,
+because a person enrols the runner. `local` is the provider whose
+`Provision` starts the child process. A provider whose machines cannot run
+Docker is not a runner type: the runner contract is "a Docker engine plus
+`cloche-runner`" (process mode aside, 19.4).
+
+## 21. Enrolment and authentication
+
+### 21.1 Enrolment
+
+Part 2 (12.5) fixed the mechanism: a one-time **enrolment code** (valid 1
+hour) is exchanged for a **runner key** `clo_r_<key_id>_<secret>`, stored
+hashed like API keys (10.1), rotatable, revocable, with `last_used` tracked.
+This part adds:
+
+- An enrolment code is created **for a pool**. The runner it enrols belongs
+  to that pool and cannot move to another; moving means re-enrolling.
+- **Who may create codes** follows the pool's owner (CLOCHE-A226):
+  operators for operator pools; a tenant's `admin`s (and operators) for that
+  tenant's own pools, in the second phase. Part 3 adds the two matching
+  rows to the permission matrix of 9.2 and marks them there; that is its
+  only change to part 2.
+- `cloche-runner enrol <daemon-url> --code <code> [--ca <file>]` exchanges
+  the code over TLS (11.3) and writes the runner key to
+  `/etc/cloche-runner/key` (`0600`, owned by the runner's user). The `ssh`
+  provider (and later `aws` and `gcp`) passes a code it minted itself, valid
+  for that one machine.
+- The local runner does not enrol. It is authenticated by being the child
+  `cloched` started, on a Unix socket in `data_root` that only the daemon's
+  user can open (CLOCHE-A225).
+- The runner key carries `runner_id` and `pool_id`. The daemon's runner
+  table records them with hostname, OS/architecture, version, enrolled at,
+  last seen and state (22.5).
+
+### 21.2 What a runner may do
+
+A runner principal (12) can call only `RunnerService` (23.1). It cannot call
+any user, operator or run method. Within `RunnerService` it acts only on
+environments the daemon placed on it: a report or stream for an environment
+the daemon did not place on that runner is refused and logged.
+
+As part 2 says, the daemon never trusts a runner's claims about tenants. The
+daemon tells the runner which tenant an environment belongs to (for labels
+and networks, 26), and sends the credentials the shim needs (run credential
+for a run container, 12.2; host-environment credential, 19.5), which the
+runner passes into the environment unchanged. Every call a shim makes is
+authenticated by its credential at the daemon. A runner cannot mint one, and
+a credential is honoured only while its run or environment is active, and
+only from the runner it is placed on (23.4).
+
+### 21.3 Revocation and rotation
+
+- Revoking a runner key closes its stream at once. The daemon treats its
+  placed runs as lost (24.2), and the provider, if it has one, deprovisions
+  the machine.
+- `cloche-runner rotate` (or the daemon, for provider-managed runners every
+  30 days) swaps the key over the open stream, as `cloche auth rotate` does
+  for users (10.3).
+- Runner keys do not expire on a calendar. Elastic runners are short-lived
+  anyway, and a static runner that silently stops on day 90 would fail runs
+  with no human at hand. Unused keys are visible through `last_seen`, and
+  a runner not seen for 30 days is marked `stale` and listed for removal.
+
+## 22. Scheduling, capacity and placement
+
+### 22.1 Eligibility
+
+When a run needs its first container, or a tenant needs its host environment
+started (25.2), the runner manager builds the list of **eligible pools**:
+
+1. Pools that serve the tenant: operator pools whose `tenants` is `all` or
+   lists it, plus the tenant's own pools (second phase, CLOCHE-A226).
+2. Pools whose `serves` includes the environment kind (`run` or `host`).
+3. Pools whose runners can run the image: OS and architecture match. Image
+   architecture comes from the image's build (23.3).
+4. The `local` pool serves tenant environments by default, on shared
+   daemons too, so a one-machine deployment works with no runner
+   (CLOCHE-A231). An operator sets `[runners] local_pool = false` to send
+   all tenant work to remote runners, and must do so before hosting
+   unrelated customers (26.2).
+
+A tenant's own pools are tried first, then operator pools, each group in
+`priority` order, so a tenant that brings machines uses them before shared
+capacity. An operator pool serves a tenant only if it lists the tenant or
+`all`, so an operator who wants a tenant to use only its own machines
+leaves it off the operator pools' lists. Within a pool, the runner with the most
+free slots wins, ties broken by the runner that already holds the image
+(saving a build).
+
+A project or tenant setting may **pin** environments to named pools, per
+kind (for example `[runner] run_pools = ["gpu"]` and `host_pools =
+["tenant-a"]` in tenant settings, or a pool name in project `config.toml`).
+A pinned environment waits for those pools and never falls back. Labels on
+runners and per-workflow selection are left for later: they touch the DSL,
+which this part does not change (18).
+
+### 22.2 Capacity
+
+Capacity is counted in **slots**. One slot is one concurrently running agent
+container. The egress sidecar of a locked container and the support services
+of the multi-image design (`2026-12-03-multi-image-and-services-design.md`)
+ride along with their run's slot and are not counted separately.
+
+- A runner advertises `slots` at connect (default `slots_per_runner`, or
+  derived from CPU count and memory if neither is set) and its free disk.
+  The runner manager counts slots in use itself, from its own placements,
+  and never trusts a runner's "free" figure for admission.
+- A **host environment** takes one slot while it exists. Host steps are
+  light (shell and CLI work), and the environment is stopped when idle
+  (25.2), so it does not hold a slot for long.
+- Below a free-disk floor (default 10 GB) a runner takes no new
+  environments, and the daemon asks it to prune unused images (23.3) and to
+  remove kept containers past their retention (22.6).
+- Tenant concurrency (`[orchestration] concurrency`, now a tenant setting,
+  4.4) still caps how many runs a tenant has at once. Runner slots cap what
+  the hardware takes. A run starts only when both allow it.
+- A run that finds no free slot waits in a **queue** ordered as the loop
+  orders work today, with no tenant ahead of another except by its own
+  concurrency limit. A queued run shows `waiting for runner` in the CLI and
+  UI, with the pools it waits for.
+
+### 22.3 Placement and affinity
+
+For run containers the placement unit is the **run**. Every container of a
+run, including its egress sidecar, its support services and the containers
+of its other images (whose workspace sync is a local copy in that design),
+runs on one runner. This keeps today's guarantees about how containers of a
+run talk to each other, and keeps per-run network traffic on one machine.
+
+A **host environment** is placed when it starts and stays on that runner
+until it stops. Its working copies live in a volume on that runner
+(CLOCHE-A228), so a restart prefers the same runner and falls back to any
+eligible one, where it clones again (25.3).
+
+Some state stays on a runner after a run, so later work must go back to the
+same runner:
+
+| Follow-up | Bound to |
+|---|---|
+| Resume of a failed or kept run (container `Commit` to an image) | The runner holding the container |
+| `DeleteContainer`, container size, console `Attach` | The runner holding the container |
+| DRA wake-ups reusing a named session volume (`ContainerConfig.Volumes`) | The runner holding the volume. The first wake-up of a DRA fixes it |
+| Per-step workspace snapshots | None: they are streamed to the daemon (23.2) |
+
+A `containers` table records, per kept container, its runner, run, tenant
+and image. If that runner is gone, the follow-up fails with a clear message
+("container was on runner X, which is no longer enrolled"). A DRA whose
+volume is lost starts a new session on another runner, which is how a
+missing volume behaves today.
+
+### 22.4 Elastic pools (`aws`, `gcp`; next release, CLOCHE-A222)
+
+- **Scale up** when environments eligible for the pool have waited longer
+  than `scale_up_after` (default 30 s) and the pool is below `max_runners`.
+  One new machine per `slots_per_runner` waiting runs, launched in a batch.
+- **Scale down** when a runner has had no placed environment for
+  `idle_timeout` (default 10 min) and the pool is above `min_runners`. The
+  runner is drained (24.3), then deprovisioned.
+- Kept containers and DRA volumes hold a runner up until their retention
+  expires (22.6). The pool's view shows which runner is held and by what.
+- **Leak sweep.** Every few minutes the runner manager compares the
+  provider's `List` with its runner table, and terminates machines that are
+  tagged with this daemon's ID but never enrolled (older than the code's 1
+  hour) or are no longer known. Cloud machines are tagged with the daemon
+  ID, pool ID and, for single-tenant pools, the tenant ID.
+- `max_runners` is the cost ceiling. Cloche does not price instances. Budget
+  caps stay per agent credential (4.7, CLOCHE-A189).
+
+### 22.5 Runner states
+
+```
+enrolling ─▶ ready ⇄ busy ─▶ draining ─▶ gone
+                │                ▲
+                └──▶ lost ───────┘ (reconnect within grace: back to ready/busy)
+```
+
+`stale` (21.3) and `revoked` are flags on top. Pool owners (operators for
+operator pools, the tenant's admins for its own pools, CLOCHE-A226) see
+runners, slots in use, the environments on each and the held
+containers, through `cloche runner list|drain|revoke` and the web UI
+(part 4).
+
+### 22.6 Retention on runners
+
+Kept containers (failed runs, `--keep-container`) and DRA volumes stay on
+the runner until removed, as they do on the daemon host today. On remote
+runners they also have a default retention (7 days for containers, 30 days
+of inactivity for DRA volumes, both daemon settings), because they hold up
+machines and disk. Removal follows the same rules as `DeleteContainer`. A
+host environment's working-copy volume is removed after 30 days without the
+environment starting on that runner.
+
+## 23. Protocol and data flow
+
+### 23.1 RunnerService
+
+One gRPC service, served on the daemon's TLS listener (11.3) for remote
+runners and on the local runner's Unix socket:
+
+```proto
+service RunnerService {
+  // Exchange a one-time code for a runner key (unauthenticated except by the code).
+  rpc Enrol(EnrolRequest) returns (EnrolResponse);
+  // The runner's single long-lived session. Authenticated with the runner key
+  // (remote) or by the socket (local).
+  rpc Connect(stream RunnerMessage) returns (stream DaemonCommand);
+}
+```
+
+`Connect` carries everything else, multiplexed by a stream ID:
+
+| Daemon → runner | Runner → daemon |
+|---|---|
+| `Hello` reply (accepted, protocol version, settings) | `Hello` (runner ID, version, OS/arch, Docker version, slots, free disk, images held, environments held) |
+| `EnsureImage` (image tag, content hash, build context stream) | build output lines, result |
+| `StartContainer` (a `ContainerConfig` with paths replaced by stream IDs, tenant, run credential, secret bundle) | container ID, or error |
+| `StartHostEnv` (tenant, image, host-environment credential, host credentials (25.3), volume) | environment ID, or error |
+| `Stop`, `Wait`, `Inspect`, `Remove`, `Commit`, `Size`, `Resize` | results |
+| `CopyTo` (tar stream) / `CopyFrom` (path) | `CopyFrom` tar stream |
+| `AttachOutput` / `Attach` (console) | output chunks with byte offsets; console input flows the other way |
+| `TunnelData` (daemon side of a relayed connection, 23.4) | `TunnelOpen`, `TunnelData`, `TunnelClose` |
+| `Ack` (log offsets received) | `Heartbeat` (every 10 s: slots, disk, running environments) |
+| `Drain`, `Prune`, `RotateKey` | progress |
+
+The runner-backed adapter (19.3) maps each `ports.ContainerRuntime` call to
+one of these. Host steps do not use these commands: `HostEnvironment.Exec`
+travels on the host shim's own `HostSession` (19.5), which reaches the daemon
+through the relay like any shim traffic. Bulk data (tars, build contexts,
+logs) is sent in chunks of at most 1 MiB with flow control, so a large
+`CopyFrom` cannot stall the heartbeat or another run's traffic. The daemon
+caps concurrent bulk transfers per runner.
+
+### 23.2 Data flow, item by item
+
+| Data | Today | With runners |
+|---|---|---|
+| **Source for run containers** (project and code repos) | Daemon makes a clean snapshot clone pinned at the commit (`snapshot_input.go`), tars it with `.clocheignore` applied into `/workspace` | Unchanged on the daemon side: the daemon makes the snapshot from its own clones (4.3) and **streams the same filtered tar** to the runner, which pipes it into `docker cp -`. A run container never clones and holds no git credential. Local-path remotes on a `single_user` daemon (CLOCHE-A206) work because the daemon, not the runner, reads them |
+| **Source for host environments** | Host steps run in the daemon's clones | The host environment keeps its own working copies, fetched to the commit the daemon names with `Sync` (25.3, CLOCHE-A228). In process mode on `single_user`, the shim works in the daemon's clones, as today |
+| **Overrides, `ExtraDirs`, prompt** | `docker cp` from daemon paths | Streamed as tars in `StartContainer` |
+| **Run files** (`.cloche/runs/<run-id>/`) | Bind-mounted from the daemon's project dir, so host steps and containers share it live | **Local runner, run containers:** unchanged, bind-mounted from the daemon's project dir (`runtime.go`, `runsMountRoot`), since it shares the filesystem. **Remote runners, and host environments in containers:** the daemon's copy is authoritative. It is **copied in** to a run container at start and **copied back** when the container stops. For a host step, the daemon sends the run directory with `PutFiles` before the step and takes it back with `GetFiles` after it. Host steps that write files there do so before the container workflow starts (e.g. `prepare-prompt.sh`), so they are seen. A host step that writes into it *while* a container runs is not seen by that container. Such a workflow uses `clo get`/`clo set` (KV) instead, which works across machines. This is the one behaviour difference of a remote environment, and `docs/workflows.md` must say so. The DRA message file (`internal/dra/wake.go`) is copied in with the wake-up |
+| **Images** | Built on the daemon host from `.cloche/Dockerfile` (or the named images of the multi-image design), cached by hash | **Built on the runner.** The daemon sends the build context, as a tar from its project clone, with the content hash the hash cache already computes. The runner builds only when it lacks that hash, and reports the image's architecture. Base images are pulled by the runner. Unused images are pruned on disk pressure (22.2). No registry is needed (18). Host environment images are built the same way (25.4) |
+| **Secrets** (agent credential, git credential, run credential) | From the daemon's environment and `~/.claude` today; per tenant after part 1 (4.6) | **Run containers:** sent **per container** in `StartContainer`, as a secret bundle: the filtered auth directory, the API key and `CLOCHE_RUN_TOKEN`. A run container never gets a git credential. The runner writes them only into the container (env, and a `tmpfs` directory for files) and they go when it stops. **Host environments:** the tenant's **host credentials** (git key, and any other credential the tenant attaches to its host environment, 25.3) are sent in `StartHostEnv` and live in the environment's own environment for its lifetime, as CLOCHE-A228 allows; each `Exec` adds only that step's `CLOCHE_RUN_TOKEN` and agent credential. Neither kind is written to the runner's logs or heartbeat. Provider credentials (20.1) and the master key never leave the daemon |
+| **Output** (stdout, step logs) | `docker logs -f`, or the host step's pipe, read by the daemon | Runner (containers) or shim (host steps) streams chunks with byte offsets. The daemon writes them to the run's log files under the project's `logs/` (4.5) and the log broadcaster, exactly as today, and acks offsets. Unacked bytes are spooled on the runner (24.1) |
+| **Shim → daemon calls** (`AgentSession`, `HostSession`, KV, `GetStepInputs`, `AskHelp`, `Complete`, CLI calls from host steps, `/mcp`, `/api/dra/*`) | Container dials `host.docker.internal:50051` and the HTTP port; host steps call the local daemon | Every environment dials the **runner's relay**, which tunnels the connection to the daemon (23.4) |
+| **Outputs** (`.cloche/output`) | `CopyFrom` into a daemon directory | `CopyFrom` streamed as a tar, unpacked on the daemon |
+| **Per-step snapshots** (`snapshot.go`) | `CopyTarFrom` of `/workspace` to a tarball | Same call, streamed. Stored on the daemon, so a resume that rebuilds from a snapshot can run on any runner |
+| **Results** (extraction to a branch) | `docker cp` into a daemon worktree, then git commit (`extract.go`) | `CopyFrom` streamed and unpacked into the same daemon worktree, then the same git commit and push. Extraction pushes stay on the daemon with the linked git credential (4.3) |
+| **Host steps' own git work** (main/finalize merges, pushes) | In the daemon's clones and worktrees, with the host's git config | In the host environment's working copies, with the git key in the host environment's environment (25.3, CLOCHE-A228) |
+
+**Files written by an environment, on the daemon.** Everything copied back
+from a runner or shim was written by tenant code. The daemon unpacks each
+tar into a staging directory itself (no `docker cp` on the daemon side),
+refuses absolute paths, `..` entries, device files and hard links, and never
+follows a symlink while unpacking. Before any host script or the daemon
+copies or publishes a file from there (outputs, logs served by the web UI,
+run files copied back, migration copies), it checks that the file is regular
+and not a symlink (`-f` and `! -L`), per standing requirement **req-a308**.
+Symlinks inside an extracted repository are committed as git symlinks, as
+today, and never dereferenced on the daemon.
+
+### 23.3 Images
+
+Images are tenant data: a tenant's Dockerfile can bake in private code or
+dependencies. On a runner that serves several tenants, image tags are
+prefixed with the tenant ID (`cloche-<tenant_id>-<hash>`), and the daemon
+only ever asks for a tenant's own tags in that tenant's environments. Shared
+base images (`cloche-agent`, and the `cloche-host` base of 25.4) are shared,
+as today. A runner prunes images of a tenant it no longer serves.
+
+### 23.4 Shim-to-daemon traffic: the relay
+
+Environments on a runner do not dial the daemon directly. The runner runs a
+**relay**: for each tenant network on the runner it listens on that
+network's gateway address, on the same port numbers as the daemon's gRPC
+and HTTP ports, and starts containers with
+`--add-host host.docker.internal:<that gateway>`. Locked containers get the
+relay as their egress sidecar's `ForwardAddrs` target. Code inside a
+container therefore sees the same `CLOCHE_ADDR` and HTTP address it sees
+today, and needs no change. The host shim and the CLI calls made by host
+steps use the same address.
+
+Each accepted connection becomes a `TunnelOpen` on the runner's stream,
+tagged with the environment it came from (by source address on the tenant
+network), and the daemon joins it to its own gRPC or HTTP listener in
+process. The relay forwards bytes: TLS runs end to end between the
+environment and the daemon (11.3), so the runner cannot read or alter the
+traffic. The daemon then:
+
+- authenticates every call with the run credential (12.2), `host` run
+  credential (12.3) or host-environment credential (19.5), as for a local
+  container;
+- additionally checks that the credential's run or environment is placed on
+  the runner whose tunnel carried it, and that the tunnel's environment is
+  that run's or that environment. A credential copied off one runner is
+  useless on another;
+- drops all of an environment's tunnels when it stops.
+
+Why a relay rather than a direct route: a runner needs only outbound TLS to
+the daemon, so runners can sit behind NAT or in another cloud account; the
+daemon's ports need not be reachable from any container network; and locked
+containers, which have no general network, already reach the daemon through
+a forward, which the relay serves unchanged. The local runner runs the same
+relay, so the daemon host's containers stop needing `host-gateway` access to
+the daemon's ports as well.
+
+## 24. Failure handling
+
+### 24.1 Disconnects
+
+- The runner sends a heartbeat every 10 s. After 30 s of silence the daemon
+  marks the runner `lost` and starts a **grace period** (default 2 min).
+- During the grace period nothing is killed. Environments keep running, the
+  runner spools their output to disk (up to a cap, default 1 GB per
+  runner), and relayed connections fail and are retried by the clients (the
+  in-container agent already reconnects its session; the host shim does the
+  same).
+- When the runner reconnects, its `Hello` lists the environments it holds.
+  The daemon re-attaches output from the last acked offset, so no log bytes
+  are lost or doubled, and resumes `Wait` on each container and each running
+  host step.
+- If the grace period ends first, the runner's runs are lost (24.2).
+
+### 24.2 Lost runs
+
+Per CLOCHE-A224, a run whose runner stays lost is **failed** with reason
+`runner lost: <runner>`, and its attempt follows the normal failure path, so
+the loop retries it, if at all, as it retries any failed attempt. If the
+runner comes back later, the daemon tells it to stop and remove those
+containers. There is never a second copy of a run at once, which matters
+because steps push branches and spend budget. This is how a daemon restart
+already treats running runs (`FailStaleRuns`).
+
+The same rule covers host environments: when the runner holding a tenant's
+host environment is lost, every host run with a step executing there fails
+with `runner lost: <runner>`. Host runs between steps are not affected: the
+next step starts a fresh host environment on an eligible runner (22.3). The
+orchestration loop itself runs in the daemon (19.5), so it survives the loss
+and retries failed attempts as usual.
+
+### 24.3 Draining, upgrades and machine loss
+
+- `cloche runner drain <id>`: the runner takes no new environments,
+  finishes the ones it has, stops its idle host environments, then (for
+  provider types) is deprovisioned. Used by scale-down, upgrades and
+  maintenance.
+- Upgrading `ssh` runners: the provider drains each runner, installs the new
+  binary, restarts it, one runner at a time. Elastic runners are replaced
+  with new machines instead. The local runner is restarted with the daemon.
+- A machine that disappears (spot reclaim, termination) behaves as a lost
+  runner (24.2). Its kept containers and volumes are gone, which the
+  `containers` table reports (22.3).
+
+### 24.4 Daemon restart
+
+A daemon restart fails running runs today, because run credentials are HMACs
+under a per-start secret (12.2) and `FailStaleRuns` runs at start. That stays
+true with runners: when runners reconnect after a restart, the daemon tells
+them to stop and remove containers of runs that are no longer active, keeping
+`--keep-container` runs and failed runs' containers for inspection as today,
+and to stop host environments, whose credentials are no longer valid. The
+local runner is a child of the daemon and restarts with it; its containers
+are treated the same way. Remote runners reconnect with backoff and need no
+action.
+
+### 24.5 Errors a user sees
+
+| Situation | User-visible result |
+|---|---|
+| No eligible pool for the tenant, kind or image architecture | Run fails at start: `no runner pool can run this run (tenant <t>, linux/arm64)` |
+| All eligible runners busy | Run waits, status `waiting for runner` (22.2) |
+| Provider cannot start a runner (SSH failure; later quota, bad template) | Run keeps waiting. The pool is marked `degraded`, with the provider's error, in `cloche runner list` and the UI. The pool's owner (operators, or the owning tenant's admins) is told through the attention view |
+| Image build fails on the runner | The run fails as a build failure does today, with the runner's build output in the log |
+| Host environment cannot start or sync | The host run fails at that step with the runner's or shim's error, as a failing host step does today |
+| Runner lost | 24.1 and 24.2 |
+| Follow-up needs a runner that is gone | Clear error naming the runner (22.3) |
+
+## 25. Host workflows in a deployed system
+
+### 25.1 What changes
+
+Host steps (`host { }` workflows: main/finalize, judges, the DRA loop) stay
+a separate kind of workflow from container workflows (CLOCHE-A223). What
+changes is where their processes run. Part 1 put them on the daemon host for
+`single_user` daemons and in a per-tenant tenant host container on shared
+daemons (4.5, CLOCHE-A195). Following CLOCHE-A223, that container becomes a
+**host environment**:
+
+- a container image with the host shim (`cloche-agent host`, 19.5) for
+  command and control, the same model as run containers;
+- started by a runner, like any environment, so it may run on the daemon's
+  machine (the `local` pool) or on a `static` or `ssh` runner, and later on a
+  cloud runner;
+- reached by the daemon only through its shim session, never through
+  `docker exec` on the daemon host;
+- the trusted side of a tenant's work: it holds the tenant's keys to
+  external services and, through scripts (and rarely, carefully prompted
+  agents), fetches data and pushes and pulls git on behalf of the
+  less-trusted run containers, which hold no such keys (CLOCHE-A228).
+
+*(This supersedes the "tenant host container" mechanics of 4.5: the same
+boundary, mounted state aside, now produced by the runner model. 4.5 is left
+as written, and this section is the reference for how host steps run.)*
+
+Remote host environments ship in the first version (CLOCHE-A230): a host
+environment may be placed on a `static` or `ssh` runner from the first
+release, alongside run containers, so tenant host code can leave the machine
+that holds the database and master key at once. Repository sync (25.3) and
+run-file sync (23.2) over the network are therefore v1 work.
+
+### 25.2 Scope and life-cycle
+
+One host environment serves **one tenant** (CLOCHE-A227), as part 1's
+tenant host container did (CLOCHE-A195). All the tenant's projects share it,
+its image (25.4) and its working-copy volume, and its placement is chosen
+per tenant (22.1, pinned with the tenant's `host_pools`). It:
+
+- starts on demand, when a host step of the tenant needs to run and none is
+  running, on a runner chosen by 22.1 (kind `host`);
+- runs the tenant's host steps concurrently, each as its own process under
+  the shim, each with its own run credential (12.3);
+- stops after an idle timeout (default 15 min) with no step running;
+- runs on the tenant's Docker network on its runner, with no Docker socket,
+  no database DSN and no master key (26.1), but with the tenant's host
+  credentials in its environment (25.3).
+
+On a `single_user` daemon in process mode, the host environment is the host
+shim as a process of the daemon's user, working in the daemon's clones.
+Host steps behave exactly as today (W6, CLOCHE-A184).
+
+### 25.3 Repositories and credentials in a host environment
+
+Host steps read the project's files, run git in worktrees, merge and push.
+Today they do this in the daemon's clones, which a host environment on
+another machine cannot see. Per CLOCHE-A228:
+
+- The host environment keeps its **own working copies** of the tenant's
+  project and code repos, in a named volume on its runner, labelled with the
+  tenant. They persist across environment restarts on that runner (22.6).
+- Before a host run's first step, the daemon sends `Sync`: clone or fetch
+  each repo the run uses from its remote, to the commit the daemon pinned
+  for the run. Worktrees for the run are made there, as `internal/host` makes
+  them today in the daemon's clones.
+- The host environment holds the tenant's **git credential** (4.6) in its
+  environment for as long as it runs (an SSH key file or a token in the
+  environment's env), and uses it for every fetch, pull and push. No tmpfs or
+  per-step delivery: CLOCHE-A228 rules it unnecessary.
+- **Host credentials.** Beyond git, a tenant may attach further credentials
+  to its host environment (API tokens for issue trackers, cloud CLIs, chat),
+  stored and encrypted like any tenant credential (4.6, CLOCHE-A198) and
+  managed by the tenant's admins under the existing credentials row of 9.2.
+  The daemon decrypts them and sends them in `StartHostEnv`; the shim puts
+  them in the environment's env, or as files under a directory the shim
+  owns, named in the env. This is how "credentials injected" into host
+  environments (CLOCHE-A229's note) is done: at start, from the credential
+  store, never baked into an image layer, because images are cached on
+  runners and outlive the credential (23.3). Replacing a credential restarts
+  the tenant's host environment when it is next idle.
+- Run containers never receive these credentials. Host scripts make the
+  external requests and pass the results to containers in limited ways (KV,
+  run files, the run's source snapshot), which is the point of the host
+  environment (CLOCHE-A228). *(This relaxes 4.6, whose injection is per
+  container, for host environments only; 4.6 is left as written.)*
+- Local-path remotes (CLOCHE-A206) exist only on `single_user` daemons,
+  whose host environment is local and reads them directly.
+
+The daemon's own clones stay where they are: they feed run-container
+snapshots and extraction (23.2), and the daemon remains the only place that
+pushes run results.
+
+### 25.4 The host image
+
+Host scripts that assume the daemon's machine (absolute paths, tools
+installed only on the host, direct `docker` calls) must already be ported
+for part 1's tenant host container (4.5). The host environment needs an
+image that holds `sh`, `git`, the `cloche` and `clo` CLIs, the host shim,
+and the agent CLIs that host agent steps call. Cloche ships that base image
+as `cloche-host`.
+
+The image is **extensible** (CLOCHE-A229), because tenant-specific tooling
+and scripts must be added to it. Since one host environment serves a whole
+tenant (CLOCHE-A227), the extension is a tenant-level host Dockerfile,
+`FROM cloche-host`, kept in the tenant's config repo (4.3) and set in tenant
+settings. It is built on the runner like a run image (23.3), from a build
+context the daemon sends, and tagged per tenant. After the build the runner
+checks that the image still has the host shim at its expected path, and
+that `cloche-agent host --version` matches the daemon's protocol, and
+refuses the image otherwise. Credentials are not part of the image: they
+are injected at start (25.3). A tenant with no host Dockerfile uses
+`cloche-host` as shipped.
+
+### 25.5 What runs on the daemon's machine
+
+With this model, the daemon's machine runs the daemon, PostgreSQL and the
+local runner. The local runner runs whatever the pools allow it: run
+containers and host environments of tenants it serves. The master key file
+is never mounted into any environment (4.6). By default the `local` pool
+accepts tenant environments on shared daemons too, so a one-machine
+deployment needs no runner (CLOCHE-A231); `[runners] local_pool = false`
+moves all tenant work off the daemon's machine (22.1, 26.2).
+
+## 26. Tenant isolation on runners
+
+### 26.1 On every runner
+
+The isolation part 1 gives containers on the daemon host (4.5) holds on
+every runner, local or remote, because every runner uses the same Docker
+adapter:
+
+- every environment and image is labelled with tenant, project, run and
+  attempt (host environments: tenant), and image tags carry the
+  tenant ID (23.3);
+- each tenant gets its **own Docker network** on the runner, created on
+  demand and removed when the tenant has no environment there. The relay
+  listens per network, so an environment can reach the daemon only through
+  its own tenant's relay endpoint, and the daemon checks the credential
+  against the tunnel (23.4);
+- locked (DRA) containers keep their egress sidecar and allow-list;
+- run containers' secrets arrive per container and go with it; a host
+  environment holds its tenant's host credentials for its lifetime and
+  nothing of other tenants (23.2, 25.3, CLOCHE-A228);
+- `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV`, which today let the daemon's
+  environment add mounts and env to unlocked containers (`runtime.go`), are
+  **not honoured on runners other than a `single_user` local runner**. They
+  are how host credentials reach runs today, which part 1 replaces with
+  per-tenant credentials (4.6);
+- the runner never mounts its Docker socket, its key file or any host path
+  into an environment. Named volumes (DRA sessions, host-environment working
+  copies) are created per tenant and carry the tenant label.
+
+### 26.2 Shared runners and dedicated runners
+
+A runner that serves several tenants is a **shared runtime**: one Docker
+engine, so a container escape reaches every tenant's environments on that
+machine and the secrets they hold at that moment. That is exactly the gap
+part 1 accepts for now on the daemon host (CLOCHE-A186, 4.5), so shared
+runners are allowed on the same terms, and must be documented in
+`docs/SAFETY.md` the same way. A host environment holds its tenant's git and
+host credentials while it runs (25.3, CLOCHE-A228), so an escape on a shared
+runner that hosts a tenant's host environment can take that tenant's keys.
+`docs/SAFETY.md` must say this, and say that a tenant whose keys matter
+should have its host environment pinned to a dedicated pool.
+
+A pool that serves **one tenant** is a separate runtime for that tenant: its
+machines run nothing else. That is the long-term target of CLOCHE-A186,
+reached through the runner model rather than as a separate project. Placing
+a tenant's run containers and its host environment on its own pool (22.1)
+takes both off the machine that holds the database and master key, which is
+the separation CLOCHE-A223 asks to make possible. Before Cloche is offered to
+unrelated customers (CLOCHE-A182), every tenant must be on dedicated pools,
+and the `local` pool must not serve tenant environments
+(`local_pool = false`, CLOCHE-A231). A dedicated pool is either an operator
+pool that lists one tenant, or, in the second phase, the tenant's own pool
+of its own machines and cloud account (CLOCHE-A226).
+
+A tenant on a shared runner can see neither which other tenants share it nor
+their environments. Full runner and pool records are visible to the pool's
+owner (operators, or the owning tenant's admins); a tenant served by an
+operator pool sees only its name and state (20.2).
+
+## 27. Migration and laptop installs
+
+- A laptop install (`single_user`) has the `local` pool only, whose runner
+  `cloched` starts itself. Its daemon config needs no new setting, and the
+  user never sees a runner. Nothing in sections 19 to 26 changes what a
+  laptop user sees (W6, CLOCHE-A184).
+- `[daemon] runtime = "docker"` becomes the local runner's Docker mode.
+  `runtime = "local"` (the process runtime) becomes its process mode, kept
+  only on `single_user` daemons (19.4).
+- A shared daemon that exists before this part ships also has only the
+  `local` pool, which serves tenants by default (CLOCHE-A231), so it behaves
+  as before until an operator adds a pool, with host environments on the
+  daemon's machine where part 1 put tenant host containers.
+- New tables: `runner_pools`, `runners`, `runner_enrol_codes`, `containers`
+  (22.3), `host_environments` (tenant, runner, volume, image, state), and
+  `runs.runner_id` for placement. `runners` and `runner_enrol_codes` hold
+  hashed secrets, like `api_keys` (10.1). Tenant RLS applies to
+  `containers` and `host_environments`, and to tenant-owned pools and their
+  runners and codes (`owner` = the tenant). Operator pools have no tenant
+  and are visible in full only to operators (CLOCHE-A226).
+- `runner_pools.owner` exists from the first phase, with only `operator`
+  values; the second phase allows tenant IDs without a schema change.
+- Container IDs in existing rows refer to the daemon host's Docker and are
+  migrated with `runner_id` set to the local runner.
+
+## 28. Open questions for part 3
+
+None. The first batch (CLOCHE-B53, R1 to R4) and the follow-up batch
+(CLOCHE-B54, R5 to R11) are answered; see section 29.
+
+Settled here without a question, because existing code, docs or rulings
+already decide them:
+
+- **Remote runners dial out, over TLS, with a runner key** (12.5). The SSH
+  type uses SSH only to install and start the runner, not as the transport.
+- **One runtime abstraction, at the level of `ports.ContainerRuntime` plus a
+  `ports.HostEnvironment` for host steps**, so the engine, executors and DSL
+  stay unchanged (W1, CLOCHE-A221, part 1's `RuntimeFor` seam, 4.5).
+- **The host engine stays in the daemon; the host shim only executes**
+  (19.5). The host executor writes to the store and the poll coordinator
+  directly (`internal/host/executor.go`, `poll_coordinator.go`); moving the
+  engine would need a remote store API for no gain in isolation.
+- **The daemon streams source to run containers, and pushes run results
+  itself.** This keeps extraction where the daemon's clones are (4.3) and
+  reuses today's tar path (`copyProjectToContainer`).
+- **Runners build images; no registry.** The build cache is already keyed by
+  content hash, and a registry would add a service and a credential to every
+  install.
+- **Shim-to-daemon traffic goes through a relay with end-to-end TLS**, so
+  containers need no change and the daemon can tie every credential to its
+  runner (23.4).
+- **Run containers' secrets travel per container and never rest on a
+  runner** (23.2), following CLOCHE-A188 and 4.6. Host environments are the
+  exception CLOCHE-A228 makes (25.3).
+- **Host credentials are injected at environment start, not built into the
+  host image** (25.3, 25.4). CLOCHE-A228 places them in the environment, and
+  CLOCHE-A229's note asks that they be injected; images are cached on
+  runners and would keep a replaced credential.
+- **A tenant's own pools are tried before operator pools** (22.1). An
+  operator still decides, through each operator pool's tenant list, whether
+  a tenant may fall back to shared capacity.
+- **The local runner keeps the live run-directory bind mount** (19.3, 23.2),
+  so laptops see no change (CLOCHE-A184) while the code path stays the one
+  remote runners use (CLOCHE-A225, CLOCHE-A231).
+- **Process mode stays `single_user` only** (19.4), following CLOCHE-A195
+  and 4.4.
+- **Lost-runner grace and log replay** (24.1) are mechanics, not policy;
+  their defaults are daemon settings.
+
+## 29. Rulings applied (part 3)
+
+| Question | Ruling | Applied in |
+|---|---|---|
+| CLOCHE-Q216: who owns runners and pools | **CLOCHE-A221**: no choice made; the note asks for runners managed by a process local to the Cloche host, executing locally or remotely (e.g. EC2), with one daemon abstraction for both | Runner manager and the four layers (19.1 to 19.4), `local` as a provider (20.3). Ownership asked again as CLOCHE-Q221 |
+| CLOCHE-Q217: v1 connection types | **CLOCHE-A222**: `local`, `static`, `ssh` now; `aws` and `gcp` next | 20.1, 22.4 |
+| CLOCHE-Q218: what runs on the daemon's machine | **CLOCHE-A223**: keep host and container workflows separate; a tenant's host environment becomes a container image with a command-and-control shim, like container environments, and may live on a machine other than the daemon's (SSH host, EC2) | Host shim (19.5), host environments (25), placement by kind (20.2, 22.1), isolation (26.2). Follow-ups CLOCHE-Q222 to CLOCHE-Q226 |
+| CLOCHE-Q219: runs whose runner stays lost | **CLOCHE-A224**: fail the run; normal retry decides | 24.1, 24.2 (and host environments, 24.2) |
+| CLOCHE-Q220 (R5): is the daemon's machine reached through a runner process | **CLOCHE-A225**: local runner process; `cloched` starts a `cloche-runner` child over a Unix socket | 19.2, 19.3, 19.4, 21.1, 23.1, 24.4 |
+| CLOCHE-Q221 (R6): who owns pools | **CLOCHE-A226**: both operator and tenant-owned pools; operator pools first, tenant-owned pools once that works | 20.1, 20.2, 21.1, 22.1, 22.5, 24.5, 26.2, 27, two rows in 9.2 |
+| CLOCHE-Q222 (R7): what one host environment serves | **CLOCHE-A227**: one per tenant | 25.2, 25.4 |
+| CLOCHE-Q223 (R8): repositories for host environments | **CLOCHE-A228**: hosts keep their own working copies and hold the git key (and other keys to external services) in their environment, no tmpfs; containers get none and receive data through the host | 19.2, 19.4, 22.3, 23.2, 25.1, 25.3, 26.1, 26.2 |
+| CLOCHE-Q224 (R9): may the host image be extended | **CLOCHE-A229**: base, extendable; tenant tooling, scripts and credentials must be injectable | 25.3, 25.4 |
+| CLOCHE-Q225 (R10): remote host environments in v1 | **CLOCHE-A230**: yes, in v1 | 25.1 |
+| CLOCHE-Q226 (R11): `local` pool serves tenants by default | **CLOCHE-A231**: on by default, can turn off; keep local and remote as alike as possible | 19.3, 22.1, 25.5, 26.2, 27 |
+
+The rulings of parts 1 and 2 that this part relies on are cited where they
+are used: CLOCHE-A182, CLOCHE-A184, CLOCHE-A186, CLOCHE-A188, CLOCHE-A189,
+CLOCHE-A195, CLOCHE-A198, CLOCHE-A206.
