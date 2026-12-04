@@ -80,3 +80,12 @@ Feature: Step-level images with workspace sync
     Given a simg workflow on image "web" with steps "a" on "web", "b" on "cli"
     When the simg user runs the workflow to completion
     Then no simg container for the attempt remains
+
+  # ── L3: the same sync against real Docker ─────────────────────────────────
+
+  Scenario: a workspace sync between real Docker containers carries edits, deletions and owners
+    Given simg docker containers running images "web" and "cli" for one container id
+    And the simg docker "web" container's workspace has a new file and a deleted file
+    When the simg docker workspace is synced from "web" to "cli"
+    Then the simg docker "cli" container's workspace matches the "web" container's
+    And the simg docker "cli" container's workspace files belong to the agent user

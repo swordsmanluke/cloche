@@ -99,13 +99,13 @@ type DaemonExecutor struct {
 	// workspaceSyncer copies /workspace between the containers of one
 	// container id when consecutive steps switch images.
 	workspaceSyncer WorkspaceSyncer
-	// workspaceOwners maps "<attempt>:<container id>" to the pool key of the
-	// container that ran the most recent step of that container id.
+	// workspaceOwners maps "<attempt>:<container id>" (workspaceSlot) to the
+	// pool key of the container that ran the most recent step of that
+	// container id. Extraction reads the owner.
 	workspaceOwners map[string]string
-	// firstSessionKeys maps "<attempt>:<container id>" to the pool key of the
-	// first container started for that container id. Extraction reads it.
-	// TODO(wrapped_cloche-xoc.2): extract from the owner instead.
-	firstSessionKeys map[string]string
+	// extractResults extracts a container's workspace to a branch;
+	// docker.ExtractResults unless the config substitutes one.
+	extractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
 
 	// onContainerStart is called after a container is started with (containerID).
 	// The server uses this to register the container → run mapping so the
@@ -116,9 +116,10 @@ type DaemonExecutor struct {
 	// can clean them all up after the host workflow finishes.
 	poolKeys map[string]bool
 
-	// worktrees tracks pre-created extraction worktrees keyed by pool key. One
-	// slice per container (pool key) — shared across sub-workflows that reuse
-	// the same container.id within an attempt. Each slice has one entry per
+	// worktrees tracks pre-created extraction worktrees keyed by
+	// workspaceSlot. One slice per container id — shared across sub-workflows
+	// (and per-image containers) that use the same container.id within an
+	// attempt. Each slice has one entry per
 	// repo the workflow extracts into (legacy single-tree projects produce a
 	// single-element slice with an unnamed repo).
 	worktrees map[string][]repoWorktree
@@ -228,15 +229,25 @@ type DaemonExecutorConfig struct {
 	// third part of its pool key); see DaemonExecutor.parkedImageName.
 	ParkedImageName string
 	// WorkspaceSyncer copies /workspace between image containers of one
-	// container id. Nil uses the production syncer.
+	// container id. Nil uses NewWorkspaceSyncer(Pool).
 	WorkspaceSyncer WorkspaceSyncer
+	// ExtractResults extracts a container sub-workflow's workspace into its
+	// worktree branch. Nil uses docker.ExtractResults; tests without Docker
+	// substitute their own.
+	ExtractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
 func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 	syncer := cfg.WorkspaceSyncer
 	if syncer == nil {
-		syncer = loggingWorkspaceSyncer{} // TODO(wrapped_cloche-xoc.2): real sync
+		syncer = NewWorkspaceSyncer(cfg.Pool)
+	}
+	extract := cfg.ExtractResults
+	if extract == nil {
+		extract = func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
+			return extractResultsFn(ctx, opts)
+		}
 	}
 	return &DaemonExecutor{
 		hostExec:              cfg.HostExec,
@@ -264,7 +275,7 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		parkedImageName:       cfg.ParkedImageName,
 		workspaceSyncer:       syncer,
 		workspaceOwners:       make(map[string]string),
-		firstSessionKeys:      make(map[string]string),
+		extractResults:        extract,
 	}
 }
 
@@ -395,13 +406,27 @@ func (d *DaemonExecutor) workflowPoolKey(wf *domain.Workflow) string {
 	return containerPoolKey(d.attemptID, wf.ContainerID(), poolImageName(d.imageSpecFor(wf, nil)))
 }
 
+// workspaceSlot names containerID's workspace within this attempt:
+// "<attempt>:<container id>". It keys workspaceOwners and worktrees.
+func (d *DaemonExecutor) workspaceSlot(containerID string) string {
+	return d.attemptID + ":" + containerID
+}
+
 // extractionKey is the pool key extraction reads for wf's container id: the
-// first container started for it, or the workflow-level key before any.
+// workspace owner (the container that ran its latest step), or the
+// workflow-level key before any step ran.
 func (d *DaemonExecutor) extractionKey(wf *domain.Workflow) string {
-	if key, ok := d.firstSessionKeys[d.attemptID+":"+wf.ContainerID()]; ok {
+	if key, ok := d.workspaceOwners[d.workspaceSlot(wf.ContainerID())]; ok {
 		return key
 	}
 	return d.workflowPoolKey(wf)
+}
+
+// WorkspaceOwner returns the pool key of the container that holds
+// containerID's current workspace in this attempt, or "" before any of its
+// steps ran.
+func (d *DaemonExecutor) WorkspaceOwner(containerID string) string {
+	return d.workspaceOwners[d.workspaceSlot(containerID)]
 }
 
 // trackPoolKey remembers key so Close cleans it up.
@@ -739,13 +764,14 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// so subsequent sub-workflows sharing the same container.id can reuse it.
 	// Final cleanup of successful containers happens in Close().
 	succeeded := false
-	var poolKey string
+	var slot string
 	if targetWF.Location == domain.LocationContainer && d.pool != nil {
-		// The workflow-level image's key names the extraction worktrees for
-		// this container id. Its steps may run in other per-image keys; see
-		// extractionKey and executeContainerStep.
-		poolKey = d.workflowPoolKey(targetWF)
-		d.trackPoolKey(poolKey)
+		// Extraction worktrees belong to the container id, not to one of its
+		// per-image containers: every image's steps edit the same
+		// workspace, and extraction reads whichever container owns it last
+		// (see extractionKey and executeContainerStep).
+		slot = d.workspaceSlot(targetWF.ContainerID())
+		d.trackPoolKey(d.workflowPoolKey(targetWF))
 		defer func() {
 			if !succeeded {
 				// Not ctx: the original ctx may already be cancelled.
@@ -765,13 +791,13 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			return domain.StepResult{Result: "fail"}, nil
 		}
 
-		// Pre-create the extraction worktree+branch for this pool key on the
-		// first sub-workflow that uses it. Subsequent sub-workflows reusing
+		// Pre-create the extraction worktree+branch for this container id on
+		// the first sub-workflow that uses it. Subsequent sub-workflows reusing
 		// the same container share these same worktrees — each extraction adds
 		// a commit to the shared branch (one per repo).
 		// A DRA never changes code, so a DRA container has nothing to extract.
-		if _, exists := d.worktrees[poolKey]; !exists && targetWF.Config["container.profile"] != "dra" {
-			if err := d.prepareExtractWorktrees(ctx, poolKey, targetWF); err != nil {
+		if _, exists := d.worktrees[slot]; !exists && targetWF.Config["container.profile"] != "dra" {
+			if err := d.prepareExtractWorktrees(ctx, slot, targetWF); err != nil {
 				log.Printf("daemon executor: prepare extract worktrees: %v", err)
 			}
 		}
@@ -871,21 +897,20 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// For container sub-workflows, extract the workspace into the pre-created
 	// worktree and copy logs to the host log directory.
 	if targetWF.Location == domain.LocationContainer && d.pool != nil {
-		// Get the session so we can access the container for extraction.
-		// Still the first session's container for this container id.
-		// TODO(wrapped_cloche-xoc.2): extract from the workspace owner.
+		// Extract from the workspace owner: the container that ran this
+		// container id's latest step, whichever image it uses.
 		session, sessErr := d.pool.SessionFor(ctx, d.extractionKey(targetWF), ports.ContainerConfig{})
 		if sessErr != nil {
 			log.Printf("daemon executor: could not get session for extraction: %v", sessErr)
 		}
 
-		prepared, hasWorktrees := d.worktrees[poolKey]
+		prepared, hasWorktrees := d.worktrees[slot]
 		if hasWorktrees && session != nil {
 			authorName, authorEmail := resolveGitIdentity(d.projectDir)
 			var touchedRepos []string
 			for _, p := range prepared {
 				log.Printf("daemon executor: extracting results for repo %q to branch %s", p.Repo.Name, p.Worktree.Branch)
-				if _, err := extractResultsFn(ctx, docker.ExtractOptions{
+				if _, err := d.extractResults(ctx, docker.ExtractOptions{
 					ContainerID:      session.ContainerID,
 					WorktreeDir:      p.Worktree.Dir,
 					Branch:           p.Worktree.Branch,
@@ -1001,13 +1026,14 @@ func (d *DaemonExecutor) recordTouchedRepositories(ctx context.Context, hostRunI
 }
 
 // prepareExtractWorktrees pre-creates one extraction worktree+branch per repo
-// the workflow extracts into, recording them on the executor. Called once per
-// pool key, on the first sub-workflow that uses the container. Writes
+// the workflow extracts into, recording them on the executor under key (the
+// container id's workspaceSlot). Called once per container id, on the first
+// sub-workflow that uses it. Writes
 // child_branch:<repo> and child_repo_path:<repo> to the KV store so host-
 // workflow scripts can iterate the branches. Also writes a comma-separated
 // child_repos list and, for compatibility with single-repo / legacy scripts,
 // the bare child_branch key when exactly one worktree was prepared.
-func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, poolKey string, wf *domain.Workflow) error {
+func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string, wf *domain.Workflow) error {
 	sel, err := d.attemptRepoSelection(ctx)
 	if err != nil {
 		return err
@@ -1037,7 +1063,7 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, poolKey st
 		log.Printf("daemon executor: prepared extract worktree at %s on branch %s (repo=%q)", wt.Dir, wt.Branch, r.Name)
 		prepared = append(prepared, repoWorktree{Repo: r, Worktree: wt, BaseSHA: baseSHA})
 	}
-	d.worktrees[poolKey] = prepared
+	d.worktrees[key] = prepared
 	d.writeRepoBranchKV(ctx, prepared)
 	return nil
 }
@@ -1338,10 +1364,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 // that is a different container (switched=true). On a sync error the
 // previous owner stays the owner.
 func (d *DaemonExecutor) syncWorkspace(ctx context.Context, containerID, poolKey, targetContainer string) (switched bool, err error) {
-	ownerSlot := d.attemptID + ":" + containerID
-	if _, ok := d.firstSessionKeys[ownerSlot]; !ok {
-		d.firstSessionKeys[ownerSlot] = poolKey
-	}
+	ownerSlot := d.workspaceSlot(containerID)
 	owner, hasOwner := d.workspaceOwners[ownerSlot]
 	if !hasOwner || owner == poolKey {
 		d.workspaceOwners[ownerSlot] = poolKey

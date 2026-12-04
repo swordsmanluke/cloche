@@ -1051,15 +1051,14 @@ func TestDaemonExecutor_WorkflowStep_PreCreatesWorktree(t *testing.T) {
 	// produces a single-element slice with an unnamed repo and writes the bare
 	// child_branch key for back-compat.
 	assert.Equal(t, 1, prepareCalls, "first invocation should call prepare once")
-	poolKey := containerPoolKey("att-pre", containerWF.ContainerID(), "default")
-	prepared, exists := de.worktrees[poolKey]
-	require.True(t, exists, "worktree should be tracked for pool key")
+	prepared, exists := de.worktrees[de.workspaceSlot(containerWF.ContainerID())]
+	require.True(t, exists, "worktree should be tracked for the container id")
 	require.Len(t, prepared, 1, "legacy single-tree mode should produce one worktree")
 	expectedBranch := "cloche/att-pre-" + containerWF.ContainerID()
 	assert.Equal(t, expectedBranch, prepared[0].Worktree.Branch)
 	assert.Equal(t, expectedBranch, store.ctxKeys["child_branch"])
 
-	// Second invocation for the same pool key must NOT re-prepare.
+	// Second invocation for the same container id must NOT re-prepare.
 	_, err = de.Execute(engine.WithWorkflow(ctx, mainWF), step)
 	require.NoError(t, err)
 	assert.Equal(t, 1, prepareCalls, "second invocation must reuse the existing worktree")

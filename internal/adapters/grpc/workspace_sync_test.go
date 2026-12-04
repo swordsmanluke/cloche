@@ -1,12 +1,19 @@
 package grpc
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -102,4 +109,174 @@ func TestDaemonExecutor_SyncFailureKeepsOwner(t *testing.T) {
 	_, err = de.Execute(ctx, wf.Steps["c"])
 	require.NoError(t, err)
 	assert.Equal(t, 1, syncer.calls, "a step in the owner's container needs no sync")
+}
+
+// tarFSRuntime gives fakeAgentRuntime an in-memory filesystem per container
+// and the tar/dir capabilities the workspace sync uses. CopyTarFrom names
+// entries like `docker cp <id>:<src> -` does: "<base of src>/<rel>".
+type tarFSRuntime struct {
+	*fakeAgentRuntime
+	fs      map[string]map[string]string // container -> absolute path -> contents
+	failOp  string                       // "CopyTarFrom" | "CopyTarTo" | "EmptyDir" | "MatchDirOwner"
+	ops     []string
+	chowned []string
+}
+
+func newTarFSRuntime() *tarFSRuntime {
+	rt := &tarFSRuntime{fakeAgentRuntime: newFakeAgentRuntime(), fs: map[string]map[string]string{}}
+	rt.pool = docker.NewContainerPool(rt)
+	return rt
+}
+
+func (r *tarFSRuntime) op(name string) error {
+	r.ops = append(r.ops, name)
+	if r.failOp == name {
+		return fmt.Errorf("%s: forced failure", name)
+	}
+	return nil
+}
+
+func (r *tarFSRuntime) CopyTarFrom(_ context.Context, id, src string, w io.Writer) error {
+	if err := r.op("CopyTarFrom"); err != nil {
+		return err
+	}
+	tw := tar.NewWriter(w)
+	base := path.Base(src)
+	if err := tw.WriteHeader(&tar.Header{Name: base + "/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		return err
+	}
+	for p, body := range r.fs[id] {
+		rel, ok := strings.CutPrefix(p, src+"/")
+		if !ok {
+			continue
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: base + "/" + rel, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, body); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+func (r *tarFSRuntime) CopyTarTo(_ context.Context, id string, rd io.Reader, dst string) error {
+	if err := r.op("CopyTarTo"); err != nil {
+		return err
+	}
+	tr := tar.NewReader(rd)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		if hdr.Typeflag == tar.TypeReg {
+			r.fs[id][path.Join(dst, hdr.Name)] = string(body)
+		}
+	}
+}
+
+func (r *tarFSRuntime) EmptyDir(_ context.Context, id, dir string) error {
+	if err := r.op("EmptyDir"); err != nil {
+		return err
+	}
+	for p := range r.fs[id] {
+		if strings.HasPrefix(p, dir+"/") {
+			delete(r.fs[id], p)
+		}
+	}
+	return nil
+}
+
+func (r *tarFSRuntime) MatchDirOwner(_ context.Context, id, dir string) error {
+	if err := r.op("MatchDirOwner"); err != nil {
+		return err
+	}
+	r.chowned = append(r.chowned, id+":"+dir)
+	return nil
+}
+
+func TestPoolWorkspaceSyncer_CopiesEditsAndDeletions(t *testing.T) {
+	rt := newTarFSRuntime()
+	rt.fs["owner"] = map[string]string{"/workspace/new.txt": "new", "/workspace/sub/kept.go": "kept", "/etc/hosts": "owner"}
+	rt.fs["target"] = map[string]string{"/workspace/README.md": "stale", "/workspace/sub/kept.go": "old", "/etc/hosts": "target"}
+
+	require.NoError(t, NewWorkspaceSyncer(rt.pool).Sync(context.Background(), "owner", "target"))
+
+	assert.Equal(t, map[string]string{
+		"/workspace/new.txt":     "new",
+		"/workspace/sub/kept.go": "kept",
+		"/etc/hosts":             "target",
+	}, rt.fs["target"], "the target's /workspace mirrors the owner's, deletions included; nothing outside it changes")
+	assert.Equal(t, []string{"CopyTarFrom", "EmptyDir", "CopyTarTo", "MatchDirOwner"}, rt.ops)
+	assert.Equal(t, []string{"target:/workspace"}, rt.chowned)
+}
+
+// A failed sync never touches the owner, and a failed read of the owner
+// leaves the target as it was (it is emptied only once the archive exists).
+func TestPoolWorkspaceSyncer_Failures(t *testing.T) {
+	for _, op := range []string{"CopyTarFrom", "EmptyDir", "CopyTarTo", "MatchDirOwner"} {
+		t.Run(op, func(t *testing.T) {
+			rt := newTarFSRuntime()
+			rt.failOp = op
+			rt.fs["owner"] = map[string]string{"/workspace/a.txt": "a"}
+			rt.fs["target"] = map[string]string{"/workspace/old.txt": "old"}
+
+			err := NewWorkspaceSyncer(rt.pool).Sync(context.Background(), "owner", "target")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "workspace sync")
+			assert.Contains(t, err.Error(), op+": forced failure")
+			assert.Equal(t, map[string]string{"/workspace/a.txt": "a"}, rt.fs["owner"])
+			if op == "CopyTarFrom" {
+				assert.Equal(t, map[string]string{"/workspace/old.txt": "old"}, rt.fs["target"])
+			}
+		})
+	}
+}
+
+func TestRebaseTar(t *testing.T) {
+	build := func(hdrs ...*tar.Header) *bytes.Buffer {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, h := range hdrs {
+			require.NoError(t, tw.WriteHeader(h))
+			if h.Size > 0 {
+				_, err := tw.Write(bytes.Repeat([]byte("x"), int(h.Size)))
+				require.NoError(t, err)
+			}
+		}
+		require.NoError(t, tw.Close())
+		return &buf
+	}
+
+	var out bytes.Buffer
+	require.NoError(t, rebaseTar(build(
+		&tar.Header{Name: "workspace/", Typeflag: tar.TypeDir, Mode: 0o755},
+		&tar.Header{Name: "workspace/a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
+		&tar.Header{Name: "workspace/b.txt", Typeflag: tar.TypeLink, Linkname: "workspace/a.txt"},
+		&tar.Header{Name: "workspace/l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+	), &out, "workspace"))
+
+	tr := tar.NewReader(&out)
+	var got []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		got = append(got, hdr.Name+" -> "+hdr.Linkname)
+	}
+	assert.Equal(t, []string{"a.txt -> ", "b.txt -> a.txt", "l -> /etc/passwd"}, got,
+		"the top directory is dropped, names and hard links are rebased, symlink targets are left for docker cp")
+
+	err := rebaseTar(build(&tar.Header{Name: "etc/passwd", Typeflag: tar.TypeReg, Mode: 0o644}), io.Discard, "workspace")
+	assert.ErrorContains(t, err, "outside workspace/")
 }

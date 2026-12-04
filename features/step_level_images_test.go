@@ -3,23 +3,32 @@ package features_test
 // Step definitions for features/step_level_images.feature (wrapped_cloche-xoc,
 // Multi-image 2/5: step-level images with workspace sync).
 //
-// L1 steps parse real .cloche files (image blocks, workflow- and step-level
-// container { image }) and run them through the real DaemonExecutor, engine
-// and ContainerPool; the resume scenario goes through the daemon's resume
-// RPC. Only the container runtime is faked (simgRuntime): each "container" is
-// an in-process agent that answers every step with success and records which
-// container ran it. The workspace sync is fakeWorkspaceSyncer, which records
-// its calls in the same event log, so a scenario can see which step each
-// sync preceded. L2 steps (real file contents, extraction, cleanup) are
-// still pending.
+// Steps parse real .cloche files (image blocks, workflow- and step-level
+// container { image }) and run them through the real DaemonExecutor, engine,
+// ContainerPool and workspace syncer; the resume scenario goes through the
+// daemon's resume RPC. Only Docker is faked:
+//   - simgRuntime: each "container" is an in-process agent with an in-memory
+//     filesystem seeded from the project (the start-up project copy). It
+//     answers every step with success after running the step's scripted file
+//     action, records which container ran it, and implements the tar and
+//     directory operations the real sync uses, with forced failures.
+//   - spyWorkspaceSyncer records each sync in the same event log, so a
+//     scenario can see which step each sync preceded, then runs the real one.
+//   - fakeExtractResults stands in for docker cp: it commits the extracted
+//     container's in-memory /workspace to the real git worktree branch.
 
 import (
+	"archive/tar"
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -64,12 +73,56 @@ type simgRuntime struct {
 	order  []string          // container ids in start order
 	stops  map[string]chan struct{}
 	events []simgEvent
+
+	files     map[string]map[string]string // container id -> /workspace path -> contents
+	afterStep map[string]map[string]string // container id -> files after its last step
+	actions   map[string]simgAction        // step name -> what the step does to /workspace
+	seen      map[string][]string          // step name -> /workspace paths it observed
+	removed   map[string]bool
+	failOp    string // runtime operation that fails ("CopyTarFrom", "CopyTarTo")
 }
 
+// simgAction is what a step's agent does to its container's /workspace
+// (paths relative to it); it returns what the step observed.
+type simgAction func(ws map[string]string) []string
+
 func newSimgRuntime() *simgRuntime {
-	r := &simgRuntime{images: map[string]string{}, stops: map[string]chan struct{}{}}
+	r := &simgRuntime{
+		images: map[string]string{}, stops: map[string]chan struct{}{},
+		files: map[string]map[string]string{}, afterStep: map[string]map[string]string{},
+		actions: map[string]simgAction{}, seen: map[string][]string{}, removed: map[string]bool{},
+	}
 	r.pool = docker.NewContainerPool(r)
 	return r
+}
+
+// projectFiles reads dir as a container start-up copy would: every file
+// except git metadata, keyed by its path relative to dir.
+func projectFiles(dir string) map[string]string {
+	out := map[string]string{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".gitworktrees") {
+			return filepath.SkipDir
+		}
+		if d.Type().IsRegular() {
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			out[filepath.ToSlash(rel)] = string(b)
+		}
+		return nil
+	})
+	return out
+}
+
+func copyFiles(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 func (r *simgRuntime) Start(_ context.Context, cfg ports.ContainerConfig) (string, error) {
@@ -79,6 +132,7 @@ func (r *simgRuntime) Start(_ context.Context, cfg ports.ContainerConfig) (strin
 	r.images[id] = cfg.Image
 	r.order = append(r.order, id)
 	r.stops[id] = make(chan struct{})
+	r.files[id] = projectFiles(cfg.ProjectDir)
 	r.mu.Unlock()
 	go r.pool.NotifyReadyWithStream(id, func(m *pb.DaemonMessage) error {
 		es := m.GetExecuteStep()
@@ -87,6 +141,10 @@ func (r *simgRuntime) Start(_ context.Context, cfg ports.ContainerConfig) (strin
 		}
 		r.mu.Lock()
 		r.events = append(r.events, simgEvent{step: es.StepName, container: id, resume: es.Resume})
+		if act := r.actions[es.StepName]; act != nil {
+			r.seen[es.StepName] = act(r.files[id])
+		}
+		r.afterStep[id] = copyFiles(r.files[id])
 		r.mu.Unlock()
 		go r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: "success"})
 		return nil
@@ -122,21 +180,148 @@ func (r *simgRuntime) Wait(ctx context.Context, id string) (int, error) {
 func (r *simgRuntime) AttachOutput(context.Context, string) (io.ReadCloser, error) { return nil, nil }
 func (r *simgRuntime) CopyFrom(context.Context, string, string, string) error      { return nil }
 func (r *simgRuntime) Logs(context.Context, string) (string, error)                { return "", nil }
-func (r *simgRuntime) Remove(context.Context, string) error                        { return nil }
+
+func (r *simgRuntime) Remove(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removed[id] = true
+	return nil
+}
+
+func (r *simgRuntime) forced(op string) error {
+	if r.failOp == op {
+		return fmt.Errorf("simg runtime: forced %s failure", op)
+	}
+	return nil
+}
+
+// CopyTarFrom archives the container's /workspace with entries named
+// "workspace/<rel>", as `docker cp <id>:/workspace -` does.
+func (r *simgRuntime) CopyTarFrom(_ context.Context, id, src string, w io.Writer) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.forced("CopyTarFrom"); err != nil {
+		return err
+	}
+	if src != "/workspace" {
+		return fmt.Errorf("simg runtime: CopyTarFrom %s not supported", src)
+	}
+	tw := tar.NewWriter(w)
+	if err := tw.WriteHeader(&tar.Header{Name: "workspace/", Typeflag: tar.TypeDir, Mode: 0o755}); err != nil {
+		return err
+	}
+	for rel, body := range r.files[id] {
+		if err := tw.WriteHeader(&tar.Header{Name: "workspace/" + rel, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, body); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+// CopyTarTo extracts the archive under dst, as `docker cp - <id>:dst` does.
+func (r *simgRuntime) CopyTarTo(_ context.Context, id string, rd io.Reader, dst string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.forced("CopyTarTo"); err != nil {
+		return err
+	}
+	tr := tar.NewReader(rd)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return err
+		}
+		rel, ok := strings.CutPrefix(path.Join(dst, hdr.Name), "/workspace/")
+		if hdr.Typeflag == tar.TypeReg && ok {
+			r.files[id][rel] = string(body)
+		}
+	}
+}
+
+func (r *simgRuntime) EmptyDir(_ context.Context, id, dir string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if dir != "/workspace" {
+		return fmt.Errorf("simg runtime: EmptyDir %s not supported", dir)
+	}
+	r.files[id] = map[string]string{}
+	return nil
+}
+
+func (r *simgRuntime) MatchDirOwner(context.Context, string, string) error { return nil }
 func (r *simgRuntime) Inspect(context.Context, string) (*ports.ContainerStatus, error) {
 	return &ports.ContainerStatus{}, nil
 }
 func (r *simgRuntime) Attach(context.Context, string) (io.ReadWriteCloser, error) { return nil, nil }
 
-// fakeWorkspaceSyncer records each sync in the runtime's event log instead of
-// copying anything (the real copy is L2's).
-type fakeWorkspaceSyncer struct{ rt *simgRuntime }
+// spyWorkspaceSyncer records each sync in the runtime's event log, then runs
+// the production syncer against the fake runtime.
+type spyWorkspaceSyncer struct {
+	rt   *simgRuntime
+	next adaptgrpc.WorkspaceSyncer
+}
 
-func (f fakeWorkspaceSyncer) Sync(_ context.Context, owner, target string) error {
-	f.rt.mu.Lock()
-	defer f.rt.mu.Unlock()
-	f.rt.events = append(f.rt.events, simgEvent{from: owner, to: target})
-	return nil
+func (s spyWorkspaceSyncer) Sync(ctx context.Context, owner, target string) error {
+	s.rt.mu.Lock()
+	s.rt.events = append(s.rt.events, simgEvent{from: owner, to: target})
+	s.rt.mu.Unlock()
+	return s.next.Sync(ctx, owner, target)
+}
+
+// fakeExtractResults stands in for docker.ExtractResults (docker cp from the
+// container, then commit): it replaces the worktree's files with the
+// container's in-memory /workspace and commits them to the branch.
+func (r *simgRuntime) fakeExtractResults(_ context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
+	r.mu.Lock()
+	files := copyFiles(r.files[opts.ContainerID])
+	r.mu.Unlock()
+	entries, err := os.ReadDir(opts.WorktreeDir)
+	if err != nil {
+		return docker.ExtractResult{}, err
+	}
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			if err := os.RemoveAll(filepath.Join(opts.WorktreeDir, e.Name())); err != nil {
+				return docker.ExtractResult{}, err
+			}
+		}
+	}
+	for rel, body := range files {
+		p := filepath.Join(opts.WorktreeDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return docker.ExtractResult{}, err
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			return docker.ExtractResult{}, err
+		}
+	}
+	if _, err := simgGit(opts.WorktreeDir, "add", "-A"); err != nil {
+		return docker.ExtractResult{}, err
+	}
+	if _, err := simgGit(opts.WorktreeDir, "commit", "--allow-empty", "-m", "extract "+opts.RunID); err != nil {
+		return docker.ExtractResult{}, err
+	}
+	return docker.ExtractResult{TargetDir: opts.WorktreeDir, Branch: opts.Branch}, nil
+}
+
+func simgGit(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=simg", "-c", "user.email=simg@example.invalid"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %v: %s: %w", args, out, err)
+	}
+	return string(out), nil
 }
 
 type simgWorld struct {
@@ -147,6 +332,10 @@ type simgWorld struct {
 
 	store      *sqlite.Store
 	startsSeen int // containers started before the action under test
+
+	steps  []simgStep                // steps of the scenario's develop workflow, built up by Givens
+	exec   *adaptgrpc.DaemonExecutor // executor of the last runAll
+	runErr error                     // error of the last runAll's failing workflow
 }
 
 var simg *simgWorld
@@ -277,10 +466,14 @@ func (w *simgWorld) runAll() error {
 		Image:           simgProjectImage,
 		AllWFs:          allWFs,
 		ResumeMode:      w.resume,
-		WorkspaceSyncer: fakeWorkspaceSyncer{rt: w.rt},
+		WorkspaceSyncer: spyWorkspaceSyncer{rt: w.rt, next: adaptgrpc.NewWorkspaceSyncer(w.rt.pool)},
+		ExtractResults:  w.rt.fakeExtractResults,
 	})
+	w.exec = exec
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	succeeded := true
+	defer func() { exec.Close(succeeded) }()
 	for _, name := range w.wfs {
 		wf, ok := allWFs[name]
 		if !ok {
@@ -288,13 +481,14 @@ func (w *simgWorld) runAll() error {
 		}
 		run, err := engine.New(exec).Run(ctx, wf)
 		if err != nil {
+			succeeded = false
 			return fmt.Errorf("running %s: %w", name, err)
 		}
 		if run.State != domain.RunStateSucceeded {
+			succeeded = false
 			return fmt.Errorf("workflow %s ended %s", name, run.State)
 		}
 	}
-	exec.Close(true)
 	return nil
 }
 
@@ -581,66 +775,319 @@ func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the simg "([^"]*)" container's workspace is unchanged$`, simgOwnerWorkspaceUnchanged)
 	ctx.Step(`^the simg "([^"]*)" container is still the workspace owner$`, simgStillOwner)
 	ctx.Step(`^no simg container for the attempt remains$`, simgNoContainerRemains)
+
+	// ── L3: real Docker ─────────────────────────────────────────────────
+	ctx.Step(`^simg docker containers running images "([^"]*)" and "([^"]*)" for one container id$`, simgDockerContainers)
+	ctx.Step(`^the simg docker "([^"]*)" container's workspace has a new file and a deleted file$`, simgDockerEdits)
+	ctx.Step(`^the simg docker workspace is synced from "([^"]*)" to "([^"]*)"$`, simgDockerSync)
+	ctx.Step(`^the simg docker "([^"]*)" container's workspace matches the "([^"]*)" container's$`, simgDockerMatches)
+	ctx.Step(`^the simg docker "([^"]*)" container's workspace files belong to the agent user$`, simgDockerOwners)
 }
 
-// ── L2 stubs ────────────────────────────────────────────────────────────
+// ── L2: real sync, owner-based extraction, failure, cleanup ─────────────
+
+// addStep appends a step to the scenario's develop workflow (on the first
+// step's image) and rewrites it.
+func (w *simgWorld) addStep(name, image string, act simgAction) error {
+	w.steps = append(w.steps, simgStep{name: name, image: image})
+	if act != nil {
+		w.rt.mu.Lock()
+		w.rt.actions[name] = act
+		w.rt.mu.Unlock()
+	}
+	w.wfs = []string{"develop"}
+	return w.writeCloche("develop.cloche", simgWorkflowSrc("develop", "", w.steps[0].image, w.steps))
+}
+
+// writeProjectFile adds a file to the project root, which every container's
+// start-up copy includes.
+func (w *simgWorld) writeProjectFile(name, body string) error {
+	return os.WriteFile(filepath.Join(w.root, name), []byte(body), 0o644)
+}
 
 func simgWorkflowCreatesAndDeletes(step, image, created, deleted string) error {
-	return godog.ErrPending // pending: L2
+	if err := simg.writeProjectFile(deleted, "project file\n"); err != nil {
+		return err
+	}
+	return simg.addStep(step, image, func(ws map[string]string) []string {
+		ws[created] = "created by " + step
+		delete(ws, deleted)
+		return nil
+	})
 }
 
 func simgStepListsWorkspace(step, image string) error {
-	return godog.ErrPending // pending: L2
+	return simg.addStep(step, image, func(ws map[string]string) []string {
+		var names []string
+		for p := range ws {
+			names = append(names, p)
+		}
+		ws[step+".txt"] = "written by " + step // read by a later step
+		return names
+	})
 }
 
 func simgStepReadsFile(step, image, file, writer string) error {
-	return godog.ErrPending // pending: L2
+	if file != writer+".txt" {
+		return fmt.Errorf("step %q writes %s.txt, not %s", writer, writer, file)
+	}
+	return simg.addStep(step, image, func(ws map[string]string) []string {
+		if body, ok := ws[file]; ok && body == "written by "+writer {
+			return []string{file}
+		}
+		return nil
+	})
+}
+
+func (w *simgWorld) stepSaw(step, file string) (bool, error) {
+	w.rt.mu.Lock()
+	defer w.rt.mu.Unlock()
+	seen, ok := w.rt.seen[step]
+	if !ok {
+		return false, fmt.Errorf("step %q never ran its action", step)
+	}
+	for _, p := range seen {
+		if p == file {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func simgStepSawNotSaw(step, seen, unseen string) error {
-	return godog.ErrPending // pending: L2
+	if err := simgStepSaw(step, seen); err != nil {
+		return err
+	}
+	saw, err := simg.stepSaw(step, unseen)
+	if err != nil {
+		return err
+	}
+	if saw {
+		return fmt.Errorf("step %q still saw %q, deleted by an earlier step", step, unseen)
+	}
+	return nil
 }
 
-func simgStepSaw(step, seen string) error {
-	return godog.ErrPending // pending: L2
+func simgStepSaw(step, file string) error {
+	saw, err := simg.stepSaw(step, file)
+	if err != nil {
+		return err
+	}
+	if !saw {
+		simg.rt.mu.Lock()
+		defer simg.rt.mu.Unlock()
+		return fmt.Errorf("step %q did not see %q (saw %v)", step, file, simg.rt.seen[step])
+	}
+	return nil
 }
 
+// simgLastStepWrites builds a git project and a host workflow "main" that
+// dispatches develop, whose steps run on the other image first, then step
+// (the last one) on image, writing file. Extraction runs as in production
+// (worktree, branch, ExtractOptions.ContainerID); only the docker cp is faked.
 func simgLastStepWrites(step, image, file string) error {
-	return godog.ErrPending // pending: L2
+	first := "web"
+	if image == "web" {
+		first = "cli"
+	}
+	if err := simg.writeProjectFile("README.md", "project\n"); err != nil {
+		return err
+	}
+	if err := simg.addStep("a", first, func(ws map[string]string) []string {
+		ws["a.txt"] = "written by a"
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := simg.addStep(step, image, func(ws map[string]string) []string {
+		ws[file] = "written by " + step
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := simg.writeCloche("main.cloche", `workflow main {
+  host {}
+  step develop {
+    workflow_name = "develop"
+    results = [success, fail]
+  }
+  develop:success -> done
+  develop:fail -> abort
+}
+`); err != nil {
+		return err
+	}
+	simg.wfs = []string{"main"}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "init"}} {
+		if _, err := simgGit(simg.root, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// extractedBranch is the branch DaemonExecutor extracts container id
+// "_default" of attempt simg1 to.
+const simgExtractedBranch = "cloche/simg1-" + domain.DefaultContainerID
+
+func simgBranchFiles() ([]string, error) {
+	out, err := simgGit(simg.root, "ls-tree", "-r", "--name-only", simgExtractedBranch)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
 }
 
 func simgBranchContains(file string) error {
-	return godog.ErrPending // pending: L2
+	files, err := simgBranchFiles()
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f == file {
+			return nil
+		}
+	}
+	return fmt.Errorf("branch %s has %v, no %q", simgExtractedBranch, files, file)
 }
 
 func simgBranchMatchesOwner(image string) error {
-	return godog.ErrPending // pending: L2
+	id, err := simg.containerFor(image)
+	if err != nil {
+		return err
+	}
+	simg.rt.mu.Lock()
+	var want []string
+	for p := range simg.rt.files[id] {
+		want = append(want, p)
+	}
+	simg.rt.mu.Unlock()
+	got, err := simgBranchFiles()
+	if err != nil {
+		return err
+	}
+	sort.Strings(want)
+	sort.Strings(got)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		return fmt.Errorf("branch %s has %v; the %s container's workspace has %v", simgExtractedBranch, got, image, want)
+	}
+	return nil
+}
+
+// containerFor returns the one container started on image.
+func (w *simgWorld) containerFor(image string) (string, error) {
+	_, imgs, order := w.snapshot()
+	var found []string
+	for _, id := range order {
+		if imgs[id] == simgTag(image) {
+			found = append(found, id)
+		}
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("%d %s containers started (%v), want 1", len(found), image, found)
+	}
+	return found[0], nil
 }
 
 func simgTwoStepWorkflow(first, firstImage, second, secondImage string) error {
-	return godog.ErrPending // pending: L2
+	if err := simg.addStep(first, firstImage, func(ws map[string]string) []string {
+		ws[first+".txt"] = "written by " + first
+		return nil
+	}); err != nil {
+		return err
+	}
+	return simg.addStep(second, secondImage, nil)
 }
 
 func simgRuntimeFails(operation, step string) error {
-	return godog.ErrPending // pending: L2
+	if operation != "CopyTarFrom" && operation != "CopyTarTo" {
+		return fmt.Errorf("unknown runtime operation %q", operation)
+	}
+	// The scenario's only sync is the one before step: the workflow
+	// switches images there and nowhere else.
+	simg.rt.mu.Lock()
+	simg.rt.failOp = operation
+	simg.rt.mu.Unlock()
+	return nil
 }
 
 func simgRunsWorkflow() error {
-	return godog.ErrPending // pending: L2
+	simg.runErr = simg.runAll()
+	return nil
 }
 
 func simgStepFailsSync(step string) error {
-	return godog.ErrPending // pending: L2
+	if simg.runErr == nil {
+		return fmt.Errorf("the workflow succeeded; want step %q to fail", step)
+	}
+	msg := simg.runErr.Error()
+	if !strings.Contains(msg, fmt.Sprintf("step %q", step)) || !strings.Contains(msg, "workspace sync") {
+		return fmt.Errorf("error %q does not name step %q and the workspace sync", msg, step)
+	}
+	if _, ran := simg.stepEvent(step); ran {
+		return fmt.Errorf("step %q was dispatched despite the failed sync", step)
+	}
+	return nil
 }
 
 func simgOwnerWorkspaceUnchanged(image string) error {
-	return godog.ErrPending // pending: L2
+	id, err := simg.containerFor(image)
+	if err != nil {
+		return err
+	}
+	simg.rt.mu.Lock()
+	defer simg.rt.mu.Unlock()
+	want, got := simg.rt.afterStep[id], simg.rt.files[id]
+	if want == nil {
+		return fmt.Errorf("no step ran in the %s container", image)
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		return fmt.Errorf("the %s container's workspace changed: %v, was %v after its last step", image, got, want)
+	}
+	return nil
 }
 
 func simgStillOwner(image string) error {
-	return godog.ErrPending // pending: L2
+	owner := simg.exec.WorkspaceOwner(domain.DefaultContainerID)
+	if !strings.HasSuffix(owner, ":"+image) {
+		return fmt.Errorf("workspace owner is %q, want the %s container's pool key", owner, image)
+	}
+	return nil
 }
 
 func simgNoContainerRemains() error {
-	return godog.ErrPending // pending: L2
+	_, _, order := simg.snapshot()
+	if len(order) == 0 {
+		return fmt.Errorf("no container started")
+	}
+	simg.rt.mu.Lock()
+	defer simg.rt.mu.Unlock()
+	for _, id := range order {
+		if _, running := simg.rt.stops[id]; running || !simg.rt.removed[id] {
+			return fmt.Errorf("container %s (%s) was not stopped and removed", id, simg.rt.images[id])
+		}
+	}
+	return nil
+}
+
+// ── L3 stubs: real-Docker sync harness (wrapped_cloche-xoc L3) ──────────
+
+func simgDockerContainers(a, b string) error {
+	return godog.ErrPending // pending: L3
+}
+
+func simgDockerEdits(image string) error {
+	return godog.ErrPending // pending: L3
+}
+
+func simgDockerSync(from, to string) error {
+	return godog.ErrPending // pending: L3
+}
+
+func simgDockerMatches(target, owner string) error {
+	return godog.ErrPending // pending: L3
+}
+
+func simgDockerOwners(image string) error {
+	return godog.ErrPending // pending: L3
 }

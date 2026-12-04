@@ -1,10 +1,16 @@
 package grpc
 
 import (
+	"archive/tar"
 	"context"
-	"log"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
 	"strings"
 
+	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
@@ -85,15 +91,120 @@ type WorkspaceSyncer interface {
 	Sync(ctx context.Context, ownerContainerID, targetContainerID string) error
 }
 
-// loggingWorkspaceSyncer is the production WorkspaceSyncer for now: it only
-// logs the switch, so a step in a new image container sees that container's
-// own start-up copy of the project, not the previous step's edits.
-//
-// TODO(wrapped_cloche-xoc.2): replace with the real sync — CopyTarFrom the
-// owner's /workspace, empty the target's /workspace, CopyTarTo the target.
-type loggingWorkspaceSyncer struct{}
+// workspaceDir is the directory a sync copies between containers.
+const workspaceDir = "/workspace"
 
-func (loggingWorkspaceSyncer) Sync(_ context.Context, ownerContainerID, targetContainerID string) error {
-	log.Printf("daemon executor: workspace sync %s -> %s (not implemented yet; target keeps its own workspace)", ownerContainerID, targetContainerID)
+// poolWorkspaceSyncer is the production WorkspaceSyncer. A sync is a plain
+// full copy (CLOCHE-A203, no size cap):
+//
+//  1. stream the owner's /workspace into a host temp file (CopyTarFrom);
+//  2. empty the target's /workspace, so deletions carry over;
+//  3. stream the archive in (CopyTarTo), rebased so its entries land
+//     inside /workspace rather than replacing the directory itself;
+//  4. give the copied files /workspace's owner (docker cp writes as root).
+//
+// The owner is only read, so a failure at any point leaves it intact. The
+// temp file means the target is emptied only once the whole archive exists.
+// Nothing from the archive is written to the host filesystem: the temp file
+// is an opaque tar stream that only ever goes back into a container.
+type poolWorkspaceSyncer struct {
+	pool *docker.ContainerPool
+}
+
+// NewWorkspaceSyncer returns the production WorkspaceSyncer, which copies
+// /workspace between containers through pool's runtime.
+func NewWorkspaceSyncer(pool *docker.ContainerPool) WorkspaceSyncer {
+	return poolWorkspaceSyncer{pool: pool}
+}
+
+func (s poolWorkspaceSyncer) Sync(ctx context.Context, ownerContainerID, targetContainerID string) error {
+	if s.pool == nil {
+		return fmt.Errorf("workspace sync: no container pool")
+	}
+	tmp, err := os.CreateTemp("", "cloche-workspace-sync-*.tar")
+	if err != nil {
+		return fmt.Errorf("workspace sync: creating temp file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+
+	if err := s.pool.CopyTarFrom(ctx, ownerContainerID, workspaceDir, tmp); err != nil {
+		return fmt.Errorf("workspace sync: CopyTarFrom %s: %w", ownerContainerID, err)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("workspace sync: rewinding archive: %w", err)
+	}
+	if err := s.pool.EmptyDir(ctx, targetContainerID, workspaceDir); err != nil {
+		return fmt.Errorf("workspace sync: emptying %s:%s: %w", targetContainerID, workspaceDir, err)
+	}
+
+	pr, pw := io.Pipe()
+	rebased := make(chan error, 1)
+	go func() {
+		err := rebaseTar(tmp, pw, path.Base(workspaceDir))
+		pw.CloseWithError(err)
+		rebased <- err
+	}()
+	copyErr := s.pool.CopyTarTo(ctx, targetContainerID, pr, workspaceDir)
+	pr.CloseWithError(errors.New("workspace sync: copy-in ended")) // unblock the writer if CopyTarTo stopped early
+	rebaseErr := <-rebased
+	if copyErr != nil {
+		return fmt.Errorf("workspace sync: CopyTarTo %s: %w", targetContainerID, copyErr)
+	}
+	if rebaseErr != nil {
+		return fmt.Errorf("workspace sync: reading archive from %s: %w", ownerContainerID, rebaseErr)
+	}
+	if err := s.pool.MatchDirOwner(ctx, targetContainerID, workspaceDir); err != nil {
+		return fmt.Errorf("workspace sync: fixing file owners in %s: %w", targetContainerID, err)
+	}
 	return nil
+}
+
+// rebaseTar copies the tar archive in r to w with the leading top/ component
+// stripped from every entry, and drops the entry for top itself. `docker cp
+// <id>:/workspace -` names entries "workspace/..."; rebased, they extract
+// into /workspace instead of over it. Hard-link targets are rebased too. An
+// entry outside top/ is an error.
+func rebaseTar(r io.Reader, w io.Writer, top string) error {
+	tr := tar.NewReader(r)
+	tw := tar.NewWriter(w)
+	rebase := func(name string) (string, bool) {
+		name = strings.TrimPrefix(name, "./")
+		if name == top || name == top+"/" {
+			return "", true
+		}
+		rest, ok := strings.CutPrefix(name, top+"/")
+		return rest, ok
+	}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name, ok := rebase(hdr.Name)
+		if !ok {
+			return fmt.Errorf("archive entry %q is outside %s/", hdr.Name, top)
+		}
+		if name == "" {
+			continue // the directory itself
+		}
+		hdr.Name = name
+		if hdr.Typeflag == tar.TypeLink {
+			link, ok := rebase(hdr.Linkname)
+			if !ok || link == "" {
+				return fmt.Errorf("archive hard link %q -> %q is outside %s/", hdr.Name, hdr.Linkname, top)
+			}
+			hdr.Linkname = link
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
 }

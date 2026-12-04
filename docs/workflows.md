@@ -607,13 +607,18 @@ A step with no `image` runs in the workflow's image, as before.
 
 When a step runs in a different container than the step before it (an image switch), the
 workspace is handed over first. The container that ran the previous step is the
-**workspace owner**, and the new container becomes the owner. Steps in the same container
-never sync. A prompt step that switches containers starts a fresh agent session. Agent
-sessions stay in the container they ran in.
+**workspace owner**. Cloche copies the owner's whole `/workspace` into the new container,
+replacing what was there, so the step sees every earlier edit and deletion. The new
+container then becomes the owner. Steps in the same container never sync. The copy is a
+plain full copy with no size cap, so switching images in a very large checkout is slow.
 
-> **Status:** the handover does not copy files yet. A step in a new image container sees
-> that container's own start-up copy of the project, not the previous step's edits. Results
-> are extracted from the first container started for the container id.
+If the copy fails, the step fails with a `workspace sync` error. The owner's workspace is
+untouched and it stays the owner. A prompt step that switches containers starts a fresh
+agent session. Agent sessions stay in the container they ran in. KV and `temp_file_dir`
+need no sync.
+
+Results are extracted from the final owner: the container that ran the container id's last
+step, whichever image it uses.
 
 ```
 workflow develop {
