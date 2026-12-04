@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
-	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
 
@@ -49,10 +47,6 @@ func cmdValidate(args []string) {
 
 	for _, w := range validateProjectWarnings(projectDir, workflowFilter) {
 		fmt.Fprintln(os.Stderr, "WARNING: "+w)
-	}
-
-	for _, n := range validateProjectNotes(projectDir) {
-		fmt.Fprintln(os.Stderr, "NOTE: "+n)
 	}
 
 	errs := validateProject(projectDir, workflowFilter)
@@ -97,9 +91,6 @@ func validateProject(projectDir, workflowFilter string) []string {
 	// 2. Parse and validate workflow files
 	workflows, parseErrs := parseAllWorkflowFiles(clocheDir)
 	errs = append(errs, parseErrs...)
-
-	// 2b. Image blocks are project-wide, so they are checked even with a filter.
-	errs = append(errs, validateImages(loadProjectImages(clocheDir))...)
 
 	// Filter to specific workflow if requested
 	if workflowFilter != "" {
@@ -161,18 +152,7 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 		warns = append(warns, wfi.workflow.DeprecationWarnings()...)
 	}
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
-	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
 	return append(warns, validateQAJudgeWarnings(projectDir)...)
-}
-
-// validateProjectNotes returns informational lines that are neither errors nor
-// warnings, such as settings that are accepted but have no effect yet.
-func validateProjectNotes(projectDir string) []string {
-	clocheDir := filepath.Join(projectDir, ".cloche")
-	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
-		return nil
-	}
-	return imageNotes(loadProjectImages(clocheDir))
 }
 
 // validateQAJudgeWarnings warns when the module bound to qa ships no judge.md:
@@ -671,97 +651,4 @@ func validateWorkflowTimeouts(workflows map[string]*workflowFileInfo) []string {
 
 	sort.Strings(warnings)
 	return warnings
-}
-
-// localImageTags returns the tags of local images that Cloche built (before
-// image blocks, any `container { image }` name was built from
-// .cloche/Dockerfile under that tag). validateImageWarnings uses it to spot a
-// workflow that relied on that. It fails soft: with Docker unavailable it
-// returns nil and the warning is skipped. A package variable so tests can
-// swap in a fixed list.
-var localImageTags = func(projectDir string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	tags, err := docker.ClocheBuiltTags(ctx)
-	if err != nil {
-		return nil
-	}
-	return tags
-}
-
-// loadProjectImages returns the image blocks of every project .cloche file
-// (see images.Load for the order).
-func loadProjectImages(clocheDir string) []domain.Image {
-	return images.Load(filepath.Dir(clocheDir))
-}
-
-// validateImages returns the errors for image blocks: the reserved name
-// `default`, a name declared twice, a missing dockerfile, a negative prewarm.
-func validateImages(images []domain.Image) []string {
-	var errs []string
-	first := map[string]string{} // image name -> file that declared it first
-	for _, img := range images {
-		file := filepath.Base(img.SourceFile)
-		prefix := fmt.Sprintf("%s: image %q", file, img.Name)
-		if img.Name == domain.DefaultImageName {
-			errs = append(errs, fmt.Sprintf("%s: %q is reserved for .cloche/Dockerfile; choose another name", prefix, domain.DefaultImageName))
-		} else if prev, dup := first[img.Name]; dup {
-			errs = append(errs, fmt.Sprintf("%s is already declared in %s", prefix, prev))
-		} else {
-			first[img.Name] = file
-		}
-		if img.Dockerfile == "" {
-			errs = append(errs, fmt.Sprintf("%s: dockerfile is required (path relative to the project root)", prefix))
-		}
-		if img.Prewarm < 0 {
-			errs = append(errs, fmt.Sprintf("%s: prewarm must be a non-negative integer, got %d", prefix, img.Prewarm))
-		}
-	}
-	return errs
-}
-
-// imageNotes returns informational lines for image settings that are
-// accepted but not acted on yet.
-func imageNotes(images []domain.Image) []string {
-	var notes []string
-	for _, img := range images {
-		if img.Prewarm > 0 {
-			// Ruling CLOCHE-A205: prewarm is parse-only for now.
-			notes = append(notes, fmt.Sprintf("%s: image %q: prewarm = %d is parsed but has no effect yet", filepath.Base(img.SourceFile), img.Name, img.Prewarm))
-		}
-	}
-	return notes
-}
-
-// validateImageWarnings warns when a workflow's container { image } names an
-// undeclared image that matches a local Cloche-built tag. Undeclared names are
-// raw Docker references (pulled, never built), so a project that relied on
-// Cloche building that tag from .cloche/Dockerfile must declare it.
-func validateImageWarnings(projectDir string, images []domain.Image, workflows map[string]*workflowFileInfo) []string {
-	tags := localImageTags(projectDir)
-	if len(tags) == 0 {
-		return nil
-	}
-	local := map[string]bool{}
-	for _, t := range tags {
-		local[t] = true
-	}
-	declared := map[string]bool{domain.DefaultImageName: true}
-	for _, img := range images {
-		declared[img.Name] = true
-	}
-	var warns []string
-	for _, wfi := range workflows {
-		ref := wfi.workflow.Config["container.image"]
-		if ref == "" || declared[ref] {
-			continue
-		}
-		if local[ref] || (!strings.Contains(ref, ":") && local[ref+":latest"]) {
-			warns = append(warns, fmt.Sprintf(
-				"%s: workflow %q: container image %q is not a declared image but matches a local Cloche-built tag; undeclared names are pulled as raw Docker references and never built, so declare it with an `image %s { dockerfile = ... }` block",
-				wfi.file, wfi.workflow.Name, ref, ref))
-		}
-	}
-	sort.Strings(warns)
-	return warns
 }

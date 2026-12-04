@@ -16,7 +16,6 @@ import (
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/config"
-	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/version"
 	"google.golang.org/grpc"
@@ -674,7 +673,7 @@ func (dr *doctorRunner) checkImageBuild() checkResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	if err := rt.EnsureImage(ctx, dr.projectDir, images.Default(dr.projectDir, image)); err != nil {
+	if err := rt.EnsureImage(ctx, dr.projectDir, image); err != nil {
 		return checkResult{
 			label:       label,
 			status:      checkFail,

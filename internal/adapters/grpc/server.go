@@ -30,7 +30,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/host"
-	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -1436,10 +1435,10 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 
 	// Resolve the base image from project config (then server default). This is
 	// the image rebuild/clean modes use so Dockerfile fixes are picked up.
-	// The resumed workflow's own container { image } resolves against it
-	// (a declared image builds, a raw reference is pulled).
-	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), wf.Config["container.image"])
-	image := spec.Tag
+	image := s.defaultImage
+	if projCfg, err := config.Load(run.ProjectDir); err == nil && projCfg.Daemon.Image != "" {
+		image = projCfg.Daemon.Image
+	}
 
 	if modeUsesCommit(mode) {
 		// Legacy behavior: commit the failed attempt's containers to images and
@@ -1463,7 +1462,7 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		if s.logBroadcast != nil {
 			s.logBroadcast.Start(newRunID)
 		}
-		if err := s.ensureResumeImage(ctx, newRunID, newRun, run.ProjectDir, spec); err != nil {
+		if err := s.ensureResumeImage(ctx, newRunID, newRun, run.ProjectDir, image); err != nil {
 			newRun.Fail(err.Error())
 			_ = s.store.UpdateRun(ctx, newRun)
 			if s.logBroadcast != nil {
@@ -1489,27 +1488,15 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 // build the same live-streamed/persisted output and detailed failure message
 // as a fresh dispatch (see ensureImageForRun). No-op if the runtime doesn't
 // support ImageEnsurer.
-func (s *ClocheServer) ensureResumeImage(ctx context.Context, runID string, run *domain.Run, projectDir string, spec ports.ImageSpec) error {
+func (s *ClocheServer) ensureResumeImage(ctx context.Context, runID string, run *domain.Run, projectDir, image string) error {
 	ensurer, ok := s.container.(ports.ImageEnsurer)
 	if !ok {
 		return nil
 	}
-	return s.ensureImageForRun(ctx, runID, run, ensurer, projectDir, spec)
+	return s.ensureImageForRun(ctx, runID, run, ensurer, projectDir, image)
 }
 
-// projectImage returns the tag of projectDir's default image (built from
-// .cloche/Dockerfile): the project config's [daemon] image, else the
-// server default.
-func (s *ClocheServer) projectImage(projectDir string) string {
-	if projCfg, err := config.Load(projectDir); err == nil && projCfg.Daemon.Image != "" {
-		return projCfg.Daemon.Image
-	}
-	return s.defaultImage
-}
-
-// ensureImageForRun runs EnsureImage on spec (built from its Dockerfile when
-// it is a declared or default image, pulled when it is a raw reference) for
-// a dispatched or resumed run,
+// ensureImageForRun runs EnsureImage for a dispatched or resumed run,
 // publishing docker build output live to the run's log broadcast as an
 // "image-build" pseudo-step (so the console log pane and step-scoped view
 // show the build before the agent container ever starts), persisting the
@@ -1521,8 +1508,7 @@ func (s *ClocheServer) projectImage(projectDir string) string {
 // what actually broke instead of a bare "exit status 1". Callers are
 // responsible for calling run.Fail with this error and Finish-ing the
 // broadcast; ensureImageForRun does not mutate run state itself.
-func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run *domain.Run, ensurer ports.ImageEnsurer, projectDir string, spec ports.ImageSpec) error {
-	image := spec.Tag
+func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run *domain.Run, ensurer ports.ImageEnsurer, projectDir, image string) error {
 	var lines []string
 	publish := func(typ, content string) {
 		if s.logBroadcast == nil {
@@ -1544,9 +1530,9 @@ func (s *ClocheServer) ensureImageForRun(ctx context.Context, runID string, run 
 	var built bool
 	var buildErr error
 	if eo, ok := ensurer.(ports.ImageEnsurerWithOutput); ok {
-		built, buildErr = eo.EnsureImageWithOutput(ctx, projectDir, spec, onLine)
+		built, buildErr = eo.EnsureImageWithOutput(ctx, projectDir, image, onLine)
 	} else {
-		buildErr = ensurer.EnsureImage(ctx, projectDir, spec)
+		buildErr = ensurer.EnsureImage(ctx, projectDir, image)
 	}
 
 	// Persist whatever output was captured, even on success, so the
@@ -1855,14 +1841,10 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		s.logBroadcast.Start(runID)
 	}
 
-	// Resolve the image: the project image or `default` is built from
-	// .cloche/Dockerfile, a declared image name from its image block (both
-	// rebuilt when stale), and anything else is a raw reference to pull.
-	spec := images.ResolveProject(req.ProjectDir, s.projectImage(req.ProjectDir), image)
-	image = spec.Tag
+	// Auto-rebuild image if the project Dockerfile has changed since last build.
 	if ensurer, ok := s.container.(ports.ImageEnsurer); ok {
 		run, _ := s.store.GetRun(ctx, runID)
-		if err := s.ensureImageForRun(ctx, runID, run, ensurer, req.ProjectDir, spec); err != nil {
+		if err := s.ensureImageForRun(ctx, runID, run, ensurer, req.ProjectDir, image); err != nil {
 			if run != nil {
 				run.Fail(err.Error())
 				_ = s.store.UpdateRun(ctx, run)
@@ -5198,11 +5180,14 @@ func (s *ClocheServer) Console(stream pb.ClocheService_ConsoleServer) error {
 	agentCmd := resolveConsoleAgentCommand(start.AgentCommand, projectDir)
 
 	ctx := context.Background()
-	image := s.projectImage(projectDir)
+	image := s.defaultImage
+	if projCfg, err := config.Load(projectDir); err == nil && projCfg.Daemon.Image != "" {
+		image = projCfg.Daemon.Image
+	}
 
 	// Rebuild image if the Dockerfile has changed.
 	if ensurer, ok := s.container.(ports.ImageEnsurer); ok {
-		if err := ensurer.EnsureImage(ctx, projectDir, images.Default(projectDir, image)); err != nil {
+		if err := ensurer.EnsureImage(ctx, projectDir, image); err != nil {
 			return fmt.Errorf("ensuring image: %w", err)
 		}
 	}

@@ -6,18 +6,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -25,106 +23,56 @@ const dockerfileHashLabel = "cloche.dockerfile.hash"
 const baseImageDigestLabel = "cloche.baseimage.digest"
 const sourceDirLabel = "cloche.source.dir"
 
-// EnsureImage makes spec's image available: a build spec is rebuilt when
-// the image is missing or its Dockerfile, build args, source dir or base
-// image changed since it was built; a raw reference is pulled if missing.
-func (r *Runtime) EnsureImage(ctx context.Context, projectDir string, spec ports.ImageSpec) error {
-	_, err := r.EnsureImageWithOutput(ctx, projectDir, spec, nil)
+// EnsureImage checks whether the Docker image is up-to-date with the project
+// Dockerfile. If the image does not exist or the Dockerfile has changed since
+// the image was built, it rebuilds automatically.
+func (r *Runtime) EnsureImage(ctx context.Context, projectDir, image string) error {
+	_, err := r.EnsureImageWithOutput(ctx, projectDir, image, nil)
 	return err
 }
 
 // EnsureImageWithOutput behaves like EnsureImage but additionally streams the
-// combined stdout/stderr of `docker build` (or `docker pull`), one line at a
-// time, through onLine (which may be nil). built reports whether a build
-// actually ran.
-func (r *Runtime) EnsureImageWithOutput(ctx context.Context, projectDir string, spec ports.ImageSpec, onLine func(string)) (built bool, err error) {
-	image := spec.Tag
-	if !spec.Built() {
-		// A raw Docker reference: never built, pulled only when missing.
-		if imageExists(ctx, image) {
-			return false, nil
-		}
-		log.Printf("image %s not present locally; pulling", image)
-		if err := runDockerStreaming(ctx, []string{"pull", image}, onLine); err != nil {
-			return false, fmt.Errorf("pulling image %s: %w", image, err)
-		}
-		return false, nil
-	}
+// combined stdout/stderr of `docker build`, one line at a time, through
+// onLine (which may be nil). built reports whether a build actually ran.
+func (r *Runtime) EnsureImageWithOutput(ctx context.Context, projectDir, image string, onLine func(string)) (built bool, err error) {
+	dockerfilePath := filepath.Join(projectDir, ".cloche", "Dockerfile")
 
-	content, err := os.ReadFile(spec.Dockerfile)
+	content, err := os.ReadFile(dockerfilePath)
 	if err != nil {
-		if os.IsNotExist(err) && spec.Name == domain.DefaultImageName {
+		if os.IsNotExist(err) {
 			// No project Dockerfile — nothing to validate.
 			return false, nil
 		}
-		return false, fmt.Errorf("image %q: reading Dockerfile: %w", spec.Name, err)
+		return false, fmt.Errorf("reading Dockerfile: %w", err)
 	}
 
-	currentHash := buildHash(content, spec.Args)
+	currentHash := hashBytes(content)
 
 	storedHash, err := imageLabel(ctx, image, dockerfileHashLabel)
 	if err != nil {
 		log.Printf("image %s not found or cannot inspect; building", image)
-		return true, buildImage(ctx, projectDir, spec, currentHash, content, onLine)
+		return true, buildImage(ctx, projectDir, dockerfilePath, image, currentHash, content, onLine)
 	}
 
 	if storedHash != currentHash {
-		log.Printf("image %s is stale (have %s, want %s); rebuilding", image, shortHash(storedHash), shortHash(currentHash))
-		return true, buildImage(ctx, projectDir, spec, currentHash, content, onLine)
+		log.Printf("image %s is stale (have %s, want %s); rebuilding", image, storedHash[:12], currentHash[:12])
+		return true, buildImage(ctx, projectDir, dockerfilePath, image, currentHash, content, onLine)
 	}
 
 	// Dockerfile hash matches — check if it was built from the same source dir.
 	if storedDir, err := imageLabel(ctx, image, sourceDirLabel); err == nil && storedDir != projectDir {
 		log.Printf("image %s was built from different source dir (%s); rebuilding", image, storedDir)
-		return true, buildImage(ctx, projectDir, spec, currentHash, content, onLine)
+		return true, buildImage(ctx, projectDir, dockerfilePath, image, currentHash, content, onLine)
 	}
 
 	// Dockerfile hash matches — check if the base image has changed locally.
 	if baseStale, reason := isBaseImageStale(ctx, image, content); baseStale {
 		log.Printf("image %s base image is stale (%s); rebuilding", image, reason)
-		return true, buildImage(ctx, projectDir, spec, currentHash, content, onLine)
+		return true, buildImage(ctx, projectDir, dockerfilePath, image, currentHash, content, onLine)
 	}
 
-	log.Printf("image %s is up-to-date (dockerfile hash %s)", image, shortHash(currentHash))
+	log.Printf("image %s is up-to-date (dockerfile hash %s)", image, currentHash[:12])
 	return false, nil
-}
-
-// buildHash is the cloche.dockerfile.hash cache key: the SHA-256 of the
-// Dockerfile contents plus the build args sorted by name. With no args it is
-// the hash of the Dockerfile alone, the format used before build args
-// existed, so an existing default image is not rebuilt on upgrade.
-func buildHash(dockerfile []byte, args map[string]string) string {
-	if len(args) == 0 {
-		return hashBytes(dockerfile)
-	}
-	// The args go in as a JSON array of sorted [name, value] pairs after a
-	// NUL: JSON never contains a raw NUL, so the last NUL splits the input
-	// unambiguously and no value can shift into the next arg.
-	pairs := make([][2]string, 0, len(args))
-	for _, k := range sortedKeys(args) {
-		pairs = append(pairs, [2]string{k, args[k]})
-	}
-	enc, _ := json.Marshal(pairs) // [][2]string always marshals
-	b := append(append(append([]byte{}, dockerfile...), 0), enc...)
-	return hashBytes(b)
-}
-
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// shortHash returns the first 12 characters of a hash label for logging,
-// or the whole value when it is shorter (a hand-set label).
-func shortHash(h string) string {
-	if len(h) > 12 {
-		return h[:12]
-	}
-	return h
 }
 
 // parseBaseImage extracts the base image reference from the final FROM directive
@@ -254,24 +202,19 @@ func imageLabel(ctx context.Context, image, label string) (string, error) {
 	return val, nil
 }
 
-// buildImage runs docker build for spec, tagging the result spec.Tag and
-// embedding the build hash, source dir and base image digest as labels.
-// Build args are passed as --build-arg, sorted by name. Combined
-// stdout/stderr is streamed line by line to onLine (if non-nil) as well as
-// mirrored to the daemon's own stderr.
-func buildImage(ctx context.Context, projectDir string, spec ports.ImageSpec, hash string, dockerfileContent []byte, onLine func(string)) error {
-	image := spec.Tag
-	log.Printf("building image %s from %s", image, spec.Dockerfile)
+// buildImage runs docker build for the project, tagging the result with the
+// given image name and embedding the Dockerfile hash and base image digest
+// as labels. Combined stdout/stderr is streamed line by line to onLine (if
+// non-nil) as well as mirrored to the daemon's own stderr.
+func buildImage(ctx context.Context, projectDir, dockerfilePath, image, hash string, dockerfileContent []byte, onLine func(string)) error {
+	log.Printf("building image %s from %s", image, dockerfilePath)
 
 	args := []string{
 		"build",
 		"-t", image,
-		"-f", spec.Dockerfile,
+		"-f", dockerfilePath,
 		"--label", fmt.Sprintf("%s=%s", dockerfileHashLabel, hash),
 		"--label", fmt.Sprintf("%s=%s", sourceDirLabel, projectDir),
-	}
-	for _, k := range sortedKeys(spec.Args) {
-		args = append(args, "--build-arg", k+"="+spec.Args[k])
 	}
 
 	// Record the base image digest so we can detect upstream changes later.
@@ -281,28 +224,13 @@ func buildImage(ctx context.Context, projectDir string, spec ports.ImageSpec, ha
 		}
 	}
 
-	args = append(args, spec.Context)
+	args = append(args, projectDir)
 
-	if runErr := runDockerStreaming(ctx, args, onLine); runErr != nil {
-		// Remove the tag so the bad image doesn't persist for future runs.
-		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanCancel()
-		if rmiErr := exec.CommandContext(cleanCtx, "docker", "rmi", image).Run(); rmiErr != nil {
-			log.Printf("warning: could not remove stale image %s after build failure: %v", image, rmiErr)
-		}
-		return fmt.Errorf("building image %s: %w", image, runErr)
-	}
-
-	log.Printf("image %s built successfully", image)
-	return nil
-}
-
-// runDockerStreaming runs `docker args...`, streaming its combined
-// stdout/stderr line by line to onLine (if non-nil) while still mirroring it
-// to the daemon's own stderr, so a caller building a live run log doesn't
-// lose the "tail -f cloched.log" fallback.
-func runDockerStreaming(ctx context.Context, args []string, onLine func(string)) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+
+	// Stream combined stdout/stderr line-by-line to onLine while still
+	// mirroring it to the daemon's own stderr, so a caller building a live
+	// run log doesn't lose the "tail -f cloched.log" fallback.
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw
@@ -324,7 +252,19 @@ func runDockerStreaming(ctx context.Context, args []string, onLine func(string))
 	runErr := cmd.Run()
 	pw.Close()
 	<-streamDone
-	return runErr
+
+	if runErr != nil {
+		// Remove the tag so the bad image doesn't persist for future runs.
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanCancel()
+		if rmiErr := exec.CommandContext(cleanCtx, "docker", "rmi", image).Run(); rmiErr != nil {
+			log.Printf("warning: could not remove stale image %s after build failure: %v", image, rmiErr)
+		}
+		return fmt.Errorf("building image %s: %w", image, runErr)
+	}
+
+	log.Printf("image %s built successfully", image)
+	return nil
 }
 
 // ensureImage builds image via ensurer if needed, preferring the
@@ -332,8 +272,7 @@ func runDockerStreaming(ctx context.Context, args []string, onLine func(string))
 // the last lines of `docker build` output instead of a bare exit status.
 // onLine, if non-nil, additionally receives each line of output as it's
 // produced.
-func ensureImage(ctx context.Context, ensurer ports.ImageEnsurer, projectDir string, spec ports.ImageSpec, onLine func(string)) error {
-	image := spec.Tag
+func ensureImage(ctx context.Context, ensurer ports.ImageEnsurer, projectDir, image string, onLine func(string)) error {
 	var lines []string
 	capture := func(line string) {
 		lines = append(lines, line)
@@ -344,9 +283,9 @@ func ensureImage(ctx context.Context, ensurer ports.ImageEnsurer, projectDir str
 
 	var err error
 	if eo, ok := ensurer.(ports.ImageEnsurerWithOutput); ok {
-		_, err = eo.EnsureImageWithOutput(ctx, projectDir, spec, capture)
+		_, err = eo.EnsureImageWithOutput(ctx, projectDir, image, capture)
 	} else {
-		err = ensurer.EnsureImage(ctx, projectDir, spec)
+		err = ensurer.EnsureImage(ctx, projectDir, image)
 	}
 	if err == nil {
 		return nil
@@ -371,29 +310,4 @@ func lastLines(lines []string, n int) []string {
 // before this label was introduced).
 func (r *Runtime) ImageSourceDir(ctx context.Context, image string) (string, error) {
 	return imageLabel(ctx, image, sourceDirLabel)
-}
-
-// ClocheBuiltTags returns the repository:tag of every local image Cloche
-// built: those carrying the cloche.dockerfile.hash label. Untagged images
-// are skipped. It needs a reachable Docker daemon and returns its error
-// otherwise.
-func ClocheBuiltTags(ctx context.Context) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "docker", "images",
-		"--filter", "label="+dockerfileHashLabel,
-		"--format", "{{.Repository}}:{{.Tag}}")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("listing Cloche-built images: %s: %w", strings.TrimSpace(stderr.String()), err)
-	}
-	var tags []string
-	for _, line := range strings.Split(stdout.String(), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.Contains(line, "<none>") {
-			continue
-		}
-		tags = append(tags, line)
-	}
-	return tags, nil
 }

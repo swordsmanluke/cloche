@@ -893,22 +893,11 @@ type ensuringRuntime struct {
 	*local.Runtime
 	ensureCalled atomic.Int32
 	ensureErr    error
-	mu           sync.Mutex
-	specs        []ports.ImageSpec // every spec EnsureImage was asked for
 }
 
-func (e *ensuringRuntime) EnsureImage(ctx context.Context, projectDir string, spec ports.ImageSpec) error {
+func (e *ensuringRuntime) EnsureImage(ctx context.Context, projectDir, image string) error {
 	e.ensureCalled.Add(1)
-	e.mu.Lock()
-	e.specs = append(e.specs, spec)
-	e.mu.Unlock()
 	return e.ensureErr
-}
-
-func (e *ensuringRuntime) ensuredSpecs() []ports.ImageSpec {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]ports.ImageSpec(nil), e.specs...)
 }
 
 func TestServer_RunWorkflow_CallsEnsureImage(t *testing.T) {
@@ -1445,12 +1434,12 @@ type ensuringOutputRuntime struct {
 	proceed chan struct{} // closed by the test to release EnsureImageWithOutput
 }
 
-func (e *ensuringOutputRuntime) EnsureImage(ctx context.Context, projectDir string, spec ports.ImageSpec) error {
-	_, err := e.EnsureImageWithOutput(ctx, projectDir, spec, nil)
+func (e *ensuringOutputRuntime) EnsureImage(ctx context.Context, projectDir, image string) error {
+	_, err := e.EnsureImageWithOutput(ctx, projectDir, image, nil)
 	return err
 }
 
-func (e *ensuringOutputRuntime) EnsureImageWithOutput(ctx context.Context, projectDir string, spec ports.ImageSpec, onLine func(string)) (bool, error) {
+func (e *ensuringOutputRuntime) EnsureImageWithOutput(ctx context.Context, projectDir, image string, onLine func(string)) (bool, error) {
 	if e.proceed != nil {
 		<-e.proceed
 	}
@@ -5871,57 +5860,4 @@ func TestServer_RunWorkflow_UnknownRepoFailsBeforeAnyRunExists(t *testing.T) {
 	runs, listErr := store.ListRuns(context.Background(), time.Time{})
 	require.NoError(t, listErr)
 	assert.Empty(t, runs)
-}
-
-// TestServer_RunWorkflow_ResolvesContainerImage checks the image a standalone
-// run asks the ensurer for: a declared image name resolves to its block and
-// `<project-image>-<name>` tag, no image to the default .cloche/Dockerfile
-// under the project tag, and an undeclared name to a raw reference that is
-// pulled, never built.
-func TestServer_RunWorkflow_ResolvesContainerImage(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "test.cloche"), []byte("#!/bin/sh\necho ok\n"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "project.cloche"), []byte(`image web {
-  dockerfile = "services/web/Dockerfile"
-  context    = "services/web"
-  args.PYTHON_VERSION = "3.12"
-}
-`), 0644))
-
-	cases := []struct {
-		image string
-		want  ports.ImageSpec
-	}{
-		{"web", ports.ImageSpec{
-			Tag: "test-image-web:latest", Name: "web",
-			Dockerfile: filepath.Join(dir, "services/web/Dockerfile"),
-			Context:    filepath.Join(dir, "services/web"),
-			Args:       map[string]string{"PYTHON_VERSION": "3.12"},
-		}},
-		{"", ports.ImageSpec{
-			Tag: "test-image:latest", Name: "default",
-			Dockerfile: filepath.Join(dir, ".cloche", "Dockerfile"),
-			Context:    dir,
-		}},
-		{"alpine:3.20", ports.ImageSpec{Tag: "alpine:3.20"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.image, func(t *testing.T) {
-			store, err := sqlite.NewStore(":memory:")
-			require.NoError(t, err)
-			defer store.Close()
-			rt := &ensuringRuntime{Runtime: local.NewRuntime("sh")}
-			srv := server.NewClocheServerWithCaptures(store, store, rt, "test-image:latest")
-
-			_, err = srv.RunWorkflow(context.Background(), &pb.RunWorkflowRequest{
-				WorkflowName: "test",
-				ProjectDir:   dir,
-				Image:        tc.image,
-			})
-			require.NoError(t, err)
-			require.Eventually(t, func() bool { return len(rt.ensuredSpecs()) > 0 }, 5*time.Second, 20*time.Millisecond)
-			assert.Equal(t, tc.want, rt.ensuredSpecs()[0])
-		})
-	}
 }

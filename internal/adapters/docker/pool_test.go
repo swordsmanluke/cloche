@@ -172,19 +172,16 @@ type ensuringFakeRuntime struct {
 	ensureErr error
 }
 
-func (e *ensuringFakeRuntime) EnsureImage(_ context.Context, _ string, _ ports.ImageSpec) error {
+func (e *ensuringFakeRuntime) EnsureImage(_ context.Context, _, _ string) error {
 	return e.ensureErr
 }
-
-var _ ports.ImageEnsurer = (*ensuringFakeRuntime)(nil)
 
 func TestContainerPool_SessionFor_FailedBuildDoesNotStart(t *testing.T) {
 	rt := &ensuringFakeRuntime{ensureErr: fmt.Errorf("build failed: Dockerfile syntax error")}
 	pool := docker.NewContainerPool(rt)
 
 	ctx := context.Background()
-	spec := ports.ImageSpec{Tag: "test-image", Name: "default", Dockerfile: "/some/project/.cloche/Dockerfile", Context: "/some/project"}
-	cfg := ports.ContainerConfig{Image: "test-image", ImageSpec: &spec, ProjectDir: "/some/project", AttemptID: "att-build-fail"}
+	cfg := ports.ContainerConfig{Image: "test-image", ProjectDir: "/some/project", AttemptID: "att-build-fail"}
 
 	sess, err := pool.SessionFor(ctx, "att-build-fail", cfg)
 	require.Error(t, err)

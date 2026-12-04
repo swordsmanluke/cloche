@@ -53,10 +53,6 @@ type ContainerConfig struct {
 	// chose (e.g. a DRA's named session volume). Unlike CLOCHE_EXTRA_MOUNTS
 	// they apply to locked containers too.
 	Volumes []string
-	// ImageSpec, when set, tells the container pool how to obtain Image
-	// (build a declared image or pull a raw reference) before starting the
-	// container. Nil means Image is used as-is.
-	ImageSpec *ImageSpec
 }
 
 // LockedConfig is the locked-down container profile (autonomous-loop design,
@@ -96,39 +92,22 @@ type ContainerRuntime interface {
 	Attach(ctx context.Context, containerID string) (io.ReadWriteCloser, error)
 }
 
-// ImageSpec says how to obtain a container image. A spec with a Name (a
-// declared `image` block, or "default" for .cloche/Dockerfile) is built from
-// Dockerfile, Context and Args when stale and tagged Tag. A spec without a
-// Name is a raw Docker reference in Tag: pulled if missing, never built.
-// Build specs come from internal/images.Resolve.
-type ImageSpec struct {
-	Tag        string
-	Name       string
-	Dockerfile string            // absolute path; build specs only
-	Context    string            // absolute build context dir; build specs only
-	Args       map[string]string // --build-arg NAME=value; build specs only
-}
-
-// Built reports whether Cloche builds this image (as opposed to pulling a
-// raw Docker reference).
-func (s ImageSpec) Built() bool { return s.Name != "" }
-
 // ImageEnsurer is an optional interface that a ContainerRuntime may implement
-// to make spec's image available: build it when its Dockerfile or build args
-// changed since the last build, or pull a raw reference that is missing.
+// to validate and rebuild container images when the project Dockerfile has
+// changed since the last build.
 type ImageEnsurer interface {
-	EnsureImage(ctx context.Context, projectDir string, spec ImageSpec) error
+	EnsureImage(ctx context.Context, projectDir, image string) error
 }
 
 // ImageEnsurerWithOutput is an optional extension of ImageEnsurer for runtimes
-// that can stream the underlying `docker build` (or `docker pull`) output.
-// onLine is called once per line of combined stdout/stderr as it runs; it may
-// be nil, in which case output is only mirrored to the daemon's own stderr.
-// built reports whether a build actually ran, as opposed to the image already
-// being up-to-date (a pull is not a build).
+// that can stream the underlying `docker build` output. onLine is called once
+// per line of combined stdout/stderr as the build runs; it may be nil, in
+// which case output is only mirrored to the daemon's own stderr. built
+// reports whether a build actually ran, as opposed to the image already
+// being up-to-date.
 type ImageEnsurerWithOutput interface {
 	ImageEnsurer
-	EnsureImageWithOutput(ctx context.Context, projectDir string, spec ImageSpec, onLine func(line string)) (built bool, err error)
+	EnsureImageWithOutput(ctx context.Context, projectDir, image string, onLine func(line string)) (built bool, err error)
 }
 
 // ContainerCommitter is an optional interface for creating an image from a
