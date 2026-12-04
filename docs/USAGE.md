@@ -1142,6 +1142,7 @@ cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--
 Must be run from inside a git repository. The daemon auto-rebuilds the workflow's image
 when its Dockerfile or build args change (`.cloche/Dockerfile` by default, or a declared
 `image` block); an undeclared `container { image }` is pulled if missing and never built.
+A `{{ $key }}` in `container { image }` is first read from the run's KV store.
 See [Image Blocks](workflows.md#image-blocks).
 
 The command prints the workflow ID, task ID, and attempt ID on success. Use the task ID
