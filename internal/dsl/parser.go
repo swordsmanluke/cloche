@@ -130,10 +130,12 @@ func ParseAll(input string, opts ...ParseOption) (map[string]*domain.Workflow, e
 }
 
 // File is a parsed .cloche file: its workflows plus any file-level binds
-// (top-level `bind` statements, which scope over every workflow in the file).
+// (top-level `bind` statements, which scope over every workflow in the file)
+// and `image` blocks, in declaration order.
 type File struct {
 	Workflows map[string]*domain.Workflow
 	Binds     []domain.Bind
+	Images    []domain.Image
 }
 
 // ParseFile parses a .cloche file, returning its workflows and file-level
@@ -156,6 +158,14 @@ func ParseFile(input string, opts ...ParseOption) (*File, error) {
 			f.Binds = append(f.Binds, binds...)
 			continue
 		}
+		if p.atImage() {
+			img, err := p.parseImage()
+			if err != nil {
+				return nil, err
+			}
+			f.Images = append(f.Images, img)
+			continue
+		}
 		wf, err := p.parseWorkflow()
 		if err != nil {
 			return nil, err
@@ -166,7 +176,8 @@ func ParseFile(input string, opts ...ParseOption) (*File, error) {
 		f.Workflows[wf.Name] = wf
 	}
 
-	if len(f.Workflows) == 0 && !p.allowEmpty {
+	// A file of image blocks alone is valid: images may live in any file.
+	if len(f.Workflows) == 0 && len(f.Images) == 0 && !p.allowEmpty {
 		return nil, fmt.Errorf("no workflows found")
 	}
 
@@ -213,6 +224,113 @@ func (p *Parser) parseBind() ([]domain.Bind, error) {
 		return nil, err
 	}
 	return binds, nil
+}
+
+// atImage reports whether the parser is positioned at `image <name>` (or a
+// nameless `image {`, so the error names the missing image name).
+func (p *Parser) atImage() bool {
+	return p.current.Type == TokenIdent && p.current.Literal == "image" &&
+		(p.peek.Type == TokenIdent || p.peek.Type == TokenLBrace)
+}
+
+// parseImage parses a top-level `image <name> { ... }` block. Keys are
+// dockerfile, context, args.NAME (all quoted strings) and prewarm (an
+// integer, which may be negative here: validate rejects it with the file and
+// image named). Context defaults to "." (the project root). Name rules
+// (reserved `default`, duplicates) and a missing dockerfile are left to
+// `cloche validate`, which can name the file and compare across files.
+func (p *Parser) parseImage() (domain.Image, error) {
+	p.advance() // consume "image"
+	nameTok, err := p.expect(TokenIdent)
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("expected image name: %w", err)
+	}
+	img := domain.Image{Name: nameTok.Literal, Context: ".", SourceFile: p.source}
+	if _, err := p.expect(TokenLBrace); err != nil {
+		return domain.Image{}, fmt.Errorf("image %q: %w", img.Name, err)
+	}
+	seen := map[string]bool{}
+	for p.current.Type != TokenRBrace && p.current.Type != TokenEOF {
+		keyTok, err := p.expect(TokenIdent)
+		if err != nil {
+			return domain.Image{}, fmt.Errorf("image %q: expected dockerfile, context, args.NAME or prewarm: %w", img.Name, err)
+		}
+		key := keyTok.Literal
+		if key == "args" {
+			if _, err := p.expect(TokenDot); err != nil {
+				return domain.Image{}, fmt.Errorf("image %q: expected \".\" after args: %w", img.Name, err)
+			}
+			argTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return domain.Image{}, fmt.Errorf("image %q: expected build arg name after args.: %w", img.Name, err)
+			}
+			key = "args." + argTok.Literal
+		}
+		if seen[key] {
+			return domain.Image{}, fmt.Errorf("line %d col %d: image %q sets %s more than once", keyTok.Line, keyTok.Col, img.Name, key)
+		}
+		seen[key] = true
+		if _, err := p.expect(TokenEquals); err != nil {
+			return domain.Image{}, fmt.Errorf("image %q: %w", img.Name, err)
+		}
+
+		if key == "prewarm" {
+			n, err := p.parseImageInt(img.Name)
+			if err != nil {
+				return domain.Image{}, err
+			}
+			img.Prewarm = n
+			continue
+		}
+
+		switch {
+		case key == "dockerfile", key == "context", strings.HasPrefix(key, "args."):
+		default:
+			return domain.Image{}, fmt.Errorf("line %d col %d: image %q: unknown key %q (expected dockerfile, context, args.NAME or prewarm)", keyTok.Line, keyTok.Col, img.Name, key)
+		}
+		val, err := p.expect(TokenString)
+		if err != nil {
+			return domain.Image{}, fmt.Errorf("image %q: %s must be a quoted string: %w", img.Name, key, err)
+		}
+		switch key {
+		case "dockerfile":
+			img.Dockerfile = val.Literal
+		case "context":
+			img.Context = val.Literal
+		default:
+			if img.Args == nil {
+				img.Args = map[string]string{}
+			}
+			img.Args[strings.TrimPrefix(key, "args.")] = val.Literal
+		}
+	}
+	if _, err := p.expect(TokenRBrace); err != nil {
+		return domain.Image{}, fmt.Errorf("image %q: %w", img.Name, err)
+	}
+	return img, nil
+}
+
+// parseImageInt parses an optionally negative integer for an image's prewarm.
+func (p *Parser) parseImageInt(image string) (int, error) {
+	line, col := p.current.Line, p.current.Col
+	neg := false
+	if p.current.Type == TokenIllegal && p.current.Literal == "-" {
+		neg = true
+		p.advance()
+	}
+	tok := p.current
+	if tok.Type != TokenInt || p.peek.Type == TokenDot {
+		return 0, fmt.Errorf("line %d col %d: image %q: prewarm must be a non-negative integer, got %q", line, col, image, tok.Literal)
+	}
+	p.advance()
+	n, err := strconv.Atoi(tok.Literal)
+	if err != nil {
+		return 0, fmt.Errorf("line %d col %d: image %q: prewarm must be a non-negative integer: %v", line, col, image, err)
+	}
+	if neg {
+		n = -n
+	}
+	return n, nil
 }
 
 // parseBindEntry parses `slot = target`, where target is `name` or `module:name`.

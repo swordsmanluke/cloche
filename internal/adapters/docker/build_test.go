@@ -9,7 +9,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
+
+// defaultSpec is the build spec of a project's default image
+// (.cloche/Dockerfile, project root as context) tagged image.
+func defaultSpec(dir, image string) ports.ImageSpec {
+	return ports.ImageSpec{Tag: image, Name: "default", Dockerfile: filepath.Join(dir, ".cloche", "Dockerfile"), Context: dir}
+}
 
 func TestHashBytes(t *testing.T) {
 	h1 := hashBytes([]byte("hello"))
@@ -26,7 +34,7 @@ func TestEnsureImage_NoDockerfile(t *testing.T) {
 	dir := t.TempDir()
 
 	// No .cloche/Dockerfile — should succeed (nothing to validate)
-	err := rt.EnsureImage(context.Background(), dir, "test-image:latest")
+	err := rt.EnsureImage(context.Background(), dir, defaultSpec(dir, "test-image:latest"))
 	assert.NoError(t, err)
 }
 
@@ -58,7 +66,7 @@ func TestEnsureImage_BuildsWhenImageMissing(t *testing.T) {
 	defer exec.Command("docker", "rmi", "-f", image).Run()
 
 	rt := &Runtime{}
-	err := rt.EnsureImage(context.Background(), dir, image)
+	err := rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	// Verify the image exists and has the label
@@ -86,11 +94,11 @@ func TestEnsureImage_SkipsWhenUpToDate(t *testing.T) {
 	rt := &Runtime{}
 
 	// First call: builds
-	err := rt.EnsureImage(context.Background(), dir, image)
+	err := rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	// Second call with same Dockerfile: should skip (no rebuild)
-	err = rt.EnsureImage(context.Background(), dir, image)
+	err = rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	// Image should still have the correct label
@@ -125,7 +133,7 @@ func TestBuildImage_StreamsOutputLineByLine(t *testing.T) {
 	require.NoError(t, os.WriteFile(dockerfilePath, dockerfile, 0644))
 
 	var lines []string
-	err := buildImage(context.Background(), dir, dockerfilePath, "fake-image:latest", hashBytes(dockerfile), dockerfile, func(line string) {
+	err := buildImage(context.Background(), dir, ports.ImageSpec{Tag: "fake-image:latest", Name: "default", Dockerfile: dockerfilePath, Context: dir}, hashBytes(dockerfile), dockerfile, func(line string) {
 		lines = append(lines, line)
 	})
 
@@ -220,7 +228,7 @@ func TestEnsureImage_StoresBaseImageDigest(t *testing.T) {
 	defer exec.Command("docker", "rmi", "-f", image).Run()
 
 	rt := &Runtime{}
-	err := rt.EnsureImage(context.Background(), dir, image)
+	err := rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	// Verify the base image digest label was stored
@@ -250,7 +258,7 @@ func TestEnsureImage_RebuildsWhenSourceDirDiffers(t *testing.T) {
 	defer exec.Command("docker", "rmi", "-f", image).Run()
 
 	rt := &Runtime{}
-	require.NoError(t, rt.EnsureImage(context.Background(), dirA, image))
+	require.NoError(t, rt.EnsureImage(context.Background(), dirA, defaultSpec(dirA, image)))
 
 	storedDir, err := rt.ImageSourceDir(context.Background(), image)
 	require.NoError(t, err)
@@ -262,7 +270,7 @@ func TestEnsureImage_RebuildsWhenSourceDirDiffers(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dirB, ".cloche", "Dockerfile"), dockerfile, 0644))
 
 	// EnsureImage should detect the source dir mismatch and rebuild.
-	require.NoError(t, rt.EnsureImage(context.Background(), dirB, image))
+	require.NoError(t, rt.EnsureImage(context.Background(), dirB, defaultSpec(dirB, image)))
 
 	storedDir, err = rt.ImageSourceDir(context.Background(), image)
 	require.NoError(t, err)
@@ -285,7 +293,7 @@ func TestBuildImage_RemovesTagOnFailure(t *testing.T) {
 	// Build a valid image first so the tag exists.
 	validDockerfile := []byte("FROM alpine:latest\nRUN echo valid\n")
 	require.NoError(t, os.WriteFile(dockerfilePath, validDockerfile, 0644))
-	require.NoError(t, buildImage(context.Background(), dir, dockerfilePath, image, hashBytes(validDockerfile), validDockerfile, nil))
+	require.NoError(t, buildImage(context.Background(), dir, defaultSpec(dir, image), hashBytes(validDockerfile), validDockerfile, nil))
 
 	_, err := imageLabel(context.Background(), image, dockerfileHashLabel)
 	require.NoError(t, err, "image tag should exist after valid build")
@@ -293,7 +301,7 @@ func TestBuildImage_RemovesTagOnFailure(t *testing.T) {
 	// Now attempt a build with a Dockerfile that fails.
 	badDockerfile := []byte("FROM alpine:latest\nRUN nonexistent-command-xyz-that-will-fail\n")
 	require.NoError(t, os.WriteFile(dockerfilePath, badDockerfile, 0644))
-	err = buildImage(context.Background(), dir, dockerfilePath, image, hashBytes(badDockerfile), badDockerfile, nil)
+	err = buildImage(context.Background(), dir, defaultSpec(dir, image), hashBytes(badDockerfile), badDockerfile, nil)
 	require.Error(t, err, "build should fail")
 
 	// The tag should have been removed after the failed build.
@@ -323,7 +331,7 @@ func TestEnsureImage_RebuildsWhenDockerfileChanges(t *testing.T) {
 	rt := &Runtime{}
 
 	// Build with v1
-	err := rt.EnsureImage(context.Background(), dir, image)
+	err := rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	label1, err := imageLabel(context.Background(), image, dockerfileHashLabel)
@@ -335,7 +343,7 @@ func TestEnsureImage_RebuildsWhenDockerfileChanges(t *testing.T) {
 	require.NoError(t, os.WriteFile(dockerfilePath, v2, 0644))
 
 	// Should detect change and rebuild
-	err = rt.EnsureImage(context.Background(), dir, image)
+	err = rt.EnsureImage(context.Background(), dir, defaultSpec(dir, image))
 	require.NoError(t, err)
 
 	label2, err := imageLabel(context.Background(), image, dockerfileHashLabel)

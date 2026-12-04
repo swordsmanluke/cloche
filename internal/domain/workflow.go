@@ -83,6 +83,24 @@ type Bind struct {
 	Env    map[string]string
 }
 
+// DefaultImageName is the implicit image built from .cloche/Dockerfile. An
+// `image` block may not redeclare it.
+const DefaultImageName = "default"
+
+// Image is a named image declared by a top-level `image <name> { ... }`
+// block. Dockerfile and Context are relative to the project root; Context
+// defaults to "." (the project root). Args are the `args.X = "..."` build
+// args. Prewarm is parsed and validated but has no effect yet (CLOCHE-A205).
+// SourceFile is the path of the .cloche file that declared the image.
+type Image struct {
+	Name       string
+	Dockerfile string
+	Context    string
+	Args       map[string]string
+	Prewarm    int
+	SourceFile string
+}
+
 // BindGroups lists the slots each built-in bind group expands to. The group
 // names are reserved: no workflow may be called qa or tasks.
 var BindGroups = map[string][]string{

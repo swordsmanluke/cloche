@@ -297,20 +297,22 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	}
 	p.mu.Unlock()
 
-	// Auto-build the project image if missing or stale, mirroring the
+	// Build (declared images, including the default .cloche/Dockerfile) or
+	// pull (raw references) cfg.ImageSpec if missing or stale, mirroring the
 	// standalone-run path. Build from the live project dir (the seed snapshot
 	// may not contain an uncommitted Dockerfile). A failed build aborts the
 	// attempt here rather than falling through to Start, whose "image not
 	// found" error would otherwise mask the real build failure.
 	// A locked profile's image (cloche-dra) is built by `make install`, not
-	// from the project Dockerfile; ensuring it would overwrite it.
-	if ensurer, ok := p.runtime.(ports.ImageEnsurer); ok && cfg.Locked == nil {
+	// from the project Dockerfile; ensuring it would overwrite it. A nil spec
+	// (a committed resume image) is used as-is.
+	if ensurer, ok := p.runtime.(ports.ImageEnsurer); ok && cfg.Locked == nil && cfg.ImageSpec != nil {
 		buildDir := cfg.HostProjectDir
 		if buildDir == "" {
 			buildDir = cfg.ProjectDir
 		}
-		if buildDir != "" && cfg.Image != "" {
-			if err := ensureImage(ctx, ensurer, buildDir, cfg.Image, nil); err != nil {
+		if buildDir != "" || !cfg.ImageSpec.Built() {
+			if err := ensureImage(ctx, ensurer, buildDir, *cfg.ImageSpec, nil); err != nil {
 				p.mu.Lock()
 				delete(p.attempts, attemptID)
 				p.mu.Unlock()
@@ -606,6 +608,7 @@ func (p *ContainerPool) CommitForResume(ctx context.Context, attemptID string) (
 // sends AgentReady.
 func (p *ContainerPool) StartFromImage(ctx context.Context, key, image string, cfg ports.ContainerConfig) (*ContainerSession, error) {
 	cfg.Image = image
+	cfg.ImageSpec = nil // a committed image is local; never build or pull it
 	cfg.ProjectDir = "" // committed image already has workspace state
 	return p.SessionFor(ctx, key, cfg)
 }

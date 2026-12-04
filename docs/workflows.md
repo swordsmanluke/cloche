@@ -485,6 +485,69 @@ step implement {
 disable injection everywhere, and `token_budget` to cap the injected block's size
 (defaults to ~2000 tokens).
 
+## Image Blocks
+
+A project can declare **named images**, each with its own Dockerfile, build context and
+build args. `image` is a top-level statement, accepted in any `.cloche` file but
+conventionally in `.cloche/project.cloche`:
+
+```
+image web {
+  dockerfile = "services/web/Dockerfile"   // relative to the project root
+  context    = "services/web"              // default: the project root
+  args.PYTHON_VERSION = "3.12"             // optional build args, one per args.NAME
+}
+
+image cli {
+  dockerfile = ".cloche/cli.Dockerfile"
+}
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `dockerfile` | yes | Path to the Dockerfile, relative to the project root. |
+| `context` | no | Build context directory, relative to the project root. Defaults to the project root. |
+| `args.NAME` | no | A `--build-arg NAME=value`. Values are quoted strings. |
+| `prewarm` | no | A non-negative integer. Parsed and validated, but it has **no effect yet**; `cloche validate` prints a note when it is set. |
+
+**Names.** An image name is an identifier. `default` is reserved: it is the implicit
+image built from `.cloche/Dockerfile` and cannot be redeclared. Each name may be
+declared once across all of the project's `.cloche` files.
+
+**Tags.** Cloche tags each declared image `<project-image>-<name>`, where
+`<project-image>` is the project's image tag (the one built from `.cloche/Dockerfile`).
+For example, `image web` in a project whose image is `myproj-cloche-agent` is tagged
+`myproj-cloche-agent-web`. `default` keeps the project's existing tag, so a project with
+only `.cloche/Dockerfile` sees no change.
+
+**Selecting an image.** A workflow's `container { image = "<value>" }` resolves in this
+order:
+
+1. A declared image name (or `default`): built if stale, then the run uses its tag.
+2. Anything else is a raw Docker reference used as-is: pulled if missing, **never built**.
+
+Rule 2 changes how an undeclared name behaves: Cloche used to build any `container { image }`
+tag from `.cloche/Dockerfile`. If a workflow names an undeclared image that matches a
+local tag Cloche built, `cloche validate` warns and tells you to declare it with an
+`image` block.
+
+**Caching.** Each image is cached under its own tag. Cloche rebuilds it when its
+Dockerfile contents or build args change (the `cloche.dockerfile.hash` label covers the
+Dockerfile plus the args sorted by name, so reordering `args` lines does not rebuild),
+when it was built from another project directory, or when its local base image changed.
+Changes to other files in the build context do not trigger a rebuild. Build args are
+passed to `docker build` as `--build-arg NAME=value`.
+
+### Validation
+
+`cloche validate` reports these errors, naming the file and the image:
+
+- `image default { ... }`: `"default" is reserved for .cloche/Dockerfile`.
+- The same name declared twice: reported in the later file (`project.cloche` is read
+  first, then the other files in name order).
+- No `dockerfile` key.
+- A negative `prewarm` (a non-integer `prewarm` is a parse error).
+
 ## Workflow-Level Configuration Blocks
 
 Workflows support a configuration block at the workflow level to set defaults for all
@@ -503,7 +566,7 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to; see `docs/dras.md`.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to; see `docs/dras.md`.
 
 > **Note:** `network_allow` and `memory` are parsed and stored but have no effect at runtime —
 > containers currently run with unrestricted network access and no memory limit.

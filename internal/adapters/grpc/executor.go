@@ -17,6 +17,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
+	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/module"
@@ -1135,13 +1136,14 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		hostRunID = d.hostExec.HostRunID
 	}
 
-	image := d.image
-	if wfImage, ok := wf.Config["container.image"]; ok && wfImage != "" {
-		image = wfImage
-	}
+	// d.image is the project's default image; the workflow's container
+	// { image } resolves against it to a declared image (built by the pool
+	// when stale) or a raw reference (pulled when missing, never built).
+	spec := images.ResolveProject(d.projectDir, d.image, wf.Config["container.image"])
 
 	cfg := ports.ContainerConfig{
-		Image:          image,
+		Image:          spec.Tag,
+		ImageSpec:      &spec,
 		WorkflowName:   wf.Name,
 		ProjectDir:     d.containerProjectDir(ctx, wf),
 		HostProjectDir: d.projectDir,
