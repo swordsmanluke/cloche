@@ -652,7 +652,10 @@ workflow develop {
 Every container workflow has a **container id** that identifies which shared container it
 uses for a given run attempt. The id is set via the `id` key in the `container {}` block.
 If no `id` is declared, the workflow uses the implicit default id `_default`. All
-container workflows sharing the same id run inside the same container per attempt.
+container workflows sharing the same id and image run inside the same container per
+attempt. Under one id, each image gets its own container, and `/workspace` is synced
+between them when the image switches (see
+[step-level `container {}`](#workflow-level-configuration-blocks)).
 
 ```
 workflow develop {
