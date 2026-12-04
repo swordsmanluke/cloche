@@ -792,44 +792,6 @@ func (r *Runtime) CopyTarTo(ctx context.Context, containerID string, rd io.Reade
 	return nil
 }
 
-// emptyDirScript deletes everything inside $1 but not $1 itself, which may
-// be a mount point. The three globs cover plain names, dotfiles and
-// "..name"; a glob that matches nothing stays literal and rm -f ignores it.
-// Shell globs rather than find, so images need neither findutils nor a
-// busybox built with `find -exec {} +`.
-const emptyDirScript = `cd "$1" && rm -rf -- * .[!.]* ..?*`
-
-// matchDirOwnerScript gives everything under $1 the owner of $1. Files
-// "docker cp -" writes are owned by root; the container's start-up wrapper
-// already chowned /workspace itself to the agent user. -h makes every
-// chown (GNU or busybox, whatever its -R default) change a symlink itself,
-// never its target: the script runs as root, and a copied symlink to, say,
-// /etc/shadow must not hand that file to the agent user.
-const matchDirOwnerScript = `chown -R -h "$(stat -c %u:%g "$1")" "$1"`
-
-// EmptyDir removes the contents of dir inside the container, running as
-// root so files of any owner go.
-func (r *Runtime) EmptyDir(ctx context.Context, containerID, dir string) error {
-	return execAsRoot(ctx, containerID, emptyDirScript, dir)
-}
-
-// MatchDirOwner chowns everything under dir to dir's own owner, so files
-// copied in with CopyTarTo are writable by the user the container runs as.
-func (r *Runtime) MatchDirOwner(ctx context.Context, containerID, dir string) error {
-	return execAsRoot(ctx, containerID, matchDirOwnerScript, dir)
-}
-
-// execAsRoot runs `sh -c script sh arg` in the container as root.
-func execAsRoot(ctx context.Context, containerID, script, arg string) error {
-	cmd := exec.CommandContext(ctx, "docker", "exec", "--user", "root", containerID, "sh", "-c", script, "sh", arg)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("docker exec in %s: %s: %w", containerID, strings.TrimSpace(stderr.String()), err)
-	}
-	return nil
-}
-
 // Attach connects to a running interactive container's stdin/stdout/stderr.
 // The container must have been started with Interactive=true. Returns a
 // ReadWriteCloser that forwards writes to the container's stdin and reads

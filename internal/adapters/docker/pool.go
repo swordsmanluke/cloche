@@ -675,35 +675,6 @@ func (p *ContainerPool) CopyTarTo(ctx context.Context, containerID string, r io.
 	return tc.CopyTarTo(ctx, containerID, r, dst)
 }
 
-// dirResetter is an optional runtime capability used by the workspace sync
-// between a container id's per-image containers: empty the target's
-// directory before copying in (so deletions carry over), then give the
-// copied files the directory's owner.
-type dirResetter interface {
-	EmptyDir(ctx context.Context, containerID, dir string) error
-	MatchDirOwner(ctx context.Context, containerID, dir string) error
-}
-
-// EmptyDir removes the contents of dir (not dir itself) in the container,
-// delegating to the runtime if it supports it.
-func (p *ContainerPool) EmptyDir(ctx context.Context, containerID, dir string) error {
-	dr, ok := p.runtime.(dirResetter)
-	if !ok {
-		return fmt.Errorf("container runtime does not support emptying a directory")
-	}
-	return dr.EmptyDir(ctx, containerID, dir)
-}
-
-// MatchDirOwner chowns everything under dir to dir's owner in the
-// container, delegating to the runtime if it supports it.
-func (p *ContainerPool) MatchDirOwner(ctx context.Context, containerID, dir string) error {
-	dr, ok := p.runtime.(dirResetter)
-	if !ok {
-		return fmt.Errorf("container runtime does not support changing file owners")
-	}
-	return dr.MatchDirOwner(ctx, containerID, dir)
-}
-
 // SessionSnapshot summarizes a single container session for debug introspection.
 type SessionSnapshot struct {
 	AttemptID    string

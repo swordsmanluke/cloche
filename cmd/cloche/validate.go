@@ -474,9 +474,7 @@ func extractScriptRef(val string) string {
 }
 
 // validateCrossContainerIDs checks that container workflows sharing the same container id
-// and image have consistent configurations. Each (id, image) pair runs in its own
-// container, so workflows with different images may differ in other keys too.
-// Exactly one of the following must hold for any group:
+// have consistent configurations. Exactly one of the following must hold for any group:
 //
 //	(a) all blocks share the exact same config
 //	(b) one has full config and the others only declare id (or use the implicit default)
@@ -489,11 +487,8 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 		hasConfig bool              // true if any container config key beyond id
 	}
 
-	// Group container workflows by their effective container id and declared
-	// image. A workflow declaring only the id has no image and no config, so it
-	// cannot conflict with any group.
-	type groupKey struct{ id, image string }
-	groups := make(map[groupKey][]*wfContainerInfo)
+	// Group container workflows by their effective container id.
+	groups := make(map[string][]*wfContainerInfo)
 	for _, wfi := range workflows {
 		wf := wfi.workflow
 		if wf.Location != domain.LocationContainer {
@@ -512,8 +507,7 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 			}
 		}
 
-		key := groupKey{containerID, cfg["container.image"]}
-		groups[key] = append(groups[key], &wfContainerInfo{
+		groups[containerID] = append(groups[containerID], &wfContainerInfo{
 			wfName:    wf.Name,
 			file:      wfi.file,
 			config:    cfg,
@@ -521,9 +515,16 @@ func validateCrossContainerIDs(workflows map[string]*workflowFileInfo) []string 
 		})
 	}
 
+	// Sort container ids for deterministic output.
+	containerIDs := make([]string, 0, len(groups))
+	for id := range groups {
+		containerIDs = append(containerIDs, id)
+	}
+	sort.Strings(containerIDs)
+
 	var errs []string
-	for key, infos := range groups {
-		containerID := key.id
+	for _, containerID := range containerIDs {
+		infos := groups[containerID]
 		if len(infos) <= 1 {
 			continue
 		}

@@ -1436,9 +1436,9 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 
 	// Resolve the base image from project config (then server default). This is
 	// the image rebuild/clean modes use so Dockerfile fixes are picked up.
-	// The resume step's container { image } (else the workflow's) resolves
-	// against it (a declared image builds, a raw reference is pulled).
-	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), stepImageRef(wf, wf.Steps[stepName], allWFs))
+	// The resumed workflow's own container { image } resolves against it
+	// (a declared image builds, a raw reference is pulled).
+	spec := images.ResolveProject(run.ProjectDir, s.projectImage(run.ProjectDir), wf.Config["container.image"])
 	image := spec.Tag
 
 	if modeUsesCommit(mode) {
@@ -1479,7 +1479,7 @@ func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *doma
 		snapshotPath = latestSnapshotPath(run.ProjectDir, run.TaskID, run.AttemptID)
 	}
 
-	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, poolImageName(spec), image, committedImages, snapshotPath)
+	go s.runResumedContainerWorkflow(newRun, wf, allWFs, preloaded, image, committedImages, snapshotPath)
 
 	return &pb.RunWorkflowResponse{RunId: newRunID, AttemptId: newAttempt.ID}, nil
 }
@@ -1620,14 +1620,11 @@ func lastLines(lines []string, n int) []string {
 // container workflow. It pre-starts a container from the committed image via
 // the pool so that AgentSession can register the container-run mapping for log
 // forwarding, then runs the engine. On success, committed images are removed.
-// imageName is the resume step's image (poolImageName); it goes in the pool
-// key so the engine's first step finds the pre-started session.
 func (s *ClocheServer) runResumedContainerWorkflow(
 	run *domain.Run,
 	wf *domain.Workflow,
 	allWFs map[string]*domain.Workflow,
 	preloaded map[string]string,
-	imageName string,
 	image string,
 	committedImages map[string]string,
 	snapshotPath string,
@@ -1635,10 +1632,9 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 	ctx := context.Background()
 
 	// Pre-start the container so we know its ID before the engine launches.
-	// containerPoolKey is the key DaemonExecutor.executeContainerStep builds
-	// for the resume step, so the engine reuses this session without
-	// starting a second container.
-	poolKey := containerPoolKey(run.AttemptID, wf.ContainerID(), imageName)
+	// Using the same pool-key format as DaemonExecutor.executeContainerStep so
+	// the engine reuses this session without starting a second container.
+	poolKey := run.AttemptID + ":" + wf.ContainerID()
 	cfg := ports.ContainerConfig{
 		Image:        image,
 		WorkflowName: wf.Name,
@@ -1683,19 +1679,12 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 		}
 	}
 
-	// Run the engine with the DaemonExecutor in resume mode. Its Image is
-	// the project image other steps' images resolve against; image is the
-	// resume step's tag, so it is right only for a committed image, which
-	// every new container of a reuse-mode resume starts from.
-	execImage := image
-	if len(committedImages) == 0 {
-		execImage = s.projectImage(run.ProjectDir)
-	}
+	// Run the engine with the DaemonExecutor in resume mode.
 	exec := NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:       s.pool,
 		ProjectDir: run.ProjectDir,
 		AttemptID:  run.AttemptID,
-		Image:      execImage,
+		Image:      image,
 		AllWFs:     allWFs,
 		ResumeMode: true,
 	})

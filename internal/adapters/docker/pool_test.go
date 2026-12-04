@@ -1075,31 +1075,3 @@ func TestContainerPool_CopyTar_RuntimeNotSupported(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not support tar copy")
 }
-
-// dirRuntime extends fakeRuntime with the dirResetter capability.
-type dirRuntime struct {
-	fakeRuntime
-	calls []string
-}
-
-func (r *dirRuntime) EmptyDir(_ context.Context, id, dir string) error {
-	r.calls = append(r.calls, "empty "+id+":"+dir)
-	return nil
-}
-
-func (r *dirRuntime) MatchDirOwner(_ context.Context, id, dir string) error {
-	r.calls = append(r.calls, "chown "+id+":"+dir)
-	return nil
-}
-
-func TestContainerPool_DirResetter(t *testing.T) {
-	rt := &dirRuntime{}
-	pool := docker.NewContainerPool(rt)
-	require.NoError(t, pool.EmptyDir(context.Background(), "c1", "/workspace"))
-	require.NoError(t, pool.MatchDirOwner(context.Background(), "c1", "/workspace"))
-	assert.Equal(t, []string{"empty c1:/workspace", "chown c1:/workspace"}, rt.calls)
-
-	plain := docker.NewContainerPool(&fakeRuntime{})
-	assert.Error(t, plain.EmptyDir(context.Background(), "c1", "/workspace"), "a runtime without the capability fails the sync")
-	assert.Error(t, plain.MatchDirOwner(context.Background(), "c1", "/workspace"))
-}
