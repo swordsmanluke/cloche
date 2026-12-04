@@ -211,8 +211,10 @@ The modes — `internal/adapters/grpc/server.go:759-808`:
   header (`main.go:358`); the server reads it via `resumeRebuildModeFromContext`
   (`server.go:791`).
 - `modeUsesCommit` (`server.go:778`) is true only for `resumeReuse`; for rebuild/clean
-  the resume path **skips `CommitForResume`** and resolves the image from project
-  config (calling `EnsureImage` so a changed Dockerfile is rebuilt).
+  the resume path **skips `CommitForResume`** and resolves the workflow's own
+  `container { image }` against the project's image blocks (`images.ResolveProject`),
+  calling `EnsureImage` so a changed Dockerfile is rebuilt (a raw reference is pulled
+  if missing, never built).
 - `modeUsesSnapshot` (`server.go:784`) is true unless `resumeClean`; when set,
   `runResumedContainerWorkflow` injects `latestSnapshotPath(...)` into `/workspace`
   via `injectWorkspaceSnapshot` (`snapshot.go:94`) **before** the failed step is

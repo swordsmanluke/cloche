@@ -1139,8 +1139,10 @@ cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--
 | `--repos a,b` | Comma-separated repository names (from `[[repositories]]`) the run touches. |
 | `--keep-container` | Keep container on success (failed runs always keep it). |
 
-Must be run from inside a git repository. The daemon auto-rebuilds the Docker image
-when `.cloche/Dockerfile` changes.
+Must be run from inside a git repository. The daemon auto-rebuilds the workflow's image
+when its Dockerfile or build args change (`.cloche/Dockerfile` by default, or a declared
+`image` block); an undeclared `container { image }` is pulled if missing and never built.
+See [Image Blocks](workflows.md#image-blocks).
 
 The command prints the workflow ID, task ID, and attempt ID on success. Use the task ID
 with `cloche status`, `cloche logs`, and `cloche list`.
@@ -1351,7 +1353,7 @@ Without `-f`, displays all logs captured to date and exits (even for active runs
 
 Log streaming is backed by `internal/logstream`. Inside the container, a `Writer` records timestamped, type-prefixed entries (`status`, `script`, `llm`) to `full.log`. On the daemon side, a `Broadcaster` fans log lines to multiple concurrent subscribers (CLI follow mode, web dashboard live view), retaining an in-memory history for each active run; the history is released when the run finishes. Each run's retained history is capped at `logstream.DefaultHistoryCap` (5000 lines) — older lines are evicted from memory as new ones arrive, but stay readable from the on-disk `full.log`. Each line gets a sequence number, so a dashboard subscriber that reconnects (e.g. after a network blip) resumes from where it left off instead of replaying everything; if the gap has fallen out of the retained window, the subscriber is told to resync rather than being served a silently incomplete stream. The broadcaster runs for the lifetime of the workflow run and is closed when the run completes or the daemon shuts down. Each log line is parsed for tool-call blocks (`ParseClaudeStream`) before being forwarded to subscribers so the web dashboard can format agent output distinctly from plain script output.
 
-Before the agent container even starts, the daemon rebuilds the project image if the Dockerfile has changed (see `EnsureImage`). This runs as a pseudo-step named `image-build`: `docker build`'s combined stdout/stderr is streamed live to the run's log (as `script`-typed lines under the `image-build` step), and a final `status` line reports either `image <name> ready`, `image <name> up to date`, or the build failure. The output is also persisted to `.cloche/logs/<task-id>/<attempt-id>/image-build.log` and indexed like any other step log, so `cloche logs <id> --step image-build` and the web dashboard's step output view (`GET /api/runs/{id}/steps/image-build/output`) show it — including for attempts that failed during the build and never reached the agent.
+Before the agent container even starts, the daemon ensures the workflow's image (see `EnsureImage`): a declared image, or the project image from `.cloche/Dockerfile`, is rebuilt if its Dockerfile or build args changed; a raw Docker reference is pulled if missing. This runs as a pseudo-step named `image-build`: the combined stdout/stderr of `docker build` (or `docker pull`) is streamed live to the run's log (as `script`-typed lines under the `image-build` step), and a final `status` line reports either `image <name> ready`, `image <name> up to date`, or the build failure. The output is also persisted to `.cloche/logs/<task-id>/<attempt-id>/image-build.log` and indexed like any other step log, so `cloche logs <id> --step image-build` and the web dashboard's step output view (`GET /api/runs/{id}/steps/image-build/output`) show it — including for attempts that failed during the build and never reached the agent.
 
 ### `cloche poll`
 
