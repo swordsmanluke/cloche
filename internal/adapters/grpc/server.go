@@ -5072,14 +5072,43 @@ func (s *ClocheServer) GetVersion(ctx context.Context, req *pb.GetVersionRequest
 }
 
 func (s *ClocheServer) Shutdown(ctx context.Context, req *pb.ShutdownRequest) (*pb.ShutdownResponse, error) {
-	if !req.Force {
-		// Check for active container runs.
-		s.mu.Lock()
-		activeRuns := len(s.runIDs)
-		s.mu.Unlock()
-		if activeRuns > 0 {
-			return nil, fmt.Errorf("cannot shutdown: %d run(s) still active (use --force to override)", activeRuns)
+	// Host runs (hostCancels) and container runs (runIDs) both count as
+	// active work. Snapshot both under one lock.
+	s.mu.Lock()
+	activeSet := make(map[string]bool, len(s.runIDs)+len(s.hostCancels))
+	for id := range s.runIDs {
+		activeSet[id] = true
+	}
+	hostIDs := make([]string, 0, len(s.hostCancels))
+	hostCancels := make([]context.CancelFunc, 0, len(s.hostCancels))
+	for id := range s.hostCancels {
+		activeSet[id] = true
+		hostIDs = append(hostIDs, id)
+	}
+	sort.Strings(hostIDs)
+	for _, id := range hostIDs {
+		hostCancels = append(hostCancels, s.hostCancels[id])
+	}
+	s.mu.Unlock()
+
+	if !req.Force && len(activeSet) > 0 {
+		active := make([]string, 0, len(activeSet))
+		for id := range activeSet {
+			active = append(active, id)
 		}
+		sort.Strings(active)
+		return nil, fmt.Errorf("cannot shutdown: %d run(s) still active: %s (use --force to override)",
+			len(active), strings.Join(active, ", "))
+	}
+
+	// With --force, cancel every host run. The run goroutines remove their
+	// own hostCancels entries when they finish. Cancel outside the lock: a
+	// cancel func may itself take s.mu (e.g. DRA wake teardown).
+	// TODO(wrapped_cloche-aa6.2): wait (bounded) for the cancelled runs to
+	// finish before shutdownFn stops the gRPC server. Container runs are
+	// reported in the refusal above but are not stopped here.
+	for _, cancel := range hostCancels {
+		cancel()
 	}
 
 	// Stop all orchestration loops.
@@ -5094,7 +5123,7 @@ func (s *ClocheServer) Shutdown(ctx context.Context, req *pb.ShutdownRequest) (*
 		return nil, fmt.Errorf("shutdown not configured")
 	}
 	go s.shutdownFn()
-	return &pb.ShutdownResponse{}, nil
+	return &pb.ShutdownResponse{CancelledRunIds: hostIDs}, nil
 }
 
 // saveBroadcasterHistory writes the broadcaster history to disk so log content

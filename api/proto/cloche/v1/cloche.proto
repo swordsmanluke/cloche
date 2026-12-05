@@ -225,7 +225,10 @@ message ShutdownRequest {
   bool force = 1;  // If false, reject shutdown when runs are active.
 }
 
-message ShutdownResponse {}
+message ShutdownResponse {
+  // IDs of the host runs whose contexts --force cancelled.
+  repeated string cancelled_run_ids = 1;
+}
 
 message DeleteContainerRequest {
   string id = 1;

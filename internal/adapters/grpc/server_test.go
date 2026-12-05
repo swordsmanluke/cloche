@@ -863,6 +863,71 @@ func TestServer_Shutdown_ForceWithActiveRuns(t *testing.T) {
 	}
 }
 
+// fakeHostCancel stands in for a host run's context cancel func: it records
+// whether Shutdown called it.
+type fakeHostCancel struct {
+	mu     sync.Mutex
+	called bool
+}
+
+func (f *fakeHostCancel) cancel() {
+	f.mu.Lock()
+	f.called = true
+	f.mu.Unlock()
+}
+
+func (f *fakeHostCancel) wasCalled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.called
+}
+
+func TestServer_Shutdown_RejectsWithActiveHostRun(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	srv := server.NewClocheServer(store, nil)
+	called := make(chan struct{}, 1)
+	srv.SetShutdownFunc(func() { called <- struct{}{} })
+	hostRun := &fakeHostCancel{}
+	srv.AddActiveHostRun("a1-jgtk", hostRun.cancel)
+	srv.AddActiveRun("a2-c9x2", "container-1")
+
+	_, err = srv.Shutdown(context.Background(), &pb.ShutdownRequest{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "2 run(s) still active")
+	assert.Contains(t, err.Error(), "a1-jgtk")
+	assert.Contains(t, err.Error(), "a2-c9x2")
+	assert.False(t, hostRun.wasCalled(), "a refused shutdown must not cancel host runs")
+	select {
+	case <-called:
+		t.Fatal("refused shutdown still called the shutdown func")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestServer_Shutdown_ForceCancelsHostRuns(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	srv := server.NewClocheServer(store, nil)
+	srv.SetShutdownFunc(func() {})
+	w7t7, jgtk := &fakeHostCancel{}, &fakeHostCancel{}
+	srv.AddActiveHostRun("a2-w7t7", w7t7.cancel)
+	srv.AddActiveHostRun("a1-jgtk", jgtk.cancel)
+	srv.AddActiveRun("a3-c9x2", "container-1")
+
+	resp, err := srv.Shutdown(context.Background(), &pb.ShutdownRequest{Force: true})
+	require.NoError(t, err)
+	assert.True(t, w7t7.wasCalled())
+	assert.True(t, jgtk.wasCalled())
+	// Only host runs are cancelled (and reported); container runs are not
+	// stopped by Shutdown.
+	assert.Equal(t, []string{"a1-jgtk", "a2-w7t7"}, resp.GetCancelledRunIds())
+}
+
 func TestServer_RunWorkflow_NoRuntime(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)

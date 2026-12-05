@@ -21,9 +21,10 @@ import (
 // shutdownMockClient implements just the Shutdown RPC.
 type shutdownMockClient struct {
 	pb.ClocheServiceClient
-	shutdownErr error
-	called      bool
-	forceArg    bool
+	shutdownErr  error
+	called       bool
+	forceArg     bool
+	cancelledIDs []string
 }
 
 func (m *shutdownMockClient) Shutdown(_ context.Context, req *pb.ShutdownRequest, _ ...grpc.CallOption) (*pb.ShutdownResponse, error) {
@@ -32,7 +33,40 @@ func (m *shutdownMockClient) Shutdown(_ context.Context, req *pb.ShutdownRequest
 	if m.shutdownErr != nil {
 		return nil, m.shutdownErr
 	}
-	return &pb.ShutdownResponse{}, nil
+	return &pb.ShutdownResponse{CancelledRunIds: m.cancelledIDs}, nil
+}
+
+// TestCmdShutdown_PrintsCancelledRuns: a forced shutdown that cancelled
+// runs names them before the usual confirmation.
+func TestCmdShutdown_PrintsCancelledRuns(t *testing.T) {
+	mock := &shutdownMockClient{cancelledIDs: []string{"a1-jgtk", "a2-w7t7"}}
+	out := captureStdout(t, func() {
+		cmdShutdown(context.Background(), mock, []string{"--force"})
+	})
+	if !mock.forceArg {
+		t.Error("expected --force to be sent")
+	}
+	if !strings.Contains(out, "cancelled 2 run(s): a1-jgtk, a2-w7t7") {
+		t.Errorf("output does not list the cancelled runs:\n%s", out)
+	}
+	if !strings.Contains(out, "Daemon shutting down.") {
+		t.Errorf("output lacks the shutdown confirmation:\n%s", out)
+	}
+}
+
+// TestCmdShutdown_NothingCancelled: with no cancelled runs the output does
+// not mention cancellation at all.
+func TestCmdShutdown_NothingCancelled(t *testing.T) {
+	mock := &shutdownMockClient{}
+	out := captureStdout(t, func() {
+		cmdShutdown(context.Background(), mock, nil)
+	})
+	if strings.Contains(out, "cancelled") {
+		t.Errorf("output mentions cancelled runs although none were:\n%s", out)
+	}
+	if !strings.Contains(out, "Daemon shutting down.") {
+		t.Errorf("output lacks the shutdown confirmation:\n%s", out)
+	}
 }
 
 func TestParseShutdownFlags_Default(t *testing.T) {

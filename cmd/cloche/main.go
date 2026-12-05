@@ -1606,7 +1606,7 @@ func cmdShutdown(ctx context.Context, client pb.ClocheServiceClient, args []stri
 	}
 
 	daemonWasRunning := true
-	_, err := client.Shutdown(ctx, &pb.ShutdownRequest{Force: force})
+	resp, err := client.Shutdown(ctx, &pb.ShutdownRequest{Force: force})
 	if err != nil {
 		if restart && grpcStatus.Code(err) == codes.Unavailable {
 			// Daemon isn't running; skip straight to launch.
@@ -1616,6 +1616,9 @@ func cmdShutdown(ctx context.Context, client pb.ClocheServiceClient, args []stri
 			os.Exit(1)
 		}
 	} else {
+		if line := cancelledRunsLine(resp.GetCancelledRunIds()); line != "" {
+			fmt.Println(line)
+		}
 		fmt.Println("Daemon shutting down.")
 	}
 
@@ -1643,6 +1646,15 @@ func cmdShutdown(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		}
 		fmt.Printf("Daemon launched. Logging to %s\n", config.DefaultLogPath())
 	}
+}
+
+// cancelledRunsLine reports the runs a forced shutdown cancelled, or ""
+// when there were none.
+func cancelledRunsLine(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("cancelled %d run(s): %s", len(ids), strings.Join(ids, ", "))
 }
 
 // waitForDaemonExit polls addr until the daemon stops accepting connections,

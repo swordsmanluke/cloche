@@ -842,9 +842,11 @@ func (x *ShutdownRequest) GetForce() bool {
 }
 
 type ShutdownResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// IDs of the host runs whose contexts --force cancelled.
+	CancelledRunIds []string `protobuf:"bytes,1,rep,name=cancelled_run_ids,json=cancelledRunIds,proto3" json:"cancelled_run_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ShutdownResponse) Reset() {
@@ -875,6 +877,13 @@ func (x *ShutdownResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ShutdownResponse.ProtoReflect.Descriptor instead.
 func (*ShutdownResponse) Descriptor() ([]byte, []int) {
 	return file_cloche_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ShutdownResponse) GetCancelledRunIds() []string {
+	if x != nil {
+		return x.CancelledRunIds
+	}
+	return nil
 }
 
 type DeleteContainerRequest struct {
@@ -6646,8 +6655,9 @@ const file_cloche_proto_rawDesc = "" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\"\x11\n" +
 	"\x0fStopRunResponse\"'\n" +
 	"\x0fShutdownRequest\x12\x14\n" +
-	"\x05force\x18\x01 \x01(\bR\x05force\"\x12\n" +
-	"\x10ShutdownResponse\"(\n" +
+	"\x05force\x18\x01 \x01(\bR\x05force\">\n" +
+	"\x10ShutdownResponse\x12*\n" +
+	"\x11cancelled_run_ids\x18\x01 \x03(\tR\x0fcancelledRunIds\"(\n" +
 	"\x16DeleteContainerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x19\n" +
 	"\x17DeleteContainerResponse\"i\n" +

@@ -1,63 +1,383 @@
 package features_test
 
-import "github.com/cucumber/godog"
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cucumber/godog"
+	grpclib "google.golang.org/grpc"
+
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
 
 // Step definitions for features/daemon_shutdown.feature (wrapped_cloche-aa6).
 //
-// L1 steps drive the shutdown command surface (refusal lists host and
-// container runs; --force cancels host runs and prints their IDs).
+// L1 steps drive the shutdown command surface end to end: the real `cloche`
+// binary talks over gRPC to the real daemon server (in-process), whose host
+// runs are real host workflows blocked in a long `exec sleep` step. The
+// container run goes through RunWorkflow too; only its container runtime is
+// faked (shutdownFakeRuntime: Start succeeds, output stays open until the
+// scenario ends). The daemon's shutdown func only records that it was
+// called — process exit is L2's.
 // L2 steps drive a real daemon shutdown: host runs cancelled and awaited,
 // no new step started, gRPC server stopped with a timeout, process exits
 // within the bound, and SIGTERM taking the same path.
-//
-// Every step is a pending stub until its layer implements it.
 
 func init() { registerScenarios(initDaemonShutdownScenarios) }
 
+// shutdownFakeRuntime is a container runtime whose containers start at once
+// and produce no output until the scenario ends (close). Shutdown does not
+// stop container runs in L1, so Stop is never expected but harmless.
+type shutdownFakeRuntime struct {
+	mu      sync.Mutex
+	n       int
+	writers map[string]*io.PipeWriter
+	readers map[string]*io.PipeReader
+}
+
+func newShutdownFakeRuntime() *shutdownFakeRuntime {
+	return &shutdownFakeRuntime{writers: map[string]*io.PipeWriter{}, readers: map[string]*io.PipeReader{}}
+}
+
+func (r *shutdownFakeRuntime) Start(_ context.Context, _ ports.ContainerConfig) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n++
+	id := fmt.Sprintf("shutdown-fake-%d", r.n)
+	pr, pw := io.Pipe()
+	r.readers[id], r.writers[id] = pr, pw
+	return id, nil
+}
+
+func (r *shutdownFakeRuntime) finish(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w := r.writers[id]; w != nil {
+		_ = w.Close()
+		delete(r.writers, id)
+	}
+}
+
+func (r *shutdownFakeRuntime) close() {
+	r.mu.Lock()
+	ids := make([]string, 0, len(r.writers))
+	for id := range r.writers {
+		ids = append(ids, id)
+	}
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.finish(id)
+	}
+}
+
+func (r *shutdownFakeRuntime) Stop(_ context.Context, id string) error { r.finish(id); return nil }
+func (r *shutdownFakeRuntime) AttachOutput(_ context.Context, id string) (io.ReadCloser, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pr, ok := r.readers[id]
+	if !ok {
+		return nil, fmt.Errorf("no container %s", id)
+	}
+	return pr, nil
+}
+func (r *shutdownFakeRuntime) Wait(_ context.Context, _ string) (int, error) { return 0, nil }
+func (r *shutdownFakeRuntime) CopyFrom(_ context.Context, _, _, _ string) error {
+	return nil
+}
+func (r *shutdownFakeRuntime) Logs(_ context.Context, _ string) (string, error) { return "", nil }
+func (r *shutdownFakeRuntime) Remove(_ context.Context, _ string) error         { return nil }
+func (r *shutdownFakeRuntime) Inspect(_ context.Context, _ string) (*ports.ContainerStatus, error) {
+	return &ports.ContainerStatus{Running: true}, nil
+}
+func (r *shutdownFakeRuntime) Attach(_ context.Context, _ string) (io.ReadWriteCloser, error) {
+	return nil, errors.New("attach not supported")
+}
+
+// daemonShutdownCtx is one scenario's daemon: server, store, project, and
+// the run IDs behind the scenario's short names ("jgtk" -> "<attempt>-jgtk").
+type daemonShutdownCtx struct {
+	dir      string
+	store    *sqlite.Store
+	rt       *shutdownFakeRuntime
+	srv      *adaptgrpc.ClocheServer
+	gsrv     *grpclib.Server
+	addr     string
+	runIDs   map[string]string
+	shutdown chan struct{}
+
+	stdout, stderr string
+	exitCode       int
+}
+
+func (d *daemonShutdownCtx) cleanup() {
+	if d.srv != nil {
+		// Cancel any host run still sleeping so its process does not outlive
+		// the scenario. Best-effort teardown: the scenario's verdict is
+		// already decided, so a failure here has nothing to report to.
+		_, _ = d.srv.Shutdown(context.Background(), &pb.ShutdownRequest{Force: true})
+	}
+	if d.rt != nil {
+		d.rt.close()
+	}
+	if d.gsrv != nil {
+		d.gsrv.Stop()
+	}
+	if d.store != nil {
+		// Give cancelled host runs a moment to record their end.
+		time.Sleep(100 * time.Millisecond)
+		_ = d.store.Close()
+	}
+	if d.dir != "" {
+		_ = os.RemoveAll(d.dir)
+	}
+	*d = daemonShutdownCtx{}
+}
+
+func (d *daemonShutdownCtx) start() error {
+	if d.srv != nil {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "daemon-shutdown-")
+	if err != nil {
+		return err
+	}
+	d.dir = dir
+	if err := os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755); err != nil {
+		return err
+	}
+	store, err := sqlite.NewStore(filepath.Join(dir, "cloche.db"))
+	if err != nil {
+		return err
+	}
+	d.store = store
+	d.rt = newShutdownFakeRuntime()
+	d.srv = adaptgrpc.NewClocheServerWithCaptures(store, store, d.rt, "shutdown-test:latest")
+	d.srv.SetTaskStore(store)
+	d.shutdown = make(chan struct{}, 1)
+	// TODO(wrapped_cloche-aa6.2): L2 drives the real cloched shutdown path;
+	// here the shutdown func only records that the daemon would exit.
+	d.srv.SetShutdownFunc(func() { d.shutdown <- struct{}{} })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	d.addr = ln.Addr().String()
+	d.gsrv = grpclib.NewServer()
+	pb.RegisterClocheServiceServer(d.gsrv, d.srv)
+	go func() { _ = d.gsrv.Serve(ln) }()
+	d.runIDs = map[string]string{}
+	return nil
+}
+
+// startRun writes workflow name (host or container) and starts it through
+// RunWorkflow, as `cloche run` would, then waits until the run is running.
+func (d *daemonShutdownCtx) startRun(name string, hostRun bool) error {
+	if err := d.start(); err != nil {
+		return err
+	}
+	hostBlock := ""
+	if hostRun {
+		hostBlock = "  host {}\n"
+	}
+	// exec so cancelling the step's context kills the sleep itself.
+	src := fmt.Sprintf("workflow %s {\n%s  step busy {\n    run = \"exec sleep 30\"\n    results = [success]\n  }\n  busy:success -> done\n}\n", name, hostBlock)
+	if err := os.WriteFile(filepath.Join(d.dir, ".cloche", name+".cloche"), []byte(src), 0o644); err != nil {
+		return err
+	}
+	resp, err := d.srv.RunWorkflow(context.Background(), &pb.RunWorkflowRequest{WorkflowName: name, ProjectDir: d.dir})
+	if err != nil {
+		return fmt.Errorf("starting run %s: %w", name, err)
+	}
+	d.runIDs[name] = resp.RunId
+	return d.waitState(name, 10*time.Second, func(s domain.RunState) bool { return s == domain.RunStateRunning })
+}
+
+func (d *daemonShutdownCtx) runState(name string) (domain.RunState, error) {
+	id, ok := d.runIDs[name]
+	if !ok {
+		return "", fmt.Errorf("no run named %q in this scenario", name)
+	}
+	run, err := d.store.GetRun(context.Background(), id)
+	if err != nil {
+		return "", err
+	}
+	return run.State, nil
+}
+
+func (d *daemonShutdownCtx) waitState(name string, timeout time.Duration, ok func(domain.RunState) bool) error {
+	deadline := time.Now().Add(timeout)
+	var last domain.RunState
+	var lastErr error
+	for time.Now().Before(deadline) {
+		// The run record can appear a moment after RunWorkflow returns.
+		s, err := d.runState(name)
+		if err == nil && ok(s) {
+			return nil
+		}
+		last, lastErr = s, err
+		time.Sleep(25 * time.Millisecond)
+	}
+	if lastErr != nil {
+		return fmt.Errorf("run %s (%s) after %v: %w", name, d.runIDs[name], timeout, lastErr)
+	}
+	return fmt.Errorf("run %s (%s) still %s after %v", name, d.runIDs[name], last, timeout)
+}
+
+// cli runs the real cloche binary against the scenario's daemon.
+func (d *daemonShutdownCtx) cli(args ...string) error {
+	bin, err := questionsBinary()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), "CLOCHE_ADDR="+d.addr)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	runErr := cmd.Run()
+	d.stdout, d.stderr, d.exitCode = out.String(), errOut.String(), 0
+	var ee *exec.ExitError
+	switch {
+	case errors.As(runErr, &ee):
+		d.exitCode = ee.ExitCode()
+	case runErr != nil:
+		return runErr
+	}
+	return nil
+}
+
+func (d *daemonShutdownCtx) cancelled(name string) error {
+	return d.waitState(name, 10*time.Second, func(s domain.RunState) bool {
+		return s != domain.RunStateRunning && s != domain.RunStatePending
+	})
+}
+
 func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
+	d := &daemonShutdownCtx{}
+	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		d.cleanup()
+		return c, nil
+	})
+
 	// ---- L1: shutdown command surface ----
 
 	ctx.Step(`^the daemon is running with active host runs "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return godog.ErrPending // pending: L1
+		if err := d.startRun(a, true); err != nil {
+			return err
+		}
+		return d.startRun(b, true)
 	})
 	ctx.Step(`^the daemon is running with active host runs "([^"]*)"$`, func(id string) error {
-		return godog.ErrPending // pending: L1
+		return d.startRun(id, true)
 	})
 	ctx.Step(`^the daemon has an active container run "([^"]*)"$`, func(id string) error {
-		return godog.ErrPending // pending: L1
+		return d.startRun(id, false)
 	})
 	ctx.Step(`^the daemon is running with no active runs$`, func() error {
-		return godog.ErrPending // pending: L1
+		return d.start()
 	})
 	ctx.Step(`^the user runs "(cloche shutdown(?: --force)?)"$`, func(cmd string) error {
-		return godog.ErrPending // pending: L1
+		return d.cli(strings.Fields(cmd)[1:]...)
 	})
 	ctx.Step(`^the shutdown command succeeds$`, func() error {
-		return godog.ErrPending // pending: L1
+		if d.exitCode != 0 {
+			return fmt.Errorf("cloche shutdown exited %d\nstdout: %s\nstderr: %s", d.exitCode, d.stdout, d.stderr)
+		}
+		select {
+		case <-d.shutdown:
+			return nil
+		case <-time.After(2 * time.Second):
+			return errors.New("the daemon's shutdown func was not called")
+		}
 	})
 	ctx.Step(`^the shutdown command is refused$`, func() error {
-		return godog.ErrPending // pending: L1
+		if d.exitCode == 0 {
+			return fmt.Errorf("cloche shutdown succeeded; want refusal\nstdout: %s", d.stdout)
+		}
+		if !strings.Contains(d.stderr, "cannot shutdown") {
+			return fmt.Errorf("stderr does not explain the refusal: %q", d.stderr)
+		}
+		select {
+		case <-d.shutdown:
+			return errors.New("a refused shutdown still called the daemon's shutdown func")
+		default:
+			return nil
+		}
 	})
 	ctx.Step(`^the shutdown output says it cancelled (\d+) runs, naming "([^"]*)" and "([^"]*)"$`, func(n int, a, b string) error {
-		return godog.ErrPending // pending: L1
+		want := fmt.Sprintf("cancelled %d run(s): ", n)
+		var line string
+		for _, l := range strings.Split(d.stdout, "\n") {
+			if strings.HasPrefix(l, want) {
+				line = l
+			}
+		}
+		if line == "" {
+			return fmt.Errorf("stdout has no %q line:\n%s", want, d.stdout)
+		}
+		for _, name := range []string{a, b} {
+			if !strings.Contains(line, d.runIDs[name]) {
+				return fmt.Errorf("%q does not name run %s (%s)", line, name, d.runIDs[name])
+			}
+		}
+		return nil
 	})
 	ctx.Step(`^the shutdown output does not mention cancelled runs$`, func() error {
-		return godog.ErrPending // pending: L1
+		if strings.Contains(strings.ToLower(d.stdout), "cancelled") {
+			return fmt.Errorf("stdout mentions cancelled runs:\n%s", d.stdout)
+		}
+		return nil
 	})
 	ctx.Step(`^host runs "([^"]*)" and "([^"]*)" are cancelled$`, func(a, b string) error {
-		return godog.ErrPending // pending: L1
+		if err := d.cancelled(a); err != nil {
+			return err
+		}
+		return d.cancelled(b)
 	})
 	ctx.Step(`^the refusal names the active run "([^"]*)"$`, func(id string) error {
-		return godog.ErrPending // pending: L1
+		runID, ok := d.runIDs[id]
+		if !ok {
+			return fmt.Errorf("no run named %q in this scenario", id)
+		}
+		if !strings.Contains(d.stderr, runID) {
+			return fmt.Errorf("refusal does not name run %s (%s): %q", id, runID, d.stderr)
+		}
+		return nil
 	})
 	ctx.Step(`^host run "([^"]*)" is still running$`, func(id string) error {
-		return godog.ErrPending // pending: L1
+		// Give a wrongly cancelled run time to record its end.
+		time.Sleep(200 * time.Millisecond)
+		s, err := d.runState(id)
+		if err != nil {
+			return err
+		}
+		if s != domain.RunStateRunning {
+			return fmt.Errorf("host run %s is %s, want running", id, s)
+		}
+		return nil
 	})
 	ctx.Step(`^the user asks for help on "cloche shutdown"$`, func() error {
-		return godog.ErrPending // pending: L1
+		return d.cli("shutdown", "--help")
 	})
 	ctx.Step(`^the help says --force cancels active host and container runs$`, func() error {
-		return godog.ErrPending // pending: L1
+		help := strings.Join(strings.Fields(d.stdout+d.stderr), " ")
+		if !strings.Contains(help, "--force") || !strings.Contains(help, "cancels active host and container runs") {
+			return fmt.Errorf("help does not say --force cancels active host and container runs:\n%s", d.stdout+d.stderr)
+		}
+		return nil
 	})
 
 	// ---- L2: bounded daemon shutdown ----

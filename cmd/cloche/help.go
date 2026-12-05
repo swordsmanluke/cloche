@@ -979,13 +979,16 @@ Examples:
 	"shutdown": `cloche shutdown — Shut down the daemon
 
 Sends a shutdown signal to the Cloche daemon. Refuses to shut down if
-there are active runs unless --force is specified.
+any host or container run is active, and names the active runs, unless
+--force is specified.
 
 Usage:
   cloche shutdown [--force|-f] [--restart|-r]
 
 Flags:
-  -f, --force     Shut down even if runs are still active.
+  -f, --force     Shut down even if runs are still active: cancels active
+                  host and container runs and prints the IDs of the runs
+                  it cancelled.
   -r, --restart   Relaunch the daemon after stopping it (or start it if
                   it is not already running). The new daemon process is
                   detached so the CLI can exit immediately. Its stdout/stderr
