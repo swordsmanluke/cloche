@@ -78,16 +78,13 @@ func main() {
 	defer store.Close()
 
 	// Sweep stale runs from a previous daemon crash (pending or running with no live goroutine).
-	if failed, err := store.FailStaleRuns(context.Background()); err != nil {
+	// The failed runs are kept: their task claims are released once the
+	// server that runs the release-task phase exists (see below).
+	staleRuns, err := store.FailStaleRuns(context.Background())
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to sweep stale runs: %v\n", err)
-	} else if len(failed) > 0 {
-		fmt.Fprintf(os.Stderr, "startup: marked %d stale run(s) as failed\n", len(failed))
-		// A loop run failed here still holds its task claim (in_progress),
-		// and the loop only dispatches open tasks; release the claim.
-		// TODO(wrapped_cloche-r3q.2): logOnlyReleaser does not run
-		// release-task yet. Replace it with the server's ReleaseTask once the
-		// server/runner exist (they are built after this sweep).
-		host.ReleaseOrphanedTasks(context.Background(), failed, logOnlyReleaser{}, os.Stderr)
+	} else if len(staleRuns) > 0 {
+		fmt.Fprintf(os.Stderr, "startup: marked %d stale run(s) as failed\n", len(staleRuns))
 	}
 	// A DRA wake interrupted by the restart never recorded its outcome in the
 	// project's session file; settle it from the (now failed) run.
@@ -348,6 +345,13 @@ func main() {
 			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 		}
 	}()
+
+	// A loop run failed by the stale sweep above still holds its task claim
+	// (in_progress), and the loop only dispatches open tasks. Run each
+	// project's release-task phase (the Web UI's manual release) before the
+	// loops start, so their first pass sees the tasks open again. A failed
+	// release is logged and startup goes on.
+	host.ReleaseOrphanedTasks(context.Background(), staleRuns, srv, os.Stderr)
 
 	// Auto-execute main workflow for active projects (after gRPC is serving).
 	autoRunActiveProjects(store, srv)

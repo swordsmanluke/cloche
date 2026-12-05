@@ -4551,7 +4551,8 @@ func (s *ClocheServer) useModuleExecutor(runner *host.Runner, projectDir, slot s
 }
 
 // ReleaseTask runs the release-task host workflow for a specific task,
-// returning it to open status.
+// returning it to open status. Used by the Web UI's manual release and by
+// cloched's startup release of orphaned loop runs.
 func (s *ClocheServer) ReleaseTask(ctx context.Context, projectDir string, taskID string) error {
 	runner := &host.Runner{
 		Store:        s.store,
@@ -4559,7 +4560,11 @@ func (s *ClocheServer) ReleaseTask(ctx context.Context, projectDir string, taskI
 		LogBroadcast: s.logBroadcast,
 		TaskID:       taskID,
 	}
-	result, err := runner.RunNamed(ctx, projectDir, "release-task")
+	// A release has no attempt, so RunNamed would record every release as run
+	// "release-task" with an empty attempt id; the second release would then
+	// violate the runs table's UNIQUE(attempt_id, id). Give each its own id.
+	runID := domain.GenerateRunID(host.SlotReleaseTask, domain.GenerateAttemptID())
+	result, err := runner.RunNamedWithID(ctx, projectDir, host.SlotReleaseTask, runID)
 	if err != nil {
 		return fmt.Errorf("release-task workflow failed: %w", err)
 	}

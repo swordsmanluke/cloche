@@ -1,0 +1,48 @@
+package grpc_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	server "github.com/swordsmanluke/cloche/internal/adapters/grpc"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+)
+
+// Startup releases every orphaned task through ReleaseTask in one daemon, so
+// a second release (and a release after an earlier failed one) must still be
+// recorded and run, not collide with the first release's run record.
+func TestServer_ReleaseTask_RepeatedReleasesEachRun(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	released := filepath.Join(dir, "released.log")
+	wf := `workflow release-task {
+  host {}
+
+  step release {
+    run     = "echo $CLOCHE_TASK_ID >> ` + released + `"
+    results = [success, fail]
+  }
+
+  release:success -> done
+  release:fail    -> abort
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(wf), 0o644))
+
+	srv := server.NewClocheServerWithCaptures(store, store, nil, "")
+	ctx := context.Background()
+	require.NoError(t, srv.ReleaseTask(ctx, dir, "alpha-1"))
+	require.NoError(t, srv.ReleaseTask(ctx, dir, "beta-7"))
+
+	data, err := os.ReadFile(released)
+	require.NoError(t, err)
+	assert.Equal(t, "alpha-1\nbeta-7\n", string(data))
+}
