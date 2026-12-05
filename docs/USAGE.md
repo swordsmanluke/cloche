@@ -1932,20 +1932,31 @@ cloche-agent -v       # prints agent version
 
 ### `cloche shutdown`
 
-Sends a shutdown signal to the daemon. Refuses to shut down if there are active runs
-unless `--force` is specified.
+Sends a shutdown signal to the daemon. Refuses to shut down if any host or container
+run is active, and names the active runs, unless `--force` is specified.
 
 ```
 cloche shutdown [--force|-f] [--restart|-r]
 ```
 
 Flags:
-- `-f`, `--force` — Shut down even if runs are still active.
+- `-f`, `--force` — Shut down even if runs are still active. Active host runs are
+  cancelled and the CLI prints `cancelled N run(s): <ids>`. Container runs are not
+  stopped; the daemon exits without waiting for them.
 - `-r`, `--restart` — Relaunch the daemon after stopping it (or start it if it is not
   already running). The CLI waits for the old daemon to exit before launching the new one
   (to avoid two daemons running simultaneously), then detaches the new process. The new
   daemon's stdout/stderr are redirected to `~/.config/cloche/cloched.log` (override with
   `CLOCHE_LOG`).
+
+`cloche shutdown` and SIGTERM/SIGINT to `cloched` take the same path. The daemon
+cancels every host run (including loop-dispatched runs) and stops all orchestration
+loops. A cancelled host run starts no further step, fail-branch steps such as
+`unclaim` included, and is recorded as failed ("workflow cancelled: daemon shutting
+down"). Its claim is left for the restart release. The daemon keeps serving gRPC
+while it waits up to 15s for host runs to finish (set `CLOCHE_SHUTDOWN_GRACE`, a Go
+duration such as `5s`, to change this). It then stops the gRPC server gracefully and
+forces the stop after 5s, so it exits within about 20s.
 
 ### `cloche console`
 
