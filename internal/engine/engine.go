@@ -20,6 +20,11 @@ const (
 	DefaultWorkflowTokenLimit int64 = 2_000_000
 )
 
+// ErrDaemonShutdown is returned (wrapped) by Run when the daemon's shutdown
+// signal (WithShutdownSignal) stopped the workflow. It wraps
+// context.Canceled so callers that test for cancellation still match.
+var ErrDaemonShutdown = fmt.Errorf("daemon shutting down: %w", context.Canceled)
+
 // StepExecutor executes a single step and returns the result.
 type StepExecutor interface {
 	Execute(ctx context.Context, step *domain.Step) (domain.StepResult, error)
@@ -289,6 +294,41 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 		return run, nil
 	}
 
+	// Daemon shutdown (see WithShutdownSignal) is a hard stop: once
+	// shutdownCh is closed no step is launched, including fail-branch
+	// cleanup. checkShutdown latches it and returns true from then on; it
+	// also cancels the graceful-cancellation context below so cleanup steps
+	// already running are interrupted too.
+	shutdownCh := shutdownSignal(ctx)
+	ctxDone := ctx.Done()
+	ctx, stopSteps := context.WithCancel(ctx)
+	defer stopSteps()
+	hardStop := false
+	cancelled := false
+	var gracefulCancel context.CancelFunc
+	checkShutdown := func() bool {
+		if hardStop {
+			return true
+		}
+		select {
+		case <-shutdownCh:
+		default:
+			return false
+		}
+		hardStop, cancelled = true, true
+		shutdownCh, ctxDone = nil, nil
+		stopSteps()
+		if gracefulCancel != nil {
+			gracefulCancel()
+		}
+		log.Printf("engine: workflow %q: daemon shutting down; starting no further steps", wf.Name)
+		return true
+	}
+	if checkShutdown() {
+		run.Complete(domain.RunStateCancelled)
+		return run, fmt.Errorf("workflow cancelled: %w", ErrDaemonShutdown)
+	}
+
 	// Launch entry step (or override step for single-step runs).
 	entryStep := wf.EntryStep
 	if e.startStep != "" {
@@ -300,19 +340,38 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 	}
 
 	// Main event loop.
-	cancelled := false
 	for activeCount > 0 {
 		select {
-		case <-ctx.Done():
+		case <-shutdownCh:
+			checkShutdown()
+
+		case <-ctxDone:
+			ctxDone = nil
+			cancelled = true
+			if checkShutdown() {
+				continue
+			}
 			// Switch to graceful cancellation: replace ctx with a fresh background
 			// context so that cleanup steps (e.g. unclaim) can still execute.
 			// Active steps will return context errors shortly; we drain them below
 			// and synthesize "fail" so that fail-branch wires are walked normally.
-			cancelled = true
-			ctx = context.Background()
+			// The shutdown signal stays attached so that a daemon shutdown
+			// during cleanup still stops it.
+			var gctx context.Context
+			gctx, gracefulCancel = context.WithCancel(context.Background())
+			defer gracefulCancel()
+			if shutdownCh != nil {
+				gctx = WithShutdownSignal(gctx, shutdownCh)
+			}
+			ctx = gctx
 
 		case sr := <-results:
 			activeCount--
+			if checkShutdown() {
+				// Drain only: the step's result is not wired onward.
+				run.RecordStepComplete(sr.stepName, "cancelled")
+				continue
+			}
 			step := wf.Steps[sr.stepName]
 
 			if sr.skipped {
@@ -467,6 +526,11 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 	}
 
 	// Determine final state.
+	if hardStop {
+		run.Complete(domain.RunStateCancelled)
+		e.status.OnRunComplete(run)
+		return run, fmt.Errorf("workflow cancelled: %w", ErrDaemonShutdown)
+	}
 	if cancelled {
 		run.Complete(domain.RunStateCancelled)
 		e.status.OnRunComplete(run)

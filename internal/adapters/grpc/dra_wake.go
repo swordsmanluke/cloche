@@ -123,7 +123,7 @@ func (s *ClocheServer) WakeDRA(ctx context.Context, projectDir, name, message st
 		AttemptID:     attemptID,
 		UserInitiated: manual,
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := s.hostRunContext()
 	// A stopped wake-up starts no further agent: without this, the engine
 	// turns the cancelled "resume" into "fail" and launches "fresh".
 	exec.haltDispatch = runCtx

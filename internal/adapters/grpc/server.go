@@ -83,6 +83,7 @@ type ClocheServer struct {
 	wakeActive      map[string]string              // project+DRA -> run id of its running wake-up (see WakeDRA)
 	draTeardownWait time.Duration                  // bound on a stopped wake-up's teardown holding the DRA; 0 = default (dra_wake.go)
 	attemptCancels  map[string]context.CancelFunc  // attempt_id -> cancel fn (loop-dispatched main runs)
+	daemonStop      daemonStop                     // daemon-wide shutdown signal for host runs (shutdown.go)
 	loops           map[string]*host.Loop          // project_dir -> orchestration loop
 	activityLoggers map[string]*activitylog.Logger // project_dir -> activity logger
 	projects        map[string]*domain.Project     // project_dir -> cached project (refreshed on run)
@@ -948,7 +949,7 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 		SubRepo:       subRepoName,
 	}
 
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := s.hostRunContext()
 	s.mu.Lock()
 	s.hostCancels[runID] = cancel
 	s.mu.Unlock()
@@ -1339,7 +1340,7 @@ func (s *ClocheServer) resumeHostRun(ctx context.Context, run *domain.Run, stepN
 		AttemptID:    newAttempt.ID,
 	}
 
-	resumeCtx, cancel := context.WithCancel(context.Background())
+	resumeCtx, cancel := s.hostRunContext()
 	s.mu.Lock()
 	s.hostCancels[newRunID] = cancel
 	s.mu.Unlock()
@@ -4089,7 +4090,7 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 				Store: s.store,
 			}
 			s.useModuleExecutor(runner, projDir, host.SlotListTasks)
-			tasks, _, err := host.RunListTasksWorkflow(ctx, runner, projDir)
+			tasks, _, err := host.RunListTasksWorkflow(s.withShutdownSignal(ctx), runner, projDir)
 			return tasks, err
 		}
 		log.Printf("orchestration loop: two-phase mode enabled for %s (list-tasks + main, dedup=%s)", projectDir, dedupTimeout)
@@ -4108,8 +4109,10 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 		// interrupt the engine — which in turn stops the attempt's
 		// containers via executeWorkflowStep's deferred CleanupAttempt.
 		// Without this, `cloche stop` only flipped the run's state in the
-		// store while the agent kept running.
-		ctx, cancel := context.WithCancel(ctx)
+		// store while the agent kept running. The loop passes a background
+		// context; the run's context comes from hostRunContext so daemon
+		// shutdown stops it too.
+		ctx, cancel := s.hostRunContext()
 		s.mu.Lock()
 		s.attemptCancels[attemptID] = cancel
 		s.mu.Unlock()
@@ -4159,7 +4162,7 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 				TaskID:       taskID,
 				AttemptID:    attemptID,
 			}
-			return host.RunClaimTask(ctx, runner, projDir, taskID, attemptID)
+			return host.RunClaimTask(s.withShutdownSignal(ctx), runner, projDir, taskID, attemptID)
 		})
 	}
 	if s.taskStore != nil {
@@ -5080,15 +5083,11 @@ func (s *ClocheServer) Shutdown(ctx context.Context, req *pb.ShutdownRequest) (*
 		activeSet[id] = true
 	}
 	hostIDs := make([]string, 0, len(s.hostCancels))
-	hostCancels := make([]context.CancelFunc, 0, len(s.hostCancels))
 	for id := range s.hostCancels {
 		activeSet[id] = true
 		hostIDs = append(hostIDs, id)
 	}
 	sort.Strings(hostIDs)
-	for _, id := range hostIDs {
-		hostCancels = append(hostCancels, s.hostCancels[id])
-	}
 	s.mu.Unlock()
 
 	if !req.Force && len(activeSet) > 0 {
@@ -5101,23 +5100,14 @@ func (s *ClocheServer) Shutdown(ctx context.Context, req *pb.ShutdownRequest) (*
 			len(active), strings.Join(active, ", "))
 	}
 
-	// With --force, cancel every host run. The run goroutines remove their
-	// own hostCancels entries when they finish. Cancel outside the lock: a
-	// cancel func may itself take s.mu (e.g. DRA wake teardown).
-	// TODO(wrapped_cloche-aa6.2): wait (bounded) for the cancelled runs to
-	// finish before shutdownFn stops the gRPC server. Container runs are
+	// Stop all host-side work: every host run is cancelled and starts no
+	// further step, and every orchestration loop stops. With --force this
+	// cancels the runs named in hostIDs. Loop-dispatched runs (in
+	// attemptCancels, not counted above) are cancelled either way. The
+	// shutdown func then waits (bounded) for the runs to finish before
+	// stopping the gRPC server — see cmd/cloched. Container runs are
 	// reported in the refusal above but are not stopped here.
-	for _, cancel := range hostCancels {
-		cancel()
-	}
-
-	// Stop all orchestration loops.
-	s.mu.Lock()
-	for _, loop := range s.loops {
-		loop.Stop()
-	}
-	s.loops = make(map[string]*host.Loop)
-	s.mu.Unlock()
+	s.BeginShutdown()
 
 	if s.shutdownFn == nil {
 		return nil, fmt.Errorf("shutdown not configured")

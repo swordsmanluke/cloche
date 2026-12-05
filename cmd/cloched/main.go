@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -216,9 +217,17 @@ func main() {
 	grpcServer := grpc.NewServer()
 	pb.RegisterClocheServiceServer(grpcServer, srv)
 
+	// `cloche shutdown` (via shutdownFn) and SIGTERM/SIGINT (below) share
+	// one bounded stop; the Once makes a signal during an RPC-started
+	// shutdown wait for it instead of starting a second one.
+	bounds := shutdownBoundsFromEnv()
+	var stopOnce sync.Once
+	stopDaemon := func() {
+		stopOnce.Do(func() { shutdownDaemon(srv, grpcServer, bounds) })
+	}
 	shutdownCh := make(chan struct{}, 1)
 	srv.SetShutdownFunc(func() {
-		grpcServer.GracefulStop()
+		stopDaemon()
 		select {
 		case shutdownCh <- struct{}{}:
 		default:
@@ -370,14 +379,15 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 	select {
-	case <-sigCh:
+	case sig := <-sigCh:
+		fmt.Fprintf(os.Stderr, "shutdown: received %s\n", sig)
+		stopDaemon()
 	case <-shutdownCh:
 	}
 	webCancel()
 	if httpServer != nil {
 		httpServer.Close()
 	}
-	grpcServer.GracefulStop()
 }
 
 // serveWebWithRetry binds and serves the web dashboard on addr, retrying
