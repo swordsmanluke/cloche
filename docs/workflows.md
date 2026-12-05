@@ -34,8 +34,9 @@ are `qa` and `tasks`.
 
 Additionally, a **`release-task`** host workflow may be defined. This is not part of the
 automatic orchestration loop — it is invoked on demand (e.g. from the web dashboard) to
-release a stale claimed task back to `open` status. Receives `CLOCHE_TASK_ID` for the
-task to release.
+release a stale claimed task back to `open` status. The daemon also runs it at startup
+for each task whose loop run the restart left orphaned. Receives `CLOCHE_TASK_ID` for
+the task to release.
 
 Similarly, a **`close-task`** (or **`cancel-task`**) host workflow may be defined for
 the dashboard's "Close in tracker" needs-you action, marking a task done/cancelled from

@@ -376,7 +376,9 @@ Additionally, a **`release-task`** host workflow may be defined. This is not par
 automatic orchestration loop — it is invoked on demand (e.g. from the
 web dashboard) to release a stale claimed task back to `open` status. A task is
 considered stale when it has `in_progress` status but no active worker is running for
-it (e.g. after a failed run or daemon restart). The workflow receives `CLOCHE_TASK_ID`.
+it (e.g. after a failed run or daemon restart). The daemon also runs it at startup for
+orphaned loop runs (see [`release-task`](#release-task--releasing-stale-claims)). The
+workflow receives `CLOCHE_TASK_ID`.
 
 Similarly, a **`close-task`** (or **`cancel-task`**) host workflow may be defined for
 the dashboard's "Close in tracker" needs-you action, marking a task done/cancelled from
@@ -538,7 +540,8 @@ The daemon recognizes two host workflow names and runs them in order:
 
 An optional workflow, **`release-task`**, can be defined for releasing stale claimed
 tasks back to open status. It is not part of the automatic loop — it runs on demand,
-triggered via `POST /api/projects/{name}/tasks/{id}/release`.
+triggered via `POST /api/projects/{name}/tasks/{id}/release`, and at daemon startup for
+tasks whose loop runs the restart orphaned.
 
 An optional workflow, **`close-task`** (or **`cancel-task`**), can be defined as the
 dashboard's "close in tracker" contract — marking a task done/cancelled from outside
@@ -636,8 +639,13 @@ The `release-task` workflow handles releasing tasks that are stuck in `in_progre
 status without an active worker. This happens when a run fails, the daemon restarts,
 or a container is lost.
 
-**When it runs:** On demand, via `POST /api/projects/{name}/tasks/{id}/release`. The
-daemon sets `CLOCHE_TASK_ID` to the task being released.
+**When it runs:** On demand, via `POST /api/projects/{name}/tasks/{id}/release`, and at
+daemon startup. On startup the daemon fails every run the previous daemon left
+pending/running/waiting; for each such run started by the orchestration loop (not by
+hand) with a task id, it runs `release-task` once per (project, task) before the loops
+start, so their first pass sees the task open again. A failed release is logged as a
+warning and startup continues. Parked runs (`cloche loop stop --hard`) are left alone.
+The daemon sets `CLOCHE_TASK_ID` to the task being released.
 
 **How to configure:**
 
