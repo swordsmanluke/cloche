@@ -1,13 +1,17 @@
 package dra
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // SessionsFile is the daemon's record of each DRA's named Claude Code
@@ -79,6 +83,10 @@ func UpdateSession(projectDir, name string, mutate func(*Session)) error {
 	s := all[name]
 	mutate(&s)
 	all[name] = s
+	return saveSessions(projectDir, all)
+}
+
+func saveSessions(projectDir string, all map[string]Session) error {
 	data, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return err
@@ -102,4 +110,74 @@ func NewSessionID() string {
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// WakeRunStore is what SettleInterruptedWakes needs from the run store.
+type WakeRunStore interface {
+	ListProjects(ctx context.Context) ([]string, error)
+	GetRun(ctx context.Context, id string) (*domain.Run, error)
+}
+
+// SettleInterruptedWakes is the daemon's startup fix-up for wakes a restart
+// interrupted. The goroutine that records a wake's outcome in the session
+// file died with the old daemon, so a session still saying "running" whose
+// run is now terminal (FailStaleRuns has failed it) or gone would show
+// "running" forever. Each such session takes the run's final state, or
+// "failed" when the run is missing. It returns how many sessions it settled;
+// a project whose sessions cannot be read or saved is reported in err and
+// the rest are still settled.
+func SettleInterruptedWakes(ctx context.Context, runs WakeRunStore) (int, error) {
+	projects, err := runs.ListProjects(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var settled int
+	var errs []error
+	for _, dir := range projects {
+		n, err := settleProject(ctx, dir, runs)
+		settled += n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+		}
+	}
+	return settled, errors.Join(errs...)
+}
+
+func settleProject(ctx context.Context, projectDir string, runs WakeRunStore) (int, error) {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	all, err := loadSessions(projectDir)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	for name, s := range all {
+		if s.LastResult != "running" {
+			continue
+		}
+		result := string(domain.RunStateFailed)
+		// A lookup error is a missing run: GetRun does not tell the two
+		// apart, and at startup no wake is in flight to be wrong about.
+		if run, err := runs.GetRun(ctx, s.LastRunID); err == nil && run != nil {
+			if !runEnded(run.State) {
+				continue
+			}
+			result = string(run.State)
+		}
+		s.LastResult = result
+		all[name] = s
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, saveSessions(projectDir, all)
+}
+
+func runEnded(s domain.RunState) bool {
+	switch s {
+	case domain.RunStateSucceeded, domain.RunStateFailed, domain.RunStateCancelled:
+		return true
+	}
+	return false
 }

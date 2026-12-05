@@ -241,3 +241,61 @@ func TestRemove_RemovesNetworkAfterSidecarGone(t *testing.T) {
 	assert.Contains(t, string(data), "network rm cloche-dra-x")
 	assert.Contains(t, string(data), "rm -f main1")
 }
+
+// RemoveEgressNetwork removes the sidecar and the network of a stopped,
+// kept container: it disconnects the container first and never removes it.
+func TestRemoveEgressNetwork_KeepsContainer(t *testing.T) {
+	log := fakeDockerLog(t)
+	(&Runtime{}).RemoveEgressNetwork(context.Background(), "main1")
+	data, _ := os.ReadFile(log)
+	calls := string(data)
+	assert.Contains(t, calls, "rm -f cloche-dra-x-egress")
+	assert.Contains(t, calls, "network disconnect -f cloche-dra-x main1")
+	assert.Contains(t, calls, "network rm cloche-dra-x")
+	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm"))
+	assert.NotContains(t, calls, "rm -f main1")
+}
+
+// fakeDockerSweep installs a fake docker that logs argv and reports two
+// leftover egress networks: cloche-dra-dead (stopped main container "dead",
+// plus a sidecar) and cloche-dra-live (main container "live" still running),
+// and a stray sidecar cloche-dra-gone-egress whose network is already gone.
+func fakeDockerSweep(t *testing.T) string {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	script := `#!/bin/sh
+echo "$*" >> ` + log + `
+case "$1 $2 $4" in
+"network ls "*) printf 'cloche-dra-dead\ncloche-dra-live\nbridge\n' ;;
+"ps -a name=cloche-dra-") printf 'cloche-dra-dead-egress\ncloche-dra-live-egress\ncloche-dra-gone-egress\n' ;;
+"ps -a label=cloche.egress-network=cloche-dra-dead") echo "dead exited" ;;
+"ps -a label=cloche.egress-network=cloche-dra-live") echo "live running" ;;
+esac
+exit 0
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// The startup sweep removes egress resources whose main container is not
+// running, disconnecting (not removing) a kept main container first, and
+// leaves those of a running container alone.
+func TestSweepOrphanedEgress(t *testing.T) {
+	log := fakeDockerSweep(t)
+	swept, err := SweepOrphanedEgress(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cloche-dra-dead", "cloche-dra-gone"}, swept)
+
+	data, _ := os.ReadFile(log)
+	calls := string(data)
+	assert.Contains(t, calls, "network disconnect -f cloche-dra-dead dead")
+	assert.Contains(t, calls, "rm -f cloche-dra-dead-egress")
+	assert.Contains(t, calls, "network rm cloche-dra-dead")
+	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm cloche-dra-dead"))
+	assert.Contains(t, calls, "rm -f cloche-dra-gone-egress")
+	assert.NotContains(t, calls, "rm -f dead")
+	assert.NotContains(t, calls, "rm -f cloche-dra-live-egress")
+	assert.NotContains(t, calls, "network rm cloche-dra-live")
+	assert.NotContains(t, calls, "network rm bridge")
+}
