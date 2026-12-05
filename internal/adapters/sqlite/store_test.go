@@ -672,9 +672,9 @@ func TestStore_FailStaleRuns(t *testing.T) {
 	succeeded.Complete(domain.RunStateSucceeded)
 	require.NoError(t, store.CreateRun(ctx, succeeded))
 
-	n, err := store.FailStaleRuns(ctx)
+	failed, err := store.FailStaleRuns(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), n) // both pending and running
+	assert.Len(t, failed, 2) // both pending and running
 
 	got, err := store.GetRun(ctx, "pending-1")
 	require.NoError(t, err)
@@ -692,6 +692,64 @@ func TestStore_FailStaleRuns(t *testing.T) {
 	gotSucceeded, err := store.GetRun(ctx, "succeeded-1")
 	require.NoError(t, err)
 	assert.Equal(t, domain.RunStateSucceeded, gotSucceeded.State)
+}
+
+// FailStaleRuns returns the runs it failed with what the startup sweep needs
+// to release their task claims; parked runs are neither returned nor changed.
+func TestStore_FailStaleRuns_ReturnsFailedRunsSkipsParked(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	auto := domain.NewRun("auto-1", "develop")
+	auto.Start()
+	auto.ProjectDir = "/work/alpha"
+	auto.TaskID = "alpha-1"
+	require.NoError(t, store.CreateRun(ctx, auto))
+
+	manual := domain.NewRun("manual-1", "develop")
+	manual.State = domain.RunStateWaiting
+	manual.ProjectDir = "/work/beta"
+	manual.TaskID = "beta-2"
+	manual.UserInitiated = true
+	require.NoError(t, store.CreateRun(ctx, manual))
+
+	parked := domain.NewRun("parked-1", "develop")
+	parked.State = domain.RunStateParked
+	parked.ProjectDir = "/work/alpha"
+	parked.TaskID = "alpha-9"
+	require.NoError(t, store.CreateRun(ctx, parked))
+
+	failed, err := store.FailStaleRuns(ctx)
+	require.NoError(t, err)
+	byID := map[string]*domain.Run{}
+	for _, r := range failed {
+		byID[r.ID] = r
+	}
+	require.Len(t, byID, 2)
+	require.Contains(t, byID, "auto-1")
+	require.Contains(t, byID, "manual-1")
+
+	assert.Equal(t, "/work/alpha", byID["auto-1"].ProjectDir)
+	assert.Equal(t, "alpha-1", byID["auto-1"].TaskID)
+	assert.False(t, byID["auto-1"].UserInitiated)
+	assert.Equal(t, domain.RunStateFailed, byID["auto-1"].State)
+	assert.Equal(t, "daemon restarted while run was active", byID["auto-1"].ErrorMessage)
+
+	assert.Equal(t, "/work/beta", byID["manual-1"].ProjectDir)
+	assert.Equal(t, "beta-2", byID["manual-1"].TaskID)
+	assert.True(t, byID["manual-1"].UserInitiated)
+
+	gotParked, err := store.GetRun(ctx, "parked-1")
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateParked, gotParked.State)
+	assert.Empty(t, gotParked.ErrorMessage)
+
+	// A second sweep finds nothing left to fail.
+	again, err := store.FailStaleRuns(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, again)
 }
 
 func TestStore_FailStaleAttempts(t *testing.T) {

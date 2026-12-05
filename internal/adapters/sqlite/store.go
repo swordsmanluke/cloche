@@ -1486,17 +1486,23 @@ func (s *Store) FailStaleAttempts(ctx context.Context) (int64, error) {
 	return res.RowsAffected()
 }
 
-func (s *Store) FailStaleRuns(ctx context.Context) (int64, error) {
+// FailStaleRuns fails every run left pending/running/waiting by a previous
+// daemon process and returns those runs as they are after the update, so the
+// startup sweep can act on them (e.g. release an orphaned loop run's task
+// claim, see host.ReleaseOrphanedTasks). Parked runs are not touched.
+func (s *Store) FailStaleRuns(ctx context.Context) ([]*domain.Run, error) {
 	now := formatTime(time.Now())
-	res, err := s.write.ExecContext(ctx,
+	rows, err := s.write.QueryContext(ctx,
 		`UPDATE runs SET state = 'failed', completed_at = ?, error_message = 'daemon restarted while run was active'
-		 WHERE state IN ('pending', 'running', 'waiting')`,
+		 WHERE state IN ('pending', 'running', 'waiting')
+		 RETURNING `+runSelectCols,
 		now,
 	)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return res.RowsAffected()
+	defer rows.Close()
+	return scanRuns(rows)
 }
 
 // ParkRunsByProject marks all resumable (pending/running/waiting) runs in a project
