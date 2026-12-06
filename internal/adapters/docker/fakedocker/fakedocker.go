@@ -18,6 +18,13 @@ import (
 	"strings"
 )
 
+// Besides images it models just enough container and network state for the
+// service starter: `network create/inspect/rm` (rm refuses while a container,
+// running or stopped, is attached, like the design assumes), `run`, `exec`,
+// `logs`, `stop`, `rm`, `ps` with label= and network= filters, and container
+// `inspect`. Behaviour knobs (SetExecExit, ExitOnStart, FailRun, SetLogs)
+// script failures.
+//
 // Fake is an installed fake docker command and its image store.
 type Fake struct {
 	dir string // holds bin/docker, images/ and calls.log
@@ -35,8 +42,7 @@ type Build struct {
 // Install writes the fake docker command under dir (created if missing).
 func Install(dir string) (*Fake, error) {
 	f := &Fake{dir: dir}
-	for _, d := range []string{f.BinDir(), filepath.Join(dir, "images"),
-		filepath.Join(dir, "containers"), filepath.Join(dir, "networks")} {
+	for _, d := range []string{f.BinDir(), filepath.Join(dir, "images")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
 		}
@@ -172,32 +178,91 @@ func (f *Fake) Pulls() ([]string, error) {
 	return pulls, nil
 }
 
-// AddContainer creates a container with the given labels attached to the
-// given networks, as if started earlier.
-func (f *Fake) AddContainer(name string, labels map[string]string, networks ...string) error {
+// Container is a container the fake holds, started by `docker run` or added
+// with AddContainer.
+type Container struct {
+	Name    string
+	Image   string
+	Network string
+	Aliases []string
+	Env     []string
+	Labels  map[string]string
+	Running bool
+}
+
+func (f *Fake) readLines(rel string) []string {
+	data, err := os.ReadFile(filepath.Join(f.dir, rel))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// Containers returns every container the fake holds (running or stopped).
+func (f *Fake) Containers() []Container {
+	entries, _ := os.ReadDir(filepath.Join(f.dir, "containers"))
+	var out []Container
+	for _, e := range entries {
+		out = append(out, f.container(e.Name()))
+	}
+	return out
+}
+
+func (f *Fake) container(name string) Container {
+	rel := filepath.Join("containers", name)
+	c := Container{Name: name, Labels: map[string]string{}}
+	one := func(file string) string {
+		if l := f.readLines(filepath.Join(rel, file)); len(l) > 0 {
+			return l[0]
+		}
+		return ""
+	}
+	c.Image, c.Network = one("image"), one("network")
+	c.Running = one("running") == "true"
+	c.Aliases = f.readLines(filepath.Join(rel, "aliases"))
+	c.Env = f.readLines(filepath.Join(rel, "env"))
+	for _, l := range f.readLines(filepath.Join(rel, "labels")) {
+		k, v, _ := strings.Cut(l, "=")
+		c.Labels[k] = v
+	}
+	return c
+}
+
+// Container returns the named container and whether it exists.
+func (f *Fake) Container(name string) (Container, bool) {
+	if _, err := os.Stat(filepath.Join(f.dir, "containers", name)); err != nil {
+		return Container{}, false
+	}
+	return f.container(name), true
+}
+
+// AddContainer adds a container joined to network (may be empty), as if
+// `docker create` had made it, e.g. an agent container of an attempt.
+func (f *Fake) AddContainer(name, network string, labels map[string]string, running bool) error {
 	d := filepath.Join(f.dir, "containers", name)
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(d, "labels"), []byte(labelLines(labels)), 0o644); err != nil {
-		return err
+	var b strings.Builder
+	for k, v := range labels {
+		fmt.Fprintf(&b, "%s=%s\n", k, v)
 	}
-	return os.WriteFile(filepath.Join(d, "nets"), []byte(strings.Join(networks, "\n")+"\n"), 0o644)
-}
-
-// AddNetwork creates a network with the given labels.
-func (f *Fake) AddNetwork(name string, labels map[string]string) error {
-	d := filepath.Join(f.dir, "networks", name)
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		return err
+	files := map[string]string{
+		"labels": b.String(), "network": network + "\n", "image": "fake\n",
+		"running": fmt.Sprintf("%t\n", running), "logs": "",
 	}
-	return os.WriteFile(filepath.Join(d, "labels"), []byte(labelLines(labels)), 0o644)
-}
-
-// HasContainer reports whether the container exists.
-func (f *Fake) HasContainer(name string) bool {
-	_, err := os.Stat(filepath.Join(f.dir, "containers", name))
-	return err == nil
+	for n, content := range files {
+		if err := os.WriteFile(filepath.Join(d, n), []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // HasNetwork reports whether the network exists.
@@ -206,12 +271,44 @@ func (f *Fake) HasNetwork(name string) bool {
 	return err == nil
 }
 
-func labelLines(labels map[string]string) string {
-	var b strings.Builder
-	for k, v := range labels {
-		fmt.Fprintf(&b, "%s=%s\n", k, v)
+// NetworkLabels returns the labels the network was created with.
+func (f *Fake) NetworkLabels(name string) map[string]string {
+	out := map[string]string{}
+	for _, l := range f.readLines(filepath.Join("networks", name, "labels")) {
+		k, v, _ := strings.Cut(l, "=")
+		out[k] = v
 	}
-	return b.String()
+	return out
+}
+
+func (f *Fake) behavior(container, kind, content string) error {
+	d := filepath.Join(f.dir, "behavior")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, container+"."+kind), []byte(content), 0o644)
+}
+
+// SetExecExit makes `docker exec` in the named container exit with code
+// (default 0), e.g. a ready command that never succeeds.
+func (f *Fake) SetExecExit(container string, code int) error {
+	return f.behavior(container, "exec_exit", fmt.Sprintf("%d\n", code))
+}
+
+// SetLogs sets the output `docker logs` shows for the named container once
+// `docker run` creates it.
+func (f *Fake) SetLogs(container, text string) error {
+	return f.behavior(container, "logs", text)
+}
+
+// ExitOnStart makes `docker run` of the named container leave it exited.
+func (f *Fake) ExitOnStart(container string) error {
+	return f.behavior(container, "exit_on_start", "")
+}
+
+// FailRun makes `docker run` of the named container fail without creating it.
+func (f *Fake) FailRun(container string) error {
+	return f.behavior(container, "fail_run", "")
 }
 
 // imageKey is a ref's directory name in the store; it must match the
@@ -244,8 +341,21 @@ case "$cmd" in
   inspect)
     fmt=""; ref=""
     while [ $# -gt 0 ]; do
-      case "$1" in --format) fmt="$2"; shift 2 ;; *) ref="$1"; shift ;; esac
+      case "$1" in --format|-f) fmt="$2"; shift 2 ;; *) ref="$1"; shift ;; esac
     done
+    c="$S/containers/$ref"
+    if [ -d "$c" ]; then
+      case "$fmt" in
+        *State.Running*) cat "$c/running" ;;
+        *Config.Labels*)
+          name=$(printf '%s' "$fmt" | sed -n 's/.*Labels "\([^"]*\)".*/\1/p')
+          val=$(grep -F "$name=" "$c/labels" | head -n 1)
+          val=${val#"$name="}
+          if [ -n "$val" ]; then echo "$val"; else echo "<no value>"; fi ;;
+        *) echo "fake-$ref" ;;
+      esac
+      exit 0
+    fi
     d="$S/images/$(key "$ref")"
     if [ ! -d "$d" ]; then echo "Error: No such object: $ref" >&2; exit 1; fi
     case "$fmt" in
@@ -275,57 +385,97 @@ $2"; shift 2 ;;
     store "$1" ;;
   rmi)
     for r in "$@"; do case "$r" in -*) ;; *) rm -rf "$S/images/$(key "$r")" ;; esac; done ;;
-  ps)
-    # Lists containers carrying every label named by a --filter label=KEY;
-    # prints name|cloche.attempt|cloche.keep (the format the sweep asks for).
-    keys=""
-    while [ $# -gt 0 ]; do
-      case "$1" in --filter) keys="$keys ${2#label=}"; shift 2 ;; *) shift ;; esac
-    done
-    for d in "$S"/containers/*/; do
-      [ -f "$d/labels" ] || continue
-      ok=1; for k in $keys; do grep -q "^$k=" "$d/labels" || ok=0; done
-      [ $ok = 1 ] || continue
-      a=$(sed -n 's/^cloche.attempt=//p' "$d/labels"); k=$(sed -n 's/^cloche.keep=//p' "$d/labels")
-      echo "$(basename "$d")|$a|$k"
-    done ;;
-  rm)
-    for r in "$@"; do case "$r" in -*) ;; *)
-      [ -d "$S/containers/$r" ] || { echo "Error: No such container: $r" >&2; exit 1; }
-      rm -rf "$S/containers/$r" ;; esac; done ;;
   network)
     sub="$1"; shift
     case "$sub" in
-      ls)
-        keys=""
-        while [ $# -gt 0 ]; do
-          case "$1" in --filter) keys="$keys ${2#label=}"; shift 2 ;; *) shift ;; esac
+      create)
+        labels=""
+        while [ $# -gt 1 ]; do
+          case "$1" in --label) labels="$labels
+$2"; shift 2 ;; *) shift ;; esac
         done
-        for d in "$S"/networks/*/; do
-          [ -f "$d/labels" ] || continue
-          ok=1; for k in $keys; do grep -q "^$k=" "$d/labels" || ok=0; done
-          [ $ok = 1 ] || continue
-          echo "$(basename "$d")|$(sed -n 's/^cloche.attempt=//p' "$d/labels")"
-        done ;;
+        n="$1"
+        if [ -d "$S/networks/$n" ]; then echo "Error response from daemon: network with name $n already exists" >&2; exit 1; fi
+        mkdir -p "$S/networks/$n"; printf '%s\n' "$labels" | sed '/^$/d' > "$S/networks/$n/labels"
+        echo "fake-network-$n" ;;
       inspect)
-        # Prints the number of attached containers (the sweep's -f '{{len .Containers}}').
-        n="" ; while [ $# -gt 0 ]; do case "$1" in -f|--format) shift 2 ;; *) n="$1"; shift ;; esac; done
-        [ -d "$S/networks/$n" ] || { echo "Error: No such network: $n" >&2; exit 1; }
-        c=0; for d in "$S"/containers/*/; do
-          [ -f "$d/nets" ] && grep -qx "$n" "$d/nets" && c=$((c+1))
-        done
-        echo "$c" ;;
+        [ -d "$S/networks/$1" ] && exit 0
+        echo "Error: No such network: $1" >&2; exit 1 ;;
       rm)
-        for n in "$@"; do
-          [ -d "$S/networks/$n" ] || { echo "Error: No such network: $n" >&2; exit 1; }
-          for d in "$S"/containers/*/; do
-            if [ -f "$d/nets" ] && grep -qx "$n" "$d/nets"; then
-              echo "Error: network $n has active endpoints" >&2; exit 1
-            fi
-          done
-          rm -rf "$S/networks/$n"
-        done ;;
+        n="$1"
+        if [ ! -d "$S/networks/$n" ]; then echo "Error: No such network: $n" >&2; exit 1; fi
+        for c in "$S"/containers/*/; do
+          [ -f "$c/network" ] && [ "$(cat "$c/network")" = "$n" ] && {
+            echo "Error response from daemon: network $n has active endpoints" >&2; exit 1; }
+        done
+        rm -rf "$S/networks/$n" ;;
     esac ;;
+  run)
+    name=""; net=""; aliases=""; labels=""; envs=""
+    while [ $# -gt 1 ]; do
+      case "$1" in
+        --name) name="$2"; shift 2 ;;
+        --network) net="$2"; shift 2 ;;
+        --network-alias) aliases="$aliases
+$2"; shift 2 ;;
+        --label) labels="$labels
+$2"; shift 2 ;;
+        -e) envs="$envs
+$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    image="$1"
+    b="$S/behavior/$name"
+    if [ -f "$b.fail_run" ]; then echo "docker: Error response from daemon: cannot start $name" >&2; exit 125; fi
+    if [ -d "$S/containers/$name" ]; then echo "docker: Conflict. The container name \"$name\" is already in use" >&2; exit 125; fi
+    c="$S/containers/$name"; mkdir -p "$c"
+    printf '%s\n' "$labels" | sed '/^$/d' > "$c/labels"
+    printf '%s\n' "$aliases" | sed '/^$/d' > "$c/aliases"
+    printf '%s\n' "$envs" | sed '/^$/d' > "$c/env"
+    printf '%s\n' "$image" > "$c/image"; printf '%s\n' "$net" > "$c/network"
+    if [ -f "$b.exit_on_start" ]; then echo false > "$c/running"; else echo true > "$c/running"; fi
+    if [ -f "$b.logs" ]; then cp "$b.logs" "$c/logs"; else : > "$c/logs"; fi
+    echo "fake-container-$name" ;;
+  exec)
+    name="$1"
+    if [ ! -d "$S/containers/$name" ] || [ "$(cat "$S/containers/$name/running")" != true ]; then
+      echo "Error: container $name is not running" >&2; exit 1; fi
+    if [ -f "$S/behavior/$name.exec_exit" ]; then
+      code=$(cat "$S/behavior/$name.exec_exit")
+      [ "$code" = 0 ] || { echo "ready probe failed" >&2; exit "$code"; }
+    fi ;;
+  logs)
+    n=1000000
+    while [ $# -gt 1 ]; do case "$1" in --tail) n="$2"; shift 2 ;; *) shift ;; esac; done
+    [ -d "$S/containers/$1" ] || { echo "Error: No such container: $1" >&2; exit 1; }
+    tail -n "$n" "$S/containers/$1/logs" ;;
+  stop)
+    for n in "$@"; do [ -d "$S/containers/$n" ] && echo false > "$S/containers/$n/running"; done ;;
+  rm)
+    for n in "$@"; do case "$n" in -*) ;; *) rm -rf "$S/containers/$n" ;; esac; done ;;
+  ps)
+    filters=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --filter) filters="$filters
+$2"; shift 2 ;; *) shift ;; esac
+    done
+    for c in "$S"/containers/*/; do
+      [ -d "$c" ] || continue
+      ok=1
+      for f in $(printf '%s' "$filters" | tr '\n' ' '); do
+        case "$f" in
+          label=*)
+            l="${f#label=}"
+            case "$l" in
+              *=*) grep -q -F -x -e "$l" "$c/labels" || ok=0 ;;
+              *) grep -q -F -e "$l=" "$c/labels" || ok=0 ;;
+            esac ;;
+          network=*) [ "$(cat "$c/network")" = "${f#network=}" ] || ok=0 ;;
+        esac
+      done
+      [ "$ok" = 1 ] && basename "$c"
+    done ;;
   images)
     want=""
     while [ $# -gt 0 ]; do

@@ -110,11 +110,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale attempt(s) as failed\n", n)
 	}
 
-	// Remove services and networks of attempts orphaned by a daemon restart.
-	sweepN, sweepErr := docker.SweepOrphanedServices(context.Background(),
-		docker.StoreRunningCheck(context.Background(), store))
-	docker.ReportServiceSweep(os.Stderr, sweepN, sweepErr)
-
 	// Backfill historical ledger prompt-revisions once, in the background:
 	// attempts that predate dispatch-time recording (host.Executor.
 	// recordPromptRevisionKV) never get one on the ledger request path (see

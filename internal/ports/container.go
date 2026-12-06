@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 type ContainerStatus struct {
@@ -57,6 +59,26 @@ type ContainerConfig struct {
 	// (build a declared image or pull a raw reference) before starting the
 	// container. Nil means Image is used as-is.
 	ImageSpec *ImageSpec
+	// Services are the support containers (the workflow's service blocks)
+	// the pool starts once per attempt, before the attempt's first
+	// container. Empty for workflows without services.
+	Services []domain.Service
+	// Network is the per-attempt Docker network ("cloche-<attempt>") the
+	// services and every agent container of the attempt join. Set only when
+	// Services is non-empty.
+	Network string
+	// ServiceImages holds the resolved image of each service, by service
+	// name: a declared image (built when stale) or a raw reference (pulled
+	// when missing). A service without an entry runs its Image as written.
+	ServiceImages map[string]ImageSpec
+	// KeepContainer is the run's --keep-container flag. Services started
+	// for such a run are labelled cloche.keep=true so a daemon-restart sweep
+	// leaves them alone.
+	KeepContainer bool
+	// RunLogDir is the attempt's log directory (.cloche/logs/<task>/<attempt>).
+	// Daemon-side lines about the attempt's services are appended to its
+	// full.log. Empty means they go to the daemon log only.
+	RunLogDir string
 }
 
 // LockedConfig is the locked-down container profile (autonomous-loop design,
