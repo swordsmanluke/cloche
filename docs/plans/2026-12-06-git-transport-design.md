@@ -1,13 +1,18 @@
 # Git as the transport between host and container
 
-Status: **design, round 2 in progress** (saga feature `git-transport`, batch CLOCHE-B58).
+Status: **design, round 2** (all round-1 questions answered; saga feature
+`git-transport`, batch CLOCHE-B58).
 
-Rulings applied so far:
+Rulings applied:
 
 | Ruling | Decision | Where it is used |
 |---|---|---|
 | chat, 2026-12-06 | A run lands on the base branch as one squashed commit | §2.5 |
 | CLOCHE-Q238 | The daemon creates no worktree. Merging results and handling conflicts move to a `merge` module shipped with cloche and used by the standard main workflow; it may create a worktree when it needs one. Backward compatibility of client scripts is not required, provided the changes and the updates scripts need are documented | §2.4, §2.5, §6, §7 |
+| CLOCHE-A236 | A run requires a committed base; if the base cannot be pushed the run fails. No live-tree fallback | §2.2, §5, §6 |
+| CLOCHE-A237 | Full history is needed for some work (for example `git bisect`). It is opt-in per workflow and added on demand: a shallow `dev` workflow followed by a full-history workflow does not make `dev` pull everything, and the full-history workflow sees the changes `dev` made | §2.6 |
+| CLOCHE-A238 | Replace the copy paths outright; no switch back to the old behaviour | §5, §7 |
+| CLOCHE-A239 | The shared `/workspace` volume for image-switch sync is a separate follow-up | §8 |
 Design only: nothing here changes code. Follows
 `2026-11-30-container-startup-speed-design.md` and keeps its guarantees (C1–C4, G1–G8).
 
@@ -73,14 +78,15 @@ docker exec <c> git -C /workspace checkout <branch>
 **Tracked files excluded by `.clocheignore`, `ExcludePaths` or `CopyOnly`.** A push
 cannot filter paths, so when any tracked path is excluded the daemon builds a *seed
 commit* in the scoped repo: the base tree with those paths removed (temp index,
-`read-tree`, `rm --cached`, `write-tree`, `commit-tree`), and pushes that. The
-excluded blobs never reach the container. The container's `HEAD` is then a synthetic
-root commit, not the base SHA. When nothing is excluded, the real base commit is
-pushed and the SHAs match.
+`read-tree`, `rm --cached`, `write-tree`, `commit-tree`), with the base commit's own
+parents, and pushes that with the `shallow` mark on it. The excluded blobs never
+reach the container. The container's `HEAD` is then a synthetic commit, not the base
+SHA. When nothing is excluded, the real base commit is pushed and the SHAs match.
 
-**Full history** (`git_history = full`): the `shallow` file is omitted and the push
-sends all history. This is no worse than today but is still proportional to history
-size; see open question 3.
+**If the push fails, the run fails** (CLOCHE-A236). There is no fallback to copying
+the live tree, so uncommitted and untracked host files never reach the container.
+
+**History** is shallow by default and deepened on demand; see §2.6.
 
 **Small per-run files** (overrides, manifest, prompt, external-module dirs, auth)
 stay on `docker cp`, applied after the checkout.
@@ -181,6 +187,40 @@ git merge --ff-only $new        # in the project directory, as today
 Projects swap or wrap the behaviour with a bind, like any slot: a project that opens
 pull requests instead binds `merge-result` to its own workflow.
 
+### 2.6 History on demand (CLOCHE-A237)
+
+Every workspace starts shallow. A workflow that needs history says so with the
+existing `git_history = full` setting; nothing else changes for workflows that do
+not.
+
+When a workflow with `git_history = full` is about to run its first step in a
+workspace that is still shallow, the daemon **deepens that workspace in place**:
+
+```
+git -C <scoped, without its shallow file> push \
+    "ext::docker exec -i -u agent <c> git %s /workspace" <base>^@:refs/cloche/history
+docker exec <c> rm /workspace/.git/shallow
+```
+
+- The push sends only the ancestors the container lacks. The working tree, the
+  index and every commit already made in the container are untouched, so a
+  full-history workflow that follows `dev` sees `dev`'s changes on top of the real
+  history.
+- It is not viral: `dev` ran shallow and paid nothing. Deepening happens once per
+  workspace, on entry to the first workflow that asks for it, and the next attempt
+  starts shallow again.
+- A workflow that is full-history from the start gets the same two steps straight
+  after the seed push.
+- With a seed commit (excluded paths), history attaches to it because it carries the
+  base's parents. Older commits contain the excluded files, so their blobs are sent
+  with the history; they still never appear in the tip checkout.
+- Cost: the history is written once inside the container (11 GB on the large
+  repository), read from the host's packs without copying them on the host. If that
+  write becomes the problem, a read-only mount of a per-base object store as git
+  alternates removes it (§8).
+- Until the follow-up in §8 lands, an image switch after deepening still tars the
+  deepened `.git` between containers.
+
 ## 3. Parallel runs
 
 - **During a run** each worker reads only its pinned base commit and writes only its
@@ -230,10 +270,11 @@ Findings:
 ## 6. Behaviour changes
 
 - **A run always starts from a commit.** Uncommitted or untracked host files no
-  longer reach the container through the live-tree fallback; a failed seed fails the
-  run (open question 2).
+  longer reach the container; a failed seed push fails the run (CLOCHE-A236).
 - **Images need git** recent enough to receive a shallow push (1.9 or newer).
 - **Container `HEAD` may be a synthetic commit** when tracked paths are excluded.
+- **`git_history = full` deepens in place** when the workflow starts, instead of
+  shipping history in the initial copy (§2.6).
 - **No daemon worktree.** Host scripts that read `.gitworktrees/cloche/<suffix>`
   must change (§6.1).
 - **A run lands as one commit**, not one per extraction.
@@ -278,17 +319,25 @@ are copies of the scaffold `merge.py` and `cleanup.py` (§4).
    it.
 2. **`merge` module**, the scaffold in `cloche init` switched to it, this repo's own
    `.cloche` scripts migrated, and the migration notes (§6.1) published.
-3. **In.** Scoped repo, push, start-order change; remove the snapshot and tar writer.
+3. **In.** Scoped repo, push, start-order change; remove the snapshot, the tar
+   writer and the live-tree fallback.
+4. **History on demand** (§2.6).
+
+Each step deletes the code it replaces in the same change; there is no switch back
+to the copy paths (CLOCHE-A238).
 
 ## 8. Not in this design
 
 - Image-switch sync and per-step snapshots stay on tar. A per-attempt named volume
-  for `/workspace` would remove the sync copy and is the natural follow-up.
+  for `/workspace` would remove the sync copy; it is a separate follow-up
+  (CLOCHE-A239).
+- A read-only mount of a per-base object store as git alternates, to avoid writing
+  full history into the container (§2.6).
 - Seed images and overlay volumes from the earlier design: git transport removes the
   host-side copies they targeted. They remain an option if the single in-container
   checkout of a very large tree becomes the bottleneck.
-- A daemon-served git endpoint the container can fetch from on demand (lazy
-  history, partial clone).
+- A daemon-served git endpoint the container can fetch from by itself (partial
+  clone, blobs on demand).
 
 ## 9. Prototype results and what is unverified
 
@@ -302,6 +351,9 @@ Run with git 2.43, a local process standing in for `docker exec -i`:
   container (188 KB against 500 KB); restored from the base in the result.
 - `merge-tree` landing after another worker moved the base: clean merge and
   fast-forward; conflict case exits 1.
+- Deepening: a seed commit with the base's parents, pushed shallow; commits and
+  uncommitted files added on top; ancestors pushed and the shallow mark removed.
+  The container then had the full log, its own work intact, and `fsck` clean.
 
 Not verified:
 
@@ -312,16 +364,9 @@ Not verified:
   agent resolves, land).
 - The throwaway-git-directory fallback.
 - Resume from a committed image, and DRA containers with a read-only project.
-- Timing on a large repository.
+- Timing on a large repository, for the seed push and for deepening.
+- `git bisect` end to end in a deepened workspace.
 
-## 10. Open questions (saga batch CLOCHE-B58)
+## 10. Open questions
 
-1. Worktree after extraction: answered (CLOCHE-Q238). None from the daemon; the
-   `merge` module creates one on a conflict.
-2. CLOCHE-Q239: may a run require a committed base (no live-tree fallback)?
-3. CLOCHE-Q240: does the large repository need full history inside the container?
-4. CLOCHE-Q241: rollout behind a switch for one release, or replace outright? With
-   no daemon worktree, a switch would have to keep the whole old path, worktree
-   creation included; the recommendation is now to replace outright.
-5. CLOCHE-Q242: is the shared `/workspace` volume for image-switch sync part of this
-   work?
+None. Batch CLOCHE-B58 is fully answered; the rulings are listed at the top.
