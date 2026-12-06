@@ -164,9 +164,6 @@ type DaemonExecutor struct {
 	// for debugging; Close flags the host run ContainerKept so the console's
 	// containers dashboard lists it and can prune it.
 	keptContainer bool
-	// keepContainer is the run's --keep-container flag: the pool keeps the
-	// attempt's containers and services after a successful run too.
-	keepContainer bool
 
 	// closed tracks whether Close() has already been called.
 	closed bool
@@ -252,9 +249,6 @@ type DaemonExecutorConfig struct {
 	// AttemptID and the host run). A resume sets it to the resumed run's
 	// KV, since its new attempt has none of its own.
 	ImageKV ports.KVReader
-	// KeepContainer is the run's --keep-container flag. Containers, and the
-	// services of workflows that declare them, outlive a successful run.
-	KeepContainer bool
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
@@ -297,7 +291,6 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		workspaceOwners:       make(map[string]string),
 		extractResults:        extract,
 		imageKV:               cfg.ImageKV,
-		keepContainer:         cfg.KeepContainer,
 	}
 }
 
@@ -406,10 +399,10 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 // keeps nothing new.
 func (d *DaemonExecutor) cleanupPoolKey(ctx context.Context, key string, succeeded bool) {
 	_, live := d.sessionContainers[key]
-	if err := d.pool.CleanupAttempt(ctx, key, d.keepContainer, succeeded); err != nil {
+	if err := d.pool.CleanupAttempt(ctx, key, false, succeeded); err != nil {
 		log.Printf("daemon executor: cleanup pool key %s: %v", key, err)
 	}
-	if live && (!succeeded || d.keepContainer) {
+	if live && !succeeded {
 		d.keptContainer = true
 	}
 	delete(d.sessionContainers, key)
@@ -1340,20 +1333,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	}
 	if err := docker.ApplyProfile(&cfg, wf.Name, wf.Config); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
-	}
-	// The workflow's service blocks start once per attempt (in the pool) on
-	// the attempt's own network; their run-log lines go to the attempt log.
-	if len(wf.Services) > 0 {
-		cfg.Services = wf.Services
-		cfg.Network = "cloche-" + d.attemptID
-		cfg.KeepContainer = d.keepContainer
-		cfg.ServiceImages = make(map[string]ports.ImageSpec, len(wf.Services))
-		for _, svc := range wf.Services {
-			cfg.ServiceImages[svc.Name] = images.ResolveProject(d.projectDir, d.image, svc.Image)
-		}
-		if d.taskID != "" {
-			cfg.RunLogDir = filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
-		}
 	}
 	// A DRA wake-up workflow names its DRA via `container { dra = "<name>" }`;
 	// the runtime then mints the per-run DRA credential for the container.

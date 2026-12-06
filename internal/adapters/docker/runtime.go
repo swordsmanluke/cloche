@@ -261,12 +261,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 	// Normal runs have open network: the agent needs it for git push and API access.
 
-	// An attempt with services joins its network; the label lets Remove drop
-	// the network with the attempt's last container.
-	if cfg.Locked == nil && cfg.Network != "" {
-		args = append(args, "--network", cfg.Network, "--label", labelServiceNet+"="+cfg.Network)
-	}
-
 	if cfg.Locked != nil {
 		args = append(args, "--user", "root", cfg.Image, "sh", "-c",
 			lockedWrapperCmd(containerCmd, cfg.Locked.WritablePaths))
@@ -663,17 +657,11 @@ func (r *Runtime) Logs(ctx context.Context, containerID string) (string, error) 
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {
 	teardownEgressFor(ctx, containerID)
-	serviceNet := serviceNetworkOf(ctx, containerID)
 	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", containerID)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("removing container: %s: %w", stderr.String(), err)
-	}
-	// The attempt's service network goes with its last container (agent or
-	// service); while one is attached docker could not remove it anyway.
-	if serviceNet != "" {
-		removeNetworkIfEmpty(ctx, serviceNet)
 	}
 	return nil
 }
