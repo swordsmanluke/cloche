@@ -8,8 +8,8 @@ repo the run extracted into. See `docs/modules.md` and
 
 | Workflow | `kv:` | `out:` | Behavior |
 |---|---|---|---|
-| `merge-result` | reads `child_branch`, or `child_repos` with `child_branch:<repo>` and `child_repo_path:<repo>` | `merged_sha` (comma-separated for multi-repo; also `merged_sha:<repo>`) | Per repo: `git merge-tree --write-tree`, `git commit-tree` on the base tip, `git merge --ff-only` in the project directory. One squashed commit per run. A moved base is recomputed and retried. Deletes the run branch on success, removing `.gitworktrees/cloche/<suffix>` first if the daemon made one (never read). No worktree is created. A conflict fails the step (`fakeFixMerge` mock: conflict handling is not implemented yet), before any repo lands. |
-| `discard-result` | same keys | — | Deletes the run branch (and the daemon worktree, if present) in every repo without landing it. |
+| `merge-result` | reads `child_branch`, or `child_repos` with `child_branch:<repo>` and `child_repo_path:<repo>` | `merged_sha` (comma-separated for multi-repo; also `merged_sha:<repo>`) | Per repo: `git merge-tree --write-tree`, `git commit-tree` on the base tip, `git merge --ff-only` in the project directory. One squashed commit per run. A moved base is recomputed and retried. Deletes the run branch on success, removing `.gitworktrees/cloche/<suffix>` first if the daemon made one (never read). No worktree for a clean merge. A conflict (`merge-tree` exits 1) lands nothing yet: the module creates the only worktree it ever makes, at `<repo>/.gitworktrees/merge/<suffix>` on the base tip, runs `git merge --squash <run branch>` there to leave the conflicts in files, publishes `worktree_path`, `base_branch` and `merge_conflict_repo`, and runs its `fix-merge` agent step (`prompts/fix-merge.md`, agent `claude`). `collect-fix` then checks the agent made one commit on the base with no conflict markers or unsafe symlinks, parks it under `refs/cloche/merge-fix/<branch>` and removes the worktree; `merge-result` re-runs and lands that commit as the one squashed commit. Every repo lands only once none conflicts, so a failed fix (worktree removed, base untouched, run branch kept) leaves all repos unchanged. |
+| `discard-result` | same keys | — | Deletes the run branch, the daemon worktree and the module's conflict worktree (and parked resolution), if present, in every repo without landing it. |
 
 Both are host workflows. `merge-result` declares no `kv:` contract because a multi-repo run
 has no bare `child_branch` key; the script reports a missing key itself.
@@ -18,6 +18,7 @@ has no bare `child_branch` key; the script reports a missing key itself.
 
 - `CLOCHE_PROJECT_DIR`: the repo for a single-repo run (default `.`).
 - `CLOCHE_GIT_AUTHOR_NAME` / `CLOCHE_GIT_AUTHOR_EMAIL`: identity of the squashed commit (default `cloche` / `cloche@local`).
+- `CLOCHE_MERGE_MAX_FIX_ROUNDS`: fix-merge rounds per run before giving up (default 3).
 - `CLOCHE_MERGE_MAX_ATTEMPTS`: recompute attempts when the base keeps moving (default 5).
 
 Safety: the run's tree is refused if it adds or changes a symlink whose target is absolute
@@ -27,6 +28,7 @@ copied or published.
 ## Prerequisites
 
 - `git` 2.38 or newer on the host `PATH` (`merge-tree --write-tree`).
+- `claude` on the host `PATH` for the `fix-merge` agent step (conflicts only).
 - `cloche` on the host `PATH` (`cloche get|set`), and GNU `realpath`.
 - The project directory has the base branch checked out.
 

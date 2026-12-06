@@ -606,3 +606,33 @@ func TestScanForTODOMarkers(t *testing.T) {
 		t.Errorf("expected 2 markers, got %d", n)
 	}
 }
+
+func TestCheckGitVersion(t *testing.T) {
+	orig := hostGitVersion
+	t.Cleanup(func() { hostGitVersion = orig })
+	tests := []struct {
+		out  string
+		want checkStatus
+	}{
+		{"git version 2.37.9", checkFail},
+		{"git version 1.9.1", checkFail},
+		{"git version 2.38.0", checkOK},
+		{"git version 2.39.3 (Apple Git-146)", checkOK},
+		{"git version 3.0.0", checkOK},
+		{"garbage", checkWarning},
+	}
+	for _, tt := range tests {
+		hostGitVersion = func() (string, error) { return tt.out, nil }
+		r := (&doctorRunner{}).checkGitVersion()
+		if r.status != tt.want {
+			t.Errorf("%q: status %v, want %v", tt.out, r.status, tt.want)
+		}
+		if tt.want == checkFail && !strings.Contains(r.detail+r.remediation, "2.38") {
+			t.Errorf("%q: failure does not mention 2.38: %+v", tt.out, r)
+		}
+	}
+	hostGitVersion = func() (string, error) { return "", os.ErrNotExist }
+	if r := (&doctorRunner{}).checkGitVersion(); r.status != checkFail {
+		t.Errorf("missing git: status %v, want fail", r.status)
+	}
+}

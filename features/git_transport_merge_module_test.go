@@ -14,8 +14,6 @@ import (
 
 func init() { registerScenarios(initGitTransportMergeScenarios) }
 
-func gtmPendingL2() error { return godog.ErrPending } // pending: L2
-
 // gtmRepo is one git repository a scenario lands a run branch into.
 type gtmRepo struct {
 	name       string // "" for a single-repo run
@@ -41,6 +39,11 @@ type gtmWorld struct {
 	initOutput  string
 	symlinkPath string
 	secretPath  string
+
+	agentFails   bool // fakeFixMergeAgent gives up instead of resolving
+	conflictSeen []string
+	agentRuns    int
+	doctorOutput string
 }
 
 func gtmRepoRoot() string {
@@ -321,7 +324,119 @@ func (w *gtmWorld) runScript(script string) error {
 	return nil
 }
 
-func (w *gtmWorld) hostCallsMergeResult() error { return w.runScript("merge-result.sh") }
+// hostCallsMergeResult drives the merge-result workflow the way the daemon
+// does: land; on the "conflict" result run the fix-merge agent then
+// collect-fix (or abandon-fix when the agent fails) and land again.
+func (w *gtmWorld) hostCallsMergeResult() error {
+	if err := w.runScript("merge-result.sh"); err != nil {
+		return err
+	}
+	for round := 0; round < 5 && w.runErr == nil && strings.Contains(w.outBuf, "CLOCHE_RESULT:conflict"); round++ {
+		first := w.outBuf
+		wt, err := os.ReadFile(filepath.Join(w.kvDir, "worktree_path"))
+		if err != nil {
+			return fmt.Errorf("conflict without worktree_path: %w\n%s", err, first)
+		}
+		if err := w.recordConflictWorktree(strings.TrimSpace(string(wt))); err != nil {
+			return err
+		}
+		agentErr := w.fakeFixMergeAgent(strings.TrimSpace(string(wt)))
+		step := "collect-fix.sh"
+		if agentErr != nil {
+			step = "abandon-fix.sh"
+		}
+		if err := w.runScript(step); err != nil {
+			return err
+		}
+		if agentErr != nil && w.runErr == nil {
+			w.runErr = agentErr // abandon-fix.sh succeeded, but the workflow aborts
+		}
+		if w.runErr != nil {
+			w.outBuf = first + w.outBuf
+			return nil
+		}
+		if err := w.runScript("merge-result.sh"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordConflictWorktree notes whether the published worktree is at the base
+// tip with the conflict left in files.
+func (w *gtmWorld) recordConflictWorktree(wt string) error {
+	if _, err := os.Stat(wt); err != nil {
+		return fmt.Errorf("published worktree_path %s does not exist: %w", wt, err)
+	}
+	head, err := w.git(wt, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	var repo *gtmRepo
+	for _, r := range w.repos {
+		if strings.HasPrefix(wt, r.dir+string(os.PathSeparator)) {
+			repo = r
+		}
+	}
+	if repo == nil {
+		return fmt.Errorf("worktree %s is not under any repo", wt)
+	}
+	if head != repo.baseBefore {
+		return fmt.Errorf("worktree HEAD %s is not the base tip %s", head, repo.baseBefore)
+	}
+	unmerged, err := w.git(wt, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return err
+	}
+	if unmerged == "" {
+		return fmt.Errorf("worktree has no conflicted files")
+	}
+	data, err := os.ReadFile(filepath.Join(wt, strings.Fields(unmerged)[0]))
+	if err != nil || !strings.Contains(string(data), "<<<<<<<") {
+		return fmt.Errorf("conflict markers not left in %s: %v", unmerged, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.kvDir, "base_branch")); string(b) != "main" {
+		return fmt.Errorf("base_branch = %q, want main", b)
+	}
+	w.conflictSeen = append(w.conflictSeen, wt)
+	return nil
+}
+
+// fakeFixMergeAgent stands in for the fix-merge model: it resolves conflict
+// markers deterministically by keeping both sides (base first), stages the
+// files and makes the one commit the prompt asks for. With agentFails it does
+// nothing and reports failure.
+func (w *gtmWorld) fakeFixMergeAgent(wt string) error {
+	w.agentRuns++
+	if w.agentFails {
+		return fmt.Errorf("fakeFixMergeAgent: could not resolve the conflict")
+	}
+	files, err := w.git(wt, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return err
+	}
+	for _, f := range strings.Fields(files) {
+		data, err := os.ReadFile(filepath.Join(wt, f))
+		if err != nil {
+			return err
+		}
+		var out []string
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "<<<<<<< ") || line == "=======" || strings.HasPrefix(line, ">>>>>>> ") {
+				continue
+			}
+			out = append(out, line)
+		}
+		if err := os.WriteFile(filepath.Join(wt, f), []byte(strings.Join(out, "\n")), 0o644); err != nil {
+			return err
+		}
+		if _, err := w.git(wt, "add", f); err != nil {
+			return err
+		}
+	}
+	_, err = w.git(wt, "commit", "-q", "-m", "Resolve conflicts")
+	return err
+}
 
 // ─── Then ─────────────────────────────────────────────────────────────────
 
@@ -554,6 +669,183 @@ func (w *gtmWorld) noScaffoldedMergeFiles() error {
 	return nil
 }
 
+// ─── L2: conflicts, discard, doctor ───────────────────────────────────────
+
+// addConflict makes r's run branch change base.txt one way and its base branch
+// change it another, so merging them conflicts.
+func (w *gtmWorld) addConflict(r *gtmRepo) error {
+	if err := w.addRunCommit(r, "base.txt", "run side\n"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "base.txt"), []byte("base side\n"), 0o644); err != nil {
+		return err
+	}
+	if _, err := w.git(r.dir, "commit", "-qam", "base side"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (w *gtmWorld) aConflictingRunBranch() error { return w.addConflict(w.single()) }
+
+func (w *gtmWorld) oneRepoConflicts() error {
+	if err := w.addConflict(w.repos[0]); err != nil {
+		return err
+	}
+	return w.addRunCommit(w.repos[1], "run-"+w.repos[1].name+".txt", "beta\n")
+}
+
+func (w *gtmWorld) fixMergeFails() error {
+	w.agentFails = true
+	return nil
+}
+
+func (w *gtmWorld) worktreeCreatedWithConflict() error {
+	if len(w.conflictSeen) == 0 {
+		return fmt.Errorf("no conflict worktree was published:\n%s", w.outBuf)
+	}
+	return nil
+}
+
+func (w *gtmWorld) fixMergeResolves() error {
+	if w.agentRuns == 0 {
+		return fmt.Errorf("the fix-merge agent never ran:\n%s", w.outBuf)
+	}
+	return w.requireSuccess()
+}
+
+func (w *gtmWorld) baseGainsOneResolved() error {
+	r := w.single()
+	if err := w.assertSquashed(r); err != nil {
+		return err
+	}
+	got, err := w.git(r.dir, "show", "HEAD:base.txt")
+	if err != nil {
+		return err
+	}
+	if got != "base side\nrun side" {
+		return fmt.Errorf("resolution not landed, base.txt = %q", got)
+	}
+	return nil
+}
+
+func (w *gtmWorld) worktreeRemoved() error {
+	for _, r := range w.repos {
+		if _, err := os.Lstat(filepath.Join(r.dir, ".gitworktrees", "merge")); err == nil {
+			ents, _ := os.ReadDir(filepath.Join(r.dir, ".gitworktrees", "merge"))
+			if len(ents) > 0 {
+				return fmt.Errorf("%s: conflict worktree directory still exists", r.dir)
+			}
+		}
+		list, err := w.git(r.dir, "worktree", "list", "--porcelain")
+		if err != nil {
+			return err
+		}
+		if strings.Count(list, "worktree ") != 1 {
+			return fmt.Errorf("%s: worktrees remain:\n%s", r.dir, list)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) cleanRepoLandedWithoutWorktree() error {
+	if err := w.requireSuccess(); err != nil {
+		return err
+	}
+	clean := w.repos[1]
+	if err := w.assertSquashed(clean); err != nil {
+		return err
+	}
+	logData, _ := os.ReadFile(w.gitLog)
+	for _, line := range strings.Split(string(logData), "\n") {
+		if strings.Contains(line, "worktree add") && strings.Contains(line, clean.dir) {
+			return fmt.Errorf("worktree created for the clean repo: git %s", line)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) conflictingRepoLanded() error {
+	r := w.repos[0]
+	if err := w.assertSquashed(r); err != nil {
+		return err
+	}
+	if len(w.conflictSeen) != 1 || !strings.HasPrefix(w.conflictSeen[0], r.dir) {
+		return fmt.Errorf("expected exactly one conflict worktree, in %s; got %v", r.dir, w.conflictSeen)
+	}
+	got, err := w.git(r.dir, "show", "HEAD:base.txt")
+	if err != nil || got != "base side\nrun side" {
+		return fmt.Errorf("resolution not landed in %s: %q %v", r.dir, got, err)
+	}
+	return w.runBranchGone()
+}
+
+// moduleCreatedConflictWorktree runs only the land step, which stops at the
+// conflict with the worktree in place, as when a run is discarded mid-fix.
+func (w *gtmWorld) moduleCreatedConflictWorktree() error {
+	if err := w.runScript("merge-result.sh"); err != nil {
+		return err
+	}
+	if w.runErr != nil || !strings.Contains(w.outBuf, "CLOCHE_RESULT:conflict") {
+		return fmt.Errorf("expected a conflict stop: %v\n%s", w.runErr, w.outBuf)
+	}
+	wt, err := os.ReadFile(filepath.Join(w.kvDir, "worktree_path"))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(string(wt)); err != nil {
+		return fmt.Errorf("conflict worktree missing: %w", err)
+	}
+	return nil
+}
+
+func (w *gtmWorld) hostCallsDiscardResult() error { return w.runScript("discard-result.sh") }
+
+func (w *gtmWorld) hostGitVersionIs(v string) error {
+	if err := w.reset(); err != nil {
+		return err
+	}
+	dir := filepath.Join(w.root, "fakegit")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	script := fmt.Sprintf("#!/usr/bin/env bash\nif [ \"$1\" = --version ]; then echo 'git version %s.0'; exit 0; fi\nexec %s \"$@\"\n", v, w.realGit)
+	w.initDir = filepath.Join(w.root, "doctor-proj")
+	if err := os.MkdirAll(w.initDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)
+}
+
+func (w *gtmWorld) userRunsDoctor() error {
+	bin := filepath.Join(w.root, "cloche-bin")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/cloche")
+	build.Dir = gtmRepoRoot()
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("building cloche: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "doctor", "--timeout", "5s")
+	cmd.Dir = w.initDir // no .cloche: only the host checks run
+	cmd.Env = append(os.Environ(),
+		"PATH="+filepath.Join(w.root, "fakegit")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HOME="+w.root, "XDG_CONFIG_HOME="+filepath.Join(w.root, "xdg"))
+	out, _ := cmd.CombinedOutput() // other checks (docker, daemon) may fail too
+	w.doctorOutput = string(out)
+	return nil
+}
+
+func (w *gtmWorld) doctorReportsGitFailure() error {
+	for _, line := range strings.Split(w.doctorOutput, "\n") {
+		if strings.Contains(line, "git version") && strings.Contains(line, "2.38") {
+			if !strings.Contains(line, "FAIL") {
+				return fmt.Errorf("git version check did not fail: %q", line)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("doctor output has no git version check mentioning 2.38:\n%s", w.doctorOutput)
+}
+
 func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	w := &gtmWorld{}
 
@@ -586,23 +878,18 @@ func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the base branch is unchanged$`, w.baseUnchanged)
 
 	// L2: conflict worktree, fix-merge, discard-result, doctor.
-	l2 := []string{
-		`^a run branch that conflicts with the base branch$`,
-		`^a worktree is created at the base tip with the conflict left in files$`,
-		`^the fix-merge step resolves the conflict$`,
-		`^the base branch gains exactly one squashed commit containing the resolution$`,
-		`^the worktree is removed$`,
-		`^the fix-merge step fails to resolve the conflict$`,
-		`^one repo's run branch conflicts with its base branch$`,
-		`^the clean repo lands as one squashed commit without a worktree$`,
-		`^the conflicting repo lands as one squashed commit after fix-merge$`,
-		`^the module has created a conflict worktree for it$`,
-		`^the host workflow calls discard-result$`,
-		`^the host git version is 2\.37$`,
-		`^the user runs "cloche doctor"$`,
-		`^the doctor reports a git version failure mentioning 2\.38$`,
-	}
-	for _, re := range l2 {
-		ctx.Step(re, gtmPendingL2)
-	}
+	ctx.Step(`^a run branch that conflicts with the base branch$`, w.aConflictingRunBranch)
+	ctx.Step(`^a worktree is created at the base tip with the conflict left in files$`, w.worktreeCreatedWithConflict)
+	ctx.Step(`^the fix-merge step resolves the conflict$`, w.fixMergeResolves)
+	ctx.Step(`^the base branch gains exactly one squashed commit containing the resolution$`, w.baseGainsOneResolved)
+	ctx.Step(`^the worktree is removed$`, w.worktreeRemoved)
+	ctx.Step(`^the fix-merge step fails to resolve the conflict$`, w.fixMergeFails)
+	ctx.Step(`^one repo's run branch conflicts with its base branch$`, w.oneRepoConflicts)
+	ctx.Step(`^the clean repo lands as one squashed commit without a worktree$`, w.cleanRepoLandedWithoutWorktree)
+	ctx.Step(`^the conflicting repo lands as one squashed commit after fix-merge$`, w.conflictingRepoLanded)
+	ctx.Step(`^the module has created a conflict worktree for it$`, w.moduleCreatedConflictWorktree)
+	ctx.Step(`^the host workflow calls discard-result$`, w.hostCallsDiscardResult)
+	ctx.Step(`^the host git version is (2\.37)$`, w.hostGitVersionIs)
+	ctx.Step(`^the user runs "cloche doctor"$`, w.userRunsDoctor)
+	ctx.Step(`^the doctor reports a git version failure mentioning 2\.38$`, w.doctorReportsGitFailure)
 }

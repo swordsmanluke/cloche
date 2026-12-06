@@ -9,64 +9,27 @@
 # Nothing is checked out except that fast-forward. If the base moved in
 # between, the merge is recomputed. Publishes merged_sha.
 #
+# Conflict (merge-tree exits 1): nothing lands. The script creates ONE worktree
+# at the base tip, runs `git merge --squash <run branch>` there to leave the
+# conflicts in files, publishes worktree_path / base_branch /
+# merge_conflict_repo and ends with result "conflict". The workflow then runs
+# the fix-merge agent and collect-fix.sh, which parks the agent's commit under
+# refs/cloche/merge-fix/<branch> and removes the worktree; this script runs
+# again and lands that commit instead of the run branch. This is the only case
+# a worktree is created, and every repo lands only once none conflicts.
+#
 # Only git objects are read from the run branch. The daemon's worktree
 # (.gitworktrees/cloche/<suffix>), if any, is removed and never read.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 MAX_ATTEMPTS="${CLOCHE_MERGE_MAX_ATTEMPTS:-5}"
+MAX_FIX_ROUNDS="${CLOCHE_MERGE_MAX_FIX_ROUNDS:-3}"
 
 export GIT_AUTHOR_NAME="${CLOCHE_GIT_AUTHOR_NAME:-cloche}"
 export GIT_AUTHOR_EMAIL="${CLOCHE_GIT_AUTHOR_EMAIL:-cloche@local}"
 export GIT_COMMITTER_NAME="${CLOCHE_GIT_AUTHOR_NAME:-cloche}"
 export GIT_COMMITTER_EMAIL="${CLOCHE_GIT_AUTHOR_EMAIL:-cloche@local}"
-
-# fakeFixMerge is the MOCKED conflict path.
-# TODO(wrapped_cloche-yx7.2): replace with the real path: create a worktree at
-# the base tip, `git merge --squash`, publish worktree_path/base_branch, run the
-# fix-merge agent step, land its commit, remove the worktree.
-fakeFixMerge() {
-  echo "error: merge conflict in $1 ($2 into $3): conflict handling not implemented; branch $2 preserved for review" >&2
-  return 1
-}
-
-# merge-tree takes --merge-base only from git 2.40; on 2.38/2.39 it computes
-# the same base itself, so the explicit pin is used when available.
-HAS_MT_MERGE_BASE=0
-if git merge-tree -h 2>&1 | grep -q -- '--merge-base'; then HAS_MT_MERGE_BASE=1; fi
-
-# merge_base_args sets MT_BASE to pin merge base $1 when git supports it.
-merge_base_args() {
-  MT_BASE=()
-  if [ "$HAS_MT_MERGE_BASE" -eq 1 ]; then MT_BASE=(--merge-base="$1"); fi
-}
-
-# refuse_unsafe_symlinks fails if the run added or changed a symlink whose
-# target is absolute or escapes the repository (req-a308: container-written
-# links must never point at host files). Reads tree entries only; nothing
-# container-written is opened.
-refuse_unsafe_symlinks() {
-  local repo="$1" from="$2" to="$3"
-  local meta path mode sha target resolved dir
-  while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
-    mode=${meta:8:6}
-    [ "$mode" = "120000" ] || continue
-    sha=$(echo "$meta" | awk '{print $4}')
-    target=$(git -C "$repo" cat-file blob "$sha")
-    dir=$(dirname "/r/$path")
-    case "$target" in
-      /*) resolved="" ;;
-      *) resolved=$(realpath -m -- "$dir/$target") ;;
-    esac
-    case "$resolved" in
-      /r/*) ;;
-      *)
-        echo "error: refusing symlink $path -> $target (points outside the repository)" >&2
-        return 1
-        ;;
-    esac
-  done < <(git -C "$repo" diff-tree -r -z --no-renames --diff-filter=AMT "$from" "$to")
-}
 
 restore_stash() {
   local repo="$1"
@@ -85,33 +48,82 @@ restore_stash() {
   git -C "$repo" stash drop -q
 }
 
-# check_repo runs the merge without landing it. Sets nothing; exit 0 = clean.
-# Used up front so a conflict in one repo fails the run before any repo lands.
+# check_repo runs the merge without landing it and sets STATE (clean|conflict)
+# and SRC (the ref to land: the agent's parked fix commit if there is one that
+# still merges cleanly, else the run branch). Used up front so a conflict in
+# one repo is dealt with before any repo lands.
 check_repo() {
   local repo="$1" branch="$2" base_branch="$3"
-  local base_tip run_tip mb rc=0
+  local base_tip run_tip mb rc fix
+  fix=$(fix_ref "$branch")
   base_tip=$(git -C "$repo" rev-parse --verify HEAD)
-  run_tip=$(git -C "$repo" rev-parse --verify "refs/heads/$branch^{commit}")
-  mb=$(git -C "$repo" merge-base "$base_tip" "$run_tip") || {
-    echo "error: $branch shares no history with $base_branch" >&2
+  SRC="refs/heads/$branch"
+  if git -C "$repo" rev-parse --verify -q "$fix" >/dev/null; then SRC="$fix"; fi
+  while :; do
+    run_tip=$(git -C "$repo" rev-parse --verify "$SRC^{commit}")
+    mb=$(git -C "$repo" merge-base "$base_tip" "$run_tip") || {
+      echo "error: $branch shares no history with $base_branch" >&2
+      return 1
+    }
+    # The same symlink gate guards what the agent will see and what lands.
+    refuse_unsafe_symlinks "$repo" "$mb" "$run_tip" || return 1
+    rc=0
+    merge_base_args "$mb"
+    git -C "$repo" merge-tree --write-tree ${MT_BASE[@]+"${MT_BASE[@]}"} "$base_tip" "$run_tip" >/dev/null || rc=$?
+    case "$rc" in
+      0) STATE=clean; return 0 ;;
+      1)
+        if [ "$SRC" = "$fix" ]; then
+          # The base moved into a conflict with the resolution: start over.
+          git -C "$repo" update-ref -d "$fix"
+          SRC="refs/heads/$branch"
+          continue
+        fi
+        STATE=conflict
+        return 0
+        ;;
+      *) echo "error: git merge-tree failed (exit $rc); needs git 2.38+" >&2; return 1 ;;
+    esac
+  done
+}
+
+# prepare_conflict creates the one on-demand worktree at the base tip, leaves
+# the squashed conflicting merge in its files and publishes what the agent
+# needs. The worktree is the only thing in the module that checks files out.
+prepare_conflict() {
+  local repo="$1" branch="$2" base_branch="$3" name="$4"
+  local wt base_tip rounds rc=0
+  rounds=$(cloche get merge_fix_rounds 2>/dev/null || echo 0)
+  if [ "$rounds" -ge "$MAX_FIX_ROUNDS" ]; then
+    echo "error: conflicts persist after $rounds fix-merge rounds; branch $branch preserved for review" >&2
     return 1
-  }
-  merge_base_args "$mb"
-  git -C "$repo" merge-tree --write-tree ${MT_BASE[@]+"${MT_BASE[@]}"} "$base_tip" "$run_tip" >/dev/null || rc=$?
-  case "$rc" in
-    0) refuse_unsafe_symlinks "$repo" "$mb" "$run_tip" ;;
-    1) fakeFixMerge "$repo" "$branch" "$base_branch" ;;
-    *) echo "error: git merge-tree failed (exit $rc); needs git 2.38+" >&2; return 1 ;;
-  esac
+  fi
+  cloche set merge_fix_rounds "$((rounds + 1))" >/dev/null
+
+  wt=$(module_worktree "$repo" "$branch")
+  remove_module_worktree "$repo" "$branch"
+  mkdir -p "$(dirname "$wt")"
+  base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+  git -C "$repo" worktree add -q --detach "$wt" "$base_tip" >&2
+  git -C "$wt" merge --squash "refs/heads/$branch" >&2 || rc=$?
+  if [ "$rc" -ne 0 ] && [ -z "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
+    echo "error: git merge --squash failed (exit $rc) without leaving conflicts" >&2
+    remove_module_worktree "$repo" "$branch"
+    return 1
+  fi
+  cloche set worktree_path "$wt" >/dev/null
+  cloche set base_branch "$base_branch" >/dev/null
+  cloche set merge_conflict_repo "${name:--}" >/dev/null
+  echo "Merge conflict in ${name:-$repo} ($branch into $base_branch); worktree at $wt" >&2
 }
 
 # land_repo lands one repo and prints the landed SHA on stdout.
 land_repo() {
-  local repo="$1" branch="$2" base_branch="$3"
+  local repo="$1" branch="$2" base_branch="$3" src="$4"
   local attempt base_tip run_tip mb out rc tree new msg
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
     base_tip=$(git -C "$repo" rev-parse --verify HEAD)
-    run_tip=$(git -C "$repo" rev-parse --verify "refs/heads/$branch^{commit}")
+    run_tip=$(git -C "$repo" rev-parse --verify "$src^{commit}")
     if git -C "$repo" merge-base --is-ancestor "$run_tip" "$base_tip"; then
       echo "$base_tip" # nothing to land
       return 0
@@ -125,7 +137,10 @@ land_repo() {
     out=$(git -C "$repo" merge-tree --write-tree ${MT_BASE[@]+"${MT_BASE[@]}"} "$base_tip" "$run_tip") || rc=$?
     case "$rc" in
       0) ;;
-      1) fakeFixMerge "$repo" "$branch" "$base_branch" >&2 || return 1 ;;
+      1)
+        echo "error: $branch now conflicts with $base_branch; rerun merge-result" >&2
+        return 1
+        ;;
       *) echo "error: git merge-tree failed (exit $rc); needs git 2.38+" >&2; return 1 ;;
     esac
     tree=${out%%$'\n'*}
@@ -134,7 +149,12 @@ land_repo() {
       echo "$base_tip" # the run changed nothing relative to the base
       return 0
     fi
-    msg=$(printf 'Merge %s\n\n%s\n' "$branch" "$(git -C "$repo" log --reverse --format='* %s' "$mb..$run_tip")")
+    if [ "$src" = "refs/heads/$branch" ]; then
+      msg=$(printf 'Merge %s\n\n%s\n' "$branch" "$(git -C "$repo" log --reverse --format='* %s' "$mb..$run_tip")")
+    else
+      # The agent's resolution: keep its message, name the branch it resolved.
+      msg=$(printf 'Merge %s (conflicts resolved)\n\n%s\n' "$branch" "$(git -C "$repo" log -1 --format=%B "$run_tip")")
+    fi
     new=$(git -C "$repo" commit-tree "$tree" -p "$base_tip" -m "$msg")
     if git -C "$repo" merge --ff-only -q "$new" >/dev/null 2>&1; then
       echo "$new"
@@ -153,7 +173,9 @@ land_repo() {
 
 repos=$(resolve_repos) || exit 1
 
-# Pass 1: validate every repo before landing any.
+# Pass 1: validate every repo and find conflicts before landing any.
+declare -a P_NAME P_PATH P_BRANCH P_BASE P_SRC P_STATE
+i=0
 while IFS='|' read -r name path branch; do
   if ! git -C "$path" rev-parse --verify -q "refs/heads/$branch" >/dev/null; then
     echo "error: branch $branch does not exist in $path" >&2
@@ -163,13 +185,26 @@ while IFS='|' read -r name path branch; do
     echo "error: $path has a detached HEAD; check out the base branch" >&2
     exit 1
   }
+  STATE="" SRC=""
   check_repo "$path" "$branch" "$base_branch" || exit 1
+  P_NAME[i]=$name P_PATH[i]=$path P_BRANCH[i]=$branch P_BASE[i]=$base_branch P_SRC[i]=$SRC P_STATE[i]=$STATE
+  i=$((i + 1))
 done <<<"$repos"
+
+# Conflict: set up the worktree for the first conflicting repo and hand over to
+# the fix-merge agent. Nothing has landed; the workflow comes back here.
+for ((j = 0; j < i; j++)); do
+  if [ "${P_STATE[j]}" = conflict ]; then
+    prepare_conflict "${P_PATH[j]}" "${P_BRANCH[j]}" "${P_BASE[j]}" "${P_NAME[j]}" || exit 1
+    echo "CLOCHE_RESULT:conflict"
+    exit 0
+  fi
+done
 
 # Pass 2: land.
 shas=()
-while IFS='|' read -r name path branch; do
-  base_branch=$(git -C "$path" symbolic-ref --short HEAD)
+for ((j = 0; j < i; j++)); do
+  name=${P_NAME[j]} path=${P_PATH[j]} branch=${P_BRANCH[j]} base_branch=${P_BASE[j]}
 
   # Local uncommitted state would otherwise block the fast-forward.
   stashed=0
@@ -180,20 +215,22 @@ while IFS='|' read -r name path branch; do
   fi
 
   rc=0
-  sha=$(land_repo "$path" "$branch" "$base_branch") || rc=$?
+  sha=$(land_repo "$path" "$branch" "$base_branch" "${P_SRC[j]}") || rc=$?
   if [ "$stashed" -eq 1 ]; then
     restore_stash "$path" || true
   fi
   [ "$rc" -eq 0 ] || exit 1
 
   remove_daemon_worktree "$path" "$branch"
+  remove_module_worktree "$path" "$branch"
+  git -C "$path" update-ref -d "$(fix_ref "$branch")" 2>/dev/null || true
   git -C "$path" branch -D "$branch" >/dev/null 2>&1 || echo "warning: could not delete branch $branch" >&2
   echo "Merged $branch into $base_branch ($sha)${name:+ [$name]}"
   if [ -n "$name" ]; then
     cloche set "merged_sha:$name" "$sha" >/dev/null || echo "warning: could not publish merged_sha:$name" >&2
   fi
   shas+=("$sha")
-done <<<"$repos"
+done
 
 merged=$(IFS=,; echo "${shas[*]}")
 cloche set merged_sha "$merged"

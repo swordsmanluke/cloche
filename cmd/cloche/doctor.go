@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -110,6 +111,7 @@ func cmdDoctor(args []string) {
 		dr.checkAuth(),
 		dr.checkSSHKey(),
 		dr.checkBeads(),
+		dr.checkGitVersion(),
 	}
 
 	// Project-level checks: only when inside a cloche project directory.
@@ -451,6 +453,56 @@ func (dr *doctorRunner) checkSSHKey() checkResult {
 	f.Close()
 
 	return checkResult{label: label, status: checkOK, detail: keyPath}
+}
+
+// minGitMajor/minGitMinor is the oldest host git the merge module supports:
+// `git merge-tree --write-tree` first appeared in 2.38.
+const (
+	minGitMajor = 2
+	minGitMinor = 38
+)
+
+// hostGitVersion returns the output of `git --version`. A variable so tests
+// can fake an old git.
+var hostGitVersion = func() (string, error) {
+	out, err := exec.Command("git", "--version").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// parseGitVersion extracts major and minor from `git version 2.43.0` (vendor
+// suffixes such as `2.39.3 (Apple Git-146)` are ignored).
+func parseGitVersion(s string) (major, minor int, ok bool) {
+	f := strings.Fields(s)
+	if len(f) < 3 || f[0] != "git" || f[1] != "version" {
+		return 0, 0, false
+	}
+	parts := strings.Split(f[2], ".")
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	var err1, err2 error
+	major, err1 = strconv.Atoi(parts[0])
+	minor, err2 = strconv.Atoi(parts[1])
+	return major, minor, err1 == nil && err2 == nil
+}
+
+// checkGitVersion verifies the host git is 2.38 or newer. The merge module
+// lands runs with `git merge-tree --write-tree`, which older gits lack.
+func (dr *doctorRunner) checkGitVersion() checkResult {
+	label := "Checking host git version (>= 2.38)"
+	remediation := "Upgrade git to 2.38 or newer: the merge module needs 'git merge-tree --write-tree'."
+	out, err := hostGitVersion()
+	if err != nil {
+		return checkResult{label: label, status: checkFail, detail: "git not found or not runnable: " + err.Error(), remediation: remediation}
+	}
+	major, minor, ok := parseGitVersion(out)
+	if !ok {
+		return checkResult{label: label, status: checkWarning, detail: "cannot parse " + strconv.Quote(out), remediation: remediation}
+	}
+	if major < minGitMajor || (major == minGitMajor && minor < minGitMinor) {
+		return checkResult{label: label, status: checkFail, detail: fmt.Sprintf("%s: older than 2.38", out), remediation: remediation}
+	}
+	return checkResult{label: label, status: checkOK, detail: out}
 }
 
 // checkBeads verifies the beads CLI (bd) used by the generated task workflow

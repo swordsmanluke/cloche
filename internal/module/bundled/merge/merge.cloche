@@ -3,22 +3,53 @@
 // child_branch:<repo> / child_repo_path:<repo> (multi-repo) from the run KV.
 // No contract kv: is declared because a multi-repo run has no bare
 // child_branch key and a kv: requirement is mandatory.
+//
+// Conflict path: land builds the only worktree the module ever makes (at the
+// base tip, with `git merge --squash` conflicts left in files) and reports
+// "conflict"; fix-merge resolves and commits; collect-fix verifies the commit,
+// parks it and removes the worktree; land runs again and lands that commit.
+// A failed fix removes the worktree and leaves the base branch untouched.
 workflow merge-result {
   contract {
     out: merged_sha
   }
-  host {}
+  host {
+    agent_command = "claude"
+  }
 
   step land {
     run     = "bash \"$CLOCHE_MODULE_DIR/scripts/merge-result.sh\""
+    results = [success, conflict, fail]
+  }
+
+  step fix-merge {
+    prompt  = file("prompts/fix-merge.md")
+    timeout = "30m"
     results = [success, fail]
   }
 
-  land:success -> done
-  land:fail    -> abort
+  step collect-fix {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/collect-fix.sh\""
+    results = [success, fail]
+  }
+
+  step abandon-fix {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/abandon-fix.sh\""
+    results = [success, fail]
+  }
+
+  land:success         -> done
+  land:conflict        -> fix-merge
+  land:fail            -> abort
+  fix-merge:success    -> collect-fix
+  fix-merge:fail       -> abandon-fix
+  collect-fix:success  -> land
+  collect-fix:fail     -> abandon-fix
+  abandon-fix:success  -> abort
+  abandon-fix:fail     -> abort
 }
 
-// discard-result: delete the run branch (and its daemon worktree, if any)
+// discard-result: delete the run branch (and its daemon or conflict worktree, if any)
 // without landing it. Use on failure paths.
 workflow discard-result {
   contract {}
