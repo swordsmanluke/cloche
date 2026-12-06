@@ -110,11 +110,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale attempt(s) as failed\n", n)
 	}
 
-	// Remove services and networks of attempts orphaned by a daemon restart.
-	sweepN, sweepErr := docker.SweepOrphanedServices(context.Background(),
-		docker.StoreRunningCheck(context.Background(), store))
-	docker.ReportServiceSweep(os.Stderr, sweepN, sweepErr)
-
 	// Backfill historical ledger prompt-revisions once, in the background:
 	// attempts that predate dispatch-time recording (host.Executor.
 	// recordPromptRevisionKV) never get one on the ledger request path (see
@@ -149,7 +144,9 @@ func main() {
 	srv.SetTaskStore(store)
 	srv.SetActivityStore(store)
 	srv.SetLogBroadcaster(broadcaster)
-	srv.SetContainerPool(docker.NewContainerPool(runtime))
+	containerPool := docker.NewContainerPool(runtime)
+	containerPool.SetStartTimingsRecorder(store)
+	srv.SetContainerPool(containerPool)
 
 	// Set up the help channel router (AskHelp/ListThreads/GetThread/ReplyThread).
 	// The CLI channel (`cloche threads`) is always available and needs no
@@ -339,6 +336,7 @@ func main() {
 			webOpts = append(webOpts, web.WithHelpMCP(mcpSecret, srv.AskHelpForRun))
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
+		webOpts = append(webOpts, web.WithStartTimingsSource(store))
 		webHandler, err := web.NewHandler(store, store, webOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create web handler: %v\n", err)

@@ -88,6 +88,43 @@ func fileDigest(p string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// writeOverridesManifest copies m into the (created, not yet started)
+// container at overridesManifestPath. It streams a tar archive whose entries
+// are owned by root: a plain `docker cp` of a host file keeps the host uid,
+// which often equals the container's agent uid and would let the agent
+// rewrite the manifest. The archive holds only cloche/ and its file, so
+// extracting it into /etc leaves /etc's own ownership and mode alone.
+func writeOverridesManifest(ctx context.Context, containerID string, m overridesManifest) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	base := path.Base(overridesManifestDir)
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: base + "/", Mode: 0755}); err != nil {
+		return err
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: base + "/" + path.Base(overridesManifestPath), Mode: 0644, Size: int64(len(data))}); err != nil {
+		return err
+	}
+	if _, err := tw.Write(data); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "cp", "-", containerID+":"+path.Dir(overridesManifestDir))
+	cmd.Stdin = &buf
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker cp: %s: %w", strings.TrimSpace(stderr.String()), err)
+	}
+	return nil
+}
+
 // readContainerFile returns the content of the regular file at p inside the
 // container. A missing file yields an error wrapping fs.ErrNotExist. It is a
 // package-private hook so tests can supply content without Docker.

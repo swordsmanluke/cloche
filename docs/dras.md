@@ -100,8 +100,6 @@ the host's loopback. The gRPC listener binds `0.0.0.0` by default, but the HTTP 
 project with a DRA; bind the HTTP listener where the gateway reaches it (for example
 `http = "0.0.0.0:8080"`, which also exposes the dashboard on your other interfaces).
 
-The sidecar and network are created while the container's start-up archive is prepared; if either step fails the start fails, and a sidecar or network already created is removed. Each DRA container gets its own sidecar and network; none are shared. A locked container's start still checks it for the full settle window (5 x 300ms) and fails closed, while normal containers poll every 50ms.
-
 When the run ends (or the main container exits, or never becomes ready) the sidecar is
 stopped and removed, even if the main container is kept (failed runs, `--keep-container`);
 a stopped container needs no proxy. The network is removed too, except with

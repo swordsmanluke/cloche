@@ -577,7 +577,7 @@ local tag Cloche built, `cloche validate` warns and tells you to declare it with
 Dockerfile contents or build args change (the `cloche.dockerfile.hash` label covers the
 Dockerfile plus the args sorted by name, so reordering `args` lines does not rebuild),
 when it was built from another project directory, or when its local base image changed.
-Changes to other files in the build context do not trigger a rebuild. A fresh result is remembered per daemon process for each tag, source directory, Dockerfile+args hash and base image ID, so later starts cost one base-image inspect instead of four; a changed Dockerfile, args or base image misses the cache and runs the full checks. Only fresh results are cached. Build args are
+Changes to other files in the build context do not trigger a rebuild. Build args are
 passed to `docker build` as `--build-arg NAME=value`.
 
 ### Validation
@@ -687,6 +687,75 @@ workflow develop {
   implement:fail    -> abort
 }
 ```
+
+## Service Blocks
+
+A container workflow can declare support containers, such as a database for its tests,
+with `service <name> { ... }` blocks in its body:
+
+```
+workflow develop {
+  container { image = "web" }
+
+  service db {
+    image = "postgres:16"                 // raw Docker reference or a declared image name
+    env.POSTGRES_PASSWORD = "dev"
+    ready = "pg_isready -U postgres"     // run inside the service; exit 0 = healthy
+    ready_timeout = "60s"                // default 60s
+  }
+
+  step seed {
+    run = "psql -h db -U postgres -f db/fixtures.sql"
+    results = [success, fail]
+  }
+  step test {
+    run = "go test ./..."
+    results = [success, fail]
+  }
+
+  seed:success -> test
+  seed:fail    -> abort
+  test:success -> done
+  test:fail    -> abort
+}
+```
+
+| Key | Meaning |
+|-----|---------|
+| `image` | Required. A declared image name (see [Image Blocks](#image-blocks)) or a raw Docker reference, resolved the same way as `container { image }`. |
+| `env.NAME` | An environment variable for the service container. Repeat for more. |
+| `ready` | A command run inside the service every second until it exits 0. Without it the service counts as ready once it is running. |
+| `ready_timeout` | How long `ready` may keep failing, as a Go duration (`"90s"`, `"2m"`). Default `60s`. |
+
+All values are quoted strings.
+
+- **Lifecycle:** services start once per attempt, before the first container of a workflow
+  that declares them. Each attempt gets a Docker network `cloche-<attempt>`; every agent
+  container of the attempt joins it, and each service joins with its name as a network
+  alias, so a step reaches the service above at `db:5432`.
+- **Readiness:** the first step runs only after every service is ready, so a seed step
+  needs no wait loop of its own. A service that fails to start or is not ready within
+  `ready_timeout` fails the step, with the last 50 lines of its logs in the run log.
+- **Teardown:** services are removed when the attempt ends, including on failure or
+  cancel. A run with `--keep-container` keeps them, labelled `cloche.keep=true`. A failed
+  attempt keeps its stopped agent containers for debugging, so the `cloche-<attempt>`
+  network is removed with the last of them (`cloche delete`); after a successful attempt
+  it goes with the services. Service containers and the network carry the label
+  `cloche.attempt=<attempt id>`.
+- **Isolation:** services publish no host ports and get no project files, auth files, KV
+  or volumes. Load fixtures from an ordinary step, like `seed` above.
+
+### Validation
+
+`cloche validate` reports these errors, naming the workflow and the service:
+
+- No `image` key.
+- The same service name declared twice in one workflow.
+- A `ready_timeout` that is not a positive duration.
+- An unknown key (for example `ports` or `files`), or a key set twice.
+- Any service in a `container { profile = "dra" }` workflow: DRA containers run on the
+  egress sidecar's internal network, which services cannot join.
+- Any service in a host workflow.
 
 ## Container IDs
 

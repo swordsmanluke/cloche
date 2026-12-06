@@ -593,6 +593,12 @@ func (p *Parser) parseWorkflow() (*domain.Workflow, error) {
 				return nil, err
 			}
 			wf.Collects = append(wf.Collects, collect)
+		} else if p.atService() {
+			svc, err := p.parseService()
+			if err != nil {
+				return nil, err
+			}
+			wf.Services = append(wf.Services, svc)
 		} else if p.current.Type == TokenIdent && p.peek.Type == TokenLBrace {
 			if err := p.parseWorkflowConfig(wf); err != nil {
 				return nil, err
@@ -804,6 +810,88 @@ func (p *Parser) parseWorkflowConfig(wf *domain.Workflow) error {
 	}
 
 	return nil
+}
+
+// atService reports whether the parser is positioned at `service <name>` in
+// a workflow body (or a nameless `service {`, so the error names the missing
+// service name instead of treating it as a config block).
+func (p *Parser) atService() bool {
+	return p.current.Type == TokenIdent && p.current.Literal == "service" &&
+		(p.peek.Type == TokenIdent || p.peek.Type == TokenLBrace)
+}
+
+// parseService parses a workflow-body `service <name> { ... }` block. Keys
+// are image, ready, ready_timeout and env.NAME, all quoted strings, each set
+// at most once. ready_timeout must be a positive Go duration ("90s", "2m")
+// and defaults to domain.DefaultServiceReadyTimeout. A missing image,
+// duplicate service names and the DRA rule are left to `cloche validate`
+// (domain.Workflow.ValidateServices).
+func (p *Parser) parseService() (domain.Service, error) {
+	p.advance() // consume "service"
+	nameTok, err := p.expect(TokenIdent)
+	if err != nil {
+		return domain.Service{}, fmt.Errorf("expected service name: %w", err)
+	}
+	svc := domain.Service{Name: nameTok.Literal, ReadyTimeout: domain.DefaultServiceReadyTimeout}
+	if _, err := p.expect(TokenLBrace); err != nil {
+		return domain.Service{}, fmt.Errorf("service %q: %w", svc.Name, err)
+	}
+	const expected = "image, env.NAME, ready or ready_timeout"
+	seen := map[string]bool{}
+	for p.current.Type != TokenRBrace && p.current.Type != TokenEOF {
+		keyTok, err := p.expect(TokenIdent)
+		if err != nil {
+			return domain.Service{}, fmt.Errorf("service %q: expected %s: %w", svc.Name, expected, err)
+		}
+		key := keyTok.Literal
+		if key == "env" {
+			if _, err := p.expect(TokenDot); err != nil {
+				return domain.Service{}, fmt.Errorf("service %q: expected \".\" after env: %w", svc.Name, err)
+			}
+			nameTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return domain.Service{}, fmt.Errorf("service %q: expected env var name after env.: %w", svc.Name, err)
+			}
+			key = "env." + nameTok.Literal
+		}
+		switch {
+		case key == "image", key == "ready", key == "ready_timeout", strings.HasPrefix(key, "env."):
+		default:
+			return domain.Service{}, fmt.Errorf("line %d col %d: service %q: unknown key %q (expected %s)", keyTok.Line, keyTok.Col, svc.Name, key, expected)
+		}
+		if seen[key] {
+			return domain.Service{}, fmt.Errorf("line %d col %d: service %q sets %s more than once", keyTok.Line, keyTok.Col, svc.Name, key)
+		}
+		seen[key] = true
+		if _, err := p.expect(TokenEquals); err != nil {
+			return domain.Service{}, fmt.Errorf("service %q: %w", svc.Name, err)
+		}
+		val, err := p.expect(TokenString)
+		if err != nil {
+			return domain.Service{}, fmt.Errorf("service %q: %s must be a quoted string: %w", svc.Name, key, err)
+		}
+		switch key {
+		case "image":
+			svc.Image = val.Literal
+		case "ready":
+			svc.Ready = val.Literal
+		case "ready_timeout":
+			d, err := time.ParseDuration(val.Literal)
+			if err != nil || d <= 0 {
+				return domain.Service{}, fmt.Errorf("line %d col %d: service %q: ready_timeout must be a positive duration such as \"60s\" or \"2m\", got %q", val.Line, val.Col, svc.Name, val.Literal)
+			}
+			svc.ReadyTimeout = d
+		default:
+			if svc.Env == nil {
+				svc.Env = map[string]string{}
+			}
+			svc.Env[strings.TrimPrefix(key, "env.")] = val.Literal
+		}
+	}
+	if _, err := p.expect(TokenRBrace); err != nil {
+		return domain.Service{}, fmt.Errorf("service %q: %w", svc.Name, err)
+	}
+	return svc, nil
 }
 
 func (p *Parser) parseAgent() (*domain.Agent, error) {

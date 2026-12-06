@@ -2,15 +2,11 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/activitylog"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-// ErrAttemptNotFound is wrapped by GetAttempt when no such attempt exists.
-var ErrAttemptNotFound = errors.New("attempt not found")
 
 // UsageQuery holds filter parameters for token usage aggregation queries.
 type UsageQuery struct {
