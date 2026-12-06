@@ -172,8 +172,10 @@ Shows the selected task's full detail:
   a group of attempt chips (attempt number + short run ID; outcome and duration are in the
   chip's tooltip; the current attempt and any failed attempts are colored distinctly;
   `Shift+[` and `Shift+]` switch between them). Either way the lead row also carries child
-  run IDs, container ID and state, token usage per agent, and the prompt file and git
-  revision used. A second "status" row folds in the retry reason (on a retried attempt),
+  run IDs, container ID and state, token usage per agent, a "container start-up" part per
+  container start (normal or locked, total and per-phase durations: snapshot, freshness,
+  egress, create, copy, overrides/auth, start, running check, AgentReady; absent when none
+  were recorded), and the prompt file and git revision used. A second "status" row folds in the retry reason (on a retried attempt),
   error message, and timing. Backed by `GET /api/projects/{slug}/tasks/{taskId}/attempts`
   for the attempt list and `GET /api/runs/{id}` for the selected attempt's detail.
 - **Step strip** — one horizontal segment per step of the top-level run, with a spawned
@@ -432,7 +434,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
   slots and queue depth, per-project and all-projects.
 - `GET /api/projects/{name}/usage` — token burn rate and 24h totals.
 - `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` — run detail (steps, child runs,
-  container state, per-agent token totals, prompt file/git revision) and live SSE log
+  container state, per-agent token totals, `container_starts` start-up timings, prompt file/git revision) and live SSE log
   streaming.
 - `GET /api/runs/{id}/steps/{step}/output` — a single step's raw output, for the step strip.
 - `GET /api/runs/{id}/thread`, `POST /api/runs/{id}/thread/reply` — the help thread a parked
