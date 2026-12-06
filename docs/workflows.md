@@ -577,7 +577,7 @@ local tag Cloche built, `cloche validate` warns and tells you to declare it with
 Dockerfile contents or build args change (the `cloche.dockerfile.hash` label covers the
 Dockerfile plus the args sorted by name, so reordering `args` lines does not rebuild),
 when it was built from another project directory, or when its local base image changed.
-Changes to other files in the build context do not trigger a rebuild. Build args are
+Changes to other files in the build context do not trigger a rebuild. A fresh result is remembered per daemon process for each tag, source directory, Dockerfile+args hash and base image ID, so later starts cost one base-image inspect instead of four; a changed Dockerfile, args or base image misses the cache and runs the full checks. Only fresh results are cached. Build args are
 passed to `docker build` as `--build-arg NAME=value`.
 
 ### Validation
