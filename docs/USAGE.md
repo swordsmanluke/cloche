@@ -876,6 +876,7 @@ workflow develop {
 - **Auth files**: `~/.claude/.credentials.json` is copied into each container at `/home/agent/.claude/` for Claude Code session reuse. Autonomous (workflow) containers also get a `settings.json` reduced to its auth/env keys (`env`, `apiKeyHelper`, `forceLoginMethod`, `forceLoginOrgUUID`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`) — host hooks, model, effort/thinking, permissions and plugins are deliberately left behind so an agent step is driven by its prompt alone. Interactive consoles get the full `settings.json`, `settings.local.json` and `~/.claude.json`. Copied (not bind-mounted) so each container gets its own isolated copy.
 - **Network**: Containers have network access (needed for API calls).
 - **Cleanup**: Containers are removed after successful runs unless `--keep-container` is set. Failed runs always keep their container.
+- **Orphaned services**: at startup, after marking attempts left running by the previous daemon as failed, `cloched` removes the support-service containers (labelled `cloche.attempt`) of every attempt that is not running. Services started with `--keep-container` (`cloche.keep=true`) are left alone. The attempt's network is removed only if no container is still attached, so a failed attempt's kept agent container keeps it. A sweep failure is logged as a startup warning and does not stop the daemon.
 
 Your project directory is never modified by the container.
 
