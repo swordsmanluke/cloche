@@ -337,6 +337,41 @@ prompt template: {{! curl -fsSL ... }}: exit status 22
 The single-brace forms `{task_description}` and `{previous_output}` still work but emit
 a deprecation warning per step. Prefer `{{ $task_description }}` and `{{ $prev_output }}`.
 
+## Files outside git: `.clocheinclude`
+
+Git transport carries tracked files. Files git does not hold (game assets, caches keyed
+on inputs) reach the container only if you list them in `.clocheinclude` at the project
+root:
+
+```
+# untracked or ignored files copied into /workspace at the same path
+local/seed.db
+build/cache.bin
+data/*.csv
+!data/secret.csv
+```
+
+- Gitignore-style patterns; a leading `!` removes files an earlier pattern selected.
+  Read from the live project directory on every run.
+- Only untracked or ignored regular files are copied. A pattern that matches a tracked
+  file does nothing, and symlinks are skipped.
+- Multi-repo projects: patterns are project-root relative, so `services/api/.env.local`
+  names that file in the repository at `services/api` (a `[[repositories]]` path).
+- **In only.** Nothing matching `.clocheinclude` is copied back. Generated untracked
+  files leave a container only by being written to its run directory,
+  `/workspace/.cloche/runs/<run-id>/` (mounted from the host), after which a
+  host-side copy step moves them where they belong. Changing untracked host files
+  always takes a host-side action.
+- **Never list credentials here.** The agent can read every file it names (see
+  [SAFETY.md](SAFETY.md)).
+- `.clocheignore` keeps only tracked-path exclusion. Its lines about untracked
+  directories become no-ops; move negations that re-include untracked paths here.
+- `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names a
+  tracked path.
+
+Status: parsing and the warnings ship first; copying the files into the container is
+the next layer.
+
 ## Repository Declarations
 
 Repositories are configured in `.cloche/config.toml` as `[[repositories]]` entries, not

@@ -15,12 +15,19 @@ type ignorePattern struct {
 	dirOnly   bool   // trailing / means only match directories
 	anchored  bool   // contains / (other than trailing) → anchored to root
 	matchBase bool   // no / in pattern → match against basename in any dir
+	raw       string // the line as written (trimmed), for diagnostics
+	line      int    // 1-based line number in the source file; 0 if synthesized
 }
 
 // parseClocheignore reads a .clocheignore file and returns the parsed patterns.
 // Returns nil (no error) if the file does not exist.
 func parseClocheignore(projectDir string) ([]ignorePattern, error) {
-	path := filepath.Join(projectDir, ".clocheignore")
+	return parsePatternFile(filepath.Join(projectDir, ".clocheignore"))
+}
+
+// parsePatternFile parses a gitignore-style pattern file (.clocheignore or
+// .clocheinclude). Returns nil (no error) if the file does not exist.
+func parsePatternFile(path string) ([]ignorePattern, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -32,13 +39,15 @@ func parseClocheignore(projectDir string) ([]ignorePattern, error) {
 
 	var patterns []ignorePattern
 	scanner := bufio.NewScanner(f)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimRight(scanner.Text(), " \t")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 
-		p := ignorePattern{}
+		p := ignorePattern{raw: line, line: lineNo}
 
 		if strings.HasPrefix(line, "!") {
 			p.negated = true

@@ -119,6 +119,9 @@ func cmdDoctor(args []string) {
 	if info, err := os.Stat(clocheDir); err == nil && info.IsDir() {
 		results = append(results, dr.checkProjectConfig())
 		results = append(results, dr.checkWorkflows())
+		if r, ok := dr.checkClocheInclude(); ok {
+			results = append(results, r)
+		}
 		if r, ok := dr.checkDRAImage(); ok {
 			results = append(results, r)
 		}
@@ -854,4 +857,24 @@ func (dr *doctorRunner) checkModules() []checkResult {
 		results = append(results, checkResult{label: label, status: checkOK})
 	}
 	return results
+}
+
+// checkClocheInclude warns about .clocheinclude patterns that match nothing or
+// name a tracked path. ok is false when there is nothing to report on (no
+// .clocheinclude), so a project without one sees no extra line.
+func (dr *doctorRunner) checkClocheInclude() (checkResult, bool) {
+	if _, err := os.Stat(filepath.Join(dr.projectDir, docker.IncludeFileName)); err != nil {
+		return checkResult{}, false
+	}
+	label := "Checking " + docker.IncludeFileName
+	warns := validateIncludeWarnings(dr.projectDir)
+	if len(warns) == 0 {
+		return checkResult{label: label, status: checkOK}, true
+	}
+	return checkResult{
+		label:       label,
+		status:      checkWarning,
+		detail:      strings.Join(warns, "; "),
+		remediation: strings.Join(warns, "\n"),
+	}, true
 }

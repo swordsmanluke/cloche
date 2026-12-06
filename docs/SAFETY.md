@@ -164,6 +164,23 @@ this directory — it is checked into version control. Override files are left o
 result branches unless the agent edits them, so an override never merges back into the
 project by itself.
 
+### Files outside git: `.clocheinclude`
+
+`.clocheinclude` (project root, gitignore-style patterns, `!` negation) names untracked
+or ignored files to copy **into** each container at the same path. It is in-only:
+nothing it matches is ever copied back.
+
+- **Never list credentials in `.clocheinclude`.** A file it names is readable by the
+  agent, and by anything the agent can reach. Keep `.env`, keys and tokens out of it.
+- Symlinks are not copied; only regular files are.
+- Generated untracked files leave a container only through the run directory,
+  `/workspace/.cloche/runs/<run-id>/`, followed by a host-side copy step that you
+  write and review. Changing untracked host files always takes a host-side action.
+- `.clocheignore` keeps one job: excluding *tracked* paths from the container. It is
+  not how you bring untracked files in.
+- `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names
+  a tracked path (which does nothing).
+
 ## Credential Handling
 
 **API keys.** The `ANTHROPIC_API_KEY` environment variable is automatically passed into

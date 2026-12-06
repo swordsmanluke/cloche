@@ -1,6 +1,15 @@
 package features_test
 
-import "github.com/cucumber/godog"
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/cucumber/godog"
+)
 
 // Step definitions for clocheinclude.feature. Every step is pending until the
 // layer named in its comment implements it: L1 covers the validate/doctor
@@ -9,6 +18,10 @@ import "github.com/cucumber/godog"
 func init() { registerScenarios(initClocheIncludeScenarios) }
 
 func initClocheIncludeScenarios(ctx *godog.ScenarioContext) {
+	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+		ciWorld = clocheIncludeWorld{}
+		return c, nil
+	})
 	ctx.Step(`^a project whose git does not track "([^"]*)"$`, clocheIncludeStep0)
 	ctx.Step(`^"([^"]*)" contains "([^"]*)"$`, clocheIncludeStep1)
 	ctx.Step(`^a run starts$`, clocheIncludeStep2)
@@ -35,7 +48,7 @@ func initClocheIncludeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a multi-repo project with repository path "([^"]*)"$`, clocheIncludeStep23)
 	ctx.Step(`^"([^"]*)" is untracked in that repository$`, clocheIncludeStep24)
 	ctx.Step(`^a project whose "([^"]*)" has one pattern matching no file and one naming a tracked path$`, clocheIncludeStep25)
-	ctx.Step(`^the user runs "([^"]*)"$`, clocheIncludeStep26)
+	ctx.Step(`^the user runs "(cloche validate)"$`, clocheIncludeStep26)
 	ctx.Step(`^the output warns that the first pattern matches nothing$`, clocheIncludeStep27)
 	ctx.Step(`^the output warns that the second pattern names a tracked path$`, clocheIncludeStep28)
 	ctx.Step(`^a project whose "([^"]*)" names only existing untracked files$`, clocheIncludeStep29)
@@ -142,26 +155,104 @@ func clocheIncludeStep24(a0 string) error {
 	return godog.ErrPending // pending: L2
 }
 
-func clocheIncludeStep25(a0 string) error {
-	return godog.ErrPending // pending: L1
+// clocheIncludeWorld is the L1 fixture: a real git project on disk and the
+// output of the real `cloche validate` run against it.
+type clocheIncludeWorld struct {
+	dir    string
+	output string
 }
 
-func clocheIncludeStep26(a0 string) error {
-	return godog.ErrPending // pending: L1
+var ciWorld clocheIncludeWorld
+
+func ciGit(dir string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %v: %v\n%s", args, err, out)
+	}
+	return nil
+}
+
+func ciWrite(dir, rel, content string) error {
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(content), 0o644)
+}
+
+// ciProject creates a git project with one tracked file, src/main.go.
+func ciProject() (string, error) {
+	dir, err := os.MkdirTemp("", "clocheinclude-")
+	if err != nil {
+		return "", err
+	}
+	if err := ciGit(dir, "init", "-q"); err != nil {
+		return "", err
+	}
+	if err := ciWrite(dir, "src/main.go", "package main"); err != nil {
+		return "", err
+	}
+	if err := ciGit(dir, "add", "-A"); err != nil {
+		return "", err
+	}
+	return dir, ciGit(dir, "commit", "-qm", "init")
+}
+
+func clocheIncludeStep25(file string) error {
+	dir, err := ciProject()
+	if err != nil {
+		return err
+	}
+	ciWorld.dir = dir
+	return ciWrite(dir, file, "no/such/file.txt\nsrc/main.go\n")
+}
+
+func clocheIncludeStep26(command string) error {
+	if command != "cloche validate" {
+		return fmt.Errorf("unsupported command %q", command)
+	}
+	bin, err := questionsBinary()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, "validate", "--project", ciWorld.dir)
+	out, _ := cmd.CombinedOutput() // exit status is not what these scenarios check
+	ciWorld.output = string(out)
+	return nil
 }
 
 func clocheIncludeStep27() error {
-	return godog.ErrPending // pending: L1
+	return ciExpectLine("no/such/file.txt", "matches no untracked or ignored file")
 }
 
 func clocheIncludeStep28() error {
-	return godog.ErrPending // pending: L1
+	return ciExpectLine("src/main.go", "names a tracked path")
 }
 
-func clocheIncludeStep29(a0 string) error {
-	return godog.ErrPending // pending: L1
+func ciExpectLine(pattern, phrase string) error {
+	for _, l := range strings.Split(ciWorld.output, "\n") {
+		if strings.Contains(l, pattern) && strings.Contains(l, phrase) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no warning for %q containing %q in output:\n%s", pattern, phrase, ciWorld.output)
 }
 
-func clocheIncludeStep30(a0 string) error {
-	return godog.ErrPending // pending: L1
+func clocheIncludeStep29(file string) error {
+	dir, err := ciProject()
+	if err != nil {
+		return err
+	}
+	ciWorld.dir = dir
+	if err := ciWrite(dir, "local/seed.db", "x"); err != nil {
+		return err
+	}
+	return ciWrite(dir, file, "local/seed.db\n")
+}
+
+func clocheIncludeStep30(file string) error {
+	if strings.Contains(ciWorld.output, file) {
+		return fmt.Errorf("output mentions %s:\n%s", file, ciWorld.output)
+	}
+	return nil
 }

@@ -145,18 +145,19 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 		// Timeout fit is inherently a cross-workflow check.
 		return nil
 	}
+	includeWarns := validateIncludeWarnings(projectDir)
 
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
-		return nil
+		return includeWarns
 	}
 
 	workflows, parseErrs := parseAllWorkflowFiles(clocheDir)
 	if len(parseErrs) > 0 {
-		return nil // parse errors are already reported as errors
+		return includeWarns // parse errors are already reported as errors
 	}
 
-	warns := validateWorkflowTimeouts(workflows)
+	warns := append(includeWarns, validateWorkflowTimeouts(workflows)...)
 	for _, wfi := range workflows {
 		warns = append(warns, wfi.workflow.DeprecationWarnings()...)
 	}
@@ -774,4 +775,21 @@ func validateImageWarnings(projectDir string, declaredImages []domain.Image, wor
 	}
 	sort.Strings(warns)
 	return warns
+}
+
+// validateIncludeWarnings reports .clocheinclude patterns that match nothing or
+// name a tracked path. Silent when there is no .clocheinclude, or when the
+// project is not a git repository (nothing to compare against).
+func validateIncludeWarnings(projectDir string) []string {
+	var repoPaths []string
+	if cfg, err := config.Load(projectDir); err == nil {
+		for _, r := range cfg.Repositories {
+			repoPaths = append(repoPaths, r.Path)
+		}
+	}
+	rep, err := docker.AnalyzeInclude(projectDir, repoPaths)
+	if err != nil {
+		return nil
+	}
+	return rep.Warnings
 }
