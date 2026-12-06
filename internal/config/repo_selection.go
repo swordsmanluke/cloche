@@ -174,6 +174,20 @@ func (s *RepoSelection) ExcludePaths() []string {
 	return out
 }
 
+// NestedRepoPaths returns the project-relative checkouts of every configured
+// repo that sits inside the project root, selected or not, sorted. The
+// .clocheinclude resolver asks git in each of them.
+func (s *RepoSelection) NestedRepoPaths() []string {
+	var out []string
+	for _, r := range s.all {
+		if isNestedRepo(r) {
+			out = append(out, r.SubPath)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // CopyOnly returns the project-relative paths a copy is limited to when the
 // root repo isn't part of it, or nil when the whole root is copied. A project
 // that doesn't list its root in [[repositories]] never gets all of it.

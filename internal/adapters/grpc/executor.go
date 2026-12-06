@@ -1382,6 +1382,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	}
 	cfg.ExcludePaths = sel.ExcludePaths()
 	cfg.CopyOnly = sel.CopyOnly()
+	cfg.RepoPaths = sel.NestedRepoPaths()
 	if names := sel.CopyNames(); names != nil {
 		cfg.Env = append(cfg.Env, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}

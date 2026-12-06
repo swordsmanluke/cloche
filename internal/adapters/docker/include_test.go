@@ -1,6 +1,9 @@
 package docker
 
 import (
+	"archive/tar"
+	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,5 +214,120 @@ func TestAnalyzeInclude_NoFile(t *testing.T) {
 	rep, err := AnalyzeInclude(dir, nil)
 	if err != nil || len(rep.Files)+len(rep.Warnings) != 0 {
 		t.Errorf("rep=%+v err=%v", rep, err)
+	}
+}
+
+func untarAll(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	tr := tar.NewReader(bytes.NewReader(data))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(tr)
+		out[h.Name] = string(b)
+		if h.Uid != 0 || h.Gid != 0 {
+			t.Errorf("%s carries host uid/gid %d/%d", h.Name, h.Uid, h.Gid)
+		}
+	}
+}
+
+func TestIncludeCopy_UntrackedIgnoredNegationMultiRepo(t *testing.T) {
+	dir := t.TempDir()
+	newRepo(t, dir)
+	put(t, dir, "src/main.go", "package main")
+	put(t, dir, ".gitignore", "build/\n")
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-qm", "i")
+	newRepo(t, filepath.Join(dir, "services/api"))
+	put(t, dir, "local/seed.db", "seed")
+	put(t, dir, "build/cache.bin", "cache")
+	put(t, dir, "data/a.csv", "a")
+	put(t, dir, "data/secret.csv", "s")
+	put(t, dir, "services/api/.env.local", "env")
+	put(t, dir, "scratch/notes.txt", "n")
+	put(t, dir, IncludeFileName, "local/seed.db\nbuild/cache.bin\ndata/*.csv\n!data/secret.csv\nservices/api/.env.local\nsrc/main.go\n")
+
+	files, err := includeFilesFor(GitIncludeResolver{}, dir, []string{"services/api"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	digests, err := WriteIncludeTar(&buf, dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := untarAll(t, buf.Bytes())
+	want := map[string]string{"local/seed.db": "seed", "build/cache.bin": "cache", "data/a.csv": "a", "services/api/.env.local": "env"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tar = %v, want %v", got, want)
+	}
+	if len(digests) != len(want) {
+		t.Errorf("digests = %v", digests)
+	}
+}
+
+func TestIncludeCopy_RepoSelectionScopesIncludes(t *testing.T) {
+	dir := t.TempDir()
+	newRepo(t, dir)
+	newRepo(t, filepath.Join(dir, "services/api"))
+	put(t, dir, "services/api/.env.local", "env")
+	put(t, dir, "local/seed.db", "seed")
+	put(t, dir, IncludeFileName, "services/api/.env.local\nlocal/seed.db\n")
+	files, err := includeFilesFor(GitIncludeResolver{}, dir, []string{"services/api"}, excludePatterns([]string{"services/api"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(files, []string{"local/seed.db"}) {
+		t.Errorf("files = %v", files)
+	}
+}
+
+func TestWriteIncludeTar_NeverFollowsLinks(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	put(t, outside, "secret.txt", "TOP SECRET")
+	newRepo(t, dir)
+	put(t, dir, "ok.txt", "ok")
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	// Even handed the paths directly (a stale or hostile list), nothing leaks.
+	digests, err := WriteIncludeTar(&buf, dir, []string{"ok.txt", "link", "linkdir/secret.txt", "../x", "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := untarAll(t, buf.Bytes())
+	if !reflect.DeepEqual(got, map[string]string{"ok.txt": "ok"}) || len(digests) != 1 {
+		t.Errorf("tar = %v digests = %v", got, digests)
+	}
+}
+
+func TestIncludeManifest_UnchangedDroppedEditedKept(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "local/seed.db", "seed")
+	put(t, dir, "local/edited.db", "v1")
+	var buf bytes.Buffer
+	digests, err := WriteIncludeTar(&buf, dir, []string{"local/seed.db", "local/edited.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The result worktree is what the container ended with.
+	put(t, dir, "local/edited.db", "v2")
+	got, err := UntouchedManifestFiles(digests, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"local/seed.db"}) {
+		t.Errorf("untouched = %v", got)
 	}
 }

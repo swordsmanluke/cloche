@@ -42,7 +42,11 @@ type ContainerConfig struct {
 	// CopyOnly, when set, limits the workspace copy to these project-relative
 	// paths: the run's repos and the project's cloche files, for a run that
 	// doesn't include the root repo. .clocheignore still applies within them.
-	CopyOnly    []string
+	CopyOnly []string
+	// RepoPaths are the project-relative nested [[repositories]] checkouts,
+	// where .clocheinclude looks for untracked and ignored files in addition
+	// to the project root repo.
+	RepoPaths   []string
 	Interactive bool // allocate TTY and keep stdin open (-it flags)
 	// Locked, when set, runs the container in the locked-down profile used
 	// by DRAs: read-only project, narrow enforced network.

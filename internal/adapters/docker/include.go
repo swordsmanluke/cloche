@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,23 +23,11 @@ type IncludeResolver interface {
 	ResolveIncludes(projectDir string, repoPaths []string) ([]string, error)
 }
 
-// IncludeCopier delivers resolved include files into a container workspace.
-//
-// TODO(L2 wrapped_cloche-d84): the real copier streams a tar of the files into
-// /workspace and chowns them to the agent user. Replace fakeIncludeCopier.
+// IncludeCopier delivers resolved include files into a container workspace and
+// returns the digest ("sha256:<hex>") of each file as copied, keyed by its
+// project-relative slash path, for the overrides manifest.
 type IncludeCopier interface {
-	CopyIn(projectDir, containerID string, files []string) error
-}
-
-// fakeIncludeCopier records the files it was asked to copy and copies nothing.
-// TODO(L2 wrapped_cloche-d84): replace with the tar-streaming IncludeCopier.
-type fakeIncludeCopier struct {
-	Calls [][]string
-}
-
-func (f *fakeIncludeCopier) CopyIn(projectDir, containerID string, files []string) error {
-	f.Calls = append(f.Calls, append([]string(nil), files...))
-	return nil
+	CopyIn(ctx context.Context, srcDir, containerID string, files []string) (map[string]string, error)
 }
 
 // IncludeReport is the result of analyzing a .clocheinclude against the

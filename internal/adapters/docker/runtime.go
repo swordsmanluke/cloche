@@ -351,6 +351,14 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			return "", err
 		}
 		log.Printf("runtime.Start: project copy done for %s (%.1fs)", containerID, time.Since(t).Seconds())
+
+		// .clocheinclude: copy untracked/ignored files named there from the
+		// LIVE project dir (a clean-snapshot seed has none of them). In only.
+		includeDigests, err := copyIncludes(ctx, cfg, containerID)
+		if err != nil {
+			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
+			return "", err
+		}
 		timer.Begin(domain.PhaseOverrides) // overrides, extra dirs, prompt, then auth
 
 		// Apply .cloche/overrides/ on top of the workspace: plain files are
@@ -384,6 +392,13 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		// there are no overrides: a missing manifest then reliably means
 		// "pre-manifest container".
 		manifest, err := buildOverridesManifest(stageDir)
+		// Included files are recorded too, so unchanged ones stay out of the
+		// result branch. An override at the same path wins: it was copied last.
+		for rel, d := range includeDigests {
+			if _, ok := manifest.Files[rel]; !ok && err == nil {
+				manifest.Files[rel] = d
+			}
+		}
 		if err == nil {
 			err = writeOverridesManifest(ctx, containerID, manifest)
 		}
@@ -942,6 +957,37 @@ func runsMountRoot(cfg ports.ContainerConfig) string {
 		return cfg.HostProjectDir
 	}
 	return cfg.ProjectDir
+}
+
+// copyIncludes streams the run's .clocheinclude files into the container and
+// returns their digests. Only the run's repo selection (exclude and
+// copy-only paths) scopes them; .clocheignore does not hide an included file.
+func copyIncludes(ctx context.Context, cfg ports.ContainerConfig, containerID string) (map[string]string, error) {
+	srcDir := cfg.HostProjectDir
+	if srcDir == "" {
+		srcDir = cfg.ProjectDir
+	}
+	scope := excludePatterns(cfg.ExcludePaths)
+	if len(cfg.CopyOnly) > 0 {
+		only, err := copyOnlyPatterns(srcDir, cfg.CopyOnly)
+		if err != nil {
+			return nil, fmt.Errorf("limiting .clocheinclude copy: %w", err)
+		}
+		scope = append(scope, only...)
+	}
+	files, err := includeFilesFor(GitIncludeResolver{}, srcDir, cfg.RepoPaths, scope)
+	if err != nil {
+		return nil, fmt.Errorf("resolving .clocheinclude: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	digests, err := TarIncludeCopier{}.CopyIn(ctx, srcDir, containerID, files)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("runtime.Start: copied %d .clocheinclude file(s) into %s", len(digests), containerID)
+	return digests, nil
 }
 
 // copyProjectToContainer creates a filtered tar archive of the project
