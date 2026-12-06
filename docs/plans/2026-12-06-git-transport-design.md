@@ -302,7 +302,8 @@ Findings:
 
 ## 5. What is removed
 
-- `copyProjectToContainer` and its tar writer; the `/workspace` pre-copy.
+- The whole-project copy in `copyProjectToContainer` and the `/workspace` pre-copy. The
+  tar writer stays, cut down to the `.clocheinclude` set (§2.7).
 - `materializeCleanSnapshot`, `cloneAt`, `shallowFetch`, the seed-dir memo and the
   fallback to copying the live tree.
 - The wrapper's `chown -R agent:agent /workspace`.
