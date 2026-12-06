@@ -35,9 +35,7 @@
 
 set -u
 
-PREFIX="${PREFIX:-$HOME/.local}"
 ROOT="${CLOCHE_INIT_ROOT:-}"
-CLOCHED_BIN="$PREFIX/bin/cloched"
 
 SYSTEMD_UNIT=/etc/systemd/system/cloched.service
 INITD_SCRIPT=/etc/init.d/cloched
@@ -89,6 +87,11 @@ user_home() {
 	fi
 	echo "$home"
 }
+
+# Default PREFIX to the installing user's home (not $HOME, which is /root under
+# sudo). An explicit PREFIX still wins.
+PREFIX="${PREFIX:-$(user_home "$(installing_user)")/.local}"
+CLOCHED_BIN="$PREFIX/bin/cloched"
 
 # PATH for the service: the installing user's PATH, with $PREFIX/bin first so
 # cloched finds its sibling binaries.

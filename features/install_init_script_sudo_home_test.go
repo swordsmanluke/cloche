@@ -93,13 +93,61 @@ func sudoHomeRunNoPrefix(context.Context) error { return sudoHomeRunSandbox("") 
 func sudoHomeRunCustomPrefix(context.Context) error {
 	return sudoHomeRunSandbox(os.TempDir() + "/custom-prefix")
 }
-func sudoHomeExecStartUnderHome(context.Context, string, string) error {
-	return godog.ErrPending // pending: L2
+
+// sudoHomeUnit returns the unit file the sandboxed installer wrote.
+func sudoHomeUnit() (string, error) {
+	b, err := os.ReadFile(sudoHomeW.dir + "/root/etc/systemd/system/cloched.service")
+	if err != nil {
+		return "", fmt.Errorf("unit not written: %w\n%s", err, sudoHomeW.out)
+	}
+	return string(b), nil
 }
-func sudoHomeExecStartUnderPrefix(context.Context, string) error { return godog.ErrPending } // pending: L2
-func sudoHomeNoPathUnder(context.Context, string) error          { return godog.ErrPending } // pending: L2
-func sudoHomePathStartsWith(context.Context, string, string) error {
-	return godog.ErrPending // pending: L2
+
+func sudoHomeLine(unit, prefix string) string {
+	for _, l := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	return ""
+}
+
+func sudoHomeExecStartUnderHome(_ context.Context, _, rel string) error {
+	return sudoHomeCheckExec(sudoHomeW.dir + "/home/alice/" + rel)
+}
+func sudoHomeExecStartUnderPrefix(_ context.Context, rel string) error {
+	return sudoHomeCheckExec(os.TempDir() + "/custom-prefix/" + rel)
+}
+func sudoHomeCheckExec(want string) error {
+	unit, err := sudoHomeUnit()
+	if err != nil {
+		return err
+	}
+	if got := sudoHomeLine(unit, "ExecStart="); got != "ExecStart="+want {
+		return fmt.Errorf("ExecStart = %q, want %q", got, "ExecStart="+want)
+	}
+	return nil
+}
+func sudoHomeNoPathUnder(_ context.Context, root string) error {
+	unit, err := sudoHomeUnit()
+	if err != nil {
+		return err
+	}
+	if strings.Contains(unit, root) {
+		return fmt.Errorf("unit mentions %s:\n%s", root, unit)
+	}
+	return nil
+}
+func sudoHomePathStartsWith(_ context.Context, _, rel string) error {
+	unit, err := sudoHomeUnit()
+	if err != nil {
+		return err
+	}
+	want := `Environment="PATH=` + sudoHomeW.dir + "/home/alice/" + rel + ":"
+	if got := sudoHomeLine(unit, "Environment=\"PATH="); !strings.HasPrefix(got, want) {
+		return fmt.Errorf("PATH line = %q, want prefix %q", got, want)
+	}
+	return nil
 }
 func sudoHomeNothingTouched(_ context.Context, root string) error {
 	if root != "/etc" {
