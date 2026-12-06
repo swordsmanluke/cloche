@@ -54,3 +54,38 @@ func TestDRAWake_ReachesHTTPAPIThroughSidecar(t *testing.T) {
 		assert.Contains(t, line, " 403", "sidecar CONNECT response: %q", line)
 	})
 }
+
+// A DRA wake must not leave its cloche-dra-drawake-* egress network behind
+// (wrapped_cloche-4qt): leaked networks exhaust Docker's address pool over
+// repeated test runs. Each path is checked separately so a failure names the
+// path that leaks. Skipped without Docker or the image.
+func TestDRAWake_LeavesNoNetworkBehind(t *testing.T) {
+	if err := drawaketest.Available(); err != nil {
+		t.Skip(err.Error())
+	}
+	snapshot := func(t *testing.T) []string {
+		names, err := drawaketest.NetworksLeft(drawaketest.NetworkPrefix)
+		require.NoError(t, err)
+		return names
+	}
+
+	t.Run("normal Close", func(t *testing.T) {
+		before := snapshot(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		w, err := drawaketest.Start(ctx, "games", nil)
+		require.NoError(t, err)
+		w.Close()
+		leaked := drawaketest.NewNetworks(before, snapshot(t))
+		assert.Empty(t, leaked, drawaketest.LeakReport("normal Close", leaked))
+	})
+
+	t.Run("failed Start", func(t *testing.T) {
+		before := snapshot(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		require.Error(t, drawaketest.StartFailing(ctx, "games"))
+		leaked := drawaketest.NewNetworks(before, snapshot(t))
+		assert.Empty(t, leaked, drawaketest.LeakReport("failed Start", leaked))
+	})
+}

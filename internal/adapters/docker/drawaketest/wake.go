@@ -86,6 +86,22 @@ func freePort() (string, error) {
 // for domain (DRA profile, egress sidecar, DRA credential) whose tracker
 // holds tasks (task ID -> labels). The container idles until Close.
 func Start(ctx context.Context, domainName string, tasks map[string][]string) (*Wake, error) {
+	return start(ctx, domainName, tasks, false)
+}
+
+// StartFailing is Start with a container config docker rejects after the
+// egress sidecar and network are up, so it exercises Start's failure branch
+// (which calls Close). It always returns an error.
+func StartFailing(ctx context.Context, domainName string) error {
+	w, err := start(ctx, domainName, nil, true)
+	if err == nil {
+		w.Close()
+		return errors.New("StartFailing: wake started despite the invalid config")
+	}
+	return err
+}
+
+func start(ctx context.Context, domainName string, tasks map[string][]string, failAfterEgress bool) (*Wake, error) {
 	w := &Wake{Domain: domainName, Tracker: NewFakeTracker(tasks), status: map[string]int{}}
 	ok := false
 	defer func() {
@@ -124,6 +140,11 @@ func Start(ctx context.Context, domainName string, tasks map[string][]string) (*
 	cfg := ports.ContainerConfig{
 		RunID: runID, ProjectDir: project, HostProjectDir: project, DRA: domainName,
 		Cmd: []string{"sleep", "600"},
+	}
+	if failAfterEgress {
+		// An empty variable name makes `docker run` fail after the egress
+		// network and sidecar exist.
+		cfg.Env = append(cfg.Env, "=invalid")
 	}
 	startMu.Lock()
 	restore := setEnv(map[string]string{
