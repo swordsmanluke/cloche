@@ -108,6 +108,10 @@ debugging is disconnected from the network first, so it cannot be restarted, but
 and filesystem stay inspectable. On startup the daemon removes any `cloche-dra-*` sidecar
 and network a restart left behind, unless a container on that network is still running.
 
+The network is removed after the main container, because Docker refuses to remove a network
+while any container (even a stopped one) is attached. A container that was created but failed to
+start is removed first for the same reason.
+
 ### Tests
 
 `internal/adapters/egress` tests the allowlist (a CONNECT to a host outside it is
@@ -124,6 +128,8 @@ DRA's domain. On another domain's task it is refused with 403, and the refusal n
 domain. A CONNECT to a host outside the allowlist is refused by the sidecar. Only the task tracker
 behind the API is fake (`drawaketest.FakeTracker`). The `features/dra_http_reach.feature`
 scenarios run the same harness (`internal/adapters/docker/drawaketest`).
+`features/dra_wake_network_cleanup.feature` asserts no `cloche-dra-drawake-*` network survives a
+wake's close, a failed start, a stopped container, or two wakes in a row.
 
 ## Daemon access (the wake-up credential)
 
