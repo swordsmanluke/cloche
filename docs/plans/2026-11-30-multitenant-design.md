@@ -1,7 +1,8 @@
 # Multitenant Cloche: Design
 
-Status: **parts 1 to 3 of 5 (tenancy model; identity and access; remote
-workflow runners) complete.**
+Status: **parts 1 to 4 of 5 (tenancy model; identity and access; remote
+workflow runners; tenant administration in the web UI) complete.** Part 5
+(consolidation and approval) is next.
 
 Part 1: five Saga batches are answered: CLOCHE-B37 (CLOCHE-Q163 to
 CLOCHE-Q170), CLOCHE-B42 (CLOCHE-Q188 to CLOCHE-Q192), CLOCHE-B48
@@ -17,13 +18,18 @@ CLOCHE-Q219) and CLOCHE-B54 (CLOCHE-Q220 to CLOCHE-Q226). Their rulings are
 applied in sections 17 to 27 and listed in section 29. No question for part 3
 is open.
 
+Part 4: one Saga batch is answered: CLOCHE-B55 (CLOCHE-Q227 to CLOCHE-Q234).
+Its rulings are applied in sections 30 to 39 and listed in section 41. No
+question for part 4 is open.
+
 Parts of the design:
 
 1. **Tenancy model: tenants, project ownership, users** (sections 1 to 6)
 2. **User roles, authentication and API keys for the remote CLI** (sections 7
    to 16)
 3. **Remote workflow runners** (sections 17 to 29)
-4. to 5. To be written by later tasks
+4. **Tenant administration in the web UI** (sections 30 to 41)
+5. To be written by a later task
 
 (The part 2 task edited this status block and the parts list above, and the
 two forward references to part 2 in 4.5 and 4.1. The part 3 task edited this
@@ -33,7 +39,9 @@ changed, except two rows part 3 adds to the matrix of 9.2 for runner pools
 that 4.5 names, turns 4.5's tenant host container into a host environment,
 and relaxes 4.6's "credentials only per container" for host environments
 (CLOCHE-A228); it says so in 19.3, 25.1 and 25.3 instead of editing 4.5 and
-4.6.)
+4.6. The part 4 task edited this status block and parts list again, and
+changed nothing else in parts 1 to 3: where it reads a rule of 9.2 or
+12.1 more precisely, it says so in its own sections (34.1, 35.4).)
 
 ---
 
@@ -2149,3 +2157,817 @@ already decide them:
 The rulings of parts 1 and 2 that this part relies on are cited where they
 are used: CLOCHE-A182, CLOCHE-A184, CLOCHE-A186, CLOCHE-A188, CLOCHE-A189,
 CLOCHE-A195, CLOCHE-A198, CLOCHE-A206.
+
+---
+
+# Part 4: Tenant administration in the web UI
+
+Part 4 designs the web UI pages where a tenant is configured: its **users**,
+**projects**, **LLM service credentials**, **worker connections** (runner
+pools) and **task system integrations**. For each it gives the page
+mockups, the data fields, who may do what, and how secrets are handled. It
+adds no new authority model: roles and the operator are part 2's (9.1,
+CLOCHE-A213, CLOCHE-A214), pools are part 3's (20.2, CLOCHE-A226), and
+credentials and their encryption are part 1's (4.6, CLOCHE-A198). Part 4
+is the screens and the service methods behind them.
+
+**Status of this part: complete.** Questions T1 to T8 (section 40) were
+answered in Saga batch CLOCHE-B55 (CLOCHE-A242 to CLOCHE-A249); the rulings
+are applied below and listed in section 41. No question is open.
+
+## 30. Problem: what the web UI manages today
+
+`internal/adapters/web` is a monitoring console. Its routes
+(`handler.go`, `registerRoutes`) read projects, tasks, runs, logs, usage
+and the ledger, and change only run state: stop a run, delete containers,
+release or close a task, run once, trigger or stop the loop, purge a
+project. It has no page that **configures** anything:
+
+| Area | Where it is configured today | Gap once a daemon is shared |
+|---|---|---|
+| Users | Nowhere. There is one implicit user, the daemon's OS user | Parts 1 and 2 add users, memberships, roles, invitations and keys, but leave their screens to this part (8, non-goals) |
+| Projects | Implicit: a project is any `project_dir` seen in `runs` (`ListProjects`). `cloche init` scaffolds `.cloche/` in a directory | Part 1 makes projects rows with a git source and a credential (4.3). The linking UI it promises (4.3, "Editing links") is not designed |
+| LLM credentials | The daemon's environment: `ANTHROPIC_API_KEY` (`internal/adapters/docker/runtime.go`), `~/.claude/.credentials.json` copied into containers (`authfiles.go`, `docs/agent-setup-claude.md`), other keys through `CLOCHE_EXTRA_ENV` (`docs/agent-setup-codex.md`) | Per-tenant credentials (CLOCHE-A188) need a way in. A login (subscription) credential is made by an interactive `claude` login, which today happens on the daemon's own machine |
+| Worker connections | Nothing: one Docker engine. Part 3 adds pools, runners and enrolment codes with CLI commands (`cloche runner …`, 22.5) and leaves the screens to this part (18) | No screens |
+| Task systems | `bind tasks = <module>` in `.cloche/project.cloche`, modules under `.cloche/modules/` (`docs/modules.md`). Module secrets (`credentials = ["GH_TOKEN"]` in `module.toml`) come from the daemon's environment or `CLOCHE_EXTRA_ENV` (`internal/module/check.go`, `MissingCredentials`) | The daemon's environment is shared by every tenant, so a module credential has no tenant home. Nothing shows which tracker a project uses or whether its credentials are set |
+
+The pluggable task tracking design (`docs/design/pluggable-task-tracking.md`)
+was realised as a script contract and then as modules: the daemon consumes
+the six task slots (`list-tasks`, `claim-task`, `close-task`,
+`release-task`, `create-task`, `update-task`) and a module or the project's
+own workflows fill them. `beads-tasks` and `github-tasks` ship in this repo.
+Part 4 builds the integrations page on that contract; it does not add a
+second plugin mechanism.
+
+## 31. Goals and non-goals
+
+Goals:
+
+- M1. A tenant `admin` can configure everything their tenant needs to run
+  work from the web UI alone, with no shell on the daemon host: members,
+  the settings of registered projects (repo links, credentials, trackers),
+  agent and git credentials, budget caps, their own runner pools (second
+  phase, CLOCHE-A226) and task trackers. The one thing the UI does not do
+  is create a project: that is the CLI's `cloche init`, run wherever the
+  project directory is made, which registers the project with the daemon
+  (35.4, CLOCHE-A248). A daemon starts, and tenants and users are set up,
+  with no projects at all.
+- M2. An operator can manage tenants, user accounts and operator pools from
+  the web UI (9.2, CLOCHE-A213).
+- M3. Every page and action maps to a row of the permission matrix (9.2).
+  Pages and buttons a role may not use are not shown, and the server checks
+  anyway.
+- M4. Secrets go in and never come out: write-only fields, no read-back for
+  anyone (9.2), encrypted at rest (4.6), never logged.
+- M5. A tenant with **no LLM API key** can still run agents, through an
+  interactive login whose result Cloche stores and injects like any other
+  credential (36.4, CLOCHE-A242).
+- M6. Everything the UI does, the CLI can do too, through the same service
+  methods. The UI is never the only way.
+- M7. A laptop (`single_user`) install shows the same pages with one user,
+  one tenant and the `local` pool, and needs none of them to work
+  (CLOCHE-A184).
+
+Non-goals:
+
+- New roles, per-project roles or custom roles (9.1, CLOCHE-A214).
+- OIDC screens. OIDC is a later login provider (CLOCHE-A215); its settings
+  page comes with it.
+- Editing workflows, prompts or scripts in the browser. The project repo is
+  edited with git. The UI commits only the structured settings named in this
+  part (35.3, 38.3).
+- Writing new tracker modules for Jira or Linear, beyond saying how they
+  plug in. v1 ships the page with `beads-tasks`, `github-tasks` and `custom`;
+  Jira and Linear modules are separate later tasks (CLOCHE-A246).
+- Registering a project, or scaffolding `.cloche/` into an empty repo, from
+  the browser (CLOCHE-A248).
+- Personal (per-member) login credentials (CLOCHE-A243).
+- Generating SSH keypairs in the daemon (CLOCHE-A247).
+- Screens for elastic pools (`aws`, `gcp`), which follow in the next
+  release (CLOCHE-A222). Their form fields are listed (37.3) so the page
+  layout is fixed now.
+- Billing or pricing.
+
+## 32. Shape of the administration UI
+
+### 32.1 Navigation and URLs
+
+Part 2 puts project URLs under the tenant slug (`/t/<tenant>/<project>/…`,
+12.1). Administration sits beside the projects, in two areas:
+
+| Area | URL | Who sees it |
+|---|---|---|
+| Tenant settings | `/t/<tenant>/settings/members`, `…/projects`, `…/credentials`, `…/runners`, `…/trackers`, `…/keys`, `…/general`, `…/audit` | Every member; content and actions depend on role (39) |
+| Operator console | `/admin/tenants`, `/admin/users`, `/admin/pools`, `/admin/credentials`, `/admin/audit` | Operators only (9.2) |
+| Personal | `/me` (own API keys, own sessions, password) | Every signed-in user (9.2, "own API keys and own web sessions") |
+
+The console shell's top bar (`templates/console.html`) gains a tenant
+picker (12.1), a **Settings** link, an **Admin** link for operators, and the
+user menu. Settings pages share one layout: a left nav of the sections in
+the table above, a page title, and the page body.
+
+```
+┌ cloche ─ [platform ▾] ─────────────── projects  settings  admin  alice ▾ ┐
+│ SETTINGS        │ Members                                   [+ Invite]   │
+│  General        │ ──────────────────────────────────────────────────────── │
+│ ▸Members        │  ...page body...                                        │
+│  Projects       │                                                         │
+│  Credentials    │                                                         │
+│  Runners        │                                                         │
+│  Task trackers  │                                                         │
+│  Service keys   │                                                         │
+│  Audit log      │                                                         │
+└─────────────────┴─────────────────────────────────────────────────────────┘
+```
+
+### 32.2 Rendering and API
+
+The settings pages follow the existing adapter's pattern: Go templates from
+`templates/` (the `layout` template plus one template per page, parsed in
+`NewHandler`), the shared `static/style.css` tokens (`--bg`, `--pnl`,
+`--ac`, `--ok`, `--bad`, IBM Plex), and small page scripts for forms and
+lists. They are separate pages, not panes of the console shell, because
+they are forms rather than live views.
+
+Every action is one **service method** in the daemon (for example
+`CreateCredential`, `InviteMember`, `CreatePool`). Each has a gRPC method
+for the CLI and a JSON route under `/api/t/<tenant>/settings/…` or
+`/api/admin/…` for the UI. Both are rows of the permission table in code
+(9.2), checked by the one interceptor and the one middleware part 2
+defines, and covered by its test that fails on unmapped routes. Writes need
+the session's `Origin` check and a JSON content type (12.1).
+
+### 32.3 Confirmation and recent authentication
+
+Destructive actions (delete a credential, remove a member, delete a
+project, revoke a runner, delete a pool, delete a tenant) open a dialog that
+names what will be affected (35.5, 33.4) and asks the user to type the
+item's name.
+
+Sensitive actions also need a **recent login** (CLOCHE-A249): creating,
+replacing or deleting a credential, changing roles, and every operator
+console write require a web session whose password was entered (or
+`cloche dashboard` link used) within the last 15 minutes; otherwise the UI
+asks for the password again and then repeats the action. A session older
+than that can still read. The check applies to browser sessions only; a
+CLI call authenticates with its API key (10.1) and is not asked for a
+password. The time of last authentication is a column of the session row,
+and the interceptor that checks the permission table (32.2) also checks
+this flag for the actions marked sensitive in that table.
+
+## 33. Secret handling (all areas)
+
+Every secret in this part (API keys, login files, git keys and tokens, SSH
+provider keys, cloud provider credentials, tracker tokens, help-channel
+tokens) is a row of `credentials` (4.1, 4.6) and is handled the same way.
+
+### 33.1 Data fields
+
+`credentials` (part 1, 4.1) gains the columns this part needs:
+
+| Column | Meaning |
+|---|---|
+| `id`, `tenant_id` | As in 4.1. `tenant_id` is null for an operator credential (20.1), which is encrypted under an operator data key wrapped by the same master key |
+| `kind` | `anthropic_api_key`, `claude_login`, `openai_api_key`, `git_ssh_key`, `git_token`, `ssh_provider_key`, `aws_access`, `gcp_service_account`, `env_secret` (agent kinds per CLOCHE-A244) |
+| `name` | Human label, unique per tenant, e.g. `anthropic-main`, `github-deploy` |
+| `ciphertext`, `nonce`, `key_version` | AES-256-GCM under the tenant data key (4.6, CLOCHE-A198) |
+| `fingerprint` | What may be shown: an API key's prefix and last 4 characters (`sk-ant-…QxA4`), an SSH key's SHA256 fingerprint, a token's last 4 characters, a login's account e-mail and plan if the login files carry them |
+| `public_part` | For SSH keys, the public key, derived from the pasted private key (CLOCHE-A247) and shown so it can be pasted into a deploy-key page. Not secret |
+| `env_name` | For `env_secret`, `git_token` and tracker tokens: the variable it is exposed as (`GH_TOKEN`, `JIRA_API_TOKEN`) |
+| `target` | Where it may be injected: `run` (agent containers), `host` (the tenant's host environment, 25.3), or both. Agent credentials default to both, because host agent steps (judges, DRAs) call agents too (25.4); git and tracker credentials are `host` only (CLOCHE-A228) |
+| `daily_cap`, `cap_unit` | Agent credentials only: the budget of 4.7 (CLOCHE-A189). `tokens` for API keys, `percent` (weekly usage) for logins. Every credential is a tenant credential: there is no per-member owner column (CLOCHE-A243) |
+| `created_at`, `created_by`, `replaced_at`, `replaced_by`, `last_used_at`, `last_checked_at`, `check_status` | Lifecycle and audit |
+
+### 33.2 Rules
+
+- **Write-only.** A secret field is an empty `type=password` input with
+  `autocomplete=off`, a text area for a pasted key (cleared after submit),
+  or a file upload. It is never pre-filled, and no API
+  returns secret material, to anyone, operators included (9.2, 4.6). The
+  page shows `fingerprint`, `public_part` and the lifecycle fields.
+  Replacing a secret is a new value in the same row; the old ciphertext is
+  overwritten in the same transaction.
+- **Transport.** Secrets travel only over the daemon's TLS listener
+  (11.3, CLOCHE-A220), in a JSON body, never in a URL or query string.
+- **Not logged.** Request bodies of credential routes are excluded from
+  access and debug logs; error messages name the credential, never echo the
+  value. The service decrypts a secret only to inject it (4.6, 25.3) or to
+  check it (33.3), and keeps plaintext out of the store's query logs.
+- **Use takes effect at next start.** A run container gets the credential
+  current at its start (4.6). A replaced host credential restarts the
+  tenant's host environment when it is next idle (25.3). The credential
+  page shows *"in use by 2 running runs; they keep the old value until they
+  end"*.
+- **Read-back from containers.** Login credentials are refreshed by the
+  agent CLI inside containers (36.4). When the daemon reads refreshed login
+  files back, it copies only regular, non-symlink files (`-f` and `! -L`,
+  req-a308) and ignores anything else.
+- **Recent login.** Creating, replacing and deleting a credential need the
+  recent authentication of 32.3 (CLOCHE-A249).
+- **Audit.** Create, replace, delete, check and failed decrypt are written
+  to `auth_events` (14) with the actor; operator actions in a tenant go to
+  both logs (9.1).
+
+### 33.3 Checks
+
+Saving a credential runs a **check** with a short timeout, and the page
+shows the result. A failed check warns; it does not block saving, because a
+key may be valid for a network the daemon cannot reach.
+
+| Kind | Check |
+|---|---|
+| `anthropic_api_key` | One minimal authenticated API request (models list) |
+| `claude_login` | `claude -p "/usage"` with the credential's auth directory, as `ClaudeReader` does (4.7); also fills the plan in `fingerprint` |
+| `git_ssh_key`, `git_token` | `git ls-remote` of each repo that names it |
+| `ssh_provider_key` | SSH connect to each host of the pools that use it, with their recorded host keys |
+| others | None; the page says *"not checked"* |
+
+A **Check now** button repeats it, and the daemon repeats it daily for
+credentials that are in use, so an expired key shows on the page before a
+run fails on it.
+
+### 33.4 Deleting a credential that is in use
+
+A credential is referenced by projects (default agent credential, git
+credential), linked repos, pools, tracker integrations and the host
+environment (25.3). Deleting one that is referenced is refused; the dialog
+lists every reference with a link, and the admin re-points them first.
+Runs in flight keep the copy they started with.
+
+## 34. Users and memberships
+
+### 34.1 What is already decided
+
+Part 2 fixes the model: users are daemon-wide accounts with a unique login
+handle (4.1); memberships carry one role, `admin`, `member` or `viewer`
+(CLOCHE-A214); a tenant keeps at least one `admin`; accounts are created by
+invitation with a one-time link valid 7 days, passwords are argon2id
+(CLOCHE-A215); resets are one-time links passed on by hand; an invited
+existing account just gets the membership (12.1, CLOCHE-A183); removing a
+member revokes their keys for that tenant, and suspending an account revokes
+all its keys and sessions (10.3). Operators create, suspend and delete
+accounts and set the operator flag (9.2, CLOCHE-A213).
+
+Part 4 adds the pages and two things part 2 left implicit:
+
+- **A tenant admin's invitation may create an account.** 12.1 lets a tenant
+  admin invite someone who has no account; accepting the link creates it.
+  That is the only way a non-operator creates an account. *(This reads
+  9.2's operator-only row "Create … user accounts" as covering accounts
+  made outside an invitation; 9.2 is not edited.)*
+- **Deleting an account keeps attribution.** A deleted account is
+  anonymised (handle replaced by `deleted-<id>`, password hash and sessions
+  removed, keys revoked) but its row stays, so run starters, revokers and
+  audit entries keep pointing at it (14).
+
+### 34.2 Data fields
+
+| Entity | Fields shown or edited |
+|---|---|
+| `users` | `handle` (unique, `[a-z0-9._-]{2,40}`), `display_name`, `operator` (flag, operator console only), `state` (`invited`, `active`, `suspended`, `deleted`), `created_at`, `last_login_at` |
+| `memberships` | `tenant_id`, `user_id`, `role`, `added_at`, `added_by` |
+| `invitations` (new) | `id`, `tenant_id` (null for an operator-made account with no tenant yet), `handle`, `role`, `token_hash` (SHA-256 of the link secret, like API keys 10.1), `created_by`, `expires_at` (7 days, 12.1), `accepted_at`, `revoked_at` |
+
+The link secret is shown once, when the invitation is made, with a copy
+button, because there is no e-mail (12.1). Re-issuing makes a new link and
+revokes the old one.
+
+### 34.3 Pages
+
+**Members** (`/t/<tenant>/settings/members`). Admins see the actions;
+members and viewers see the list only.
+
+```
+Members                                                        [+ Invite]
+───────────────────────────────────────────────────────────────────────────
+ Handle        Name            Role        Keys   Last login     
+ alice         Alice Moreau    admin  ▾     2     2 min ago      [⋯]
+ bob           Bob Tran        member ▾     1     3 days ago     [⋯]
+ carol         Carol Ndiaye    viewer ▾     0     never          [⋯]
+ ── Pending invitations ──────────────────────────────────────────────────
+ dan           —               member       —     expires in 6 d [copy link] [revoke]
+                                         [⋯] = Reset password · Show keys · Remove
+```
+
+- **Invite** opens a form: handle, role (at most the inviter's own, which
+  for an admin is any), and shows the one-time link after saving.
+- **Role** is a select; changing the last `admin` is refused with the
+  reason.
+- **Show keys** lists the member's API keys acting in this tenant (10.2)
+  with revoke buttons.
+- **Remove** revokes their keys for this tenant (10.3) and ends their
+  sessions' selection of this tenant.
+
+**Accounts** (`/admin/users`, operators). Every account on the daemon:
+handle, name, state, operator flag, tenants with roles, last login. Actions:
+create account (with an optional first tenant and role, yielding an
+invitation), reset password (link), suspend, reactivate, delete
+(anonymise), set or clear operator. Clearing the operator flag shows how
+many tenant keys it will demote (10.2).
+
+**Tenants** (`/admin/tenants`, operators). Slug, name, members, projects,
+state (`active`, `suspended`). Actions: create (slug, name, first admin by
+handle or by invitation, 9.2 "Add the first admin"), rename, suspend
+(refuses new runs and logins to that tenant; running runs finish), delete
+(only when it has no projects; purge them first).
+
+**Me** (`/me`). Own password, own sessions with "end", own API keys with
+create (shown once), rotate and revoke (10.3), and the CLI login approvals
+page of 11.2 (`/cli-login`).
+
+On a `single_user` daemon the Members page shows the one user, and the
+operator console shows one tenant; both work but nothing needs doing
+there.
+
+## 35. Projects
+
+### 35.1 What is already decided
+
+A project is a row with a Cloche project repo (`config_url`, `config_ref`)
+and a git credential (4.3); it always has a separate project repo
+(CLOCHE-A207) whose `[[repositories]]` in `config.toml` is the source of
+truth for linked code repos (CLOCHE-A197), mirrored read-only into
+`project_repos`. Git remotes only (CLOCHE-A196); local paths are accepted
+only on `single_user` daemons (CLOCHE-A206). Projects are **registered from the CLI**
+(`cloche init`, `cloche repo add`), which sends the daemon the repo URL
+(35.4, CLOCHE-A248); members trigger sync and edit a registered project's
+settings, and admins purge and delete (9.2). The linking UI edits
+`[[repositories]]` by committing to the tracked ref with the project's git
+credential (4.3, "Editing links").
+
+### 35.2 Data fields
+
+| Field | Stored in | Edited by the UI as |
+|---|---|---|
+| `slug`, `name` | `projects` | Text; slug unique per tenant, fixed after creation (URLs use it) |
+| `config_url`, `config_ref` | `projects` | Set by the CLI at registration; shown on the page. Editing the URL or branch is `cloche project set-remote`, also shown as a form on the page. Shared daemons refuse local paths and `file://` (4.3) |
+| `git_credential_id` | `projects` | Select from the tenant's `git_ssh_key` / `git_token` credentials |
+| `default_agent_credential_id` | `projects` | Select from the tenant's agent credentials (4.6), a login or an API key. Loop runs and manual runs use it alike (CLOCHE-A243) |
+| Linked repos: `name`, `url`, `ref`, `path`, `depends_on` | `[[repositories]]` in the project repo, mirrored in `project_repos` (CLOCHE-A197) | A form whose save is a **commit** to the project repo (35.3) |
+| Per-repo `git_credential_id` | `project_repos` (tenant data, 4.3) | Select; defaults to the project's |
+| Task tracker | `bind tasks = …` in the project repo (38) | Through the tracker page, also a commit |
+| `sync_state`, `last_synced_at`, `synced_commit`, `sync_error` | `projects` | Read-only |
+| `loop_enabled` | as today | The existing loop control |
+
+### 35.3 Commits from the UI
+
+Saving linked repos (or a tracker binding, 38.3) is a small structured edit
+of one file in the project repo, done by the daemon in its own clone of the
+project repo (4.3):
+
+1. Fetch the tracked ref. Parse `config.toml` (or `project.cloche`), apply
+   the edit to the parsed structure, and write it back, changing only the
+   affected table or line, so comments and other settings survive.
+2. Commit as the acting user's display name and handle, with the tenant's
+   git identity (tenant settings, 9.2) as committer, message
+   `cloche: <what changed> (via web UI)`.
+3. Push to the tracked ref with the project's git credential. If the push is
+   rejected because the ref moved, refetch and reapply once; if the file
+   changed in the same place, show the conflict and ask the user to reload.
+4. Sync (4.3), so `project_repos` reflects the commit.
+
+A project repo whose tracked ref is protected against direct pushes cannot
+be edited from the UI. The page then shows the change as a patch to apply by
+hand, with a copy button.
+
+### 35.4 Registering a project
+
+A project is created by the **CLI**, not the browser (CLOCHE-A248). The user
+runs `cloche init` in a new or empty directory, wherever they work, and it
+registers the project with a running daemon (4.4: `cloche init` registers
+the project in the user's tenant, over the CLI's API key, 10.1). The daemon
+therefore starts, and tenants and users are created (12.1, 34.3), with no
+projects at all. The daemon checks the registered URL against its rules
+(4.3), runs `ls-remote` with the project's git credential and looks for
+`.cloche/` on the branch. A non-empty repo without `.cloche/` is refused
+with a pointer to `cloche init` and `cloche project split` (4.3). The UI
+never commits a scaffold into an empty repo.
+
+*(Reading note: part 1 and 9.2 list "register a project" as a member action;
+that stays true, and it is the CLI's action. CLOCHE-A248's note says a
+project is created when the CLI registers it, and the ruling declines the
+web scaffold; part 4 therefore designs no "New project" form. If a form to
+register an existing repo from the browser is wanted later, it would call
+the same service method and need no new permission row.)*
+
+The Projects page of a tenant with none shows how to start, so a new tenant
+is not a dead end:
+
+```
+Projects                                                                  
+───────────────────────────────────────────────────────────────────────────
+  No projects yet.
+
+  Projects are created from the command line, where your project directory
+  lives:
+
+     cloche login https://cloche.acme.io --tenant platform
+     mkdir payments-cloche && cd payments-cloche
+     cloche init                       # registers it with this daemon
+     cloche repo add git@github.com:acme/payments.git
+
+  Credentials a project needs (git key, agent login) are added under
+  Settings ▸ Credentials, before or after.
+```
+
+A registered project that has no git credential, or no agent credential,
+shows that on its page and on the attention list until one is chosen
+(35.5, 36.4). `cloche init` accepts the name of an existing credential
+(`--git-credential`, `--agent-credential`) so a script can do it in one step;
+otherwise an admin selects them on the project page.
+
+### 35.5 Project page
+
+```
+Projects ▸ payments-api                       synced 2 min ago (a41c9e0) [Sync now]
+───────────────────────────────────────────────────────────────────────────
+ Project repo   git@github.com:acme/payments-cloche.git @ main     [Edit]
+ Git credential github-deploy                                       [Edit]
+ Agent          anthropic-main (API key) · cap 2M tokens/day        [Edit]
+ Task tracker   github-tasks · GH_TOKEN ✓ set                       [Change]
+
+ Code repos (from config.toml)                                    [+ Link repo]
+  name     url                                  ref   depends_on  credential
+  api      git@github.com:acme/payments.git     main  —           github-deploy  [⋯]
+  web      git@github.com:acme/payments-web.git main  api         github-web     [⋯]
+
+ ⚠ repo "api" still contains .cloche/ (stale since the split, CLOCHE-A211)
+
+ Danger zone   [Purge history]  [Delete project]
+```
+
+- **Link repo** opens a form (name, URL, ref, path, `depends_on`
+  multi-select, credential) and saves through 35.3.
+- The project repo, git credential and agent credential rows have an
+  **Edit** button that changes the setting through the service method the CLI
+  uses (`cloche project set-remote` for the repo). The page never creates a
+  project (35.4).
+- **Delete project** removes the project row, its clones and history
+  (purge, as today's `DELETE /api/projects/{name}`), after the
+  confirmation of 32.3. It never touches the remote repos.
+- Members see the page and can link repos and sync (9.2); the danger zone
+  is shown to admins only.
+
+## 36. LLM service credentials
+
+### 36.1 What is already decided
+
+Each tenant supplies its own agent credentials (CLOCHE-A188), encrypted
+under its data key (CLOCHE-A198); each has its own optional daily cap and
+usage tracking, measured from `/usage` for a login and from recorded token
+counts for an API key (4.7, CLOCHE-A189). A project names its default agent
+credential (4.6). Admins create, replace and delete credentials and set
+caps; members see that they exist (9.2). Every credential is the
+tenant's, logins included (CLOCHE-A243). Credentials reach run containers
+at start (4.6, 23.2) and the host environment at its start (25.3).
+
+### 36.2 Kinds and fields
+
+| Kind | Secret input | Injected as | Budget |
+|---|---|---|---|
+| `anthropic_api_key` | The key | `ANTHROPIC_API_KEY` in the container env, as `runtime.go` does today | Tokens per day (4.7) |
+| `claude_login` | Login files (36.4) | The filtered auth directory `authfiles.go` builds today, from the stored files instead of the daemon user's `~/.claude` (4.6) | Weekly-usage percent (4.7) |
+| `openai_api_key` (CLOCHE-A244) | The key | `OPENAI_API_KEY`, as `docs/agent-setup-codex.md` passes it today through `CLOCHE_EXTRA_ENV` | Tokens per day |
+| `env_secret` (agent, CLOCHE-A244) | A value and a variable name | That variable, for agents `generic` adapters run (`internal/adapters/agents/generic`) | Tokens per day if the step reports usage (`usage_command`) |
+
+These are the kinds of the first version (CLOCHE-A244): Anthropic, OpenAI
+and a generic named secret, which covers every agent Cloche runs today.
+Common fields are those of 33.1. An agent credential's `target` defaults to
+both run containers and the host environment.
+
+### 36.3 Page
+
+```
+Credentials                                         [+ Add credential ▾]
+───────────────────────────────────────────────────────────────────────────
+ AGENTS
+  anthropic-main   API key   sk-ant-…QxA4   cap 2M tok/day  used 41%  ✓ 1 h ago   [⋯]
+  team-max         login     team@acme.io (Max)   cap 80 %/wk  used 12%  ✓ 3 h ago [⋯]
+  openai-main      API key   sk-…9fKd       cap 1M tok/day  used 3%  ✓ 1 h ago   [⋯]
+ GIT
+  github-deploy    ssh key   SHA256:9f…c2   [copy public key]  3 projects       [⋯]
+  github-web       token     …7Hk1          GH host                1 project    [⋯]
+ HOST AND TRACKERS
+  gh-issues        env GH_TOKEN   …p0Qa     host                   tracker      [⋯]
+                                         [⋯] = Replace · Set cap · Check now · Delete
+```
+
+Add credential is a menu of kinds; each opens a form with the name, the
+secret input for that kind, the target, and the cap for agent kinds. A
+git or provider SSH key form has one input, a pasted private key (or a file
+upload); the daemon derives and shows the public key and fingerprint
+(CLOCHE-A247). It never generates a key, so Cloche's private keys come only
+from users, and the form says so. Adding a login is allowed to admins
+only, since every login is the tenant's (CLOCHE-A243); all of these need
+the recent login of 32.3.
+
+### 36.4 Without an API key: interactive login
+
+An API key is optional. A tenant that pays for agents through a Claude subscription instead uses
+a **login credential**:
+the files that `claude` writes when someone logs in interactively
+(`.credentials.json`, plus `settings.json` auth keys and `~/.claude.json`).
+Logging in is the user's job, because only they can complete the
+provider's browser sign-in; Cloche's job is to give them a place to do it,
+then store and inject the result.
+
+The login happens in either of two places (CLOCHE-A242); the user picks
+the one that suits them:
+
+1. **Log in from the web UI.** *Add credential ▸ Claude login* starts a
+   short-lived **login container** for the tenant (the `cloche-host` image,
+   on the tenant's host-environment placement, 25.2), runs `claude` in it
+   with an empty auth directory, and attaches the browser to its terminal
+   through the same PTY path `cloche console` uses today. The user follows
+   the sign-in link `claude` prints, pastes the code back, and quits. The
+   daemon then copies the auth files out (regular files only, req-a308),
+   encrypts them as a `claude_login` credential, and removes the container.
+   The container has no project files and no other credential, and is
+   stopped after 15 minutes either way.
+
+   ```
+   Add credential ▸ Claude login                                         
+   ───────────────────────────────────────────────────────────────────────
+    Name  [ alice-max        ]    Cap [ 80 ] % of weekly usage
+    ┌ login terminal ────────────────────────────────────────────────────┐
+    │ Welcome to Claude Code. Select login method: 1. Claude account     │
+    │ Browse to: https://claude.ai/oauth/authorize?code=…                │
+    │ Paste code here if prompted > ▌                                    │
+    └────────────────────────────────────────────────────────────────────┘
+    Status: waiting for sign-in · stops in 14:12        [Cancel] [Save]
+   ```
+
+2. **Import from the CLI.** `cloche credential import claude-login --name
+   alice-max` reads the caller's own `~/.claude` (the files `authfiles.go`
+   selects today) and uploads them over TLS. This is what `cloche init`
+   does on a laptop (4.6, CLOCHE-A184), and it suits users who already
+   logged in on their own machine.
+
+**Refresh.** Agent CLIs refresh their access token and rewrite the login
+files during a step. Because every container gets its own copy
+(`docs/agent-setup-claude.md`), the daemon reads the files back when a
+container or the host environment stops (regular files only, req-a308)
+and keeps the newest by the token expiry the file records. The daemon's
+daily check (33.3) refreshes a login that no run has used. A login that can
+no longer refresh fails its check, and the credential page and attention
+list say *"log in again"*.
+
+**No agent credential at all.** A run whose project has no usable agent
+credential is refused at start with *"no agent credential for project X:
+add an API key or log in (Settings ▸ Credentials)"*, and the attention list
+of the project shows the same. The daemon's own `ANTHROPIC_API_KEY` and
+`~/.claude` are never a fallback on a shared daemon (4.6).
+
+**Whose login it is.** A login is a tenant credential, added by an admin
+and assigned to projects like an API key (CLOCHE-A243). There are no
+personal logins, no owner column and no extra permission row: 9.2 is not
+changed. The consequence is plain and the page says it when a login is
+added: *"This subscription will pay for every run of the projects it is
+assigned to, started by anyone, including the loop."* The weekly-usage cap
+(36.2) is how a tenant limits that. A member who wants to use their own
+subscription may ask an admin to add it, or use a tenant of their own.
+
+## 37. Worker connections (runner pools)
+
+### 37.1 What is already decided
+
+Part 3 defines pools (20.2), runner types (20.1), enrolment (21.1), states
+(22.5) and the permission rows (9.2, added by part 3). Operators manage
+operator pools, which serve all tenants or a list (CLOCHE-A226). Tenant
+admins manage their tenant's own pools in the second phase
+(CLOCHE-A226). Members and viewers see the pools and runners serving their
+tenant by name and state only (20.2). `local`, `static` and `ssh` ship in
+v1; `aws` and `gcp` next (CLOCHE-A222). Provider credentials are
+credentials of the pool's owner and never reach a runner (20.1).
+
+### 37.2 Pages
+
+**Operator pools** (`/admin/pools`) and **tenant runners**
+(`/t/<tenant>/settings/runners`) are the same page with different scope:
+
+```
+Runners                                                       [+ New pool]
+───────────────────────────────────────────────────────────────────────────
+ Pool          type    owner      serves         runners   slots     state
+ local         local   operator   all · run,host  1/1      3/8 used  ok
+ build-boxes   ssh     operator   platform, ml    3/3      10/24     ok      [⋯]
+ ml-gpu        static  ml         ml · run        2/2      1/4       ok      [⋯]
+
+ build-boxes ▸ runners
+  runner     host           version  state  slots  environments          seen
+  r_7Q2M…    build-1.acme   1.9.0    busy   4/8    3 runs, host(platform) 2 s
+  r_K3PD…    build-2.acme   1.9.0    ready  0/8    —                     4 s   [Drain] [Revoke]
+                         [⋯] = Edit · Enrolment code · Drain all · Delete
+```
+
+- A tenant admin's page lists the operator pools that serve the tenant
+  (read-only, name and state) and, in the second phase, the tenant's own
+  pools with actions. Members and viewers see the same list without
+  actions or runner hostnames (20.2).
+- **Enrolment code** creates a one-time code (valid 1 hour, 21.1) and
+  shows it once with the `cloche-runner enrol <url> --code …` command to
+  copy, for `static` pools.
+- **Drain** and **Revoke** follow 24.3 and 21.3; revoke asks for
+  confirmation and lists the runs it will fail (CLOCHE-A224).
+- The `local` pool's row has an **Off** switch for operators,
+  `[runners] local_pool` (CLOCHE-A231). The page shows it as a daemon
+  setting, because it is one.
+
+### 37.3 New-pool form fields
+
+| Type | Fields |
+|---|---|
+| all | name, `serves` (run, host, both), `priority`, `slots_per_runner`; for operator pools, `tenants` (all, or a multi-select) |
+| `static` | none beyond these; runners join with enrolment codes |
+| `ssh` | host list (address, port, user), each host's recorded host key (fetched on add, shown as a fingerprint to confirm), the SSH provider key credential (`ssh_provider_key`), a pasted private key (CLOCHE-A247) |
+| `aws` (next) | region, launch template or AMI, instance type, subnet, security group, instance profile, `min_runners`, `max_runners`, `idle_timeout`, the `aws_access` credential |
+| `gcp` (next) | project, zone, image, machine type, network, service account, `min_runners`, `max_runners`, `idle_timeout`, the `gcp_service_account` credential |
+
+The form calls `RunnerProvider.Validate` (20.3) before saving and shows its
+error next to the field it names.
+
+**SSH keys are pasted** (CLOCHE-A247), for `ssh` pools and for git deploy
+keys in 35. The daemon does not generate keypairs. The user creates the key
+elsewhere and pastes the private key into the write-only field (33.2); the
+daemon derives the public key and fingerprint, shows them, and encrypts the
+private key. The private key therefore passes through the user's machine
+and clipboard, which the form notes, and which is a reason to use a key made
+for Cloche alone and scoped to one repo or host set. A passphrase-protected
+key is refused: the daemon cannot ask for the passphrase when it uses the
+key.
+
+## 38. Task system integrations
+
+### 38.1 What is already decided
+
+The daemon talks to a task system only through the six task slots
+(`docs/modules.md`, "Task trackers"), filled by `bind tasks = <module>` (a
+group bind) or per-slot binds in `.cloche/project.cloche`, by a vendored
+module under `.cloche/modules/`, or by the project's own workflows
+(`custom`). A module declares the variables it needs in
+`module.toml` `credentials` (for example `GH_TOKEN`) and the host binaries it
+needs in `requires`. Tracker slots run as host workflows, so on a shared
+daemon they run in the tenant's host environment (25), which holds the
+tenant's host credentials (25.3, CLOCHE-A228). Binds and modules live in
+the project repo, versioned with the workflows (as `[[repositories]]` does,
+CLOCHE-A197).
+
+### 38.2 What the UI manages
+
+An integration's configuration lives in two places (CLOCHE-A245): the bind
+and its non-secret settings stay in `project.cloche` (the UI edits them by
+commit, 35.3), and the secrets become tenant host credentials (`env_secret` with `env_name`, 33.1)
+that the host environment exposes as those variables. An "integration"
+is then not a new record: the page is a view over the project's binds, the
+modules present in the project repo, and the credentials their
+`credentials` lists name. This keeps one place for workflow wiring
+(CLOCHE-A197) and one place for secrets (4.6).
+
+The integrations page shows, per project:
+
+| Field | Source |
+|---|---|
+| Tracker kind | The module bound to the task slots: `beads-tasks`, `github-tasks`, another module, or `custom` (project workflows fill the slots; partial binds shown slot by slot) |
+| Module version | `.cloche/modules.lock` |
+| Settings | The bind's literal `env.*` settings (`docs/modules.md`, "Bind settings"), e.g. `GH_REPO`, `JIRA_PROJECT`. Non-secret only: `cloche validate` already warns when a bind sets a variable the module lists as a credential |
+| Credentials | Each name in the module's `credentials`, with ✓ when a tenant host credential exposes it, ✗ otherwise (this replaces `MissingCredentials`' check of the daemon environment on shared daemons) |
+| Requirements | The module's `requires`, checked against the tenant's host image (25.4) |
+| Health | The last `list-tasks` result: time, task count, or the failing step's output tail (as `cloche questions` reports a failed slot) |
+
+### 38.3 Page
+
+```
+Task trackers                                                               
+───────────────────────────────────────────────────────────────────────────
+ payments-api   github-tasks @3f2a1c   GH_REPO=acme/payments
+                credentials: GH_TOKEN ✓ (gh-issues)   requires: gh ✓ jq ✓
+                last list-tasks 1 min ago · 7 ready                     [Edit]
+ ml-pipeline    beads-tasks  @9d0e44   —
+                credentials: none      requires: bd ✓
+                last list-tasks 3 min ago · 2 ready                     [Edit]
+ legacy-ops     custom (project workflows)  list-tasks, claim-task, …   [Edit]
+
+ Edit ▸ payments-api
+  Tracker   (•) github-tasks  ( ) beads-tasks  ( ) custom
+            ( ) other module from the catalogue ▾
+  GH_REPO   [ acme/payments            ]
+  GH_TOKEN  [ gh-issues (…p0Qa) ▾ ]   [+ new credential]
+                                         [Cancel]  [Commit to main]
+```
+
+Changing the tracker writes `bind tasks = <module> { env.… = … }` (and
+adds the module with `cloche module add` semantics if it is not yet
+vendored) through 35.3. Choosing a credential creates or reuses an
+`env_secret` host credential with that `env_name`. `custom` removes the
+group bind and lists which slots the project's own workflows fill, and
+which are missing.
+
+**Catalogue.** The choices offered are the modules already vendored in the
+project, plus a daemon-wide catalogue of known modules (name, git URL,
+description, `credentials`, `requires`), which an operator maintains in the
+daemon config. `beads-tasks` and `github-tasks` are in it from this repo.
+`jira-tasks` and `linear-tasks` modules are **not written for v1**
+(CLOCHE-A246). The page ships with `beads-tasks`, `github-tasks` and
+`custom`, and lists anything else as "bring your own module": anyone may
+write one (six slots over the tracker's CLI or REST API, plus its
+`credentials`, e.g. `JIRA_API_TOKEN`, `LINEAR_API_KEY`), vendor it in the
+project or have the operator add it to the catalogue, and the page then
+treats it like the two shipped ones. Jira and Linear modules follow as
+separate tasks.
+
+### 38.4 Scope of a tracker credential
+
+A tracker credential is a tenant host credential, so every project of the
+tenant can see it in the tenant's one host environment (CLOCHE-A227). That
+is the same boundary the host environment already has for git keys
+(25.3); it is settled by CLOCHE-A227 and CLOCHE-A228, not asked again.
+Run containers never receive it (25.3).
+
+## 39. Permissions for the part 4 pages
+
+Every action below maps to an existing row of 9.2. Part 4 adds no row
+(CLOCHE-A243). Actions marked sensitive in 32.3 also need the recent login.
+
+| Page / action | viewer | member | admin | operator | 9.2 row |
+|---|---|---|---|---|---|
+| See Settings: Members list, Projects, Runners (names, state), Trackers, Credentials list (kind, name, fingerprint, last used) | ✓ | ✓ | ✓ | ✓ | View …; See that a credential exists |
+| Link repos, change a project's settings or tracker binding, sync (registering a project is the CLI's, 35.4) | | ✓ | ✓ | ✓ | Register a project, `set-remote`, `repo add`, trigger sync |
+| Delete or purge a project | | | ✓ | ✓ | Purge a project, delete a project |
+| Add, replace, delete tenant credentials; set caps; check | | | ✓ | ✓ | Create, replace, delete agent and git credentials |
+| Invite, remove, change roles; reset a member's password | | | ✓ | ✓ | Invite, remove members; change roles |
+| Service keys page | | | ✓ | ✓ | service keys |
+| General (help channels, git identity, concurrency, host Dockerfile, key max expiry) | | | ✓ | ✓ | Tenant settings |
+| Tenant's own pools (second phase) | | | ✓ | ✓ | own runner pools *(part 3)* |
+| Audit log of the tenant | | | ✓ | ✓ | (14: "tenant admins see their tenant's events") |
+| Operator console: tenants, accounts, operator pools, operator credentials, daemon audit | | | | ✓ | operator rows |
+| `/me` | ✓ | ✓ | ✓ | ✓ | Manage own API keys and own web sessions |
+
+A tracker binding is part of the project repo, so a member may change it,
+as a member may change any workflow by pushing; choosing among the tenant's
+*existing* credentials does not let a member read or create one.
+
+## 40. Open questions for part 4
+
+None. Questions T1 to T8 were asked in Saga batch CLOCHE-B55 and answered:
+
+- **T1** (CLOCHE-Q227, CLOCHE-A242): login in the web UI and by CLI import.
+  Applied in 36.4.
+- **T2** (CLOCHE-Q228, CLOCHE-A243): logins are tenant credentials only.
+  33.1, 35.2, 36.1, 36.3, 36.4, 39.
+- **T3** (CLOCHE-Q229, CLOCHE-A244): Anthropic, OpenAI and a generic named
+  secret. 33.1, 36.2.
+- **T4** (CLOCHE-Q230, CLOCHE-A245): binds in the repo, secrets in the
+  daemon. 38.2, 38.3.
+- **T5** (CLOCHE-Q231, CLOCHE-A246): Jira and Linear modules later. 31,
+  38.3.
+- **T6** (CLOCHE-Q232, CLOCHE-A247): SSH keys are pasted only. 33.1, 36.3,
+  37.3.
+- **T7** (CLOCHE-Q233, CLOCHE-A248): no web scaffold; the CLI registers
+  projects. 31, 35.1, 35.4.
+- **T8** (CLOCHE-Q234, CLOCHE-A249): recent login within 15 minutes. 32.3,
+  33.2.
+
+Settled without a question, because existing code, docs or rulings already
+decide them:
+
+- **Secrets are write-only for everyone**, operators included (9.2, 4.6),
+  encrypted under the tenant data key (CLOCHE-A198).
+- **Linked repos and tracker binds are edited by committing to the project
+  repo** (CLOCHE-A197, 4.3), and a protected branch gets a patch instead.
+- **Tracker credentials are tenant host credentials** visible to all of the
+  tenant's projects in its one host environment (CLOCHE-A227,
+  CLOCHE-A228; 38.4), never given to run containers.
+- **A tenant admin's invitation may create an account**, and deleting an
+  account anonymises it but keeps its row (12.1, 14; 34.1).
+- **Pool pages show what part 3's ownership rules allow** (CLOCHE-A226,
+  20.2); `local_pool` is a daemon setting shown, not a tenant setting
+  (CLOCHE-A231).
+- **No fallback to the daemon's own agent credentials** on a shared daemon
+  (CLOCHE-A188, 4.6).
+- **Login files read back from containers are regular files only**
+  (req-a308).
+- **Server-rendered pages in the existing adapter**, with one service
+  method per action shared by gRPC and HTTP (32.2), so the CLI can do
+  everything the UI does.
+
+## 41. Rulings applied (part 4)
+
+| Question | Ruling | Applied in |
+|---|---|---|
+| CLOCHE-Q227 Where does the interactive agent login happen? | CLOCHE-A242: both web and CLI | M5, 36.4 |
+| CLOCHE-Q228 Tenant or personal login? | CLOCHE-A243: tenant only | 33.1, 35.2, 36.1 to 36.4, 39 |
+| CLOCHE-Q229 Agent credential kinds | CLOCHE-A244: Anthropic, OpenAI, generic | 33.1, 36.2 |
+| CLOCHE-Q230 Where a tracker integration lives | CLOCHE-A245: binds in repo, secrets in daemon | 38.2, 38.3 |
+| CLOCHE-Q231 Jira and Linear modules in v1? | CLOCHE-A246: later; bring your own | 31, 38.3 |
+| CLOCHE-Q232 How SSH keys get in | CLOCHE-A247: paste only | 33.1, 36.3, 37.3 |
+| CLOCHE-Q233 Scaffold an empty repo from the UI? | CLOCHE-A248: no, CLI only; the daemon starts with no projects and the CLI registers them | 31, 35.1, 35.4 |
+| CLOCHE-Q234 Recent password for sensitive actions | CLOCHE-A249: yes, within 15 minutes | 32.3, 33.2 |
+
+Two readings the part states in the text: A248's note removes any browser
+"New project" form (35.4), and A243 means no row is added to 9.2 (39).
+
+Rulings of earlier parts that this part relies on are cited where used:
+CLOCHE-A183, CLOCHE-A184, CLOCHE-A188, CLOCHE-A189, CLOCHE-A196,
+CLOCHE-A197, CLOCHE-A198, CLOCHE-A206, CLOCHE-A207, CLOCHE-A211,
+CLOCHE-A213, CLOCHE-A214, CLOCHE-A215, CLOCHE-A222, CLOCHE-A224,
+CLOCHE-A226, CLOCHE-A227, CLOCHE-A228, CLOCHE-A231.
