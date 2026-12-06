@@ -369,8 +369,11 @@ data/*.csv
 - `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names a
   tracked path.
 
-Status: parsing and the warnings ship first; copying the files into the container is
-the next layer.
+The files are copied into `/workspace` at container start, after the project files,
+on both the live-copy and clean-snapshot paths, and are owned by the agent user.
+Files outside the run's repository selection or copy-only paths are not included. An
+`.cloche/overrides/` file at the same path wins. An included file left unchanged is
+dropped from the result branch; an edited one is kept.
 
 ## Repository Declarations
 
