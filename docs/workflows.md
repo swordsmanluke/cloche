@@ -1243,3 +1243,32 @@ cloche set review_feedback_path "$output"
 feedback_path=$(clo get review_feedback_path)
 cat "$feedback_path"
 ```
+
+## Git History (`git_history`)
+
+A step may set `git_history` to choose how much git history the workflow's
+container clone carries:
+
+```
+step investigate {
+  prompt      = file(".cloche/prompts/investigate.md")
+  git_history = "full"      # "shallow" (default) | "full"
+  results     = [success, fail]
+}
+```
+
+- `"shallow"` (the default when the key is absent): the container clones the
+  project at the base commit with `--depth 1`.
+- `"full"`: the container's repository has the full history up to the base commit
+  (for steps that run `git log`, `git blame` or `git bisect`).
+
+**One step's `"full"` applies to the whole workflow's container.** A workflow's
+steps share one container, so if any step sets `git_history = "full"`, every step
+in that workflow, including steps that say `"shallow"` or set nothing, runs in a
+container with full history.
+
+Any other value is rejected: `cloche validate` and the parser report the step name
+and the allowed values (`"shallow"` and `"full"`).
+
+> Status: the key is parsed, validated and resolved per workflow, and the result is
+> carried on the container config. Container creation does not act on it yet.

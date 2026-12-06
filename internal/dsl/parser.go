@@ -1100,6 +1100,9 @@ func (p *Parser) parseStepField(step *domain.Step, prefix string) error {
 		if key == "intent_tracking" && val != "true" && val != "false" {
 			return fmt.Errorf("line %d col %d: intent_tracking must be true or false, got %q", keyTok.Line, keyTok.Col, val)
 		}
+		if key == "git_history" && val != "shallow" && val != "full" {
+			return fmt.Errorf("line %d col %d: step %q: git_history must be \"shallow\" or \"full\", got %q", keyTok.Line, keyTok.Col, step.Name, val)
+		}
 		step.Config[key] = val
 	}
 

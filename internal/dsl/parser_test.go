@@ -1337,3 +1337,34 @@ func TestParseBindSettings_Errors(t *testing.T) {
 		assert.Error(t, err, src)
 	}
 }
+
+func gitHistoryWorkflow(val string) string {
+	line := ""
+	if val != "" {
+		line = "git_history = " + val
+	}
+	return `workflow w {
+  step build {
+    run = "make"
+    ` + line + `
+    results = [success, fail]
+  }
+  build:success -> done
+  build:fail -> abort
+}`
+}
+
+func TestParser_GitHistory(t *testing.T) {
+	for val, want := range map[string]string{`"full"`: "full", `"shallow"`: "shallow", "": ""} {
+		wf, err := dsl.Parse(gitHistoryWorkflow(val))
+		require.NoError(t, err, val)
+		assert.Equal(t, want, wf.Steps["build"].Config["git_history"], val)
+	}
+}
+
+func TestParser_GitHistoryInvalid(t *testing.T) {
+	_, err := dsl.Parse(gitHistoryWorkflow(`"bogus"`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `step "build"`)
+	assert.Contains(t, err.Error(), `"shallow" or "full"`)
+}

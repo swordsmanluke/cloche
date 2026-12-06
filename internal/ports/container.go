@@ -79,6 +79,11 @@ type ContainerConfig struct {
 	// Daemon-side lines about the attempt's services are appended to its
 	// full.log. Empty means they go to the daemon log only.
 	RunLogDir string
+	// GitHistory is the workflow's resolved clone depth ("shallow" or
+	// "full"; empty means shallow). Surfaced only: the container start does
+	// not act on it yet.
+	// TODO(wrapped_cloche-vnq L2): make container creation honour it.
+	GitHistory string
 }
 
 // LockedConfig is the locked-down container profile (autonomous-loop design,

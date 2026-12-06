@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -431,6 +432,51 @@ var knownStepConfigKeys = map[string]bool{
 	// intent_tracking = false opts a step out of $intent requirement
 	// injection and collect-sources mining
 	"intent_tracking": true,
+	// git_history = "shallow" | "full": how much git history the workflow's
+	// shared container clone carries (see ResolveGitHistory)
+	"git_history": true,
+}
+
+// Git history modes for a workflow's container clone.
+const (
+	GitHistoryShallow = "shallow"
+	GitHistoryFull    = "full"
+)
+
+// ValidateGitHistory returns an error for every step whose git_history is
+// neither "shallow" nor "full". An unset key is valid (it means shallow).
+func (w *Workflow) ValidateGitHistory() []string {
+	var errs []string
+	for _, name := range sortedStepNames(w.Steps) {
+		v, ok := w.Steps[name].Config["git_history"]
+		if !ok || v == GitHistoryShallow || v == GitHistoryFull {
+			continue
+		}
+		errs = append(errs, fmt.Sprintf(
+			"workflow %q: step %q: git_history must be %q or %q, got %q",
+			w.Name, name, GitHistoryShallow, GitHistoryFull, v))
+	}
+	return errs
+}
+
+// ResolveGitHistory returns the history mode for the workflow's container.
+// Steps share one container, so "full" if any step sets it, else "shallow".
+func (w *Workflow) ResolveGitHistory() string {
+	for _, s := range w.Steps {
+		if s.Config["git_history"] == GitHistoryFull {
+			return GitHistoryFull
+		}
+	}
+	return GitHistoryShallow
+}
+
+func sortedStepNames(steps map[string]*Step) []string {
+	names := make([]string, 0, len(steps))
+	for n := range steps {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // DeprecationWarnings returns non-fatal warnings about syntax that is accepted

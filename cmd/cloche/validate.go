@@ -313,6 +313,10 @@ func validateWorkflow(wfi *workflowFileInfo, clocheDir string) []string {
 		errs = append(errs, fmt.Sprintf("%s: %s", wfi.file, e))
 	}
 
+	for _, e := range wf.ValidateGitHistory() {
+		errs = append(errs, fmt.Sprintf("%s: %s", wfi.file, e))
+	}
+
 	// Terminal coverage: every path must eventually reach done or abort
 	termErrs := validateTerminalCoverage(wf, wfi.file)
 	errs = append(errs, termErrs...)

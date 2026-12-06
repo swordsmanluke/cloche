@@ -1339,6 +1339,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		TaskID:         d.taskID,
 		AttemptID:      d.attemptID,
 		NetworkAllow:   []string{"*"},
+		GitHistory:     wf.ResolveGitHistory(),
 		// Start agent in session mode (no workflow file argument) so it
 		// connects to the daemon via gRPC and waits for ExecuteStep commands.
 		Cmd: []string{"cloche-agent"},
