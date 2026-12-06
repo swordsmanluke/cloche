@@ -1,8 +1,7 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,13 +19,23 @@ func writeFiles(t *testing.T, root string, paths ...string) {
 	}
 }
 
+// tarFiles lists the files under projDir that the patterns keep, as a map from
+// slash path to content (the .clocheinclude scope uses these patterns).
 func tarFiles(t *testing.T, projDir string, patterns []ignorePattern) map[string]string {
 	t.Helper()
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	require.NoError(t, writeTarFromProject(tw, projDir, patterns))
-	require.NoError(t, tw.Close())
-	files, _ := collectTarEntries(t, &buf)
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(projDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(projDir, p)
+		rel = filepath.ToSlash(rel)
+		if !excludedFromCopy(patterns, rel) {
+			b, _ := os.ReadFile(p)
+			files[rel] = string(b)
+		}
+		return nil
+	}))
 	return files
 }
 

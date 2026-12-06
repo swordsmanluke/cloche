@@ -1891,12 +1891,14 @@ func (s *ClocheServer) launchResumeContainer(run *domain.Run, image string, cmd 
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:        image,
 		WorkflowName: run.WorkflowName,
-		ProjectDir:   run.ProjectDir,
-		RunID:        run.ID,
-		TaskID:       run.TaskID,
-		AttemptID:    run.AttemptID,
-		NetworkAllow: []string{"*"},
-		Cmd:          cmd,
+		// No ProjectDir: the committed image already holds the workspace.
+		// HostProjectDir only names where the run directory mount comes from.
+		HostProjectDir: run.ProjectDir,
+		RunID:          run.ID,
+		TaskID:         run.TaskID,
+		AttemptID:      run.AttemptID,
+		NetworkAllow:   []string{"*"},
+		Cmd:            cmd,
 	})
 	if err != nil {
 		run.Fail(fmt.Sprintf("failed to start resume container: %v", err))
@@ -1999,20 +2001,17 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		}
 	}
 
-	// Seed the container from a CLEAN per-run snapshot of the project at
-	// baseSHA rather than the live working tree. Host workflow steps mutate the
-	// shared working tree (git checkout, etc.); copying the live tree would
-	// leak a stale/dirty state into the container, which then commits and
-	// finalizes it back over main. The snapshot is the tracked tree exactly as
-	// committed at baseSHA — no working-tree mutations, no untracked files.
+	// Seed the container by pushing the project's tracked tree as committed at
+	// baseSHA, never the live working tree: host workflow steps mutate it (git
+	// checkout, etc.), and a stale or dirty state in the container would be
+	// committed and finalized back over main. Uncommitted and untracked host
+	// files reach the container only when .clocheinclude names them.
 	//
-	// run.ProjectDir stays req.ProjectDir; only the container seed source
-	// changes. On any failure (non-git dir, empty baseSHA, archive error) we
-	// fall back to the live tree so nothing breaks.
-	seedDir := req.ProjectDir
+	// run.ProjectDir stays req.ProjectDir. Without a base commit the runtime
+	// fails the start (CLOCHE-A236).
 	children, childErr := childRepoSeeds(req.ProjectDir)
 	if childErr != nil {
-		log.Printf("run %s: %v; seeding container from live tree", runID, childErr)
+		log.Printf("run %s: %v; the container start will fail without a seed", runID, childErr)
 		baseSHA = ""
 	}
 	// Narrow the copy to the repos the attempt selected. The request's list was
@@ -2034,35 +2033,20 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		log.Printf("run %s: %v", runID, selErr)
 		return
 	}
-	liveOnly := listsRootRepo(children)
 	children = filterChildSeeds(children, sel.CopyNames())
 	var containerEnv []string
 	if names := sel.CopyNames(); names != nil {
 		containerEnv = append(containerEnv, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}
-	if liveOnly {
-		log.Printf("run %s: %s lists its root repo, seeding container from live tree", runID, req.ProjectDir)
-	} else if baseSHA != "" {
-		snapDir, cleanup, snapErr := materializeCleanSnapshot(ctx, req.ProjectDir,
-			RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children,
-			workflowGitHistory(req.ProjectDir, workflowName))
-		if snapErr != nil {
-			log.Printf("run %s: clean snapshot at %s failed, falling back to live tree: %v", runID, baseSHA, snapErr)
-		} else {
-			seedDir = snapDir
-			// copyProjectToContainer runs synchronously inside Start, so the
-			// snapshot is fully consumed by the time Start returns.
-			defer cleanup()
-		}
-	} else {
-		log.Printf("run %s: no baseSHA resolved for %s, seeding container from live tree", runID, req.ProjectDir)
-	}
+	pushSeed := buildPushSeed(req.ProjectDir, RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children,
+		workflowGitHistory(req.ProjectDir, workflowName))
 
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:          image,
 		WorkflowName:   workflowName,
-		ProjectDir:     seedDir,
+		ProjectDir:     req.ProjectDir,
 		HostProjectDir: req.ProjectDir,
+		SeedPush:       pushSeed,
 		RunID:          runID,
 		TaskID:         taskID,
 		AttemptID:      attemptID,
@@ -4011,13 +3995,12 @@ func (s *ClocheServer) daemonExecutorFor(projectDir, taskID, attemptID string) e
 		image = projCfg.Daemon.Image
 	}
 	// Capture the seed state (parent HEAD + nested repo HEADs) before any host
-	// step runs. If a declared nested repo can't be seeded, disable the clean
-	// snapshot entirely so container copies fall back to the live tree rather
-	// than silently omitting the repo.
+	// step runs. If a declared nested repo can't be seeded, drop the base so a
+	// container start fails (CLOCHE-A236) rather than silently omit the repo.
 	seed := captureRepoSeed(projectDir)
 	seedChildren, seedErr := childRepoSeeds(projectDir)
 	if seedErr != nil {
-		log.Printf("daemon executor: %v; container sub-workflows will seed from the live tree", seedErr)
+		log.Printf("daemon executor: %v; container starts will fail without a seed", seedErr)
 		seed = RepoSeed{}
 		seedChildren = nil
 	}
@@ -5317,9 +5300,16 @@ func (s *ClocheServer) Console(stream pb.ClocheService_ConsoleServer) error {
 	shortID := domain.GenerateAttemptID()
 	containerName := "console-" + shortID
 
+	// The console works on the project as committed at HEAD (plus its
+	// .clocheinclude files), like a run: the live tree is never copied in.
+	consoleChildren, childErr := childRepoSeeds(projectDir)
+	if childErr != nil {
+		return fmt.Errorf("preparing console workspace: %w", childErr)
+	}
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:       image,
 		ProjectDir:  projectDir,
+		SeedPush:    buildPushSeed(projectDir, captureRepoSeed(projectDir), consoleChildren, domain.GitHistoryShallow),
 		RunID:       containerName,
 		Interactive: true,
 		Cmd:         []string{agentCmd},

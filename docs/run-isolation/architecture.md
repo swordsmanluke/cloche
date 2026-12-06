@@ -35,73 +35,48 @@ fast-forward refspec push.
 The numbered edges correspond to the sections below. The two green "page" nodes are
 the isolation boundaries; the blue shared checkout is **never mutated** by a run.
 
-## 3. Input isolation — clean per-run container snapshot (v3.18.0, v3.18.9/v3.19.0)
+## 3. Input isolation — push the base commit (git transport 4)
 
 When the daemon launches a container, it records the base commit (and, for any
-nested `[[repositories]]` checkouts, their commits too) and seeds `/workspace`
-from a **clean local git clone pinned at that state**, not the live tree.
+nested `[[repositories]]` checkouts, their commits too) and seeds `/workspace` by
+**pushing that commit** into a repository initialised inside the started container.
+There is no host-side checkout or copy of the repository, and no fallback to the live
+tree: if the push fails, the run fails (CLOCHE-A236). Design:
+[plans/2026-12-06-git-transport-design.md](../plans/2026-12-06-git-transport-design.md)
+§2.2.
 
-- `baseSHA := gitHEAD(req.ProjectDir)` — `internal/adapters/grpc/server.go:1495`
-  (`gitHEAD` is `git rev-parse HEAD`, `server.go:3961`).
-- `children, childErr := childRepoSeeds(req.ProjectDir)` (`server.go:1524`)
-  resolves the project's `[[repositories]]` entries into per-checkout seeds;
-  if a declared checkout can't be seeded, `baseSHA` is cleared so the whole
-  snapshot is skipped rather than silently omitting the repo.
-- The seed block — `server.go:1523-1539`:
+- `baseSHA := gitHEAD(req.ProjectDir)` and `childRepoSeeds(req.ProjectDir)` in
+  `launchAndTrack` (`internal/adapters/grpc/server.go`) pin the base and each nested
+  checkout. A declared checkout that can't be seeded clears the base, so the start
+  fails instead of silently omitting the repo. `buildPushSeed`
+  (`internal/adapters/grpc/repo_seed.go`) turns them into a `ports.PushSeed`.
+- `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
+  `docker start`: `git init` as the agent user, a host `git push` from a throwaway
+  scoped repo (alternates to the live object store, a `shallow` file naming the pushed
+  tip) over `ext::docker exec -i -u agent <c> git %s /workspace`, then
+  `git checkout -f`. Each selected nested repo gets the same in its own directory.
+  The container holds the tip only: no older history, no other run's objects (G8).
+- **Exclusions.** A push cannot filter paths. When `.clocheignore`, `ExcludePaths` or
+  `CopyOnly` hide tracked paths, the host builds a *seed commit* in the scoped repo
+  (the base tree minus those paths, the base commit's own parents, the shallow mark on
+  it) and pushes that. The excluded blobs never reach the container; its `HEAD` is the
+  synthetic commit.
+- **Start order.** create, start, running check, seed, then the small copies
+  (`.clocheinclude` files, overrides and their manifest, external-module dirs, the
+  prompt, auth), each handed to the agent user, and last the ready marker. The start
+  wrapper waits for that marker before it locks a DRA's `/workspace` down or execs
+  `cloche-agent`, so the agent touches nothing in `/workspace` before its first step.
+  The wrapper no longer runs `chown -R agent:agent /workspace`.
+- Resume from a committed image has no project dir: the image holds the workspace, and
+  nothing is seeded. Interactive consoles are seeded at start and released on attach.
 
-  ```go
-  // Seed the container from a CLEAN per-run snapshot of the project at
-  // baseSHA rather than the live working tree. Host workflow steps mutate the
-  // shared working tree (git checkout, etc.); copying the live tree would
-  // leak a stale/dirty state into the container, which then commits and
-  // finalizes it back over main.
-  children, childErr := childRepoSeeds(req.ProjectDir)
-  if childErr != nil {
-      baseSHA = ""
-  }
-  if baseSHA != "" {
-      snapDir, cleanup, snapErr := materializeCleanSnapshot(ctx, req.ProjectDir,
-          RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children)
-      if snapErr != nil {
-          log.Printf("run %s: clean snapshot at %s failed, falling back to live tree: %v", runID, baseSHA, snapErr)
-      } else {
-          seedDir = snapDir
-          defer cleanup()
-      }
-  }
-  ```
+The pushed tree is the tracked tree as committed at the pinned SHA: no working-tree
+mutations, no untracked or gitignored files from the live tree, except those named in
+`.clocheinclude`. (Before git transport 4, the base was a local `git clone` of the
+project into a temp dir that was then copied in, with a fallback to copying the live
+tree on any error; before v3.18.10 it was a bare `git archive`.)
 
-- `materializeCleanSnapshot(ctx, projectDir, seed, children)` —
-  `internal/adapters/grpc/snapshot_input.go:50` — makes a local `git clone
-  --no-checkout` of `projectDir` into a temp dir via `cloneAt`
-  (`snapshot_input.go:82`; the object store is hardlinked, so it's cheap even
-  for large repos) and checks out `seed.SHA`, landing on `seed.Branch` when set
-  rather than a detached HEAD. Each entry in `children` (a nested
-  `[[repositories]]` checkout, invisible to the parent repo because its path is
-  gitignored) is cloned separately into the snapshot at its declared path via
-  the same mechanism. The temp dir is what gets copied into the container; it
-  is removed after `container.Start` returns.
-- `childRepoSeeds(projectDir)` — `snapshot_input.go:128` resolves the project's
-  `[[repositories]]` entries into `ChildRepoSeed{Path, Seed}` pairs via
-  `nestedRepoSeed`/`captureRepoSeed` (`snapshot_input.go:103,160`). A declared
-  repo that doesn't exist on disk yet is skipped; one that exists but isn't a
-  git checkout with a resolvable HEAD is an **error**, so the caller falls back
-  to the live tree rather than silently shipping a snapshot missing that repo.
-
-Cloning rather than the earlier `git archive`-based approach keeps `.git`
-present in the snapshot — workflow steps run `git` commands inside the
-container (e.g. committing a report), which a bare archived tree broke
-(`fatal: not a git repository`). The clone only ever contains the tracked
-tree as committed at the pinned SHA — no working-tree mutations, no
-untracked/gitignored files from the live tree (aside from declared child
-repos, which are seeded explicitly). On any error (non-git dir, empty
-`baseSHA`, a declared child repo that fails to clone) it **falls back to the
-live tree** so nothing breaks. (Through v3.18.8 this snapshot was a bare
-`git archive` extraction, which omitted `.git` entirely and broke any step
-that ran git inside the container — fixed in v3.18.10. Nested
-`[[repositories]]` checkouts were added in v3.18.9.)
-
-### 3a. Same protection for host-workflow container sub-workflows (v3.18.5, v3.18.9/v3.19.0)
+### 3a. Same protection for host-workflow container sub-workflows
 
 §3 covers the top-level `launchAndTrack` path. A **host** workflow (a `host { }`
 block, see [workflows.md](../workflows.md#workflow-level-configuration-blocks)) can
@@ -113,22 +88,18 @@ That path used to seed the container from the live `projectDir`, so it inherited
 whatever branch happened to be checked out at that moment — the same class of bug
 as §1, one level down.
 
-- `daemonExecutorFor` (`server.go:3413`) captures `ContainerSeed: captureRepoSeed(projectDir)`
-  and `ContainerSeedChildren: childRepoSeeds(projectDir)` when it builds the
+- `daemonExecutorFor` captures `ContainerSeed: captureRepoSeed(projectDir)` and
+  `ContainerSeedChildren: childRepoSeeds(projectDir)` when it builds the
   `DaemonExecutor`, i.e. before any host step of that run has executed; the same
-  capture happens in `daemonExecutorForResume` (`park.go:129-130`) for the park/resume
-  path. If a declared nested repo can't be seeded, both are cleared so the clean
-  snapshot is disabled entirely for that executor rather than silently omitting
-  the repo.
-- `DaemonExecutor.containerProjectDir(ctx)` (`executor.go:185`) lazily materializes
-  a `materializeCleanSnapshot` at that seed on first container sub-workflow dispatch,
-  memoizes the directory, and returns it in place of the live `projectDir`; on
-  failure it logs and falls back to the live tree, mirroring §3. The snapshot is
-  removed in `DaemonExecutor.Close` (`executor.go:220`).
-- `executeContainerStep` (`executor.go:610`) uses `containerProjectDir(ctx)` instead
-  of `d.projectDir` when building the container's `ProjectDir`.
-- Callers that don't set `ContainerSeed` (non-git projects, most tests) get the
-  pre-fix behavior: `containerProjectDir` returns the live `projectDir` unchanged.
+  capture happens in `daemonExecutorForResume` (`park.go`) for the park/resume
+  path. If a declared nested repo can't be seeded, both are cleared and the
+  container start fails.
+- `DaemonExecutor.pushSeedFor` builds the `PushSeed` from that pinned state and the
+  attempt's repo selection; `executeContainerStep` sets it on the container config
+  with the live project dir (read only for `.clocheignore`, overrides and
+  `.clocheinclude`).
+- Callers that don't set `ContainerSeed` (non-git projects, most tests) have no base
+  to push; a real container start then fails with CLOCHE-A236.
 
 ## 4. Execution — per-step workspace snapshots
 

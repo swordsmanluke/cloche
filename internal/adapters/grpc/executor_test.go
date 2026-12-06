@@ -631,7 +631,7 @@ func TestDaemonExecutorFor_SetsContainerSeedSHA(t *testing.T) {
 
 // TestDaemonExecutorFor_NonGitProject verifies that non-git project
 // directories don't break daemonExecutorFor — ContainerSeedSHA stays empty
-// and containerProjectDir falls back to the live directory.
+// and no push seed is built (the runtime then fails the start).
 func TestDaemonExecutorFor_NonGitProject(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -646,7 +646,9 @@ func TestDaemonExecutorFor_NonGitProject(t *testing.T) {
 	de, ok := exec.(*DaemonExecutor)
 	require.True(t, ok)
 	assert.Empty(t, de.containerSeed.SHA)
-	assert.Equal(t, tmpDir, de.containerProjectDir(context.Background(), nil))
+	sel, err := de.attemptRepoSelection(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, de.pushSeedFor(nil, sel))
 }
 
 // blockingWait provides a Wait that blocks until Stop signals the container
@@ -1600,37 +1602,36 @@ func gitCmd(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestDaemonExecutor_ContainerProjectDir_NoSeedSHA verifies that when no
-// ContainerSeedSHA is configured (e.g. non-git projects, or callers that
-// don't opt in), containerProjectDir returns the live projectDir unchanged —
-// preserving the pre-fix behavior.
-func TestDaemonExecutor_ContainerProjectDir_NoSeedSHA(t *testing.T) {
-	tmpDir := t.TempDir()
-	de := NewDaemonExecutor(DaemonExecutorConfig{ProjectDir: tmpDir})
-
-	assert.Equal(t, tmpDir, de.containerProjectDir(context.Background(), nil))
+// seedFor is the push seed the executor builds for wf under its attempt's repo
+// selection.
+func seedFor(t *testing.T, de *DaemonExecutor, wf *domain.Workflow) *ports.PushSeed {
+	t.Helper()
+	sel, err := de.attemptRepoSelection(context.Background())
+	require.NoError(t, err)
+	return de.pushSeedFor(wf, sel)
 }
 
-// TestDaemonExecutor_ContainerProjectDir_SurvivesLaterCheckout is the
-// regression test for the "project copy into sub-workflow containers misses
-// files" bug: a host workflow step (e.g. vertical-prepare-design-branch.sh)
-// runs `git checkout -B <branch> <base>` directly against the shared project
-// working tree before a later step dispatches a container sub-workflow. If
-// the container copy reads the live tree at that point, it inherits whatever
-// happens to be checked out — which can be missing files that existed when
-// the run started. containerProjectDir must instead snapshot the SHA
-// projectDir was at when the executor was built, before any step ran.
-func TestDaemonExecutor_ContainerProjectDir_SurvivesLaterCheckout(t *testing.T) {
+// With no pinned base (a non-git project, or callers that don't opt in) there is
+// nothing to push, and the start fails in the runtime rather than copying the
+// live tree.
+func TestDaemonExecutor_PushSeedFor_NoSeedSHA(t *testing.T) {
+	de := NewDaemonExecutor(DaemonExecutorConfig{ProjectDir: t.TempDir()})
+	assert.Nil(t, seedFor(t, de, nil))
+}
+
+// TestDaemonExecutor_PushSeedFor_SurvivesLaterCheckout is the regression test
+// for the "project copy into sub-workflow containers misses files" bug: a host
+// workflow step (e.g. vertical-prepare-design-branch.sh) runs
+// `git checkout -B <branch> <base>` directly against the shared project working
+// tree before a later step dispatches a container sub-workflow. The seed must
+// name the SHA projectDir was at when the executor was built, before any step
+// ran, whatever the live tree has checked out by then.
+func TestDaemonExecutor_PushSeedFor_SurvivesLaterCheckout(t *testing.T) {
 	tmpDir := t.TempDir()
 	gitCmd(t, tmpDir, "init")
-
-	// Commit 1: only the file that predates the run's new addition.
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "develop.cloche"), []byte("old"), 0644))
 	gitCmd(t, tmpDir, "add", "develop.cloche")
 	gitCmd(t, tmpDir, "commit", "-m", "commit1")
-
-	// Commit 2: the new file that must survive into the container copy —
-	// present on disk when "cloche run vertical" is invoked.
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "vertical.cloche"), []byte("new"), 0644))
 	gitCmd(t, tmpDir, "add", "vertical.cloche")
 	gitCmd(t, tmpDir, "commit", "-m", "commit2")
@@ -1638,72 +1639,34 @@ func TestDaemonExecutor_ContainerProjectDir_SurvivesLaterCheckout(t *testing.T) 
 
 	de := NewDaemonExecutor(DaemonExecutorConfig{
 		ProjectDir:    tmpDir,
-		ContainerSeed: RepoSeed{SHA: seedSHA},
+		ContainerSeed: RepoSeed{SHA: seedSHA, Branch: "main"},
 	})
-
-	// Simulate a host step (vertical-prepare-design-branch.sh) checking out a
-	// branch based on the pre-vertical.cloche commit, directly on the shared
-	// working tree — exactly what happens between "prepare-design-branch" and
-	// "bdd-test-plan" in vertical.cloche.
 	gitCmd(t, tmpDir, "checkout", "-B", "vertical/feat/design", "HEAD~1")
-	require.NoFileExists(t, filepath.Join(tmpDir, "vertical.cloche"),
-		"sanity check: checkout should have removed vertical.cloche from the live tree")
+	require.NoFileExists(t, filepath.Join(tmpDir, "vertical.cloche"))
 
-	seedDir := de.containerProjectDir(context.Background(), nil)
-	assert.NotEqual(t, tmpDir, seedDir, "should return a snapshot dir, not the live (mutated) tree")
-	assert.FileExists(t, filepath.Join(seedDir, "vertical.cloche"),
-		"container copy must still see files present when the run started, despite the later checkout")
-	assert.FileExists(t, filepath.Join(seedDir, "develop.cloche"))
-
-	de.Close(true)
-	assert.NoDirExists(t, seedDir, "Close should clean up the snapshot dir")
+	seed := seedFor(t, de, nil)
+	require.NotNil(t, seed)
+	assert.Equal(t, seedSHA, seed.BaseSHA, "the pinned base, not what the live tree has now")
+	assert.Equal(t, tmpDir, seed.RepoDir)
+	assert.Equal(t, "main", seed.Branch)
+	assert.False(t, seed.FullHistory)
+	// The commit it names still holds the file the checkout removed.
+	assert.Contains(t, gitCmd(t, tmpDir, "ls-tree", "--name-only", seed.BaseSHA), "vertical.cloche")
 }
 
-// TestDaemonExecutor_ContainerProjectDir_Memoized verifies the snapshot is
-// only materialized once per executor and reused across calls (each
-// container sub-workflow step in an attempt calls containerProjectDir again).
-func TestDaemonExecutor_ContainerProjectDir_Memoized(t *testing.T) {
-	tmpDir := t.TempDir()
-	gitCmd(t, tmpDir, "init")
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0644))
-	gitCmd(t, tmpDir, "add", "a.txt")
-	gitCmd(t, tmpDir, "commit", "-m", "init")
-	seedSHA := gitCmd(t, tmpDir, "rev-parse", "HEAD")
-
-	de := NewDaemonExecutor(DaemonExecutorConfig{
-		ProjectDir:    tmpDir,
-		ContainerSeed: RepoSeed{SHA: seedSHA},
-	})
-
-	first := de.containerProjectDir(context.Background(), nil)
-	second := de.containerProjectDir(context.Background(), nil)
-	assert.Equal(t, first, second, "the snapshot should be materialized once and reused")
+func TestDaemonExecutor_PushSeedFor_FullHistoryWorkflow(t *testing.T) {
+	de := NewDaemonExecutor(DaemonExecutorConfig{ProjectDir: t.TempDir(), ContainerSeed: RepoSeed{SHA: "abc"}})
+	wf := &domain.Workflow{Name: "develop", Location: domain.LocationContainer,
+		Steps: map[string]*domain.Step{"a": {Name: "a", Config: map[string]string{"git_history": domain.GitHistoryFull}}}}
+	assert.True(t, seedFor(t, de, wf).FullHistory)
+	assert.False(t, seedFor(t, de, &domain.Workflow{Name: "x"}).FullHistory)
 }
 
-// TestDaemonExecutor_ContainerProjectDir_InvalidSHAFallsBack verifies that a
-// bad seed SHA (snapshot creation failure) falls back to the live projectDir
-// instead of breaking the container copy entirely.
-func TestDaemonExecutor_ContainerProjectDir_InvalidSHAFallsBack(t *testing.T) {
-	tmpDir := t.TempDir()
-	gitCmd(t, tmpDir, "init")
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0644))
-	gitCmd(t, tmpDir, "add", "a.txt")
-	gitCmd(t, tmpDir, "commit", "-m", "init")
-
-	de := NewDaemonExecutor(DaemonExecutorConfig{
-		ProjectDir:    tmpDir,
-		ContainerSeed: RepoSeed{SHA: "not-a-real-sha"},
-	})
-
-	assert.Equal(t, tmpDir, de.containerProjectDir(context.Background(), nil))
-}
-
-// TestDaemonExecutor_ExecuteContainerStep_UsesSnapshotProjectDir exercises
-// the fix through the full Execute path (not just containerProjectDir
-// directly): a container sub-workflow step must receive the pre-run snapshot
-// as ProjectDir, not the live tree, even after it's been checked out
-// elsewhere by an earlier host step.
-func TestDaemonExecutor_ExecuteContainerStep_UsesSnapshotProjectDir(t *testing.T) {
+// TestDaemonExecutor_ExecuteContainerStep_PushesPinnedBase exercises the full
+// Execute path: a container sub-workflow step receives the pre-run base as its
+// seed and the live project dir, even after an earlier host step checked
+// something else out.
+func TestDaemonExecutor_ExecuteContainerStep_PushesPinnedBase(t *testing.T) {
 	tmpDir := t.TempDir()
 	gitCmd(t, tmpDir, "init")
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "develop.cloche"), []byte("old"), 0644))
@@ -1713,23 +1676,16 @@ func TestDaemonExecutor_ExecuteContainerStep_UsesSnapshotProjectDir(t *testing.T
 	gitCmd(t, tmpDir, "add", "vertical.cloche")
 	gitCmd(t, tmpDir, "commit", "-m", "commit2")
 	seedSHA := gitCmd(t, tmpDir, "rev-parse", "HEAD")
-
-	containerWF := buildContainerWFForTest("develop")
-	allWFs := map[string]*domain.Workflow{"develop": containerWF}
 
 	rt := &recordingContainerRuntime{}
-	pool := docker.NewContainerPool(rt)
-
 	de := NewDaemonExecutor(DaemonExecutorConfig{
-		Pool:          pool,
+		Pool:          docker.NewContainerPool(rt),
 		ProjectDir:    tmpDir,
 		ContainerSeed: RepoSeed{SHA: seedSHA},
 		TaskID:        "task-1",
 		AttemptID:     "att-1",
-		AllWFs:        allWFs,
+		AllWFs:        map[string]*domain.Workflow{"develop": buildContainerWFForTest("develop")},
 	})
-
-	// Host step mutates the shared tree before the container step runs.
 	gitCmd(t, tmpDir, "checkout", "-B", "vertical/feat/design", "HEAD~1")
 
 	step := &domain.Step{
@@ -1738,30 +1694,62 @@ func TestDaemonExecutor_ExecuteContainerStep_UsesSnapshotProjectDir(t *testing.T
 		Results: []string{"success", "fail"},
 		Config:  map[string]string{"workflow_name": "develop"},
 	}
-	mainWF := buildHostWFForTest("main")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-
-	_, _ = de.Execute(engine.WithWorkflow(ctx, mainWF), step)
+	_, _ = de.Execute(engine.WithWorkflow(ctx, buildHostWFForTest("main")), step)
 
 	require.True(t, rt.startCalled)
-	assert.NotEqual(t, tmpDir, rt.lastConfig.ProjectDir)
-	assert.FileExists(t, filepath.Join(rt.lastConfig.ProjectDir, "vertical.cloche"),
-		"the container should be seeded from the pre-run snapshot, not the live checked-out tree")
+	require.NotNil(t, rt.lastConfig.SeedPush)
+	assert.Equal(t, seedSHA, rt.lastConfig.SeedPush.BaseSHA)
+	assert.Equal(t, tmpDir, rt.lastConfig.SeedPush.RepoDir)
+	assert.Equal(t, tmpDir, rt.lastConfig.ProjectDir, "the live root, read for .clocheignore, overrides and .clocheinclude only")
 }
 
-// TestDaemonExecutor_ContainerProjectDir_ScopesReposPerAttempt verifies that an
-// attempt's selected repos restrict which nested [[repositories]] checkouts are
-// materialized into its container seed snapshot, and that an attempt with no
-// list gets them all.
-func TestDaemonExecutor_ContainerProjectDir_ScopesReposPerAttempt(t *testing.T) {
+// A run whose .clocheignore hides a tracked path is still pushed: the seed names
+// the base, and the runtime pushes a seed commit without the hidden path.
+func TestDaemonExecutor_ExecuteContainerStep_ExclusionsStillPush(t *testing.T) {
+	tmpDir := t.TempDir()
+	gitCmd(t, tmpDir, "init")
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "develop.cloche"), []byte("old"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "secret.pem"), []byte("key"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".clocheignore"), []byte("secret.pem\n"), 0644))
+	gitCmd(t, tmpDir, "add", ".")
+	gitCmd(t, tmpDir, "commit", "-m", "commit1")
+	seedSHA := gitCmd(t, tmpDir, "rev-parse", "HEAD")
+
+	rt := &recordingContainerRuntime{}
+	de := NewDaemonExecutor(DaemonExecutorConfig{
+		Pool:          docker.NewContainerPool(rt),
+		ProjectDir:    tmpDir,
+		ContainerSeed: RepoSeed{SHA: seedSHA},
+		TaskID:        "task-1",
+		AttemptID:     "att-1",
+		AllWFs:        map[string]*domain.Workflow{"develop": buildContainerWFForTest("develop")},
+	})
+	step := &domain.Step{Name: "develop", Type: domain.StepTypeWorkflow, Results: []string{"success", "fail"},
+		Config: map[string]string{"workflow_name": "develop"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = de.Execute(engine.WithWorkflow(ctx, buildHostWFForTest("main")), step)
+
+	require.True(t, rt.startCalled)
+	require.NotNil(t, rt.lastConfig.SeedPush)
+	assert.Equal(t, seedSHA, rt.lastConfig.SeedPush.BaseSHA)
+	assert.Equal(t, tmpDir, rt.lastConfig.ProjectDir)
+}
+
+// An attempt's selected repos decide which nested [[repositories]] checkouts are
+// pushed, each at its own pinned state and path; an attempt with no list gets
+// them all.
+func TestDaemonExecutor_PushSeedFor_ScopesReposPerAttempt(t *testing.T) {
 	repo, headSHA := initSnapshotTestRepo(t)
 	initNestedRepo(t, repo, filepath.Join("repos", "a"))
 	initNestedRepo(t, repo, filepath.Join("repos", "b"))
 	writeRepoConfig(t, repo, "[[repositories]]\nname = \"a\"\npath = \"./repos/a\"\n\n[[repositories]]\nname = \"b\"\npath = \"./repos/b\"\n")
 
+	seedA := captureRepoSeed(filepath.Join(repo, "repos", "a"))
 	children := []ChildRepoSeed{
-		{Name: "a", Path: filepath.Join("repos", "a"), Seed: captureRepoSeed(filepath.Join(repo, "repos", "a"))},
+		{Name: "a", Path: filepath.Join("repos", "a"), Seed: seedA},
 		{Name: "b", Path: filepath.Join("repos", "b"), Seed: captureRepoSeed(filepath.Join(repo, "repos", "b"))},
 	}
 	wf := &domain.Workflow{Name: "develop", Location: domain.LocationContainer}
@@ -1780,29 +1768,20 @@ func TestDaemonExecutor_ContainerProjectDir_ScopesReposPerAttempt(t *testing.T) 
 		})
 	}
 
-	only := newExec("only")
-	defer only.Close(true)
-	dirOnly := only.containerProjectDir(context.Background(), wf)
-	require.NotEqual(t, repo, dirOnly, "should snapshot, not fall back to live tree")
-	assert.DirExists(t, filepath.Join(dirOnly, "repos", "a"))
-	assert.NoDirExists(t, filepath.Join(dirOnly, "repos", "b"),
-		"the attempt selected a; b must not be materialized into its snapshot")
-	assert.Equal(t, dirOnly, only.containerProjectDir(context.Background(), wf), "memoized per repo-set")
+	only := seedFor(t, newExec("only"), wf)
+	require.Len(t, only.Nested, 1, "the attempt selected a; b must not be pushed")
+	assert.Equal(t, ports.PushSeedRepo{Path: "repos/a", RepoDir: filepath.Join(repo, "repos", "a"), BaseSHA: seedA.SHA, Branch: seedA.Branch}, only.Nested[0])
+	assert.Equal(t, headSHA, only.BaseSHA)
 
-	all := newExec("all")
-	defer all.Close(true)
-	dirAll := all.containerProjectDir(context.Background(), wf)
-	assert.DirExists(t, filepath.Join(dirAll, "repos", "a"))
-	assert.DirExists(t, filepath.Join(dirAll, "repos", "b"))
-
-	only.Close(true)
-	assert.NoDirExists(t, dirOnly, "Close should clean up its snapshots")
+	all := seedFor(t, newExec("all"), wf)
+	require.Len(t, all.Nested, 2)
+	assert.Equal(t, "repos/a", all.Nested[0].Path)
+	assert.Equal(t, "repos/b", all.Nested[1].Path)
 }
 
-// A project listing its root repo seeds from the live tree whichever repos the
-// attempt selected, because its containers need gitignored files that a
-// snapshot doesn't hold.
-func TestDaemonExecutor_ContainerProjectDir_RootListedUsesLiveTree(t *testing.T) {
+// A project listing its root repo seeds the root from its pinned base like any
+// other; the "." entry is the root repository, not a nested one.
+func TestDaemonExecutor_PushSeedFor_RootListedIsNotNested(t *testing.T) {
 	repo, headSHA := initSnapshotTestRepo(t)
 	initNestedRepo(t, repo, filepath.Join("repos", "a"))
 	writeRepoConfig(t, repo, "[[repositories]]\nname = \"root\"\npath = \".\"\n\n[[repositories]]\nname = \"a\"\npath = \"./repos/a\"\n")
@@ -1826,7 +1805,10 @@ func TestDaemonExecutor_ContainerProjectDir_RootListedUsesLiveTree(t *testing.T)
 				AllWFs:                map[string]*domain.Workflow{"develop": wf},
 			})
 			defer de.Close(true)
-			assert.Equal(t, repo, de.containerProjectDir(context.Background(), wf))
+			seed := seedFor(t, de, wf)
+			assert.Equal(t, headSHA, seed.BaseSHA)
+			require.Len(t, seed.Nested, 1)
+			assert.Equal(t, "repos/a", seed.Nested[0].Path)
 		})
 	}
 }

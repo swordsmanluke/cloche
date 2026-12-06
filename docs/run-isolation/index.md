@@ -48,7 +48,7 @@ fast-forward refspec push — never by checking out or mutating the shared tree.
 
 | Feature | Version | What it does |
 |---|---|---|
-| Clean per-run container snapshot | v3.18.0 – v3.18.9, v3.19.0 | Seeds `/workspace` from a local `git clone` pinned at `baseSHA` (including nested `[[repositories]]` checkouts), never the live tree. |
+| Clean per-run container snapshot | v3.18.0 – v3.18.9, v3.19.0 | Seeds `/workspace` by pushing the commit pinned at `baseSHA` into a repo initialised in the container (including nested `[[repositories]]` checkouts), never the live tree; a failed push fails the run (git transport 4). |
 | Isolated finalize + sync-forward | wrapper | Merges the stack via a throwaway worktree, rebasing onto the latest base; pushes via refspec. |
 | Close-on-publish | wrapper | Closes a layer's tracker task the moment its branch is published, so re-runs don't redo it. |
 | `--allow-no-op` idempotency | wrapper | Re-dispatched test-plan/docs phases pass when their work is already in the base. |

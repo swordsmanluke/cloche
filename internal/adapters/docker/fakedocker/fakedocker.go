@@ -311,6 +311,33 @@ func (f *Fake) FailRun(container string) error {
 	return f.behavior(container, "fail_run", "")
 }
 
+// EnableWorkspace makes the named container's /workspace a real directory:
+// docker exec runs git commands in it (as the calling user, since this is a
+// test) and docker cp mirrors copies into it. Without it exec and cp do
+// nothing. Returns the directory standing in for /workspace.
+func (f *Fake) EnableWorkspace(container string) (string, error) {
+	dir := filepath.Join(f.dir, "containers", container, "workspace")
+	return dir, os.MkdirAll(dir, 0o755)
+}
+
+// RemoveContainer deletes the named container, as docker rm -f does.
+func (f *Fake) RemoveContainer(name string) error {
+	return os.RemoveAll(filepath.Join(f.dir, "containers", name))
+}
+
+// RootExecInput is everything fed on stdin to commands run as root in the named
+// container with a workspace (see EnableWorkspace); those commands are not run.
+func (f *Fake) RootExecInput(container string) string {
+	b, _ := os.ReadFile(filepath.Join(f.dir, "containers", container, "root_stdin"))
+	return string(b)
+}
+
+// FailPush makes the git receive-pack a seed push runs in the named container
+// (with a workspace, see EnableWorkspace) fail.
+func (f *Fake) FailPush(container string) error {
+	return f.behavior(container, "fail_push", "")
+}
+
 // FailCopy makes `docker cp` into the named container fail, as a copy that
 // breaks midway does.
 func (f *Fake) FailCopy(container string) error {
@@ -463,24 +490,65 @@ $2"; shift 2 ;;
   start)
     for n in "$@"; do [ -d "$S/containers/$n" ] && echo true > "$S/containers/$n/running"; done ;;
   cp)
+    stdin_tar=0
     for a in "$@"; do
       case "$a" in
-        -) cat > /dev/null ;;
+        -) stdin_tar=1 ;;
         *:*) n="${a%%:*}"
           if [ -f "$S/behavior/$n.fail_cp" ]; then echo "Error: copy into $n failed" >&2; exit 1; fi ;;
       esac
-    done ;;
+    done
+    # A container with a workspace dir (see EnableWorkspace) mirrors copies
+    # into /workspace there; anything else is discarded.
+    for last in "$@"; do :; done
+    mirrored=0
+    case "$last" in
+      *:/workspace|*:/workspace/*)
+        n="${last%%:*}"; W="$S/containers/$n/workspace"
+        if [ -d "$W" ]; then
+          mirrored=1; dst="$W${last#*:/workspace}"; mkdir -p "$dst"
+          if [ "$stdin_tar" = 1 ]; then tar -x -m -C "$dst"; else cp -a "$1" "$dst"; fi
+        fi ;;
+    esac
+    [ "$stdin_tar" = 1 ] && [ "$mirrored" = 0 ] && cat > /dev/null ;;
   wait)
     n="$1"
     while [ "$(cat "$S/containers/$n/running" 2>/dev/null)" = true ]; do sleep 0.05; done
     echo 0 ;;
   exec)
-    name="$1"
+    user=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -u|--user) user="$2"; shift 2 ;;
+        -e|--env|-w|--workdir) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+      esac
+    done
+    name="$1"; shift
     if [ ! -d "$S/containers/$name" ] || [ "$(cat "$S/containers/$name/running")" != true ]; then
       echo "Error: container $name is not running" >&2; exit 1; fi
     if [ -f "$S/behavior/$name.exec_exit" ]; then
       code=$(cat "$S/behavior/$name.exec_exit")
       [ "$code" = 0 ] || { echo "ready probe failed" >&2; exit "$code"; }
+    fi
+    # A container with a workspace dir (see EnableWorkspace) really runs git
+    # commands as itself, with /workspace mapped to that dir. Commands run as
+    # root (chown, rm) and anything but git are not run.
+    W="$S/containers/$name/workspace"
+    if [ -d "$W" ] && [ $# -gt 0 ]; then
+      if [ -f "$S/behavior/$name.fail_push" ]; then
+        case " $* " in *" receive-pack "*) echo "fake docker: cannot exec receive-pack in $name" >&2; exit 1 ;; esac
+      fi
+      if [ "$user" = root ]; then cat >> "$S/containers/$name/root_stdin"; exit 0; fi
+      [ "$1" = git ] || exit 0
+      n=$#; i=0
+      while [ $i -lt $n ]; do
+        a="$1"; shift
+        case "$a" in /workspace|/workspace/*) a="$W${a#/workspace}" ;; esac
+        set -- "$@" "$a"; i=$((i+1))
+      done
+      exec "$@"
     fi ;;
   logs)
     n=1000000

@@ -10,14 +10,15 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
-	"github.com/swordsmanluke/cloche/internal/adapters/grpc"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker/fakedocker"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 func init() { registerScenarios(initGitHistoryScenarios) }
 
-// Container steps use a real git repo, the real snapshot clone the container
-// is seeded from, and the real extraction code against that clone as the
+// Container steps use a real git repo, the real push that seeds the container, and the real extraction code against that clone as the
 // container workspace (no Docker daemon).
 func initGitHistoryScenarios(ctx *godog.ScenarioContext) {
 	w := &gitHistoryWorld{}
@@ -110,7 +111,7 @@ type gitHistoryWorld struct {
 	base    string // base commit (the host HEAD)
 	commits int    // commits in the host repo
 	history string // resolved git_history
-	snap    string // the container's workspace (snapshot clone)
+	snap    string // the container's workspace (a directory standing in for /workspace)
 	secret  string // host file a symlink points at
 	wt      docker.ExtractWorktree
 	result  docker.ExtractResult
@@ -226,15 +227,45 @@ func (w *gitHistoryWorld) repoAndWorkflow(a, b string) error {
 	return nil
 }
 
-// startContainer seeds the container workspace exactly as the daemon does.
+// startContainer starts a container through the real Runtime, which seeds its
+// workspace by pushing the base commit exactly as the daemon does. The docker
+// CLI is the fake one, whose /workspace is a directory, so git push and
+// checkout run for real.
 func (w *gitHistoryWorld) startContainer() error {
-	snap, cleanup, err := grpc.MaterializeProjectSnapshot(context.Background(), w.repo, w.base, "main", w.history)
+	tmp, err := os.MkdirTemp("", "bdd-githistory-docker-")
 	if err != nil {
 		return err
 	}
-	w.cleanup = append(w.cleanup, cleanup)
-	w.snap = snap
-	return nil
+	w.cleanup = append(w.cleanup, func() { os.RemoveAll(tmp) })
+	fake, err := fakedocker.Install(tmp)
+	if err != nil {
+		return err
+	}
+	if w.snap, err = fake.EnableWorkspace("att1-develop"); err != nil {
+		return err
+	}
+	if err := fake.AddImage("cloche-agent:latest", nil); err != nil {
+		return err
+	}
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	restore := map[string]string{"PATH": os.Getenv("PATH"), "HOME": os.Getenv("HOME")}
+	os.Setenv("PATH", fake.BinDir()+":"+restore["PATH"])
+	os.Setenv("HOME", home)
+	defer func() {
+		for k, v := range restore {
+			os.Setenv(k, v)
+		}
+	}()
+	_, err = (&docker.Runtime{}).Start(context.Background(), ports.ContainerConfig{
+		Image: "cloche-agent:latest", WorkflowName: "develop",
+		ProjectDir: w.repo, HostProjectDir: w.repo,
+		RunID: "run1", AttemptID: "att1", TaskID: "task1", Cmd: []string{"cloche-agent"},
+		SeedPush: &ports.PushSeed{RepoDir: w.repo, BaseSHA: w.base, Branch: "main", FullHistory: w.history == domain.GitHistoryFull},
+	})
+	return err
 }
 
 func (w *gitHistoryWorld) commitInContainer() error {

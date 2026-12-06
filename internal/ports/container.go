@@ -14,23 +14,55 @@ type ContainerStatus struct {
 	FinishedAt time.Time
 }
 
+// PushSeed names the base commit a container's /workspace is seeded with by
+// git push (see docker.SeedWorkspace), instead of a host copy of the project.
+type PushSeed struct {
+	RepoDir string // live repository the commit's objects are read from
+	BaseSHA string // the run's committed base
+	Branch  string // branch to check out in the container; "" = a default name
+	// Nested are the selected nested [[repositories]] checkouts, each pushed
+	// into its own repository at /workspace/<Path>. The outer repository cannot
+	// see them: their paths are untracked or ignored there.
+	Nested []PushSeedRepo
+	// FullHistory sends the base's whole history instead of the tip only
+	// (git_history = "full").
+	// TODO(wrapped_cloche-19w): deepen in place when the workflow starts
+	// instead of shipping history with the first push.
+	FullHistory bool
+}
+
+// PushSeedRepo is one nested repository of a PushSeed.
+type PushSeedRepo struct {
+	Path    string // project-relative checkout path, slash separated
+	RepoDir string // live nested repository the commit's objects are read from
+	BaseSHA string
+	Branch  string
+}
+
 type ContainerConfig struct {
 	Image        string
 	WorkflowName string
 	ProjectDir   string
 	// HostProjectDir is the live project root on the host, used as the source
-	// for the .cloche/runs/<run-id> bind mount. It must be set whenever
-	// ProjectDir points at a clean-snapshot seed dir: snapshots are temp git
-	// clones that omit untracked runtime state (task_prompt.md etc.) and are
-	// deleted after container start. Falls back to ProjectDir when empty.
+	// for the .cloche/runs/<run-id> bind mount, which carries untracked runtime
+	// state (task_prompt.md etc.). Required for a resume from a committed
+	// image, which has no ProjectDir. Falls back to ProjectDir when empty.
 	HostProjectDir string
-	NetworkAllow   []string
-	RunID          string
-	TaskID         string   // task ID for runtime state paths (.cloche/runs/<task-id>/)
-	AttemptID      string   // attempt ID for unique container naming
-	Cmd            []string // override container command; defaults to ["cloche-agent", WorkflowName]
-	Prompt         string   // prompt text to write into .cloche/runs/<task-id>/prompt.txt in container
-	Env            []string // extra KEY=VALUE environment for the container
+	// SeedPush, when set, seeds /workspace by pushing BaseSHA into the started
+	// container; ProjectDir is then the live project root, read only for
+	// .clocheignore, overrides and .clocheinclude files. Tracked paths hidden
+	// by .clocheignore, ExcludePaths or CopyOnly are left out of the pushed
+	// tree (a seed commit). Required whenever ProjectDir is set: the runtime
+	// fails such a start without it rather than copy the live tree. Resumed
+	// containers (no ProjectDir) already hold their workspace.
+	SeedPush     *PushSeed
+	NetworkAllow []string
+	RunID        string
+	TaskID       string   // task ID for runtime state paths (.cloche/runs/<task-id>/)
+	AttemptID    string   // attempt ID for unique container naming
+	Cmd          []string // override container command; defaults to ["cloche-agent", WorkflowName]
+	Prompt       string   // prompt text to write into .cloche/runs/<task-id>/prompt.txt in container
+	Env          []string // extra KEY=VALUE environment for the container
 	// ExtraDirs are host directories copied into the container after the
 	// project files and overrides (e.g. local-path modules outside the
 	// project root).

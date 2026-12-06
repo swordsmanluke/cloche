@@ -3,6 +3,7 @@ package docker_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -77,6 +78,14 @@ func newStartEnv(t *testing.T) *startEnv {
 
 	proj := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\n"), 0o644))
+	for _, args := range [][]string{{"init", "-q", "-b", "master"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"}} {
+		out, err := exec.Command("git", append([]string{"-C", proj}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	sha, err := exec.Command("git", "-C", proj, "rev-parse", "HEAD").Output()
+	require.NoError(t, err)
+	_, err = fake.EnableWorkspace("att1-develop")
+	require.NoError(t, err)
 	require.NoError(t, fake.AddImage("cloche-agent:latest", nil))
 
 	pool := docker.NewContainerPool(&docker.Runtime{})
@@ -100,6 +109,7 @@ func newStartEnv(t *testing.T) *startEnv {
 		ImageSpec:    &ports.ImageSpec{Tag: "cloche-agent:latest"},
 		WorkflowName: "develop",
 		ProjectDir:   proj,
+		SeedPush:     &ports.PushSeed{RepoDir: proj, BaseSHA: strings.TrimSpace(string(sha)), Branch: "master"},
 		RunID:        "run1",
 		AttemptID:    "att1",
 		TaskID:       "task1",
@@ -123,8 +133,8 @@ func TestSessionFor_RecordsNormalStartPhasesInOrder(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.False(t, got[0].Locked)
 	assert.Equal(t, []domain.StartPhase{
-		domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseCopy, domain.PhaseOverrides,
-		domain.PhaseStart, domain.PhaseRunning, domain.PhaseAgentReady,
+		domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseStart, domain.PhaseRunning, domain.PhaseSeed,
+		domain.PhaseOverrides, domain.PhaseAgentReady,
 	}, phaseNames(got[0]))
 	for _, p := range got[0].Phases {
 		assert.Equal(t, 10*time.Millisecond, p.Duration, "phase %s on the injected clock", p.Phase)
@@ -141,27 +151,27 @@ func TestSessionFor_RecordsLockedStartWithEgressBeforeCreate(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.True(t, got[0].Locked)
 	assert.Equal(t, []domain.StartPhase{
-		domain.PhaseEgress, domain.PhaseCreate, domain.PhaseCopy, domain.PhaseOverrides,
-		domain.PhaseStart, domain.PhaseRunning, domain.PhaseAgentReady,
+		domain.PhaseEgress, domain.PhaseCreate, domain.PhaseStart, domain.PhaseRunning, domain.PhaseSeed,
+		domain.PhaseOverrides, domain.PhaseAgentReady,
 	}, phaseNames(got[0]))
 }
 
-func TestSessionFor_FailedCopyRecordsPhasesReached(t *testing.T) {
+func TestSessionFor_FailedSeedRecordsPhasesReached(t *testing.T) {
 	e := newStartEnv(t)
-	require.NoError(t, e.fake.FailCopy("att1-develop"))
+	require.NoError(t, e.fake.FailPush("att1-develop"))
 
 	err := e.start(t)
 	require.Error(t, err)
 
 	got := e.rec.runs["run1"]
 	require.Len(t, got, 1)
-	assert.Equal(t, []domain.StartPhase{domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseCopy}, phaseNames(got[0]))
+	assert.Equal(t, []domain.StartPhase{domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseStart, domain.PhaseRunning, domain.PhaseSeed}, phaseNames(got[0]))
 }
 
-func TestSessionFor_ContinuesAnExecutorsSnapshotPhase(t *testing.T) {
+func TestSessionFor_ContinuesAnExecutorsEarlierPhase(t *testing.T) {
 	e := newStartEnv(t)
 	timer := domain.NewStartTimer(tickClock(10 * time.Millisecond))
-	timer.Begin(domain.PhaseSnapshot)
+	timer.Begin(domain.PhaseSnapshot) // any phase the caller timed before the pool took over
 	e.pool.NotifyReady("att1-develop")
 	_, err := e.pool.SessionFor(domain.WithStartTimer(context.Background(), timer), sessionKey, e.cfg)
 	require.NoError(t, err)

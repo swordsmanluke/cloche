@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -269,27 +270,27 @@ func initContainerStartTimingsScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^the recorded phases are in start\-up order$`, func() error {
-		want := []domain.StartPhase{domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseCopy,
-			domain.PhaseOverrides, domain.PhaseStart, domain.PhaseRunning, domain.PhaseAgentReady}
+		want := []domain.StartPhase{domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseStart,
+			domain.PhaseRunning, domain.PhaseSeed, domain.PhaseOverrides, domain.PhaseAgentReady}
 		return c.recordedOrder(want)
 	})
-	ctx.Step(`^a run whose container start fails during the copy phase$`, func() error {
+	ctx.Step(`^a run whose container start fails during the seed phase$`, func() error {
 		return c.givenRealStart(true)
 	})
-	ctx.Step(`^the phases up to and including \"copy\" are shown with durations$`, func() error {
+	ctx.Step(`^the phases up to and including \"seed\" are shown with durations$`, func() error {
 		if err := c.lists(1); err != nil {
 			return err
 		}
-		if got := strings.Join(c.names(0), ", "); got != "freshness, create, copy" {
-			return fmt.Errorf("phases = %q, want freshness, create, copy", got)
+		if got := strings.Join(c.names(0), ", "); got != "freshness, create, start, running check, seed" {
+			return fmt.Errorf("phases = %q, want freshness, create, start, running check, seed", got)
 		}
 		return c.durations()
 	})
-	ctx.Step(`^the phases after \"copy\" are not shown$`, func() error {
+	ctx.Step(`^the phases after \"seed\" are not shown$`, func() error {
 		for _, n := range c.names(0) {
 			switch n {
-			case "overrides/auth", "start", "running check", "AgentReady":
-				return fmt.Errorf("phase %q after copy is shown", n)
+			case "overrides/auth", "AgentReady":
+				return fmt.Errorf("phase %q after seed is shown", n)
 			}
 		}
 		return nil
@@ -362,6 +363,19 @@ func (c *startTimingsCtx) newRealStart(rec ports.StartTimingsRecorder) (*realSta
 	if err := os.WriteFile(filepath.Join(proj, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		return nil, err
 	}
+	for _, args := range [][]string{{"init", "-q", "-b", "master"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", proj}, args...)...).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("git %v: %s: %w", args, out, err)
+		}
+	}
+	sha, err := exec.Command("git", "-C", proj, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return nil, err
+	}
+	// The container's /workspace is a directory, so the seed push really runs.
+	if _, err := fake.EnableWorkspace("att1-develop"); err != nil {
+		return nil, err
+	}
 	if err := fake.AddImage("cloche-agent:latest", nil); err != nil {
 		return nil, err
 	}
@@ -385,6 +399,7 @@ func (c *startTimingsCtx) newRealStart(rec ports.StartTimingsRecorder) (*realSta
 		ImageSpec:    &ports.ImageSpec{Tag: "cloche-agent:latest"},
 		WorkflowName: "develop",
 		ProjectDir:   proj,
+		SeedPush:     &ports.PushSeed{RepoDir: proj, BaseSHA: strings.TrimSpace(string(sha)), Branch: "master"},
 		RunID:        c.runID,
 		AttemptID:    "att1",
 		TaskID:       "task1",
@@ -411,7 +426,7 @@ func (r storeRecorder) SaveStartTimings(ctx context.Context, runID string, t dom
 
 // givenRealStart arranges a start through the Docker start path, run when
 // the scenario completes the start or views the metrics. failCopy makes the
-// project copy fail.
+// seed push fail.
 func (c *startTimingsCtx) givenRealStart(failCopy bool) error {
 	c.runID = "main-st02-develop"
 	store, err := sqlite.NewStore(":memory:")
@@ -424,7 +439,7 @@ func (c *startTimingsCtx) givenRealStart(failCopy bool) error {
 		return err
 	}
 	if failCopy {
-		if err := rs.fake.FailCopy("att1-develop"); err != nil {
+		if err := rs.fake.FailPush("att1-develop"); err != nil {
 			return err
 		}
 	}
@@ -432,7 +447,7 @@ func (c *startTimingsCtx) givenRealStart(failCopy bool) error {
 	c.start = func() error {
 		err := rs.run()
 		if failCopy && err == nil {
-			return fmt.Errorf("start should have failed during the copy phase")
+			return fmt.Errorf("start should have failed during the seed phase")
 		}
 		if !failCopy && err != nil {
 			return err

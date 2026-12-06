@@ -100,12 +100,6 @@ func (s *ClocheServer) WakeDRA(ctx context.Context, projectDir, name, message st
 	for n, wf := range containers {
 		exec.allWFs[n] = wf
 	}
-	// notes.md is usually untracked, so it is missing from a snapshot of
-	// HEAD. Seed the container from the live tree, which has it; the DRA's
-	// project is read-only anyway, so there is nothing to protect.
-	exec.containerSeed = RepoSeed{}
-	exec.containerSeedChildren = nil
-
 	s.mu.Lock()
 	s.wakeActive[key] = runID
 	s.mu.Unlock()

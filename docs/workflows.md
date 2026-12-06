@@ -369,7 +369,7 @@ data/*.csv
 - `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names a
   tracked path.
 
-The files are copied into `/workspace` at container start, after the project files,
+The files are copied into `/workspace` at container start, after the base commit is pushed,
 on both the live-copy and clean-snapshot paths, and are owned by the agent user.
 Files outside the run's repository selection or copy-only paths are not included. An
 `.cloche/overrides/` file at the same path wins. An included file left unchanged is
@@ -1302,20 +1302,22 @@ step investigate {
 }
 ```
 
-- `"shallow"` (the default when the key is absent): the container clones the
-  project at the base commit with `--depth 1`.
+- `"shallow"` (the default when the key is absent): the container's repository holds
+  the base commit only; the host pushes the tip and nothing older.
 - `"full"`: the container's repository has the full history up to the base commit
-  (for steps that run `git log`, `git blame` or `git bisect`).
+  (for steps that run `git log`, `git blame` or `git bisect`). Today the history is
+  pushed with the base; a later release deepens in place when the workflow starts.
 
 **One step's `"full"` applies to the whole workflow's container.** A workflow's
 steps share one container, so if any step sets `git_history = "full"`, every step
 in that workflow, including steps that say `"shallow"` or set nothing, runs in a
 container with full history.
 
-How it works: the container is seeded from a clean snapshot of the project at the
-base commit. A shallow snapshot fetches only that commit (`git fetch --depth 1`
-from the host repo) and checks it out; a full one clones all history. Commits an
-agent makes in a shallow clone work normally. Extraction never uses the
+How it works: the container is seeded by pushing the base commit from the host into a
+repository initialised in the container (see
+[run-isolation/architecture.md](run-isolation/architecture.md)). A shallow push sends
+only that commit's tree; a full one sends all history. Commits an
+agent makes in a shallow repository work normally. Extraction never uses the
 container's history: it fetches the container's tree and commits it on top of the
 base commit, so shallow and full containers extract the same way. During
 extraction, symlinks the container wrote that are absolute or point outside the

@@ -1,10 +1,8 @@
 package docker
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -151,6 +150,13 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// custom commands (e.g. tests on non-cloche images) run raw.
 	useAgentWrapper := useDefaultCmd || containerCmd[0] == "cloche-agent"
 
+	// wrapped containers run the root-side wrapper that waits for the seed.
+	wrapped := cfg.Locked != nil || useAgentWrapper || cfg.Interactive
+	seeded, err := seedPlanned(cfg, wrapped)
+	if err != nil {
+		return "", err
+	}
+
 	args := []string{
 		"create",
 		"--workdir", "/workspace",
@@ -220,10 +226,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// prepare-prompt.sh) are accessible to container steps via clo get task_prompt_path.
 	// .cloche/runs/ is excluded from the project copy by .clocheignore, so without
 	// this mount those files would be invisible inside the container.
-	// The mount sources from the LIVE project dir (HostProjectDir), never the
-	// seed dir: when ProjectDir is a clean-snapshot clone it has no runtime
-	// state and is deleted right after start, which would leave the mount
-	// pointing at an empty orphaned directory.
+	// The mount sources from the LIVE project dir (HostProjectDir).
 	// Both dirs are empty for resume containers (committed image has workspace
 	// state); skip the mount in that case.
 	if mountRoot := runsMountRoot(cfg); mountRoot != "" && cfg.RunID != "" {
@@ -279,19 +282,22 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		args = append(args, "--network", cfg.Network, "--label", labelServiceNet+"="+cfg.Network)
 	}
 
+	// Every wrapped container waits for the ready marker before it locks down or
+	// runs the agent: the workspace is seeded and filled after the container
+	// starts (docker exec needs a running container), and the first step must
+	// find all of it in place. The wrapper never walks /workspace: the seed and
+	// the copies that follow hand their own files to the agent user.
 	if cfg.Locked != nil {
 		args = append(args, "--user", "root", cfg.Image, "sh", "-c",
-			lockedWrapperCmd(containerCmd, cfg.Locked.WritablePaths))
+			workspaceGate+lockedWrapperCmd(containerCmd, cfg.Locked.WritablePaths))
 	} else if useAgentWrapper {
-		// Start as root to fix ownership of docker-cp'd files and
-		// root-created mount-point directories, then drop to the agent user
-		// via gosu (direct setuid+exec, no intermediate shell — avoids
-		// stdout buffering issues that su/sh cause).
+		// Start as root, then drop to the agent user via gosu (direct
+		// setuid+exec, no intermediate shell — avoids stdout buffering issues
+		// that su/sh cause).
 		args = append(args, "--user", "root")
 		wrappedCmd := fmt.Sprintf(
-			"chown -R agent:agent /workspace"+
-				" && chown -R agent:agent /home/agent/.claude 2>/dev/null"+
-				" && rm -rf /workspace/.serena"+
+			workspaceGate+
+				"chown -R agent:agent /home/agent/.claude 2>/dev/null"+
 				" && f=/home/agent/.claude/settings.json"+
 				` && [ -f "$f" ] && sed -i '/"enabledPlugins"/,/}/d' "$f"`+
 				"; exec gosu agent %s",
@@ -299,12 +305,12 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		)
 		args = append(args, cfg.Image, "sh", "-c", wrappedCmd)
 	} else if cfg.Interactive {
-		// Interactive console: same chown + gosu wrapper so auth files
-		// and project files are accessible to the agent user.
+		// Interactive console: same gate + gosu wrapper so auth files and
+		// project files are accessible to the agent user.
 		args = append(args, "--user", "root")
 		wrappedCmd := fmt.Sprintf(
-			"chown -R agent:agent /workspace"+
-				" && chown -R agent:agent /home/agent/.claude 2>/dev/null"+
+			workspaceGate+
+				"chown -R agent:agent /home/agent/.claude 2>/dev/null"+
 				" && chown agent:agent /home/agent/.claude.json 2>/dev/null"+
 				" && f=/home/agent/.claude/settings.json"+
 				` && [ -f "$f" ] && sed -i '/"enabledPlugins"/,/}/d' "$f"`+
@@ -330,42 +336,170 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	containerID := strings.TrimSpace(stdout.String())
 	log.Printf("runtime.Start: container created %s (%.1fs)", containerID, time.Since(startTime).Seconds())
 
-	// 3. Copy project files into container, respecting .clocheignore
-	if cfg.ProjectDir != "" {
-		timer.Begin(domain.PhaseCopy)
-		t := time.Now()
-		log.Printf("runtime.Start: copying project files into %s", containerID)
-		patterns, err := parseClocheignore(cfg.ProjectDir)
+	// The start order is create, start, seed (init, push, checkout), the small
+	// copies, then the ready marker that releases the wrapper to run the first
+	// step. docker exec needs a running container, so nothing is copied before
+	// the start. The live project tree is never copied in: only the base commit
+	// is pushed, plus the .clocheinclude files.
+	var patterns []ignorePattern
+	if seeded {
+		patterns, err = r.projectPatterns(ctx, cfg, containerID)
 		if err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", fmt.Errorf("parsing .clocheignore: %w", err)
+			return "", err
 		}
+	}
+	fail := func(err error) (string, error) {
+		exec.CommandContext(context.Background(), "docker", "rm", "-f", containerID).Run()
+		return "", err
+	}
 
-		patterns = append(patterns, excludePatterns(cfg.ExcludePaths)...)
-		if len(cfg.ExcludePaths) > 0 {
-			log.Printf("runtime.Start: leaving unselected repos out of %s: %s", containerID, strings.Join(cfg.ExcludePaths, ", "))
-		}
-		if len(cfg.CopyOnly) > 0 {
-			only, err := copyOnlyPatterns(cfg.ProjectDir, cfg.CopyOnly)
+	log.Printf("runtime.Start: starting container %s", containerID)
+	timer.Begin(domain.PhaseStart)
+	startCmd := exec.CommandContext(ctx, "docker", "start", containerID)
+	var startStderr bytes.Buffer
+	startCmd.Stderr = &startStderr
+	if err := startCmd.Run(); err != nil {
+		return fail(fmt.Errorf("starting container: %s: %w", startStderr.String(), err))
+	}
+
+	// Verify the container actually transitioned to running. docker start
+	// can return success while the container remains in "created" state on
+	// some hosts. Catching this here surfaces a concrete error instead of
+	// letting SessionFor hang for the full step timeout.
+	log.Printf("runtime.Start: verifying container %s reached running state", containerID)
+	timer.Begin(domain.PhaseRunning)
+	if err := r.waitForRunning(ctx, containerID, false); err != nil {
+		return fail(r.startFailure(containerID, err))
+	}
+
+	if wrapped {
+		if seeded {
+			timer.Begin(domain.PhaseSeed)
+			log.Printf("runtime.Start: seeding /workspace of %s from %s", containerID, shortSHA(cfg.SeedPush.BaseSHA))
+			filter, err := SeedFilter(cfg)
 			if err != nil {
-				exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-				return "", fmt.Errorf("limiting project copy: %w", err)
+				return fail(err)
 			}
-			patterns = append(patterns, only...)
-			log.Printf("runtime.Start: limiting copy into %s to: %s", containerID, strings.Join(cfg.CopyOnly, ", "))
+			if err := SeedWorkspace(ctx, dockerSeedTransport{containerID}, *cfg.SeedPush, filter); err != nil {
+				return fail(err)
+			}
+		} else if out, err := (dockerSeedTransport{containerID}).Exec(ctx, "root", "sh", "-c",
+			WorkspacePrepScript+" && rm -rf /workspace/.serena"); err != nil {
+			// A resumed container's workspace came with its image.
+			return fail(seedErr("preparing /workspace", out, err))
 		}
-		if err := copyProjectToContainer(ctx, cfg.ProjectDir, containerID, patterns); err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", err
+		if err := r.copySmallFiles(ctx, cfg, containerID, patterns, timer); err != nil {
+			return fail(err)
 		}
-		log.Printf("runtime.Start: project copy done for %s (%.1fs)", containerID, time.Since(t).Seconds())
+		// An interactive console is released when it is attached, so its
+		// terminal sees the agent's first output.
+		if !cfg.Interactive {
+			if err := releaseWorkspace(ctx, containerID); err != nil {
+				return fail(err)
+			}
+			if cfg.Locked != nil {
+				// The lock-down runs now; its failure is only visible after it.
+				if err := r.waitForRunning(ctx, containerID, true); err != nil {
+					return fail(r.startFailure(containerID, err))
+				}
+			}
+		}
+	}
 
-		// .clocheinclude: copy untracked/ignored files named there from the
-		// LIVE project dir (a clean-snapshot seed has none of them). In only.
-		includeDigests, err := copyIncludes(ctx, cfg, containerID)
+	log.Printf("runtime.Start: container %s ready (total %.1fs)", containerID, time.Since(startTime).Seconds())
+	return containerID, nil
+}
+
+// projectPatterns is the run's copy filter: .clocheignore plus the repo
+// selection (unselected repos left out, copy-only limits).
+func (r *Runtime) projectPatterns(ctx context.Context, cfg ports.ContainerConfig, containerID string) ([]ignorePattern, error) {
+	patterns, err := parseClocheignore(cfg.ProjectDir)
+	if err != nil {
+		exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
+		return nil, fmt.Errorf("parsing .clocheignore: %w", err)
+	}
+	patterns = append(patterns, excludePatterns(cfg.ExcludePaths)...)
+	if len(cfg.ExcludePaths) > 0 {
+		log.Printf("runtime.Start: leaving unselected repos out of %s: %s", containerID, strings.Join(cfg.ExcludePaths, ", "))
+	}
+	if len(cfg.CopyOnly) > 0 {
+		only, err := copyOnlyPatterns(cfg.ProjectDir, cfg.CopyOnly)
 		if err != nil {
 			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", err
+			return nil, fmt.Errorf("limiting project copy: %w", err)
+		}
+		patterns = append(patterns, only...)
+		log.Printf("runtime.Start: limiting copy into %s to: %s", containerID, strings.Join(cfg.CopyOnly, ", "))
+	}
+	return patterns, nil
+}
+
+// seedPlanned reports whether cfg's workspace is seeded by push, which every
+// start with a project dir is. A start with a project dir but no SeedPush is an
+// error: copying the live tree instead would hand the container files the run
+// never committed (CLOCHE-A236). A start with no project dir (a resume from a
+// committed image) already has its workspace.
+func seedPlanned(cfg ports.ContainerConfig, wrapped bool) (bool, error) {
+	switch {
+	case cfg.ProjectDir == "":
+		return false, nil
+	case cfg.SeedPush == nil:
+		return false, fmt.Errorf("no committed base to seed the container from (CLOCHE-A236: the project's live tree is never copied in); commit the project first")
+	case !wrapped:
+		return false, fmt.Errorf("push seed requested for a container started without the agent wrapper")
+	}
+	return true, nil
+}
+
+// workspaceReadyFile is the marker the wrapper waits for. The runtime creates it
+// once the workspace is seeded and filled.
+const workspaceReadyFile = "/tmp/.cloche-workspace-ready"
+
+// workspaceGate is the wrapper's first statement: wait (up to five minutes) for
+// the marker, and refuse to run the agent without it.
+const workspaceGate = `n=0; while [ ! -e ` + workspaceReadyFile + ` ] && [ "$n" -lt 3000 ]; do sleep 0.1; n=$((n+1)); done;` +
+	` [ -e ` + workspaceReadyFile + ` ] || { echo 'cloche: workspace was never seeded; refusing to start the agent' >&2; exit 99; }; `
+
+// releaseWorkspace lets a started wrapper go on to run the agent.
+func releaseWorkspace(ctx context.Context, containerID string) error {
+	if out, err := (dockerSeedTransport{containerID}).Exec(ctx, "root", "touch", workspaceReadyFile); err != nil {
+		return seedErr("releasing the start wrapper", out, err)
+	}
+	return nil
+}
+
+// startFailure adds the container's output to a start error: a container that
+// failed fast (e.g. the locked wrapper's lock-down failure) explains why only
+// there.
+func (r *Runtime) startFailure(containerID string, cause error) error {
+	logs, _ := r.Logs(context.Background(), containerID)
+	if logs = strings.TrimSpace(logs); logs != "" {
+		if len(logs) > 2048 {
+			logs = logs[len(logs)-2048:]
+		}
+		return fmt.Errorf("container %s: %w: container output: %s", containerID, cause, logs)
+	}
+	return fmt.Errorf("container %s: %w", containerID, cause)
+}
+
+// copySmallFiles puts everything but the repository into /workspace and the
+// agent's home: .clocheinclude files, overrides and their manifest, external
+// module dirs, the prompt and auth. Run after the push and checkout, while the
+// container is running (the start wrapper is still waiting). docker cp leaves
+// what it writes owned by root or the host user, so the copied paths are handed
+// to the agent user.
+func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig, containerID string, patterns []ignorePattern, timer *domain.StartTimer) error {
+	var owned, ownedTree []string      // container paths to chown: single, whole tree
+	timer.Begin(domain.PhaseOverrides) // the seed phase is over
+	if cfg.ProjectDir != "" {
+		// .clocheinclude: copy untracked/ignored files named there from the
+		// LIVE project dir (the pushed base has none of them). In only.
+		includeDigests, err := copyIncludes(ctx, cfg, containerID)
+		for rel := range includeDigests {
+			owned = append(owned, "/workspace/"+rel)
+		}
+		if err != nil {
+			return err
 		}
 		timer.Begin(domain.PhaseOverrides) // overrides, extra dirs, prompt, then auth
 
@@ -375,13 +509,18 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		// anything reaches the container.
 		stageDir, err := os.MkdirTemp("", "cloche-overrides")
 		if err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", fmt.Errorf("staging overrides: %w", err)
+			return fmt.Errorf("staging overrides: %w", err)
 		}
 		defer os.RemoveAll(stageDir)
 		if err := stageOverrides(cfg.ProjectDir, patterns, stageDir); err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", fmt.Errorf("applying .cloche/overrides: %w", err)
+			return fmt.Errorf("applying .cloche/overrides: %w", err)
+		}
+		staged, err := stagedPaths(stageDir)
+		if err != nil {
+			return fmt.Errorf("listing staged overrides: %w", err)
+		}
+		for _, rel := range staged {
+			owned = append(owned, "/workspace/"+rel)
 		}
 		if entries, _ := os.ReadDir(stageDir); len(entries) > 0 {
 			log.Printf("runtime.Start: applying overrides for %s", containerID)
@@ -389,8 +528,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			var cpStderr bytes.Buffer
 			overrideCmd.Stderr = &cpStderr
 			if err := overrideCmd.Run(); err != nil {
-				exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-				return "", fmt.Errorf("copying overrides: %s: %w", strings.TrimSpace(cpStderr.String()), err)
+				return fmt.Errorf("copying overrides: %s: %w", strings.TrimSpace(cpStderr.String()), err)
 			}
 			log.Printf("runtime.Start: overrides done for %s", containerID)
 		}
@@ -411,8 +549,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			err = writeOverridesManifest(ctx, containerID, manifest)
 		}
 		if err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", fmt.Errorf("writing overrides manifest: %w", err)
+			return fmt.Errorf("writing overrides manifest: %w", err)
 		}
 	}
 
@@ -423,6 +560,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		cpCmd := exec.CommandContext(ctx, "docker", "cp", ed.Src+"/.", containerID+":"+dst)
 		var cpStderr bytes.Buffer
 		cpCmd.Stderr = &cpStderr
+		ownedTree = append(ownedTree, dst)
 		if err := cpCmd.Run(); err != nil {
 			log.Printf("runtime.Start: copying %s into %s: %v: %s", ed.Src, dst, err, cpStderr.String())
 		}
@@ -438,6 +576,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			_ = os.WriteFile(filepath.Join(runsDir, "prompt.txt"), []byte(cfg.Prompt), 0644)
 			cpCmd := exec.CommandContext(ctx, "docker", "cp", promptDir+"/.", containerID+":/workspace/")
 			_ = cpCmd.Run()
+			ownedTree = append(ownedTree, "/workspace/.cloche/runs/"+cfg.TaskID)
 			os.RemoveAll(promptDir)
 		}
 		log.Printf("runtime.Start: prompt done for %s", containerID)
@@ -479,6 +618,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 				os.WriteFile(filepath.Join(tmpAuth, name), data, 0644)
 			}
 			exec.CommandContext(ctx, "docker", "cp", tmpAuth+"/.", containerID+":/home/agent/.claude/").Run()
+			ownedTree = append(ownedTree, "/home/agent/.claude")
 		}
 		// ~/.claude.json contains UI state needed by interactive Claude Code
 		// sessions (e.g. "already set up" flag). Copy it for interactive
@@ -488,46 +628,77 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			claudeJSON := home + "/.claude.json"
 			if _, statErr := os.Stat(claudeJSON); statErr == nil {
 				exec.CommandContext(ctx, "docker", "cp", claudeJSON, containerID+":/home/agent/.claude.json").Run()
+				owned = append(owned, "/home/agent/.claude.json")
 			}
 		}
 	}
 	log.Printf("runtime.Start: auth copy done for %s", containerID)
+	return chownCopied(ctx, containerID, owned, ownedTree)
+}
 
-	// 5. Start the container (skip for interactive — Attach handles start).
-	if !cfg.Interactive {
-		log.Printf("runtime.Start: starting container %s", containerID)
-		timer.Begin(domain.PhaseStart)
-		startCmd := exec.CommandContext(ctx, "docker", "start", containerID)
-		var startStderr bytes.Buffer
-		startCmd.Stderr = &startStderr
-		if err := startCmd.Run(); err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
-			return "", fmt.Errorf("starting container: %s: %w", startStderr.String(), err)
+// stagedPaths lists the files and directories under stageDir as slash paths
+// relative to it.
+func stagedPaths(stageDir string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(stageDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if p == stageDir {
+			return nil
+		}
+		rel, err := filepath.Rel(stageDir, p)
+		if err != nil {
+			return err
+		}
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	return out, err
+}
 
-		// Verify the container actually transitioned to running. docker start
-		// can return success while the container remains in "created" state on
-		// some hosts. Catching this here surfaces a concrete error instead of
-		// letting SessionFor hang for the full step timeout.
-		log.Printf("runtime.Start: verifying container %s reached running state", containerID)
-		timer.Begin(domain.PhaseRunning)
-		if err := r.waitForRunning(ctx, containerID, cfg.Locked != nil); err != nil {
-			// Capture logs before removal: a container that failed fast (e.g.
-			// the locked wrapper's lock-down failure) explains why only there.
-			logs, _ := r.Logs(context.Background(), containerID)
-			exec.CommandContext(context.Background(), "docker", "rm", "-f", containerID).Run()
-			if logs = strings.TrimSpace(logs); logs != "" {
-				if len(logs) > 2048 {
-					logs = logs[len(logs)-2048:]
-				}
-				return "", fmt.Errorf("container %s: %w: container output: %s", containerID, err, logs)
+// chownScript reads one container path per line on stdin: "R:<path>" is
+// chowned recursively, anything else alone. -h so a copied symlink is chowned
+// itself, never its target: this runs as root.
+const chownScript = `while IFS= read -r p; do case "$p" in R:*) chown -R -h agent:agent -- "${p#R:}" ;; *) chown -h agent:agent -- "$p" ;; esac; done`
+
+// chownCopied hands the paths docker cp wrote into a running container to the
+// agent user: each path in owned and every directory above it under /workspace,
+// and whole trees for ownedTree. This replaces the wrapper's recursive chown of
+// /workspace, which cannot cover files copied after the container started and
+// would walk the whole checkout. A path with a newline in it is skipped.
+func chownCopied(ctx context.Context, containerID string, owned, ownedTree []string) error {
+	seen := map[string]bool{}
+	var lines []string
+	add := func(line, p string) {
+		for dir := path.Dir(p); strings.HasPrefix(dir, "/workspace/"); dir = path.Dir(dir) {
+			if !seen[dir] {
+				seen[dir] = true
+				lines = append(lines, dir)
 			}
-			return "", fmt.Errorf("container %s: %w", containerID, err)
+		}
+		if !seen[line] && !strings.ContainsAny(p, "\n") {
+			seen[line] = true
+			lines = append(lines, line)
 		}
 	}
-
-	log.Printf("runtime.Start: container %s ready (total %.1fs)", containerID, time.Since(startTime).Seconds())
-	return containerID, nil
+	for _, p := range owned {
+		add(p, p)
+	}
+	for _, p := range ownedTree {
+		add("R:"+p, p)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "--user", "root", containerID, "sh", "-c", chownScript)
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("giving copied files to the agent user in %s: %s: %w", containerID, strings.TrimSpace(out.String()), err)
+	}
+	return nil
 }
 
 // startedSuccessfully reports whether a container's inspect status counts as
@@ -934,6 +1105,13 @@ func (r *Runtime) Attach(ctx context.Context, containerID string) (io.ReadWriteC
 		return nil, fmt.Errorf("attaching to container: %w", err)
 	}
 
+	// Start released nothing for a console: its wrapper is still waiting for the
+	// workspace marker, so the agent's first output reaches this terminal.
+	if err := releaseWorkspace(ctx, containerID); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
 	return &attachConn{stdin: stdin, stdout: stdout, cmd: cmd}, nil
 }
 
@@ -975,7 +1153,7 @@ func (a *attachConn) Close() error {
 
 // runsMountRoot returns the host directory whose .cloche/runs/<run-id> is
 // bind-mounted into the container: the live project root when set, otherwise
-// the seed dir for callers that don't distinguish the two. Empty when the
+// ProjectDir for callers that don't distinguish the two. Empty when the
 // container has no project dir at all (resume from committed image).
 func runsMountRoot(cfg ports.ContainerConfig) string {
 	if cfg.HostProjectDir != "" {
@@ -1004,6 +1182,15 @@ func copyIncludes(ctx context.Context, cfg ports.ContainerConfig, containerID st
 	if err != nil {
 		return nil, fmt.Errorf("resolving .clocheinclude: %w", err)
 	}
+	// A locked container's writable files (a DRA's notes.md) are usually
+	// untracked, so the pushed base lacks them: copy in what is on the host.
+	if cfg.Locked != nil {
+		for _, w := range cfg.Locked.WritablePaths {
+			if fi, err := os.Lstat(filepath.Join(srcDir, filepath.FromSlash(w))); err == nil && fi.Mode().IsRegular() {
+				files = append(files, w)
+			}
+		}
+	}
 	if len(files) == 0 {
 		return nil, nil
 	}
@@ -1015,205 +1202,6 @@ func copyIncludes(ctx context.Context, cfg ports.ContainerConfig, containerID st
 	return digests, nil
 }
 
-// copyProjectToContainer creates a filtered tar archive of the project
-// (honoring .clocheignore patterns) and pipes it into the container via
-// "docker cp - container:/workspace/".
-func copyProjectToContainer(ctx context.Context, projectDir, containerID string, patterns []ignorePattern) error {
-	// If no ignore patterns, use the fast path (plain docker cp).
-	if len(patterns) == 0 {
-		cmd := exec.CommandContext(ctx, "docker", "cp", projectDir+"/.", containerID+":/workspace/")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("copying files to container: %s: %w", stderr.String(), err)
-		}
-		return nil
-	}
-
-	// Ensure /workspace/ exists in the container (docker cp - requires
-	// the destination directory to exist already).
-	initDir, err := os.MkdirTemp("", "cloche-init")
-	if err != nil {
-		return fmt.Errorf("creating temp dir: %w", err)
-	}
-	defer os.RemoveAll(initDir)
-	exec.CommandContext(ctx, "docker", "cp", initDir+"/.", containerID+":/workspace/").Run()
-
-	// Pipe a filtered tar into "docker cp -".
-	cmd := exec.CommandContext(ctx, "docker", "cp", "-", containerID+":/workspace/")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	pipeR, pipeW := io.Pipe()
-	cmd.Stdin = pipeR
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- cmd.Run()
-	}()
-
-	// Write tar archive, skipping ignored files.
-	tw := tar.NewWriter(pipeW)
-	walkErr := writeTarFromProject(tw, projectDir, patterns)
-
-	if walkErr != nil {
-		// Tar build failed: do NOT write the end-of-archive marker. Closing
-		// the pipe with an error signals docker cp that the stream is broken,
-		// so it returns a non-zero exit code instead of treating the truncated
-		// archive as successfully complete.
-		pipeW.CloseWithError(walkErr)
-	} else {
-		tw.Close()
-		pipeW.Close()
-	}
-
-	cmdErr := <-errCh
-	if walkErr != nil {
-		return fmt.Errorf("building tar archive: %w", walkErr)
-	}
-	if cmdErr != nil {
-		return fmt.Errorf("copying files to container: %s: %w", stderr.String(), cmdErr)
-	}
-	// Surface any stderr output as an error even when docker cp exits 0.
-	// docker cp can silently skip or truncate entries (tarslip protection,
-	// ENOSPC mid-stream, Docker version differences) and still exit cleanly,
-	// leaving the container workspace incomplete with no non-zero exit code.
-	if stderrOut := strings.TrimSpace(stderr.String()); stderrOut != "" {
-		return fmt.Errorf("copying files to container: %s", stderrOut)
-	}
-	return nil
-}
-
-// writeTarFromProject walks projectDir and writes matching files into tw,
-// honoring patterns. Symlinks that point outside the project tree are
-// dereferenced — their real content is inlined — so Docker's tarslip
-// protection does not silently drop them and leave the container workspace
-// incomplete.
-func writeTarFromProject(tw *tar.Writer, projectDir string, patterns []ignorePattern) error {
-	absProjectDir, err := filepath.Abs(projectDir)
-	if err != nil {
-		return fmt.Errorf("resolving project dir: %w", err)
-	}
-
-	// Each git repo's object store is copied last, after its refs, HEAD and
-	// packed-refs. Walked in lexical order, .git/objects came before
-	// .git/refs, so a commit landing on the host mid-copy (another run's
-	// merge) left the copy's refs pointing at objects it didn't have, and the
-	// container couldn't commit (manager-pq7v). Objects are append-only, so a
-	// store copied after the refs holds everything they point at.
-	walk := tarWalkFunc(tw, projectDir, absProjectDir, patterns)
-	var objectDirs []string
-	err = filepath.Walk(projectDir, func(path string, info os.FileInfo, err error) error {
-		if err == nil && info.IsDir() && isGitObjectsDir(path) {
-			objectDirs = append(objectDirs, path)
-			return filepath.SkipDir
-		}
-		return walk(path, info, err)
-	})
-	if err != nil {
-		return err
-	}
-	for _, dir := range objectDirs {
-		if err := filepath.Walk(dir, walk); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// isGitObjectsDir reports whether path is a repository's object store:
-// <repo>/.git/objects.
-func isGitObjectsDir(path string) bool {
-	return filepath.Base(path) == "objects" && filepath.Base(filepath.Dir(path)) == ".git"
-}
-
-// tarWalkFunc adds one walked path to the archive. A file that disappears
-// between the directory read and its lstat/open (another process's temp file,
-// e.g. bd's .beads/issues.jsonl.tmp.* written by a concurrent claim) is
-// skipped: it is not part of the project's state, and failing the whole copy
-// for it aborted run 01s0.
-func tarWalkFunc(tw *tar.Writer, projectDir, absProjectDir string, patterns []ignorePattern) filepath.WalkFunc {
-	return func(absPath string, info os.FileInfo, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && absPath != projectDir {
-				return nil
-			}
-			return err
-		}
-
-		relPath, _ := filepath.Rel(projectDir, absPath)
-		if relPath == "." {
-			return nil
-		}
-		// Normalize to forward slashes for matching.
-		relPath = filepath.ToSlash(relPath)
-
-		if isIgnored(patterns, relPath, info.IsDir()) {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		// Skip sockets, devices, and other special files that tar cannot represent.
-		mode := info.Mode()
-		if mode&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe|os.ModeCharDevice) != 0 {
-			return nil
-		}
-
-		// Read symlink target (if any) before creating the header.
-		var link string
-		if mode&os.ModeSymlink != 0 {
-			link, err = os.Readlink(absPath)
-			if err != nil {
-				return err
-			}
-
-			// Resolve the symlink to determine whether its target is inside
-			// the project tree. External symlinks are dereferenced: Docker's
-			// tarslip protection silently rejects tar entries whose link target
-			// escapes the destination directory, causing the copy to truncate.
-			target := link
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(absPath), target)
-			}
-			if resolved, resolveErr := filepath.EvalSymlinks(target); resolveErr == nil && !isInsideDir(resolved, absProjectDir) {
-				return addDereferencedEntry(tw, resolved, relPath)
-			}
-		}
-
-		// Open before writing the header, so a file that vanished is skipped
-		// without leaving a header with no content behind.
-		var f *os.File
-		if info.Mode().IsRegular() {
-			f, err = os.Open(absPath)
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-		}
-
-		header, err := tar.FileInfoHeader(info, link)
-		if err != nil {
-			return fmt.Errorf("creating tar header for %s: %w", relPath, err)
-		}
-		header.Name = relPath
-
-		if err := tw.WriteHeader(header); err != nil {
-			return err
-		}
-
-		if f == nil {
-			return nil
-		}
-		_, err = io.Copy(tw, f)
-		return err
-	}
-}
-
 // isInsideDir reports whether path is inside (or equal to) dir.
 // Both should be absolute, clean paths.
 func isInsideDir(path, dir string) bool {
@@ -1222,106 +1210,6 @@ func isInsideDir(path, dir string) bool {
 		return false
 	}
 	return !strings.HasPrefix(rel, "..")
-}
-
-// addDereferencedEntry inlines the content of an external symlink target into
-// the tar archive under relPath. For files the content is written as a regular
-// file entry; for directories all contents are added recursively. This avoids
-// creating symlink tar entries that Docker's tarslip protection would silently
-// drop when the link target escapes /workspace/.
-func addDereferencedEntry(tw *tar.Writer, resolvedTarget, relPath string) error {
-	info, err := os.Stat(resolvedTarget)
-	if err != nil {
-		return fmt.Errorf("external symlink %q: target inaccessible: %w", relPath, err)
-	}
-
-	if !info.IsDir() {
-		hdr, herr := tar.FileInfoHeader(info, "")
-		if herr != nil {
-			return fmt.Errorf("creating tar header for %s: %w", relPath, herr)
-		}
-		hdr.Name = relPath
-		if werr := tw.WriteHeader(hdr); werr != nil {
-			return werr
-		}
-		if info.Mode().IsRegular() {
-			f, ferr := os.Open(resolvedTarget)
-			if ferr != nil {
-				return ferr
-			}
-			defer f.Close()
-			_, cerr := io.Copy(tw, f)
-			return cerr
-		}
-		return nil
-	}
-
-	// Directory: walk and include all contents under relPath.
-	return filepath.Walk(resolvedTarget, func(path string, fi os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		sub, _ := filepath.Rel(resolvedTarget, path)
-		sub = filepath.ToSlash(sub)
-
-		var entryPath string
-		if sub == "." {
-			entryPath = relPath
-		} else {
-			entryPath = relPath + "/" + sub
-		}
-
-		fMode := fi.Mode()
-		if fMode&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe|os.ModeCharDevice) != 0 {
-			if fi.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		var linkTarget string
-		if fMode&os.ModeSymlink != 0 {
-			var lerr error
-			linkTarget, lerr = os.Readlink(path)
-			if lerr != nil {
-				return lerr
-			}
-			// filepath.Walk does not follow symlinks, so nested symlinks that
-			// escape resolvedTarget must be recursively dereferenced — emitting
-			// them as plain symlink tar entries would re-trigger Docker's
-			// tarslip silent-truncation for any target that escapes /workspace/.
-			absTarget := linkTarget
-			if !filepath.IsAbs(absTarget) {
-				absTarget = filepath.Join(filepath.Dir(path), absTarget)
-			}
-			if innerResolved, innerErr := filepath.EvalSymlinks(absTarget); innerErr == nil && !isInsideDir(innerResolved, resolvedTarget) {
-				return addDereferencedEntry(tw, innerResolved, entryPath)
-			}
-		}
-
-		hdr, herr := tar.FileInfoHeader(fi, linkTarget)
-		if herr != nil {
-			return fmt.Errorf("creating tar header for %s: %w", entryPath, herr)
-		}
-		hdr.Name = entryPath
-
-		if werr := tw.WriteHeader(hdr); werr != nil {
-			return werr
-		}
-
-		if !fi.Mode().IsRegular() {
-			return nil
-		}
-
-		f, ferr := os.Open(path)
-		if ferr != nil {
-			return ferr
-		}
-		defer f.Close()
-		_, cerr := io.Copy(tw, f)
-		return cerr
-	})
 }
 
 type cmdReadCloser struct {

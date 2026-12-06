@@ -12,12 +12,12 @@ shared: Shared repos/cloche checkout {
 snapshot: "Clean per-run snapshot\n(input isolation)" {
   shape: page
   style.fill: "#f3fff0"
-  body: "git clone @ baseSHA\n→ temp dir\n(+ nested [[repositories]]\nchild clones)"
+  body: "base commit @ baseSHA\n(+ nested [[repositories]]\nchild commits)"
 }
 
 container: Container (one per run) {
   style.fill: "#fff8ec"
-  ws: "/workspace\n(seeded from snapshot)"
+  ws: "/workspace\n(seeded by git push)"
   exec: "Workflow steps\n(agent + scripts)"
   snaps: "per-step workspace\nsnapshots (.tar)\n→ resume input"
 }
@@ -34,8 +34,8 @@ origin: origin (GitHub) {
   main: main
 }
 
-shared.git -> snapshot.body: "1. git clone @ baseSHA"
-snapshot.body -> container.ws: "2. docker cp (clean)"
+shared.git -> snapshot.body: "1. pin baseSHA"
+snapshot.body -> container.ws: "2. git push into container"
 container.exec -> container.snaps: "capture after each\nsuccessful step"
 container.ws -> extract.body: "3. extract commits\n(daemon)"
 extract.body -> origin.stack: "4. publish-branch\n(push, ref-only)"

@@ -227,8 +227,9 @@ fresh  --success--> done
   previous session id and has no `last_mode`. A late end of the old run never
   touches a newer wake-up's slot or record.
 - **Notes.** Both prompts tell the agent to read `notes.md` first and update it
-  before stopping. The project is copied in from the live tree (a snapshot of `HEAD`
-  would lack an untracked `notes.md`), and `notes.md` is copied back to
+  before stopping. The container is seeded with the base commit like any run; since an untracked
+  `notes.md` is not in it, the daemon copies the host's `notes.md` in as a named file
+  (symlinks refused) before the project is locked read-only. `notes.md` is copied back to
   `.cloche/dras/<name>/notes.md` when the container is cleaned up, whether the run
   succeeded or failed. A container whose agent never became ready is not copied
   from (its notes are older than the host's). A DRA never changes code, so nothing

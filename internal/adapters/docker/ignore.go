@@ -168,9 +168,9 @@ func isIgnored(patterns []ignorePattern, relPath string, isDir bool) bool {
 	return ignored
 }
 
-// excludedFromCopy reports whether writeTarFromProject would have left the
-// file at relPath out of the container — either because the file itself
-// matches, or because an ancestor directory did and the walk pruned it.
+// excludedFromCopy reports whether patterns hide the file at relPath from the
+// container — either because the file itself matches, or because an ancestor
+// directory does.
 // relPath uses forward slashes and names a file, not a directory.
 func excludedFromCopy(patterns []ignorePattern, relPath string) bool {
 	if len(patterns) == 0 {

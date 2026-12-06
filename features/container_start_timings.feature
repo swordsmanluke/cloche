@@ -50,10 +50,10 @@ Feature: Per-phase container start-up timings in run metrics
     And the recorded phases are in start-up order
 
   Scenario: A start that fails midway still records the phases it reached
-    Given a run whose container start fails during the copy phase
+    Given a run whose container start fails during the seed phase
     When the user views the run's metrics
-    Then the phases up to and including "copy" are shown with durations
-    And the phases after "copy" are not shown
+    Then the phases up to and including "seed" are shown with durations
+    And the phases after "seed" are not shown
 
   Scenario: Recording timings does not change container isolation
     Given a run whose container is started with timing recording enabled

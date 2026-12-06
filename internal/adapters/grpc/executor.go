@@ -131,26 +131,14 @@ type DaemonExecutor struct {
 
 	// containerSeed pins the state projectDir was at when this executor was
 	// constructed — captured before any host workflow step has had a chance
-	// to run. Container sub-workflow copies seed from a clean snapshot at
-	// this state rather than the live projectDir; see containerProjectDir.
+	// to run. Container starts push this commit rather than whatever the
+	// live projectDir holds by then; see pushSeedFor.
 	containerSeed RepoSeed
 
 	// containerSeedChildren are the [[repositories]] checkouts (captured
-	// alongside containerSeed) available to materialize into clean snapshots —
-	// the parent repo cannot see inside nested repos. Which subset actually
-	// lands in a given snapshot depends on the workflow's `repos` declaration;
-	// see containerProjectDir.
+	// alongside containerSeed): the parent repo cannot see inside nested
+	// repos, so each selected one is pushed on its own.
 	containerSeedChildren []ChildRepoSeed
-
-	// containerSeedDirs caches lazily-materialized snapshot directories keyed
-	// by repo-set (see containerProjectDir): workflows that need different
-	// repo subsets get different snapshots, so a container only receives the
-	// repos its workflows declare. containerSeedCleanups removes them;
-	// containerSeedTried guards against retrying a failed snapshot on every
-	// container step for the same repo-set.
-	containerSeedDirs     map[string]string
-	containerSeedCleanups map[string]func()
-	containerSeedTried    map[string]bool
 
 	// sessionContainers maps each pool key this executor obtained a session
 	// for to that session's container ID, so cleanup can tell which
@@ -214,18 +202,18 @@ type DaemonExecutorConfig struct {
 	// built-ins only.
 	Modules *module.Registry
 	// ContainerSeed, when its SHA is non-empty, pins the state ProjectDir was
-	// at when this config was built. Container sub-workflow copies snapshot
-	// ProjectDir at this state instead of using the live working tree, so a
-	// host step that runs `git checkout` against the shared ProjectDir mid-run
-	// (e.g. to prepare a design/test-plan/layer branch) can't cause a later
-	// container sub-workflow to miss files that were present when the run
-	// started. Leave zero for non-git projects or callers that don't need
-	// the protection (e.g. most tests) — containerProjectDir then falls back
-	// to the live ProjectDir, matching the previous behavior.
+	// at when this config was built. Container starts push this commit
+	// instead of whatever the live working tree holds, so a host step that
+	// runs `git checkout` against the shared ProjectDir mid-run (e.g. to
+	// prepare a design/test-plan/layer branch) can't cause a later container
+	// sub-workflow to miss files that were present when the run started.
+	// Leave zero for non-git projects or callers that don't need the
+	// protection (e.g. most tests); a container start without a base then
+	// fails in the runtime (CLOCHE-A236) rather than copy the live tree.
 	ContainerSeed RepoSeed
-	// ContainerSeedChildren lists nested [[repositories]] checkouts to
-	// materialize into the clean snapshot (see childRepoSeeds). Ignored when
-	// ContainerSeed is zero.
+	// ContainerSeedChildren lists nested [[repositories]] checkouts to push
+	// into the container (see childRepoSeeds). Ignored when ContainerSeed is
+	// zero.
 	ContainerSeedChildren []ChildRepoSeed
 	// ResumeMode, when true, sets resume=true on all ExecuteStep messages so
 	// that the in-container agent continues its previous LLM conversation.
@@ -285,9 +273,6 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		modules:               cfg.Modules,
 		containerSeed:         cfg.ContainerSeed,
 		containerSeedChildren: cfg.ContainerSeedChildren,
-		containerSeedDirs:     make(map[string]string),
-		containerSeedCleanups: make(map[string]func()),
-		containerSeedTried:    make(map[string]bool),
 		resumeMode:            cfg.ResumeMode,
 		onContainerStart:      cfg.OnContainerStart,
 		worktrees:             make(map[string][]repoWorktree),
@@ -302,55 +287,18 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 	}
 }
 
-// containerProjectDir returns the directory that should seed the container
-// copy for wf. When containerSeed is set, it lazily materializes (and
-// memoizes) a clean git snapshot at that state and returns it instead of the
-// live projectDir — see the ContainerSeed doc comment for why. The snapshot
-// includes only the nested [[repositories]] checkouts the attempt selected;
-// snapshots are memoized per repo-set.
-// Falls back to the live projectDir when no seed was configured, or when
-// snapshot creation fails (logged, not fatal — mirrors the same fallback
-// used for top-level container runs in launchAndTrack).
-func (d *DaemonExecutor) containerProjectDir(ctx context.Context, wf *domain.Workflow) string {
-	if d.containerSeed.SHA == "" || listsRootRepo(d.containerSeedChildren) {
-		return d.projectDir
-	}
-	var names []string
-	if sel, err := d.attemptRepoSelection(ctx); err == nil {
-		names = sel.CopyNames()
-	}
-	key := "*" // nil names → all repos
-	if names != nil {
-		key = strings.Join(names, ",")
-	}
-	// History is part of the memo key: a full-history workflow must not
-	// reuse a shallow snapshot (or the reverse).
+// pushSeedFor returns the seed for a container start of wf: the base commit
+// the executor was constructed at, plus each nested [[repositories]] checkout
+// the attempt selected at its own pinned state. Tracked paths hidden by
+// .clocheignore, ExcludePaths or CopyOnly are filtered by the runtime, which
+// pushes a seed commit without them. Nil when no base was pinned: the runtime
+// fails the start (CLOCHE-A236) instead of copying the live tree.
+func (d *DaemonExecutor) pushSeedFor(wf *domain.Workflow, sel *config.RepoSelection) *ports.PushSeed {
 	history := domain.GitHistoryShallow
 	if wf != nil {
 		history = wf.ResolveGitHistory()
 	}
-	key += "|" + history
-	if d.containerSeedTried == nil { // executors built without NewDaemonExecutor (tests)
-		d.containerSeedDirs = make(map[string]string)
-		d.containerSeedCleanups = make(map[string]func())
-		d.containerSeedTried = make(map[string]bool)
-	}
-	if !d.containerSeedTried[key] {
-		d.containerSeedTried[key] = true
-		children := filterChildSeeds(d.containerSeedChildren, names)
-		domain.StartTimerFrom(ctx).Begin(domain.PhaseSnapshot) // closed by the pool's SessionFor
-		dir, cleanup, err := materializeCleanSnapshot(ctx, d.projectDir, d.containerSeed, children, history)
-		if err != nil {
-			log.Printf("daemon executor: clean snapshot of %s at %s (repos=%s) failed, falling back to live tree: %v", d.projectDir, d.containerSeed.SHA, key, err)
-		} else {
-			d.containerSeedDirs[key] = dir
-			d.containerSeedCleanups[key] = cleanup
-		}
-	}
-	if dir := d.containerSeedDirs[key]; dir != "" {
-		return dir
-	}
-	return d.projectDir
+	return buildPushSeed(d.projectDir, d.containerSeed, filterChildSeeds(d.containerSeedChildren, sel.CopyNames()), history)
 }
 
 // Ensure DaemonExecutor satisfies engine.StepExecutor and
@@ -375,11 +323,6 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 		return
 	}
 	d.closed = true
-	for _, cleanup := range d.containerSeedCleanups {
-		if cleanup != nil {
-			cleanup()
-		}
-	}
 	if d.pool == nil {
 		return
 	}
@@ -1328,7 +1271,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		Image:          spec.Tag,
 		ImageSpec:      &spec,
 		WorkflowName:   wf.Name,
-		ProjectDir:     d.containerProjectDir(ctx, wf),
 		HostProjectDir: d.projectDir,
 		RunID:          hostRunID,
 		TaskID:         d.taskID,
@@ -1371,6 +1313,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	cfg.ExcludePaths = sel.ExcludePaths()
 	cfg.CopyOnly = sel.CopyOnly()
 	cfg.RepoPaths = sel.NestedRepoPaths()
+	// /workspace is seeded by pushing the base commit; the project dir is the
+	// live root, read only for .clocheignore, overrides and .clocheinclude.
+	cfg.ProjectDir = d.projectDir
+	cfg.SeedPush = d.pushSeedFor(wf, sel)
 	if names := sel.CopyNames(); names != nil {
 		cfg.Env = append(cfg.Env, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}

@@ -433,7 +433,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	p.mu.Unlock()
 
 	// Time this start. The caller may already have begun the record (the
-	// clean-snapshot step runs before SessionFor); otherwise it starts here.
+	// executor timed an earlier step before SessionFor); otherwise it starts here.
 	timer := domain.StartTimerFrom(ctx)
 	if timer == nil {
 		timer = domain.NewStartTimer(p.now)
@@ -903,6 +903,7 @@ func (p *ContainerPool) StartFromImage(ctx context.Context, key, image string, c
 	cfg.Image = image
 	cfg.ImageSpec = nil // a committed image is local; never build or pull it
 	cfg.ProjectDir = "" // committed image already has workspace state
+	cfg.SeedPush = nil
 	return p.SessionFor(ctx, key, cfg)
 }
 

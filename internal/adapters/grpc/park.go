@@ -136,7 +136,7 @@ func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, pa
 	seed := captureRepoSeed(projectDir)
 	seedChildren, seedErr := childRepoSeeds(projectDir)
 	if seedErr != nil {
-		log.Printf("park resume: %v; container sub-workflows will seed from the live tree", seedErr)
+		log.Printf("park resume: %v; container starts will fail without a seed", seedErr)
 		seed = RepoSeed{}
 		seedChildren = nil
 	}

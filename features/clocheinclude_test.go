@@ -290,9 +290,9 @@ func clocheIncludeStep3(file string) error {
 	return nil
 }
 
-// The container start wrapper runs `chown -R agent:agent /workspace`; the
-// include tar carries no host uid/gid (checked in ciRun), so the file ends up
-// agent-owned. Check the wrapper is still there.
+// The runtime hands every file it copies in after the seed to the agent user
+// (chownCopied), included files among them; the wrapper no longer walks
+// /workspace. Check the included files are in that list.
 func clocheIncludeStep4(file string) error {
 	if err := clocheIncludeStep6(file); err != nil {
 		return err
@@ -301,8 +301,8 @@ func clocheIncludeStep4(file string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(string(src), "chown -R agent:agent /workspace") {
-		return fmt.Errorf("container start no longer chowns /workspace to the agent user")
+	if !strings.Contains(string(src), `owned = append(owned, "/workspace/"+rel)`) || !strings.Contains(string(src), "chownCopied(ctx, containerID, owned, ownedTree)") {
+		return fmt.Errorf("container start no longer hands the included files to the agent user")
 	}
 	return nil
 }

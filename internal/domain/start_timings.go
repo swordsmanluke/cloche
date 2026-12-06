@@ -9,6 +9,9 @@ import (
 // StartPhase names one phase of a container start-up.
 type StartPhase string
 
+// PhaseSnapshot and PhaseCopy are no longer recorded: a start pushes the base
+// commit (PhaseSeed) instead of checking out and copying the project on the
+// host. They stay so timings stored by older daemons keep their names.
 const (
 	PhaseSnapshot   StartPhase = "snapshot"
 	PhaseFreshness  StartPhase = "freshness"
@@ -18,6 +21,7 @@ const (
 	PhaseOverrides  StartPhase = "overrides/auth"
 	PhaseStart      StartPhase = "start"
 	PhaseRunning    StartPhase = "running check"
+	PhaseSeed       StartPhase = "seed" // push-seeded workspace: init, push, checkout
 	PhaseAgentReady StartPhase = "AgentReady"
 )
 

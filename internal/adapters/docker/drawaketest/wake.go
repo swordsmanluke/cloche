@@ -117,6 +117,11 @@ func start(ctx context.Context, domainName string, tasks map[string][]string, fa
 	}
 	w.project = project
 	runID := "drawake-" + randomID()
+	// A container is seeded from a committed base, never from the live tree.
+	baseSHA, err := commitEmptyProject(project)
+	if err != nil {
+		return nil, err
+	}
 
 	httpPort, err := w.serveAPI(ctx, secret, project, runID)
 	if err != nil {
@@ -139,7 +144,8 @@ func start(ctx context.Context, domainName string, tasks map[string][]string, fa
 
 	cfg := ports.ContainerConfig{
 		RunID: runID, ProjectDir: project, HostProjectDir: project, DRA: domainName,
-		Cmd: []string{"sleep", "600"},
+		SeedPush: &ports.PushSeed{RepoDir: project, BaseSHA: baseSHA, Branch: "master"},
+		Cmd:      []string{"sleep", "600"},
 	}
 	if failAfterEgress {
 		// An empty variable name makes `docker run` fail after the egress
@@ -162,6 +168,21 @@ func start(ctx context.Context, domainName string, tasks map[string][]string, fa
 	}
 	ok = true
 	return w, nil
+}
+
+// commitEmptyProject makes dir a git repository with one empty commit and
+// returns its SHA.
+func commitEmptyProject(dir string) (string, error) {
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "master"},
+		{"-c", "user.name=drawaketest", "-c", "user.email=drawaketest@localhost", "commit", "-q", "--allow-empty", "-m", "base"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("git %s: %s: %w", args[0], strings.TrimSpace(string(out)), err)
+		}
+	}
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 // serveAPI serves the real DRA API handler, backed by the fake tracker and a
