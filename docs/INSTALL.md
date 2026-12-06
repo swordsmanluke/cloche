@@ -46,6 +46,11 @@ user who ran `make install` (not root), with that user's `HOME` and `PATH`
 `User=`/`Group=` and `Restart=on-failure` and is wanted by
 `multi-user.target`; check it with `systemctl status cloched`.
 
+When the script runs under `sudo` (e.g. `sudo bash scripts/install-init-script.sh`),
+`PREFIX` defaults to the invoking user's `~/.local`, not `/root/.local`, so the
+unit's `ExecStart` and `PATH` point at the installed binaries. An explicit
+`PREFIX` still wins.
+
 The boot step asks for `sudo` only after the binaries are installed. It never
 fails the install:
 
