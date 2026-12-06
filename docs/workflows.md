@@ -1279,6 +1279,3 @@ identical to one already tracked at the base commit is kept.
 
 Any other value is rejected: `cloche validate` and the parser report the step name
 and the allowed values (`"shallow"` and `"full"`).
-
-> Status: the key is parsed, validated and resolved per workflow, and the result is
-> carried on the container config. Container creation does not act on it yet.
