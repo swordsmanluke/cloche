@@ -359,20 +359,21 @@ are copies of the scaffold `merge.py` and `cleanup.py` (§4).
 
 ## 7. Build order
 
-1. **Out.** Fetch-based extraction behind the existing `ExtractResults` hook,
-   publishing the branch by ref. Works against today's copy in, because the container
-   already has a `.git` at the base. This is the step that fixes the multi-hour copy
-   out. The daemon stops creating worktrees in the same change, so step 2 ships with
-   it.
-2. **`merge` module**, the scaffold in `cloche init` switched to it, this repo's own
-   `.cloche` scripts migrated, and the migration notes (§6.1) published.
-3. **In.** Scoped repo, push, start-order change, `.clocheinclude`; remove the
-   snapshot and the live-tree fallback, and cut the tar writer down to the include
-   set.
-4. **History on demand** (§2.6).
+Each step is one issue (label `git-transport`) and deletes the code it replaces in
+the same change; there is no switch back to the copy paths (CLOCHE-A238).
 
-Each step deletes the code it replaces in the same change; there is no switch back
-to the copy paths (CLOCHE-A238).
+1. **`merge` module** (`wrapped_cloche-yx7`). Works whether or not the daemon still
+   creates a worktree, so step 2 never leaves a project without a merge step. The
+   `cloche init` scaffold and this repo's own `.cloche` scripts move to it.
+2. **Out** (`wrapped_cloche-2r2`, after 1). Fetch-based extraction, publishing the
+   branch by ref; the daemon stops creating worktrees; migration notes (§6.1)
+   published. This is the step that fixes the multi-hour copy out.
+3. **`.clocheinclude`** (`wrapped_cloche-d84`). Built on the current copy path, so
+   projects can list their untracked files before the live-tree copy goes.
+4. **In** (`wrapped_cloche-1cp`, after 2 and 3). Scoped-repo push, start-order
+   change; remove the snapshot and the live-tree fallback, and cut the tar writer
+   down to the include set.
+5. **History on demand** (`wrapped_cloche-19w`, after 4; §2.6).
 
 ## 8. Not in this design
 
