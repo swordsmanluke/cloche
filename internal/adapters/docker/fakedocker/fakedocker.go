@@ -332,7 +332,9 @@ func shellQuote(s string) string {
 // NAME=value lines.
 const fakeScript = `#!/bin/sh
 S=@STATE@
-{ for a in "$@"; do printf '%s\037' "$a"; done; printf '\n'; } >> "$S/calls.log"
+# One write per call: concurrent invocations must not interleave inside a line.
+US=$(printf '\037'); line=; for a in "$@"; do line="$line$a$US"; done
+printf '%s\n' "$line" >> "$S/calls.log"
 key() { printf '%s' "$1" | tr '/:@' '___'; }
 store() { # store REF [label lines...]
   d="$S/images/$(key "$1")"; mkdir -p "$d"; printf '%s\n' "$1" > "$d/ref"; : > "$d/labels"

@@ -490,6 +490,11 @@ func (c *startTimingsCtx) sameDockerCommands() error {
 	norm := func(calls [][]string) string {
 		var out []string
 		for _, call := range calls {
+			// The pool's exit watcher issues `wait`/`logs` on its own
+			// goroutine, so whether they were recorded yet is timing.
+			if len(call) > 0 && (call[0] == "wait" || call[0] == "logs") {
+				continue
+			}
 			out = append(out, tmp.ReplaceAllString(strings.Join(call, " "), "TMP"))
 		}
 		return strings.Join(out, "\n")

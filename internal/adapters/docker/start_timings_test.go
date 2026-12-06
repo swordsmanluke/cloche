@@ -55,6 +55,11 @@ func phaseNames(t domain.StartTimings) []domain.StartPhase {
 	return out
 }
 
+const leakWatchersEnv = "CLOCHE_TEST_LEAK_WATCHERS"
+
+// sessionKey is the pool key every test here starts its session under.
+const sessionKey = "att1:develop:img"
+
 type startEnv struct {
 	pool *docker.ContainerPool
 	fake *fakedocker.Fake
@@ -76,6 +81,18 @@ func newStartEnv(t *testing.T) *startEnv {
 
 	pool := docker.NewContainerPool(&docker.Runtime{})
 	pool.SetClock(tickClock(10 * time.Millisecond))
+	// SessionFor's exit watcher outlives the call and ends only in
+	// CleanupAttempt. Stop it before this test's PATH is restored, or it
+	// would run docker commands against a later test's fake.
+	// CLOCHE_TEST_LEAK_WATCHERS=1 skips it: the deterministic hook that
+	// reproduces the original flake (see the repro test below).
+	if os.Getenv(leakWatchersEnv) == "" {
+		t.Cleanup(func() {
+			if err := pool.CleanupAttempt(context.Background(), sessionKey, true, true); err != nil {
+				t.Errorf("cleanup attempt: %v", err)
+			}
+		})
+	}
 	rec := &memRecorder{}
 	pool.SetStartTimingsRecorder(rec)
 	return &startEnv{pool: pool, fake: fake, rec: rec, cfg: ports.ContainerConfig{
@@ -94,7 +111,7 @@ func (e *startEnv) start(t *testing.T) error {
 	t.Helper()
 	// The agent connects as soon as the container exists.
 	e.pool.NotifyReady("att1-develop")
-	_, err := e.pool.SessionFor(context.Background(), "att1:develop:img", e.cfg)
+	_, err := e.pool.SessionFor(context.Background(), sessionKey, e.cfg)
 	return err
 }
 
@@ -146,7 +163,7 @@ func TestSessionFor_ContinuesAnExecutorsSnapshotPhase(t *testing.T) {
 	timer := domain.NewStartTimer(tickClock(10 * time.Millisecond))
 	timer.Begin(domain.PhaseSnapshot)
 	e.pool.NotifyReady("att1-develop")
-	_, err := e.pool.SessionFor(domain.WithStartTimer(context.Background(), timer), "att1:develop:img", e.cfg)
+	_, err := e.pool.SessionFor(domain.WithStartTimer(context.Background(), timer), sessionKey, e.cfg)
 	require.NoError(t, err)
 
 	got := e.rec.runs["run1"]
@@ -155,26 +172,119 @@ func TestSessionFor_ContinuesAnExecutorsSnapshotPhase(t *testing.T) {
 	assert.Equal(t, domain.PhaseFreshness, got[0].Phases[1].Phase)
 }
 
+// normCalls masks per-env temp dirs and drops the exit watcher's own commands.
+// The watcher runs on its own goroutine and the fake container reports
+// "exited" until it is started, so where `wait` and `logs` land relative to
+// the start path is timing, not behaviour; settle asserts they happen.
+func normCalls(calls [][]string) []string {
+	tmp := regexp.MustCompile(`/tmp/[^ /]+(/[^ /]+)?`)
+	var out []string
+	for _, c := range calls {
+		if len(c) > 0 && (c[0] == "wait" || c[0] == "logs") {
+			continue
+		}
+		out = append(out, tmp.ReplaceAllString(strings.Join(c, " "), "TMP"))
+	}
+	return out
+}
+
+// startCommands returns the normalised start-path commands, which must include
+// `inspect` (the running-state check). The fake container stays running after
+// start, so the watcher blocks in `wait` and only ever issues `logs` if its
+// `wait` raced ahead of `start`; neither is asserted.
+func (e *startEnv) startCommands(t *testing.T) []string {
+	t.Helper()
+	calls, err := e.fake.Calls()
+	require.NoError(t, err)
+	got := normCalls(calls)
+	assert.Contains(t, strings.Join(got, "\n"), "inspect --format")
+	return got
+}
+
 func TestSessionFor_TimingDoesNotChangeTheDockerCommands(t *testing.T) {
 	withRec := newStartEnv(t)
 	require.NoError(t, withRec.start(t))
-	callsWith, err := withRec.fake.Calls()
-	require.NoError(t, err)
+	with := withRec.startCommands(t)
 
 	without := newStartEnv(t)
 	without.pool.SetStartTimingsRecorder(nil)
 	require.NoError(t, without.start(t))
-	callsWithout, err := without.fake.Calls()
-	require.NoError(t, err)
 
-	// Temp dirs differ per env; mask them and compare the full command lines.
-	tmp := regexp.MustCompile(`/tmp/[^ /]+(/[^ /]+)?`)
-	norm := func(calls [][]string) []string {
-		var out []string
-		for _, c := range calls {
-			out = append(out, tmp.ReplaceAllString(strings.Join(c, " "), "TMP"))
-		}
-		return out
-	}
-	assert.Equal(t, norm(callsWithout), norm(callsWith))
+	assert.Equal(t, without.startCommands(t), with)
 }
+
+func TestSessionFor_RepeatedStartsRecordIdenticalDockerCommands(t *testing.T) {
+	var first []string
+	for i := 0; i < 50; i++ {
+		e := newStartEnv(t)
+		require.NoError(t, e.start(t))
+		got := e.startCommands(t)
+		if first == nil {
+			first = got
+		}
+		require.Equal(t, first, got, "start %d", i)
+	}
+}
+
+func TestSessionFor_ReadyNotificationOrderDoesNotChangeTheDockerCommands(t *testing.T) {
+	early := newStartEnv(t)
+	require.NoError(t, early.start(t)) // NotifyReady, then SessionFor
+	want := early.startCommands(t)
+
+	late := newStartEnv(t)
+	go func() {
+		// Deliver the notification only once the container exists.
+		for i := 0; i < 1000; i++ {
+			// A read error just means "not yet"; the poll retries.
+			if calls, _ := late.fake.Calls(); len(calls) > 2 {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		late.pool.NotifyReady("att1-develop")
+	}()
+	_, err := late.pool.SessionFor(context.Background(), sessionKey, late.cfg)
+	require.NoError(t, err)
+	assert.Equal(t, want, late.startCommands(t))
+}
+
+// Repro for the TestSessionFor_TimingDoesNotChangeTheDockerCommands flake.
+//
+// Root cause: SessionFor starts `go p.watchExit(...)`, which outlives the call
+// (it ends only in CleanupAttempt, which these tests never call). The fake
+// container's state dir vanishes when its test ends, so `docker wait` returns
+// and, the agent being ready, the watcher sleeps exitGrace (2s) and then runs
+// `docker logs att1-develop` (plus wait/inspect) through whatever `docker` is first on PATH *at that moment*. PATH is
+// process-global (t.Setenv), so a watcher leaked by an earlier test's pool
+// records its calls in the fake of whichever test is running 2s later, and the
+// victim's own watcher calls may not have happened yet when it reads Calls().
+// The bug is in the tests (leaked pool + unsynchronised read of the call
+// log), not in ContainerPool: the watcher is working as designed.
+func TestSessionFor_LeakedWatcherDoesNotTouchAnotherEnvsDocker(t *testing.T) {
+	// The victim env is installed first, so when the leaker subtest ends and
+	// t.Setenv restores PATH, `docker` resolves to the victim's fake.
+	victim := newStartEnv(t)
+	require.NoError(t, victim.fake.ResetCalls())
+
+	// The leaker's watcher runs `docker wait` against the leaker's fake, which
+	// reports the container running until its state dir is removed (the
+	// subtest's TempDir cleanup). When wait ends, the agent being ready, the
+	// watcher sleeps exitGrace and then runs `docker logs` on the current PATH.
+	t.Run("leaker", func(t *testing.T) {
+		leaker := newStartEnv(t)
+		require.NoError(t, leaker.start(t)) // its watchExit goroutine outlives the subtest
+	})
+
+	// Nothing was started in the victim, so it must see no docker calls at all.
+	deadline := time.Now().Add(exitGrace + 3*time.Second)
+	for time.Now().Before(deadline) {
+		calls, err := victim.fake.Calls()
+		require.NoError(t, err)
+		if len(calls) > 0 {
+			t.Fatalf("docker calls from another test's pool leaked into this env: %v", calls)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+const exitGrace = 2 * time.Second // mirrors docker.exitGrace (unexported)
