@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // Startup sweep of support services and networks left behind by attempts that
@@ -34,22 +38,91 @@ type sweepDocker interface {
 	RemoveNetworkIfEmpty(ctx context.Context, name string) error
 }
 
-// stubSweepDocker lists nothing, so the sweep is a no-op.
-// TODO(wrapped_cloche-r02/L2): replace with a docker CLI-backed implementation.
-type stubSweepDocker struct{}
+// cliSweepDocker is the sweepDocker backed by the docker CLI.
+type cliSweepDocker struct{}
 
-func (stubSweepDocker) ListServiceContainers(context.Context) ([]ServiceContainer, error) {
-	return nil, nil
+func (cliSweepDocker) ListServiceContainers(ctx context.Context) ([]ServiceContainer, error) {
+	out, err := dockerRun(ctx, "ps", "-a",
+		"--filter", "label=cloche.attempt", "--filter", "label=cloche.service",
+		"--format", `{{.Names}}|{{.Label "cloche.attempt"}}|{{.Label "cloche.keep"}}`)
+	if err != nil {
+		return nil, err
+	}
+	var cs []ServiceContainer
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 3 || f[0] == "" {
+			continue
+		}
+		cs = append(cs, ServiceContainer{Name: f[0], Attempt: f[1], Keep: f[2] == "true"})
+	}
+	return cs, nil
 }
-func (stubSweepDocker) ListNetworks(context.Context) ([]ServiceNetwork, error) { return nil, nil }
-func (stubSweepDocker) RemoveContainer(context.Context, string) error          { return nil }
-func (stubSweepDocker) RemoveNetworkIfEmpty(context.Context, string) error     { return nil }
+
+func (cliSweepDocker) ListNetworks(ctx context.Context) ([]ServiceNetwork, error) {
+	out, err := dockerRun(ctx, "network", "ls", "--filter", "label=cloche.attempt",
+		"--format", `{{.Name}}|{{.Label "cloche.attempt"}}`)
+	if err != nil {
+		return nil, err
+	}
+	var ns []ServiceNetwork
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 2 || f[0] == "" {
+			continue
+		}
+		ns = append(ns, ServiceNetwork{Name: f[0], Attempt: f[1]})
+	}
+	return ns, nil
+}
+
+func (cliSweepDocker) RemoveContainer(ctx context.Context, name string) error {
+	_, err := dockerRun(ctx, "rm", "-f", name)
+	return err
+}
+
+// RemoveNetworkIfEmpty leaves a network alone while any container (for
+// example a stopped agent container kept for debugging) is attached.
+func (cliSweepDocker) RemoveNetworkIfEmpty(ctx context.Context, name string) error {
+	out, err := dockerRun(ctx, "network", "inspect", "-f", "{{len .Containers}}", name)
+	if err != nil {
+		return err
+	}
+	if out != "0" {
+		return nil
+	}
+	_, err = dockerRun(ctx, "network", "rm", name)
+	return err
+}
+
+// attemptGetter is the part of the store the running check needs.
+type attemptGetter interface {
+	GetAttempt(ctx context.Context, id string) (*domain.Attempt, error)
+}
+
+// StoreRunningCheck returns the sweep's isRunning predicate backed by the
+// store. Call it after FailStaleAttempts so that only genuinely running
+// attempts are protected. An unknown attempt is orphaned; any other lookup
+// error is treated as running, so a transient failure never removes the
+// services of a live attempt.
+func StoreRunningCheck(ctx context.Context, store attemptGetter) func(attemptID string) bool {
+	return func(attemptID string) bool {
+		a, err := store.GetAttempt(ctx, attemptID)
+		if errors.Is(err, ports.ErrAttemptNotFound) {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		return a.Result == domain.AttemptResultRunning
+	}
+}
 
 // SweepOrphanedServices removes the service containers and networks of
 // attempts for which isRunning is false. It returns the number of attempts
 // swept.
 func SweepOrphanedServices(ctx context.Context, isRunning func(attemptID string) bool) (int, error) {
-	return SweepServices(ctx, stubSweepDocker{}, isRunning)
+	return SweepServices(ctx, cliSweepDocker{}, isRunning)
 }
 
 // SweepServices is SweepOrphanedServices over an explicit Docker backend.

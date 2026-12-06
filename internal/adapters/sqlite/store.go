@@ -1405,7 +1405,7 @@ func (s *Store) GetAttempt(ctx context.Context, id string) (*domain.Attempt, err
 	var startedAt, endedAt, repos string
 	err := row.Scan(&attempt.ID, &attempt.TaskID, &startedAt, &endedAt, &attempt.Result, &attempt.PreviousAttemptID, &repos)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("attempt %q not found", id)
+		return nil, fmt.Errorf("attempt %q not found: %w", id, ports.ErrAttemptNotFound)
 	}
 	if err != nil {
 		return nil, err

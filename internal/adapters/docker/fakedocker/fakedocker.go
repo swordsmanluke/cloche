@@ -35,7 +35,8 @@ type Build struct {
 // Install writes the fake docker command under dir (created if missing).
 func Install(dir string) (*Fake, error) {
 	f := &Fake{dir: dir}
-	for _, d := range []string{f.BinDir(), filepath.Join(dir, "images")} {
+	for _, d := range []string{f.BinDir(), filepath.Join(dir, "images"),
+		filepath.Join(dir, "containers"), filepath.Join(dir, "networks")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
 		}
@@ -171,6 +172,48 @@ func (f *Fake) Pulls() ([]string, error) {
 	return pulls, nil
 }
 
+// AddContainer creates a container with the given labels attached to the
+// given networks, as if started earlier.
+func (f *Fake) AddContainer(name string, labels map[string]string, networks ...string) error {
+	d := filepath.Join(f.dir, "containers", name)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(d, "labels"), []byte(labelLines(labels)), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, "nets"), []byte(strings.Join(networks, "\n")+"\n"), 0o644)
+}
+
+// AddNetwork creates a network with the given labels.
+func (f *Fake) AddNetwork(name string, labels map[string]string) error {
+	d := filepath.Join(f.dir, "networks", name)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(d, "labels"), []byte(labelLines(labels)), 0o644)
+}
+
+// HasContainer reports whether the container exists.
+func (f *Fake) HasContainer(name string) bool {
+	_, err := os.Stat(filepath.Join(f.dir, "containers", name))
+	return err == nil
+}
+
+// HasNetwork reports whether the network exists.
+func (f *Fake) HasNetwork(name string) bool {
+	_, err := os.Stat(filepath.Join(f.dir, "networks", name))
+	return err == nil
+}
+
+func labelLines(labels map[string]string) string {
+	var b strings.Builder
+	for k, v := range labels {
+		fmt.Fprintf(&b, "%s=%s\n", k, v)
+	}
+	return b.String()
+}
+
 // imageKey is a ref's directory name in the store; it must match the
 // script's `key` function.
 func imageKey(ref string) string {
@@ -232,6 +275,57 @@ $2"; shift 2 ;;
     store "$1" ;;
   rmi)
     for r in "$@"; do case "$r" in -*) ;; *) rm -rf "$S/images/$(key "$r")" ;; esac; done ;;
+  ps)
+    # Lists containers carrying every label named by a --filter label=KEY;
+    # prints name|cloche.attempt|cloche.keep (the format the sweep asks for).
+    keys=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --filter) keys="$keys ${2#label=}"; shift 2 ;; *) shift ;; esac
+    done
+    for d in "$S"/containers/*/; do
+      [ -f "$d/labels" ] || continue
+      ok=1; for k in $keys; do grep -q "^$k=" "$d/labels" || ok=0; done
+      [ $ok = 1 ] || continue
+      a=$(sed -n 's/^cloche.attempt=//p' "$d/labels"); k=$(sed -n 's/^cloche.keep=//p' "$d/labels")
+      echo "$(basename "$d")|$a|$k"
+    done ;;
+  rm)
+    for r in "$@"; do case "$r" in -*) ;; *)
+      [ -d "$S/containers/$r" ] || { echo "Error: No such container: $r" >&2; exit 1; }
+      rm -rf "$S/containers/$r" ;; esac; done ;;
+  network)
+    sub="$1"; shift
+    case "$sub" in
+      ls)
+        keys=""
+        while [ $# -gt 0 ]; do
+          case "$1" in --filter) keys="$keys ${2#label=}"; shift 2 ;; *) shift ;; esac
+        done
+        for d in "$S"/networks/*/; do
+          [ -f "$d/labels" ] || continue
+          ok=1; for k in $keys; do grep -q "^$k=" "$d/labels" || ok=0; done
+          [ $ok = 1 ] || continue
+          echo "$(basename "$d")|$(sed -n 's/^cloche.attempt=//p' "$d/labels")"
+        done ;;
+      inspect)
+        # Prints the number of attached containers (the sweep's -f '{{len .Containers}}').
+        n="" ; while [ $# -gt 0 ]; do case "$1" in -f|--format) shift 2 ;; *) n="$1"; shift ;; esac; done
+        [ -d "$S/networks/$n" ] || { echo "Error: No such network: $n" >&2; exit 1; }
+        c=0; for d in "$S"/containers/*/; do
+          [ -f "$d/nets" ] && grep -qx "$n" "$d/nets" && c=$((c+1))
+        done
+        echo "$c" ;;
+      rm)
+        for n in "$@"; do
+          [ -d "$S/networks/$n" ] || { echo "Error: No such network: $n" >&2; exit 1; }
+          for d in "$S"/containers/*/; do
+            if [ -f "$d/nets" ] && grep -qx "$n" "$d/nets"; then
+              echo "Error: network $n has active endpoints" >&2; exit 1
+            fi
+          done
+          rm -rf "$S/networks/$n"
+        done ;;
+    esac ;;
   images)
     want=""
     while [ $# -gt 0 ]; do

@@ -29,7 +29,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
-	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/host"
@@ -112,14 +111,8 @@ func main() {
 	}
 
 	// Remove services and networks of attempts orphaned by a daemon restart.
-	// TODO(wrapped_cloche-r02/L2): the Docker lister is still a stub.
-	sweepN, sweepErr := docker.SweepOrphanedServices(context.Background(), func(attemptID string) bool {
-		a, err := store.GetAttempt(context.Background(), attemptID)
-		// TODO(wrapped_cloche-r02/L2): GetAttempt has no not-found sentinel, so a
-		// transient lookup error is treated as "not running" (orphaned). Distinguish
-		// the two before the real Docker lister replaces the stub.
-		return err == nil && a.Result == domain.AttemptResultRunning
-	})
+	sweepN, sweepErr := docker.SweepOrphanedServices(context.Background(),
+		docker.StoreRunningCheck(context.Background(), store))
 	docker.ReportServiceSweep(os.Stderr, sweepN, sweepErr)
 
 	// Backfill historical ledger prompt-revisions once, in the background:

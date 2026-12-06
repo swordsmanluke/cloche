@@ -2,17 +2,20 @@ package features_test
 
 // Step definitions for startup_sweep_services.feature
 // (wrapped_cloche-r02: startup sweep for orphaned services and networks).
-// Every step is pending until the named layer implements it.
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker/fakedocker"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 func init() { registerScenarios(initStartupSweepServicesScenarios) }
@@ -60,6 +63,12 @@ type sweepCtx struct {
 	running map[string]bool
 	out     bytes.Buffer
 	started bool
+
+	// L2 (Docker CLI) state.
+	fake    *fakedocker.Fake
+	store   *sqlite.Store
+	oldPath string
+	pathSet bool
 }
 
 func newSweepCtx() *sweepCtx {
@@ -111,6 +120,14 @@ func (s *sweepCtx) startUp() error {
 }
 
 func (s *sweepCtx) servicesOf(a string, removed bool) error {
+	if s.fake != nil {
+		for _, c := range []string{a + "-db"} {
+			if s.fake.HasContainer(c) == removed {
+				return fmt.Errorf("container %s removed=%v, want %v", c, !s.fake.HasContainer(c), removed)
+			}
+		}
+		return nil
+	}
 	found := false
 	for _, c := range s.d.containers {
 		if c.Attempt != a {
@@ -129,12 +146,24 @@ func (s *sweepCtx) servicesOf(a string, removed bool) error {
 func (s *sweepCtx) servicesRemoved(a string) error { return s.servicesOf(a, true) }
 func (s *sweepCtx) servicesSurvive(a string) error { return s.servicesOf(a, false) }
 func (s *sweepCtx) networkRemoved(a string) error {
+	if s.fake != nil {
+		if s.fake.HasNetwork("net-" + a) {
+			return fmt.Errorf("network of %s was not removed", a)
+		}
+		return nil
+	}
 	if !s.d.removedN["net-"+a] {
 		return fmt.Errorf("network of %s was not removed", a)
 	}
 	return nil
 }
 func (s *sweepCtx) networkSurvives(a string) error {
+	if s.fake != nil {
+		if !s.fake.HasNetwork("net-" + a) {
+			return fmt.Errorf("network of %s was removed", a)
+		}
+		return nil
+	}
 	if s.d.removedN["net-"+a] {
 		return fmt.Errorf("network of %s was removed", a)
 	}
@@ -165,6 +194,9 @@ func (s *sweepCtx) finishes() error {
 func initStartupSweepServicesScenarios(ctx *godog.ScenarioContext) {
 	s := newSweepCtx()
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+		if s.pathSet {
+			os.Setenv("PATH", s.oldPath)
+		}
 		*s = *newSweepCtx()
 		return c, nil
 	})
@@ -186,25 +218,114 @@ func initStartupSweepServicesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^cloched finishes starting up$`, s.finishes)
 	ctx.Step(`^no labelled containers or networks exist$`, s.nothingExists)
 	ctx.Step(`^the sweep startup output does not mention orphaned attempts$`, s.outputQuiet)
-	ctx.Step(`^the\ store\ has\ attempt\ "([^"]*)"\ left\ running\ by\ the\ previous\ daemon$`, func(_ string) error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^the store has attempt "([^"]*)" left running by the previous daemon$`, s.storeRunning)
+	ctx.Step(`^attempt "([^"]*)" has service containers "([^"]*)" and an empty network in Docker$`, s.cliServicesAndEmptyNet)
+	ctx.Step(`^cloched starts up against the Docker CLI$`, s.startUpCLI)
+	ctx.Step(`^attempt "([^"]*)" is failed in the store$`, s.failedInStore)
+	ctx.Step(`^Docker holds a kept service of an orphaned attempt "([^"]*)"$`, s.cliKept)
+	ctx.Step(`^Docker holds a network of orphaned attempt "([^"]*)" with a stopped agent container attached$`, s.cliAttached)
+	ctx.Step(`^the kept service of attempt "([^"]*)" survives$`, func(a string) error {
+		if !s.fake.HasContainer(a + "-db") {
+			return fmt.Errorf("kept service of %s was removed", a)
+		}
+		return nil
 	})
-	ctx.Step(`^attempt\ "([^"]*)"\ has\ service\ containers\ "([^"]*)"\ and\ an\ empty\ network\ in\ Docker$`, func(_ string, _ string) error {
-		return godog.ErrPending // pending: L2
+	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		if s.pathSet {
+			os.Setenv("PATH", s.oldPath)
+		}
+		return c, nil
 	})
-	ctx.Step(`^cloched\ starts\ up\ against\ the\ Docker\ CLI$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^attempt\ "([^"]*)"\ is\ failed\ in\ the\ store$`, func(_ string) error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^Docker\ holds\ a\ kept\ service\ of\ an\ orphaned\ attempt\ "([^"]*)"$`, func(_ string) error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^Docker\ holds\ a\ network\ of\ orphaned\ attempt\ "([^"]*)"\ with\ a\ stopped\ agent\ container\ attached$`, func(_ string) error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the kept service of attempt "([^"]*)" survives$`, func(_ string) error {
-		return godog.ErrPending // pending: L2
-	})
+}
+
+// L2: the Docker CLI path runs the real lister against fakedocker and the
+// real store-backed running check against an in-memory sqlite store.
+
+func (s *sweepCtx) installFake() error {
+	if s.fake != nil {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "sweep-fake-docker")
+	if err != nil {
+		return err
+	}
+	if s.fake, err = fakedocker.Install(dir); err != nil {
+		return err
+	}
+	s.oldPath = os.Getenv("PATH")
+	s.pathSet = true
+	return os.Setenv("PATH", s.fake.BinDir()+string(os.PathListSeparator)+s.oldPath)
+}
+
+func (s *sweepCtx) openStore() error {
+	if s.store != nil {
+		return nil
+	}
+	var err error
+	s.store, err = sqlite.NewStore(":memory:")
+	return err
+}
+
+func (s *sweepCtx) storeRunning(a string) error {
+	if err := s.openStore(); err != nil {
+		return err
+	}
+	at := domain.NewAttempt("task-" + a)
+	at.ID = a
+	return s.store.SaveAttempt(context.Background(), at)
+}
+
+func (s *sweepCtx) cliServicesAndEmptyNet(a, name string) error {
+	if err := s.installFake(); err != nil {
+		return err
+	}
+	if err := s.fake.AddContainer(a+"-"+name, map[string]string{"cloche.attempt": a, "cloche.service": name}); err != nil {
+		return err
+	}
+	return s.fake.AddNetwork("net-"+a, map[string]string{"cloche.attempt": a})
+}
+
+func (s *sweepCtx) cliKept(a string) error {
+	if err := s.installFake(); err != nil {
+		return err
+	}
+	if err := s.fake.AddContainer(a+"-db", map[string]string{"cloche.attempt": a, "cloche.service": "db", "cloche.keep": "true"}); err != nil {
+		return err
+	}
+	return s.fake.AddNetwork("net-"+a, map[string]string{"cloche.attempt": a})
+}
+
+func (s *sweepCtx) cliAttached(a string) error {
+	if err := s.installFake(); err != nil {
+		return err
+	}
+	if err := s.fake.AddNetwork("net-"+a, map[string]string{"cloche.attempt": a}); err != nil {
+		return err
+	}
+	return s.fake.AddContainer(a+"-agent", map[string]string{"cloche.agent": "true"}, "net-"+a)
+}
+
+func (s *sweepCtx) startUpCLI() error {
+	if err := s.openStore(); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if _, err := s.store.FailStaleAttempts(ctx); err != nil {
+		return err
+	}
+	n, err := docker.SweepOrphanedServices(ctx, docker.StoreRunningCheck(ctx, s.store))
+	docker.ReportServiceSweep(&s.out, n, err)
+	s.started = true
+	return nil
+}
+
+func (s *sweepCtx) failedInStore(a string) error {
+	at, err := s.store.GetAttempt(context.Background(), a)
+	if err != nil {
+		return err
+	}
+	if at.Result != domain.AttemptResultFailed {
+		return fmt.Errorf("attempt %s is %s, want failed", a, at.Result)
+	}
+	return nil
 }
