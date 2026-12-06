@@ -1111,6 +1111,7 @@ contains a `.cloche/` subdirectory.
 | Agent auth | Checks `ANTHROPIC_API_KEY` or `~/.claude/` session data. Soft check (warning, not fatal). |
 | Git SSH key | Loads the merged config and checks that the `[git] ssh_key` file (if configured) exists and is readable. Soft check (warning, not fatal). |
 | Beads CLI (bd) | Checks whether `bd` is on `PATH`. Soft check (warning, not fatal) — the generated task workflow reads tasks from beads. |
+| Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
 | Project config | Loads `.cloche/config.toml`, reports parse errors, warns if `active = false` or `TODO(cloche-init)` markers remain. |
 | Workflow syntax | Parses all `.cloche/*.cloche` files using the same logic as `cloche validate`. |
 | DRA image | Only shown when a workflow under `.cloche/` declares `container { profile = "dra" }`. Fails if `cloche-dra:latest` is missing; build it with `make docker-dra`. |
