@@ -229,6 +229,31 @@ bind qa = saga { env.SAGA_PROJECT = "cloche" }
 
 Requires `saga` and `jq` on the host `PATH`. See the module README.
 
+## The `merge` module
+
+`.cloche/modules/merge` lands a finished run's result branch on the base branch and is
+vendored by `cloche init` (this repo's own host workflow binds to it too):
+
+```
+bind {
+  merge-result   = merge
+  discard-result = merge
+}
+```
+
+| Workflow | `kv:` | `out:` | Notes |
+|---|---|---|---|
+| `merge-result` | reads `child_branch`, or `child_repos` with `child_branch:<repo>` and `child_repo_path:<repo>` | `merged_sha` | Per repo: `git merge-tree --write-tree` (the run base pinned with `--merge-base` on git 2.40+), `git commit-tree` on the base tip, `git merge --ff-only` in the project directory. One squashed commit per run; a moved base is recomputed and retried; the run branch is deleted on success. Multi-repo runs land in every extracted repo (`merged_sha` is comma-separated, plus `merged_sha:<repo>`). No worktree is created. `.gitworktrees/cloche/<suffix>` is removed if the daemon made one and never read. A tree that adds a symlink pointing outside the repository is refused (nothing lands). A conflict fails the step and keeps the branch; automatic resolution is not implemented yet. |
+| `discard-result` | same keys | — | Deletes the run branch and any daemon worktree. |
+
+Neither declares a `kv:` contract: a multi-repo run publishes no bare `child_branch`.
+Needs git 2.38 or newer on the host.
+
+**Migrating a project's own scripts:** a scaffold `merge.py`, `cleanup.py` or `fix-merge.md`
+can be deleted. Copy `.cloche/modules/merge` from a current cloche (`cloche module add <path>`
+or copy the directory), add the `bind` above, and point the host workflow's merge step at
+`workflow_name = "merge-result"` and its cleanup step at `discard-result`.
+
 ## CLI
 
 ```

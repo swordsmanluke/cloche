@@ -61,14 +61,12 @@ Additional files created by --new (skipped if already exist):
   .cloche/Dockerfile                 Container image definition
   .cloche/prompts/implement.md       Prompt for the implement step
   .cloche/prompts/fix-tests.md       Prompt for the fix-tests step
-  .cloche/prompts/fix-merge.md       Prompt for resolving rebase conflicts
   .cloche/scripts/get-tasks.py       Print ready beads tasks as JSONL
   .cloche/scripts/claim-task.py      Mark task in_progress in beads
   .cloche/scripts/prepare-prompt.py  Write task prompt file, publish path in KV
-  .cloche/scripts/merge.py           Rebase daemon-created branch, fast-forward
   .cloche/scripts/close-task.py      Close completed task in beads
-  .cloche/scripts/cleanup.py         Clean up leftover worktree and branch
   .cloche/scripts/unclaim.py         Reset task to open and stop loop
+  .cloche/modules/merge/             merge module: merge-result, discard-result
   .cloche/docs/init/                 Bundled getting-started tutorials
   .cloche/version                    Schema version marker
 

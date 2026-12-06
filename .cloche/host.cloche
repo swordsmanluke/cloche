@@ -14,15 +14,10 @@ workflow main {
     results       = [success, fail]
   }
 
+  // Squash-land the run branch on the base branch (merge module).
   step merge {
-    run     = "bash .cloche/scripts/merge-to-base.sh"
-    results = [success, fail]
-  }
-
-  step fix-merge-conflict {
-    prompt  = file(".cloche/prompts/fix-merge-conflict.md")
-    timeout = "30m"
-    results = [success, fail]
+    workflow_name = "merge-result"
+    results       = [success, fail]
   }
 
   step bump-version {
@@ -35,25 +30,24 @@ workflow main {
     results       = [success, fail]
   }
 
-  step cleanup {
-    run     = "bash .cloche/scripts/cleanup-run.sh"
-    results = [success, fail]
+  // Failure path: delete the run branch without landing it (merge module).
+  step discard {
+    workflow_name = "discard-result"
+    results       = [success, fail]
   }
 
   prepare-prompt:success -> develop
   prepare-prompt:fail    -> abort
   develop:success        -> merge
-  develop:fail           -> abort
-  merge:success                -> bump-version
-  merge:fail                   -> fix-merge-conflict
-  fix-merge-conflict:success   -> bump-version
-  fix-merge-conflict:fail      -> abort
+  develop:fail           -> discard
+  merge:success          -> bump-version
+  merge:fail             -> abort
   bump-version:success   -> close-task
   bump-version:fail      -> close-task
-  close-task:success     -> cleanup
-  close-task:fail        -> cleanup
-  cleanup:success        -> done
-  cleanup:fail           -> done
+  close-task:success     -> done
+  close-task:fail        -> done
+  discard:success        -> abort
+  discard:fail           -> abort
 }
 
 workflow changelog {

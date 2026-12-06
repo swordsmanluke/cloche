@@ -8,3 +8,9 @@ bind {
   create-task  = beads-tasks
   update-task  = beads-tasks
 }
+
+// Landing a run's branch: the merge module (squash onto the base branch).
+bind {
+  merge-result   = merge
+  discard-result = merge
+}

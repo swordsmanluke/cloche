@@ -11,6 +11,7 @@ import (
 
 	initdocs "github.com/swordsmanluke/cloche/docs/init"
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/module/bundled"
 	"golang.org/x/term"
 )
 
@@ -211,6 +212,9 @@ var versionContent = "1\n"
 
 var hostWorkflowTemplate = `// Host orchestration workflows, run by the daemon on the host machine.
 //
+// merge-result and discard-result are slots filled by the merge module
+// vendored in .cloche/modules/merge (see docs/modules.md).
+//
 // The loop is two-phase: list-tasks is polled to find ready work, then main
 // runs once per dispatched task with CLOCHE_TASK_ID set in every step's
 // environment. See .cloche/docs/init/3-run-the-loop.md.
@@ -218,6 +222,11 @@ var hostWorkflowTemplate = `// Host orchestration workflows, run by the daemon o
 // Data flows between steps through the run's key-value store (cloche get/set
 // on the host, clo get/set inside containers) — see
 // .cloche/docs/init/4-passing-data-between-steps.md.
+
+bind {
+  merge-result   = merge
+  discard-result = merge
+}
 
 workflow list-tasks {
   host {}
@@ -246,23 +255,17 @@ workflow main {
     results = [success, fail]
   }
 
-  // Run the container workflow. The daemon pre-creates a git branch and
-  // worktree for the results and publishes child_branch in the KV store.
+  // Run the container workflow. The daemon extracts its results onto a git
+  // branch and publishes child_branch in the KV store.
   step develop {
     workflow_name = "%s"
     results       = [success, fail]
   }
 
-  // Rebase the daemon-created branch onto the base branch and fast-forward.
+  // Land the branch on the base branch as one squashed commit (merge module).
   step merge {
-    run     = "python3 .cloche/scripts/merge.py"
-    results = [success, fail]
-  }
-
-  // Agent step: resolve rebase conflicts in the worktree, then merge re-runs.
-  step fix-merge {
-    prompt  = file(".cloche/prompts/fix-merge.md")
-    results = [success, fail]
+    workflow_name = "merge-result"
+    results       = [success, fail]
   }
 
   // Close the task in beads.
@@ -271,10 +274,10 @@ workflow main {
     results = [success, fail]
   }
 
-  // Remove the leftover worktree and branch.
-  step cleanup {
-    run     = "python3 .cloche/scripts/cleanup.py"
-    results = [success, fail]
+  // Failure path: delete the run branch without landing it (merge module).
+  step discard {
+    workflow_name = "discard-result"
+    results       = [success, fail]
   }
 
   // Emergency brake: reopen the task and stop the loop for human review.
@@ -288,15 +291,13 @@ workflow main {
   prepare-prompt:success -> develop
   prepare-prompt:fail    -> unclaim
   develop:success        -> merge
-  develop:fail           -> unclaim
+  develop:fail           -> discard
+  discard:success        -> unclaim
+  discard:fail           -> unclaim
   merge:success          -> close-task
-  merge:fail             -> fix-merge
-  fix-merge:success      -> merge
-  fix-merge:fail         -> unclaim
-  close-task:success     -> cleanup
+  merge:fail             -> unclaim
+  close-task:success     -> done
   close-task:fail        -> unclaim
-  cleanup:success        -> done
-  cleanup:fail           -> unclaim
   unclaim:success        -> abort
   unclaim:fail           -> abort
 }
@@ -448,97 +449,6 @@ subprocess.run(["cloche", "set", "task_prompt_path", prompt_path], check=True)
 print(f"Wrote prompt for {task_id} to {prompt_path}")
 `
 
-var mergePyScript = `#!/usr/bin/env python3
-"""Rebase the daemon-created result branch onto the base branch and fast-forward.
-
-Before the develop sub-workflow ran, the daemon already created a branch and a
-worktree for its results (.gitworktrees/cloche/<suffix>), extracted the
-container's changes into it, and published the branch name in the KV store as
-child_branch. This script only consumes that worktree — it never creates one.
-See .cloche/docs/init/5-how-changes-land.md.
-
-On a rebase conflict the worktree is preserved and worktree_path/base_branch
-(set below) feed the fix-merge agent prompt via template variables; after
-fix-merge completes the rebase, this script re-runs and the rebase is a no-op.
-"""
-import os
-import subprocess
-import sys
-
-
-def kv_get(key):
-    result = subprocess.run(["cloche", "get", key], capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
-def git(args, cwd, **kwargs):
-    env = dict(os.environ)
-    name = env.get("CLOCHE_GIT_AUTHOR_NAME") or "cloche"
-    email = env.get("CLOCHE_GIT_AUTHOR_EMAIL") or "cloche@local"
-    env.update({"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
-                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email})
-    return subprocess.run(["git", "-C", cwd] + args, env=env, **kwargs)
-
-
-project_dir = os.environ.get("CLOCHE_PROJECT_DIR", ".")
-
-branch = kv_get("child_branch")
-if not branch:
-    run_id = kv_get("child_run_id")
-    if not run_id:
-        print("error: neither child_branch nor child_run_id found in run context", file=sys.stderr)
-        sys.exit(1)
-    branch = f"cloche/{run_id}"
-
-# The daemon puts the worktree at .gitworktrees/cloche/<branch-suffix>.
-suffix = branch.removeprefix("cloche/")
-worktree_dir = os.path.join(project_dir, ".gitworktrees", "cloche", suffix)
-
-if git(["rev-parse", "--verify", branch], project_dir, capture_output=True).returncode != 0:
-    print(f"error: branch {branch} does not exist", file=sys.stderr)
-    sys.exit(1)
-
-if not os.path.isdir(worktree_dir):
-    print(f"error: worktree {worktree_dir} does not exist (the daemon pre-creates it)", file=sys.stderr)
-    sys.exit(1)
-
-base_branch = git(["rev-parse", "--abbrev-ref", "HEAD"], project_dir,
-                  check=True, capture_output=True, text=True).stdout.strip()
-
-# Publish state for the fix-merge step, which reads these as {{ $worktree_path }}
-# and {{ $base_branch }} in its prompt template.
-subprocess.run(["cloche", "set", "worktree_path", worktree_dir], check=True)
-subprocess.run(["cloche", "set", "base_branch", base_branch], check=True)
-
-# Stash untracked files in the main tree so the fast-forward can't collide.
-stash_msg = f"cloche/merge: {branch}"
-git(["stash", "--include-untracked", "-m", stash_msg], project_dir, capture_output=True)
-stashed = stash_msg in git(["stash", "list"], project_dir,
-                           capture_output=True, text=True).stdout
-
-if git(["rebase", base_branch], worktree_dir).returncode != 0:
-    git(["rebase", "--abort"], worktree_dir, capture_output=True)
-    if stashed:
-        git(["stash", "pop"], project_dir)
-    print(f"error: rebase failed — worktree preserved at {worktree_dir}", file=sys.stderr)
-    sys.exit(1)
-
-rebased_head = git(["rev-parse", "HEAD"], worktree_dir,
-                   check=True, capture_output=True, text=True).stdout.strip()
-
-# Remove the worktree before merging (git refuses to delete a checked-out
-# branch), update the ref, and fast-forward the base branch.
-git(["worktree", "remove", "--force", worktree_dir], project_dir, capture_output=True)
-git(["update-ref", f"refs/heads/{branch}", rebased_head], project_dir, check=True)
-git(["merge", "--ff-only", branch], project_dir, check=True)
-
-if stashed:
-    git(["stash", "pop"], project_dir)
-
-git(["branch", "-D", branch], project_dir, capture_output=True)
-print(f"Merged {branch} into {base_branch} ({rebased_head[:8]})")
-`
-
 var closeTaskPyScript = `#!/usr/bin/env python3
 """Close the task in beads after a successful run.
 
@@ -560,48 +470,6 @@ else:
     print(f"Closed task {task_id}")
 `
 
-var cleanupPyScript = `#!/usr/bin/env python3
-"""Remove the worktree and branch left over from the develop run.
-
-The daemon publishes the branch name in the KV store as child_branch when it
-pre-creates the extraction worktree; the worktree lives at
-.gitworktrees/cloche/<branch-suffix>. Everything here is best-effort — a
-successful merge already removed the worktree and branch.
-"""
-import os
-import subprocess
-
-project_dir = os.environ.get("CLOCHE_PROJECT_DIR", ".")
-
-
-def kv_get(key):
-    result = subprocess.run(["cloche", "get", key], capture_output=True, text=True)
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
-branch = kv_get("child_branch")
-if not branch:
-    run_id = kv_get("child_run_id")
-    if not run_id:
-        print("warning: neither child_branch nor child_run_id found, skipping cleanup")
-        raise SystemExit(0)
-    branch = f"cloche/{run_id}"
-
-suffix = branch.removeprefix("cloche/")
-worktree_dir = os.path.join(project_dir, ".gitworktrees", "cloche", suffix)
-
-if os.path.isdir(worktree_dir):
-    subprocess.run(
-        ["git", "-C", project_dir, "worktree", "remove", "--force", worktree_dir],
-        capture_output=True,
-    )
-
-subprocess.run(["git", "-C", project_dir, "worktree", "prune"], capture_output=True)
-subprocess.run(["git", "-C", project_dir, "branch", "-D", branch], capture_output=True)
-
-print(f"Cleaned up {branch}")
-`
-
 var unclaimPyScript = `#!/usr/bin/env python3
 """Reset the task to open in beads and stop the orchestration loop.
 
@@ -621,46 +489,6 @@ if task_id:
 # Stop the loop — a human must investigate and restart
 subprocess.run(["cloche", "loop", "stop"])
 print("Loop stopped — investigate and run 'cloche loop' when ready")
-`
-
-var fixMergePrompt = `# Fix Merge Conflicts
-
-The merge step failed: rebasing the agent's result branch onto the base branch
-produced conflicts. Everything you need is filled in below from the run's
-key-value store via prompt template variables
-(.cloche/docs/init/4-passing-data-between-steps.md):
-
-- Worktree with the conflicting branch checked out: {{ $worktree_path }}
-- Base branch to rebase onto: {{ $base_branch }}
-
-The previous rebase attempt was aborted, so start it again:
-
-1. Run:
-
-   git -C {{ $worktree_path }} rebase {{ $base_branch }}
-
-2. Resolve each conflicted file semantically — understand both sides and
-   integrate them; do not just pick one. After editing each file, run
-   git -C {{ $worktree_path }} add <file>.
-
-3. Complete the rebase:
-
-   git -C {{ $worktree_path }} rebase --continue
-
-Do not run rebase --abort, do not merge, and do not delete any branch — after
-you report success the merge step re-runs and performs the fast-forward itself.
-
-Report success when the rebase completes cleanly; report fail if the conflicts
-cannot be resolved.
-
-## Reporting your result (required)
-
-When you are completely done, print exactly one of these markers as the final line of your output:
-
-- ` + "`CLOCHE_RESULT:{{ $result_nonce }}:success`" + ` — the task is complete (and tests pass, where applicable)
-- ` + "`CLOCHE_RESULT:{{ $result_nonce }}:fail`" + ` — you could not complete the task
-
-An agent that exits without printing a marker is treated as failed, regardless of what the prose says.
 `
 
 var testClocheScript = `#!/usr/bin/env python3
@@ -927,15 +755,12 @@ func runNewProjectInit(clocheDir, workflow, baseImage string, noLLM bool, agentC
 		{filepath.Join(clocheDir, "Dockerfile"), fmt.Sprintf(dockerfileTemplate, baseImage), 0644},
 		{filepath.Join(clocheDir, "prompts", "implement.md"), implementPrompt, 0644},
 		{filepath.Join(clocheDir, "prompts", "fix-tests.md"), fixTestsPrompt, 0644},
-		{filepath.Join(clocheDir, "prompts", "fix-merge.md"), fixMergePrompt, 0644},
 		{filepath.Join(clocheDir, "version"), versionContent, 0644},
 		{filepath.Join(clocheDir, "host.cloche"), fmt.Sprintf(hostWorkflowTemplate, workflow), 0644},
 		{filepath.Join(clocheDir, "scripts", "get-tasks.py"), getTasksPyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "claim-task.py"), claimTaskPyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "prepare-prompt.py"), preparePromptPyScript, 0755},
-		{filepath.Join(clocheDir, "scripts", "merge.py"), mergePyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "close-task.py"), closeTaskPyScript, 0755},
-		{filepath.Join(clocheDir, "scripts", "cleanup.py"), cleanupPyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "unclaim.py"), unclaimPyScript, 0755},
 		{".clocheignore", defaultClocheignore, 0644},
 		{filepath.Join("cloche_init_test", "cloche", "test_cloche.py"), testClocheScript, 0644},
@@ -967,6 +792,19 @@ func runNewProjectInit(clocheDir, workflow, baseImage string, noLLM bool, agentC
 			os.Exit(1)
 		}
 		fmt.Fprintf(os.Stderr, "  create %s\n", f.path)
+	}
+
+	// Vendor the merge module that fills merge-result / discard-result.
+	created, skipped, err := bundled.VendorMerge(filepath.Join(clocheDir, "modules", "merge"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error vendoring merge module: %v\n", err)
+		os.Exit(1)
+	}
+	for _, f := range created {
+		fmt.Fprintf(os.Stderr, "  create %s\n", f)
+	}
+	for _, f := range skipped {
+		fmt.Fprintf(os.Stderr, "  skip %s (already exists)\n", f)
 	}
 
 	// Bootstrap beads (bd) task tracking with the starter validation tasks.

@@ -1,0 +1,34 @@
+// merge-result: land every extracted repo's run branch on its base branch as
+// one squashed commit. Reads child_branch (single repo) or child_repos plus
+// child_branch:<repo> / child_repo_path:<repo> (multi-repo) from the run KV.
+// No contract kv: is declared because a multi-repo run has no bare
+// child_branch key and a kv: requirement is mandatory.
+workflow merge-result {
+  contract {
+    out: merged_sha
+  }
+  host {}
+
+  step land {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/merge-result.sh\""
+    results = [success, fail]
+  }
+
+  land:success -> done
+  land:fail    -> abort
+}
+
+// discard-result: delete the run branch (and its daemon worktree, if any)
+// without landing it. Use on failure paths.
+workflow discard-result {
+  contract {}
+  host {}
+
+  step discard {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/discard-result.sh\""
+    results = [success, fail]
+  }
+
+  discard:success -> done
+  discard:fail    -> abort
+}

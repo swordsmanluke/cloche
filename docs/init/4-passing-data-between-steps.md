@@ -56,10 +56,8 @@ up in the KV store. An unresolvable directive **fails the step** before the
 agent runs — a misspelled key can't silently produce an empty prompt.
 
 The generated `fix-tests.md` uses `{{ $prev_output }}` to show the agent the
-failing test output; `fix-merge.md` uses `{{ $worktree_path }}` and
-`{{ $base_branch }}`, which `merge.py` published with `cloche set` just
-before failing. That's the KV → prompt pattern in one line: a script `set`s a
-key, a later prompt references `{{ $key }}`.
+failing test output. That's the KV → prompt pattern in one line: a script
+`set`s a key, a later prompt references `{{ $key }}`.
 
 > Older templates used single-brace `{task_description}` placeholders. They
 > still work but are deprecated and warn on every run — use `{{ $... }}`.

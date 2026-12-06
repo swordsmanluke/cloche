@@ -33,16 +33,13 @@ func TestCmdInit_DefaultFlags(t *testing.T) {
 		filepath.Join(".cloche", "Dockerfile"),
 		filepath.Join(".cloche", "prompts", "implement.md"),
 		filepath.Join(".cloche", "prompts", "fix-tests.md"),
-		filepath.Join(".cloche", "prompts", "fix-merge.md"),
 		filepath.Join(".cloche", "config.toml"),
 		filepath.Join(".cloche", "version"),
 		filepath.Join(".cloche", "host.cloche"),
 		filepath.Join(".cloche", "scripts", "get-tasks.py"),
 		filepath.Join(".cloche", "scripts", "claim-task.py"),
 		filepath.Join(".cloche", "scripts", "prepare-prompt.py"),
-		filepath.Join(".cloche", "scripts", "merge.py"),
 		filepath.Join(".cloche", "scripts", "close-task.py"),
-		filepath.Join(".cloche", "scripts", "cleanup.py"),
 		filepath.Join(".cloche", "scripts", "unclaim.py"),
 		".clocheignore",
 		filepath.Join("cloche_init_test", "cloche", "test_cloche.py"),
@@ -52,8 +49,12 @@ func TestCmdInit_DefaultFlags(t *testing.T) {
 		}
 	}
 
-	// Replaced by the beads-backed scaffold — must no longer be generated.
+	// Replaced by the beads-backed scaffold or the merge module — must no
+	// longer be generated.
 	for _, path := range []string{
+		filepath.Join(".cloche", "scripts", "merge.py"),
+		filepath.Join(".cloche", "scripts", "cleanup.py"),
+		filepath.Join(".cloche", "prompts", "fix-merge.md"),
 		filepath.Join(".cloche", "scripts", "prepare-merge.py"),
 		filepath.Join(".cloche", "scripts", "release-task.py"),
 		filepath.Join(".cloche", "task_list.json"),
@@ -546,9 +547,7 @@ func TestCmdInit_ScriptsExecutable(t *testing.T) {
 		filepath.Join(".cloche", "scripts", "get-tasks.py"),
 		filepath.Join(".cloche", "scripts", "claim-task.py"),
 		filepath.Join(".cloche", "scripts", "prepare-prompt.py"),
-		filepath.Join(".cloche", "scripts", "merge.py"),
 		filepath.Join(".cloche", "scripts", "close-task.py"),
-		filepath.Join(".cloche", "scripts", "cleanup.py"),
 		filepath.Join(".cloche", "scripts", "unclaim.py"),
 	} {
 		info, err := os.Stat(path)
@@ -560,14 +559,9 @@ func TestCmdInit_ScriptsExecutable(t *testing.T) {
 			t.Errorf("expected %s to be executable", path)
 		}
 	}
-
-	// Verify fix-merge.md prompt exists
-	if _, err := os.Stat(filepath.Join(".cloche", "prompts", "fix-merge.md")); os.IsNotExist(err) {
-		t.Error("expected .cloche/prompts/fix-merge.md to exist")
-	}
 }
 
-func TestCmdInit_MergeContent(t *testing.T) {
+func TestCmdInit_UsesMergeModule(t *testing.T) {
 	dir := t.TempDir()
 	origDir, _ := os.Getwd()
 	os.Chdir(dir)
@@ -575,70 +569,16 @@ func TestCmdInit_MergeContent(t *testing.T) {
 
 	cmdInit([]string{"--new", "--no-llm"})
 
-	data, _ := os.ReadFile(filepath.Join(".cloche", "scripts", "merge.py"))
-	content := string(data)
-	if !strings.Contains(content, "child_branch") {
-		t.Error("merge.py should read the daemon-published child_branch key")
+	host, _ := os.ReadFile(filepath.Join(".cloche", "host.cloche"))
+	for _, want := range []string{`workflow_name = "merge-result"`, `workflow_name = "discard-result"`, "merge-result   = merge", "discard-result = merge"} {
+		if !strings.Contains(string(host), want) {
+			t.Errorf("host.cloche should contain %q", want)
+		}
 	}
-	if strings.Contains(content, `"worktree", "add"`) {
-		t.Error("merge.py must not create a worktree — the daemon pre-creates it")
-	}
-	if !strings.Contains(content, "worktree_path") {
-		t.Error("merge.py should publish worktree_path for the fix-merge step")
-	}
-	if !strings.Contains(content, "base_branch") {
-		t.Error("merge.py should publish base_branch for the fix-merge step")
-	}
-	if !strings.Contains(content, "ff-only") {
-		t.Error("merge.py should fast-forward merge")
-	}
-	if !strings.Contains(content, `"branch", "-D"`) {
-		t.Error("merge.py should delete the feature branch")
-	}
-}
-
-func TestCmdInit_CleanupContent(t *testing.T) {
-	dir := t.TempDir()
-	origDir, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(origDir)
-
-	cmdInit([]string{"--new", "--no-llm"})
-
-	data, _ := os.ReadFile(filepath.Join(".cloche", "scripts", "cleanup.py"))
-	content := string(data)
-	if !strings.Contains(content, "child_branch") {
-		t.Error("cleanup.py should read the daemon-published child_branch key")
-	}
-	if !strings.Contains(content, "child_run_id") {
-		t.Error("cleanup.py should fall back to child_run_id")
-	}
-	if !strings.Contains(content, `"worktree", "remove"`) {
-		t.Error("cleanup.py should remove the worktree")
-	}
-	if !strings.Contains(content, `"branch", "-D"`) {
-		t.Error("cleanup.py should delete the branch")
-	}
-}
-
-func TestCmdInit_FixMergePromptContent(t *testing.T) {
-	dir := t.TempDir()
-	origDir, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(origDir)
-
-	cmdInit([]string{"--new", "--no-llm"})
-
-	data, _ := os.ReadFile(filepath.Join(".cloche", "prompts", "fix-merge.md"))
-	content := string(data)
-	if !strings.Contains(content, "{{ $worktree_path }}") {
-		t.Error("fix-merge.md should use the {{ $worktree_path }} template variable")
-	}
-	if !strings.Contains(content, "{{ $base_branch }}") {
-		t.Error("fix-merge.md should use the {{ $base_branch }} template variable")
-	}
-	if !strings.Contains(content, "rebase --continue") {
-		t.Error("fix-merge.md should instruct running rebase --continue")
+	for _, f := range []string{"module.toml", "README.md", "merge.cloche", filepath.Join("scripts", "merge-result.sh"), filepath.Join("scripts", "discard-result.sh")} {
+		if _, err := os.Stat(filepath.Join(".cloche", "modules", "merge", f)); err != nil {
+			t.Errorf("merge module file %s not vendored: %v", f, err)
+		}
 	}
 }
 
@@ -650,7 +590,7 @@ func TestCmdInit_ScaffoldedPromptsIncludeResultMarkerProtocol(t *testing.T) {
 
 	cmdInit([]string{"--new", "--no-llm"})
 
-	for _, name := range []string{"implement.md", "fix-tests.md", "fix-merge.md"} {
+	for _, name := range []string{"implement.md", "fix-tests.md"} {
 		data, err := os.ReadFile(filepath.Join(".cloche", "prompts", name))
 		if err != nil {
 			t.Fatalf("reading %s: %v", name, err)

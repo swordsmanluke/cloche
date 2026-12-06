@@ -19,32 +19,38 @@ Around every container sub-workflow (the `develop` step in `main`):
 So by the time the `merge` step runs, the agent's work is already a committed
 branch in your repo.
 
-## What merge.py does
+## What merge-result does
 
-`.cloche/scripts/merge.py` consumes that branch — it never creates worktrees:
+`merge-result` is a slot filled by the `merge` module vendored in
+`.cloche/modules/merge` (bound in `host.cloche`). It reads the branch and never
+checks anything out except the fast-forward of your own branch:
 
-1. Reads `child_branch` from the KV store and locates the daemon's worktree.
-2. Publishes `worktree_path` and `base_branch` (for the fix-merge prompt).
-3. Rebases the branch onto your current branch inside the worktree.
-4. Fast-forwards your branch to the rebased result, then deletes the
-   worktree and branch.
+1. Reads `child_branch` (or `child_repos` plus the per-repo keys) from the KV
+   store.
+2. Merges the run branch into your current branch's tip in memory
+   (`git merge-tree --write-tree`), and records the result as **one squashed
+   commit** on top of that tip.
+3. Fast-forwards your branch to it. If your branch moved in the meantime, it
+   recomputes and retries.
+4. Deletes the run branch (and the daemon's worktree, if there is one), and
+   publishes `merged_sha`.
 
-## When the rebase conflicts
+A run that extracted into several repos lands in each of them.
 
-`merge` fails, and the workflow routes to **fix-merge** — an agent step whose
-prompt is templated with `{{ $worktree_path }}` and `{{ $base_branch }}`
-(tutorial 4). The agent restarts the rebase in the preserved worktree,
-resolves the conflicts, completes the rebase, and reports success; then
-`merge` re-runs and finds the rebase already done. If the agent can't
-resolve it, the workflow unclaims the task and stops the loop for a human.
+## When the merge conflicts
 
-`cleanup.py` runs at the end of every successful pass and removes anything
-left over (worktree, branch) — it's safe to run twice.
+`merge-result` fails and keeps the run branch, so the workflow unclaims the task
+and stops the loop for a human. (Automatic conflict resolution is coming to the
+module; until then resolve it by hand: `git merge --squash cloche/<suffix>`.)
+
+On the failure path of `develop`, `discard-result` deletes the run branch
+without landing it.
 
 ## Debugging a failed run
 
-The worktree is kept on failure. Look under `.gitworktrees/cloche/` and
-`git log cloche/<suffix>` to see what the agent committed. `cleanup.py` (or
-`git worktree remove --force` + `git branch -D`) clears it once you're done.
+The run branch is kept when the merge fails. `git log cloche/<suffix>` shows
+what the agent committed; `git branch -D cloche/<suffix>` clears it once you're
+done. If the daemon still left a worktree under `.gitworktrees/cloche/`,
+`git worktree remove --force` removes it.
 
 **Next:** [6. Swapping the task tracker](6-swapping-the-task-tracker.md)

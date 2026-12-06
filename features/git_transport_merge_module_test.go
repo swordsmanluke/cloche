@@ -1,47 +1,589 @@
 package features_test
 
-import "github.com/cucumber/godog"
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/cucumber/godog"
+)
 
 func init() { registerScenarios(initGitTransportMergeScenarios) }
 
-func gtmPendingL1() error { return godog.ErrPending } // pending: L1
 func gtmPendingL2() error { return godog.ErrPending } // pending: L2
 
-func gtmPendingL1Arg(string) error { return godog.ErrPending } // pending: L1
+// gtmRepo is one git repository a scenario lands a run branch into.
+type gtmRepo struct {
+	name       string // "" for a single-repo run
+	dir        string
+	branch     string
+	baseBefore string // base HEAD recorded just before merge-result ran
+	runFiles   []string
+}
+
+// gtmWorld is per-scenario state for the git transport merge module scenarios.
+type gtmWorld struct {
+	root    string
+	repos   []*gtmRepo
+	kvDir   string
+	binDir  string
+	gitLog  string
+	realGit string
+
+	moveBase    bool
+	outBuf      string
+	runErr      error
+	initDir     string
+	initOutput  string
+	symlinkPath string
+	secretPath  string
+}
+
+func gtmRepoRoot() string {
+	_, thisFile, _, _ := runtime.Caller(0)
+	return filepath.Dir(filepath.Dir(thisFile))
+}
+
+func (w *gtmWorld) reset() error {
+	if w.root != "" {
+		os.RemoveAll(w.root)
+	}
+	*w = gtmWorld{}
+	root, err := os.MkdirTemp("", "gtm-*")
+	if err != nil {
+		return err
+	}
+	w.root = root
+	w.kvDir = filepath.Join(root, "kv")
+	w.binDir = filepath.Join(root, "bin")
+	w.gitLog = filepath.Join(root, "git.log")
+	for _, d := range []string{w.kvDir, w.binDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	if w.realGit, err = exec.LookPath("git"); err != nil {
+		return err
+	}
+	// Fake `cloche get|set` over a directory of files.
+	fakeCloche := `#!/usr/bin/env bash
+f="$KV_DIR/$(printf %s "$2" | tr ':/' '__')"
+case "$1" in
+  get) [ -f "$f" ] && cat "$f" || exit 1 ;;
+  set) printf %s "$3" > "$f" ;;
+  *) exit 2 ;;
+esac
+`
+	// git wrapper: logs every call; with MOVE_REPO set it advances the base
+	// branch right after the second merge-tree (the one that precedes landing).
+	fakeGit := `#!/usr/bin/env bash
+echo "$*" >> "$GIT_LOG"
+"$REAL_GIT" "$@"
+rc=$?
+if [ -n "${MOVE_REPO:-}" ]; then
+  for a in "$@"; do
+    if [ "$a" = --write-tree ]; then
+      n=$(cat "$MOVE_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$MOVE_COUNT"
+      if [ "$n" = 2 ]; then
+        echo moved > "$MOVE_REPO/moved.txt"
+        "$REAL_GIT" -C "$MOVE_REPO" add moved.txt >/dev/null 2>&1
+        "$REAL_GIT" -C "$MOVE_REPO" commit -q -m "base moved" >/dev/null 2>&1
+      fi
+    fi
+  done
+fi
+exit $rc
+`
+	if err := os.WriteFile(filepath.Join(w.binDir, "cloche"), []byte(fakeCloche), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(w.binDir, "git"), []byte(fakeGit), 0o755)
+}
+
+func (w *gtmWorld) env(extra ...string) []string {
+	env := append(os.Environ(),
+		"PATH="+w.binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"REAL_GIT="+w.realGit,
+		"GIT_LOG="+w.gitLog,
+		"KV_DIR="+w.kvDir,
+		"MOVE_COUNT="+filepath.Join(w.root, "move-count"),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+	)
+	return append(env, extra...)
+}
+
+func (w *gtmWorld) git(dir string, args ...string) (string, error) {
+	cmd := exec.Command(w.realGit, append([]string{"-C", dir}, args...)...)
+	cmd.Env = w.env()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (w *gtmWorld) newRepo(name string) (*gtmRepo, error) {
+	dir := filepath.Join(w.root, "project")
+	if name != "" {
+		dir = filepath.Join(w.root, "repo-"+name)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}} {
+		if _, err := w.git(dir, args...); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+		return nil, err
+	}
+	if _, err := w.git(dir, "add", "."); err != nil {
+		return nil, err
+	}
+	if _, err := w.git(dir, "commit", "-q", "-m", "base"); err != nil {
+		return nil, err
+	}
+	r := &gtmRepo{name: name, dir: dir, branch: "cloche/att1-develop"}
+	if name != "" {
+		r.branch = "cloche/att1-develop-" + name
+	}
+	w.repos = append(w.repos, r)
+	return r, nil
+}
+
+// addRunCommit adds one commit on the run branch, creating it at the base on
+// first use, via a throwaway worktree that is removed straight away.
+func (w *gtmWorld) addRunCommit(r *gtmRepo, file, content string) error {
+	tmp := filepath.Join(w.root, "scratch-"+filepath.Base(r.dir))
+	if _, err := w.git(r.dir, "rev-parse", "--verify", "-q", "refs/heads/"+r.branch); err != nil {
+		if _, err := w.git(r.dir, "worktree", "add", "-q", "-b", r.branch, tmp, "main"); err != nil {
+			return err
+		}
+	} else if _, err := w.git(r.dir, "worktree", "add", "-q", tmp, r.branch); err != nil {
+		return err
+	}
+	defer w.git(r.dir, "worktree", "remove", "--force", tmp)
+	if err := os.WriteFile(filepath.Join(tmp, file), []byte(content), 0o644); err != nil {
+		return err
+	}
+	if _, err := w.git(tmp, "add", "."); err != nil {
+		return err
+	}
+	if _, err := w.git(tmp, "commit", "-q", "-m", "run: "+file); err != nil {
+		return err
+	}
+	r.runFiles = append(r.runFiles, file)
+	return nil
+}
+
+func (w *gtmWorld) single() *gtmRepo {
+	if len(w.repos) == 0 {
+		return nil
+	}
+	return w.repos[0]
+}
+
+// ─── Given ────────────────────────────────────────────────────────────────
+
+func (w *gtmWorld) aProjectWithOneCommit() error {
+	if err := w.reset(); err != nil {
+		return err
+	}
+	_, err := w.newRepo("")
+	return err
+}
+
+func (w *gtmWorld) aRunBranchWithThreeCommits() error {
+	for _, f := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := w.addRunCommit(w.single(), f, f+"\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) aRunBranchWithACommit() error {
+	return w.addRunCommit(w.single(), "run.txt", "run\n")
+}
+
+func (w *gtmWorld) baseAdvances() error {
+	w.moveBase = true
+	return nil
+}
+
+func (w *gtmWorld) aProjectWithTwoRepos() error {
+	if err := w.reset(); err != nil {
+		return err
+	}
+	for _, n := range []string{"alpha", "beta"} {
+		if _, err := w.newRepo(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) eachRepoHasRunBranch() error {
+	for _, r := range w.repos {
+		if err := w.addRunCommit(r, "run-"+r.name+".txt", r.name+"\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) daemonWorktree(state string) error {
+	if state != "present" {
+		return nil
+	}
+	r := w.single()
+	wt := filepath.Join(r.dir, ".gitworktrees", "cloche", strings.TrimPrefix(r.branch, "cloche/"))
+	_, err := w.git(r.dir, "worktree", "add", "-q", wt, r.branch)
+	return err
+}
+
+func (w *gtmWorld) containerWroteSymlink() error {
+	w.secretPath = filepath.Join(w.root, "host-secret.txt")
+	if err := os.WriteFile(w.secretPath, []byte("TOP-SECRET\n"), 0o644); err != nil {
+		return err
+	}
+	r := w.single()
+	tmp := filepath.Join(w.root, "scratch-link")
+	if _, err := w.git(r.dir, "worktree", "add", "-q", tmp, r.branch); err != nil {
+		return err
+	}
+	defer w.git(r.dir, "worktree", "remove", "--force", tmp)
+	if err := os.Symlink(w.secretPath, filepath.Join(tmp, "link.txt")); err != nil {
+		return err
+	}
+	w.symlinkPath = "link.txt"
+	if _, err := w.git(tmp, "add", "."); err != nil {
+		return err
+	}
+	_, err := w.git(tmp, "commit", "-q", "-m", "run: symlink")
+	return err
+}
+
+// ─── When ─────────────────────────────────────────────────────────────────
+
+func (w *gtmWorld) publishKV() error {
+	set := func(k, v string) error {
+		return os.WriteFile(filepath.Join(w.kvDir, strings.NewReplacer(":", "_", "/", "_").Replace(k)), []byte(v), 0o644)
+	}
+	if len(w.repos) == 1 && w.repos[0].name == "" {
+		return set("child_branch", w.repos[0].branch)
+	}
+	var names []string
+	for _, r := range w.repos {
+		names = append(names, r.name)
+		if err := set("child_branch:"+r.name, r.branch); err != nil {
+			return err
+		}
+		if err := set("child_repo_path:"+r.name, r.dir); err != nil {
+			return err
+		}
+	}
+	return set("child_repos", strings.Join(names, ","))
+}
+
+func (w *gtmWorld) runScript(script string) error {
+	if err := w.publishKV(); err != nil {
+		return err
+	}
+	for _, r := range w.repos {
+		head, err := w.git(r.dir, "rev-parse", "HEAD")
+		if err != nil {
+			return err
+		}
+		r.baseBefore = head
+	}
+	module := filepath.Join(gtmRepoRoot(), ".cloche", "modules", "merge")
+	extra := []string{"CLOCHE_MODULE_DIR=" + module}
+	if w.single() != nil {
+		extra = append(extra, "CLOCHE_PROJECT_DIR="+w.single().dir)
+	}
+	if w.moveBase {
+		extra = append(extra, "MOVE_REPO="+w.single().dir)
+	}
+	cmd := exec.Command("bash", filepath.Join(module, "scripts", script))
+	cmd.Dir = w.root
+	cmd.Env = w.env(extra...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	w.runErr = cmd.Run()
+	w.outBuf = buf.String()
+	return nil
+}
+
+func (w *gtmWorld) hostCallsMergeResult() error { return w.runScript("merge-result.sh") }
+
+// ─── Then ─────────────────────────────────────────────────────────────────
+
+func (w *gtmWorld) requireSuccess() error {
+	if w.runErr != nil {
+		return fmt.Errorf("merge-result failed: %v\n%s", w.runErr, w.outBuf)
+	}
+	return nil
+}
+
+// assertSquashed checks r gained exactly one commit whose parent is the old
+// base tip and which carries every run file.
+func (w *gtmWorld) assertSquashed(r *gtmRepo) error {
+	n, err := w.git(r.dir, "rev-list", "--count", r.baseBefore+"..HEAD")
+	if err != nil {
+		return err
+	}
+	if n != "1" {
+		return fmt.Errorf("%s: base gained %s commits, want 1", r.dir, n)
+	}
+	for _, f := range r.runFiles {
+		if _, err := w.git(r.dir, "cat-file", "-e", "HEAD:"+f); err != nil {
+			return fmt.Errorf("%s: %s missing from landed commit: %w", r.dir, f, err)
+		}
+		if _, err := os.Stat(filepath.Join(r.dir, f)); err != nil {
+			return fmt.Errorf("%s: %s not checked out in the project: %w", r.dir, f, err)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) baseGainsOneCommit() error {
+	if err := w.requireSuccess(); err != nil {
+		return err
+	}
+	return w.assertSquashed(w.single())
+}
+
+func (w *gtmWorld) outputsMergedSHA() error {
+	got, err := os.ReadFile(filepath.Join(w.kvDir, "merged_sha"))
+	if err != nil {
+		return fmt.Errorf("merged_sha not set: %w", err)
+	}
+	head, err := w.git(w.single().dir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if string(got) != head {
+		return fmt.Errorf("merged_sha = %q, want landed HEAD %q", got, head)
+	}
+	return nil
+}
+
+func (w *gtmWorld) runBranchGone() error {
+	for _, r := range w.repos {
+		if _, err := w.git(r.dir, "rev-parse", "--verify", "-q", "refs/heads/"+r.branch); err == nil {
+			return fmt.Errorf("%s: run branch %s still exists", r.dir, r.branch)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) noWorktreeCreated() error {
+	logData, _ := os.ReadFile(w.gitLog)
+	for _, line := range strings.Split(string(logData), "\n") {
+		if strings.Contains(line, "worktree add") {
+			return fmt.Errorf("merge-result created a worktree: git %s", line)
+		}
+	}
+	for _, r := range w.repos {
+		if _, err := os.Stat(filepath.Join(r.dir, ".gitworktrees")); err == nil {
+			return fmt.Errorf("%s/.gitworktrees exists", r.dir)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) bothBaseAndSquashed() error {
+	if err := w.requireSuccess(); err != nil {
+		return err
+	}
+	r := w.single()
+	if _, err := w.git(r.dir, "cat-file", "-e", "HEAD:moved.txt"); err != nil {
+		return fmt.Errorf("the new base commit's file is missing: %w", err)
+	}
+	n, err := w.git(r.dir, "rev-list", "--count", r.baseBefore+"..HEAD")
+	if err != nil {
+		return err
+	}
+	if n != "2" { // the moved-base commit plus one squashed commit
+		return fmt.Errorf("expected the moved base commit plus one squashed commit, got %s commits", n)
+	}
+	msg, _ := w.git(r.dir, "log", "-1", "--format=%s")
+	if !strings.HasPrefix(msg, "Merge ") {
+		return fmt.Errorf("tip is not the squashed run commit: %q", msg)
+	}
+	return nil
+}
+
+func (w *gtmWorld) noRunChangesLost() error {
+	return w.assertSquashedFiles(w.single())
+}
+
+func (w *gtmWorld) assertSquashedFiles(r *gtmRepo) error {
+	for _, f := range r.runFiles {
+		if _, err := w.git(r.dir, "cat-file", "-e", "HEAD:"+f); err != nil {
+			return fmt.Errorf("%s lost: %w", f, err)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) eachRepoGainsOne() error {
+	if err := w.requireSuccess(); err != nil {
+		return err
+	}
+	for _, r := range w.repos {
+		if err := w.assertSquashed(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) noRunWorktreeRemains() error {
+	r := w.single()
+	if _, err := os.Lstat(filepath.Join(r.dir, ".gitworktrees", "cloche", strings.TrimPrefix(r.branch, "cloche/"))); err == nil {
+		return fmt.Errorf("daemon worktree directory still exists")
+	}
+	list, err := w.git(r.dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if strings.Count(list, "worktree ") != 1 {
+		return fmt.Errorf("worktrees remain:\n%s", list)
+	}
+	return nil
+}
+
+func (w *gtmWorld) mergeResultFails() error {
+	if w.runErr == nil {
+		return fmt.Errorf("merge-result succeeded, expected failure:\n%s", w.outBuf)
+	}
+	return nil
+}
+
+func (w *gtmWorld) hostFileNotPublished() error {
+	r := w.single()
+	if _, err := w.git(r.dir, "cat-file", "-e", "HEAD:"+w.symlinkPath); err == nil {
+		return fmt.Errorf("symlink %s was landed on the base branch", w.symlinkPath)
+	}
+	if _, err := os.Lstat(filepath.Join(r.dir, w.symlinkPath)); err == nil {
+		return fmt.Errorf("symlink %s was created in the project", w.symlinkPath)
+	}
+	if strings.Contains(w.outBuf, "TOP-SECRET") {
+		return fmt.Errorf("host file contents were read")
+	}
+	return nil
+}
+
+func (w *gtmWorld) baseUnchanged() error {
+	for _, r := range w.repos {
+		head, err := w.git(r.dir, "rev-parse", "HEAD")
+		if err != nil {
+			return err
+		}
+		if head != r.baseBefore {
+			return fmt.Errorf("%s: base moved from %s to %s", r.dir, r.baseBefore, head)
+		}
+	}
+	return nil
+}
+
+// ─── cloche init ──────────────────────────────────────────────────────────
+
+func (w *gtmWorld) anEmptyDirectory() error {
+	if err := w.reset(); err != nil {
+		return err
+	}
+	w.initDir = filepath.Join(w.root, "newproj")
+	return os.MkdirAll(w.initDir, 0o755)
+}
+
+func (w *gtmWorld) userRunsClocheInit() error {
+	bin := filepath.Join(w.root, "cloche-bin")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/cloche")
+	build.Dir = gtmRepoRoot()
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("building cloche: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "init", "--new", "--no-llm", "--no-commit", "--non-interactive")
+	cmd.Dir = w.initDir
+	cmd.Env = append(os.Environ(), "HOME="+w.root, "XDG_CONFIG_HOME="+filepath.Join(w.root, "xdg"))
+	out, err := cmd.CombinedOutput()
+	w.initOutput = string(out)
+	if err != nil {
+		return fmt.Errorf("cloche init: %v\n%s", err, out)
+	}
+	return nil
+}
+
+func (w *gtmWorld) hostCallsModuleSlots() error {
+	data, err := os.ReadFile(filepath.Join(w.initDir, ".cloche", "host.cloche"))
+	if err != nil {
+		return err
+	}
+	for _, want := range []string{`workflow_name = "merge-result"`, `workflow_name = "discard-result"`, "merge-result   = merge", "discard-result = merge"} {
+		if !strings.Contains(string(data), want) {
+			return fmt.Errorf("host.cloche lacks %q", want)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) moduleVendored() error {
+	for _, f := range []string{"module.toml", "README.md", "merge.cloche", "scripts/merge-result.sh", "scripts/discard-result.sh"} {
+		if _, err := os.Stat(filepath.Join(w.initDir, ".cloche", "modules", "merge", f)); err != nil {
+			return fmt.Errorf("module file %s not vendored: %w", f, err)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) noScaffoldedMergeFiles() error {
+	for _, f := range []string{"scripts/merge.py", "scripts/cleanup.py", "prompts/fix-merge.md"} {
+		if _, err := os.Stat(filepath.Join(w.initDir, ".cloche", f)); err == nil {
+			return fmt.Errorf(".cloche/%s was scaffolded", f)
+		}
+	}
+	return nil
+}
 
 func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
+	w := &gtmWorld{}
+
 	// L1: clean squash landing, host wiring, init scaffold.
-	l1 := []string{
-		`^a project whose base branch has one commit$`,
-		`^a run branch with three commits touching different files$`,
-		`^a run branch with a commit$`,
-		`^the host workflow calls merge-result$`,
-		`^the base branch gains exactly one new commit containing all the run's changes$`,
-		`^merge-result outputs the landed commit SHA as merged_sha$`,
-		`^the run branch no longer exists$`,
-		`^no worktree was created$`,
-		`^the base branch advances while merge-result is running$`,
-		`^the base branch contains both the new base commit and one squashed commit for the run$`,
-		`^no run changes are lost$`,
-		`^a project with two extracted repos$`,
-		`^each repo has a run branch with a commit$`,
-		`^each repo's base branch gains exactly one squashed commit for the run$`,
-		`^the base branch gains exactly one squashed commit$`,
-		`^no run worktree remains$`,
-		`^an empty directory$`,
-		`^the user runs "cloche init"$`,
-		`^the host workflow calls merge-result and discard-result from the merge module$`,
-		`^the merge module is vendored under \.cloche/modules/merge$`,
-		`^no scaffolded merge\.py, cleanup\.py or fix-merge\.md is created$`,
-		`^the container wrote a symlink to a host file where merge-result expects a file$`,
-		`^merge-result fails$`,
-		`^the host file is not published or copied$`,
-		`^the base branch is unchanged$`,
-	}
-	for _, re := range l1 {
-		ctx.Step(re, gtmPendingL1)
-	}
-	ctx.Step(`^a daemon-created run worktree is (present|absent)$`, gtmPendingL1Arg)
+	ctx.Step(`^a project whose base branch has one commit$`, w.aProjectWithOneCommit)
+	ctx.Step(`^a run branch with three commits touching different files$`, w.aRunBranchWithThreeCommits)
+	ctx.Step(`^a run branch with a commit$`, w.aRunBranchWithACommit)
+	ctx.Step(`^the host workflow calls merge-result$`, w.hostCallsMergeResult)
+	ctx.Step(`^the base branch gains exactly one new commit containing all the run's changes$`, w.baseGainsOneCommit)
+	ctx.Step(`^merge-result outputs the landed commit SHA as merged_sha$`, w.outputsMergedSHA)
+	ctx.Step(`^the run branch no longer exists$`, w.runBranchGone)
+	ctx.Step(`^no worktree was created$`, w.noWorktreeCreated)
+	ctx.Step(`^the base branch advances while merge-result is running$`, w.baseAdvances)
+	ctx.Step(`^the base branch contains both the new base commit and one squashed commit for the run$`, w.bothBaseAndSquashed)
+	ctx.Step(`^no run changes are lost$`, w.noRunChangesLost)
+	ctx.Step(`^a project with two extracted repos$`, w.aProjectWithTwoRepos)
+	ctx.Step(`^each repo has a run branch with a commit$`, w.eachRepoHasRunBranch)
+	ctx.Step(`^each repo's base branch gains exactly one squashed commit for the run$`, w.eachRepoGainsOne)
+	ctx.Step(`^the base branch gains exactly one squashed commit$`, w.baseGainsOneCommit)
+	ctx.Step(`^a daemon-created run worktree is (present|absent)$`, w.daemonWorktree)
+	ctx.Step(`^no run worktree remains$`, w.noRunWorktreeRemains)
+	ctx.Step(`^an empty directory$`, w.anEmptyDirectory)
+	ctx.Step(`^the user runs "cloche init"$`, w.userRunsClocheInit)
+	ctx.Step(`^the host workflow calls merge-result and discard-result from the merge module$`, w.hostCallsModuleSlots)
+	ctx.Step(`^the merge module is vendored under \.cloche/modules/merge$`, w.moduleVendored)
+	ctx.Step(`^no scaffolded merge\.py, cleanup\.py or fix-merge\.md is created$`, w.noScaffoldedMergeFiles)
+	ctx.Step(`^the container wrote a symlink to a host file where merge-result expects a file$`, w.containerWroteSymlink)
+	ctx.Step(`^merge-result fails$`, w.mergeResultFails)
+	ctx.Step(`^the host file is not published or copied$`, w.hostFileNotPublished)
+	ctx.Step(`^the base branch is unchanged$`, w.baseUnchanged)
 
 	// L2: conflict worktree, fix-merge, discard-result, doctor.
 	l2 := []string{

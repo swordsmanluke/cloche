@@ -35,7 +35,7 @@ of truth.)
 | `close-task.py` | Mark the task done after its change merges. |
 | `unclaim.py` | Reset the task to open (it also stops the loop — keep that). |
 
-`merge.py` and `cleanup.py` are tracker-agnostic; leave them alone.
+The `merge` module (`.cloche/modules/merge`) is tracker-agnostic; leave it alone.
 
 The dashboard's "Close in tracker" needs-you action (for a task with too many repeat
 failures, or a stale claim you'd rather close than release) is a separate, optional
