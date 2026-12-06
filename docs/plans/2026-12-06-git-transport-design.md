@@ -1,6 +1,13 @@
 # Git as the transport between host and container
 
-Status: **design, round 1** (open questions: saga feature `git-transport`, batch CLOCHE-B58).
+Status: **design, round 2 in progress** (saga feature `git-transport`, batch CLOCHE-B58).
+
+Rulings applied so far:
+
+| Ruling | Decision | Where it is used |
+|---|---|---|
+| chat, 2026-12-06 | A run lands on the base branch as one squashed commit | §2.5 |
+| CLOCHE-Q238 | The daemon creates no worktree. Merging results and handling conflicts move to a `merge` module shipped with cloche and used by the standard main workflow; it may create a worktree when it needs one. Backward compatibility of client scripts is not required, provided the changes and the updates scripts need are documented | §2.4, §2.5, §6, §7 |
 Design only: nothing here changes code. Follows
 `2026-11-30-container-startup-speed-design.md` and keeps its guarantees (C1–C4, G1–G8).
 
@@ -119,36 +126,60 @@ container copy was incomplete" can no longer produce a mass deletion. The
 `extractMaxDeletions` heuristic and its `CLOCHE_EXTRACT_ALLOW_MASS_DELETE` override
 can go.
 
-### 2.4 The branch and the worktree
+### 2.4 The branch; no daemon worktree
 
 - **Start of run:** the branch `cloche/<attempt>-<id>` is created at the base commit
   as a ref only. It pins the base against `git gc` and keeps the `child_branch`,
   `child_branch:<repo>`, `child_repo_path:<repo>` and `child_repos` keys as they are.
-- **No worktree before extraction.** Nothing reads it before then (§4).
-- **After extraction:** see open question 1. The recommendation is that the daemon
-  creates the worktree at the result commit, at the same path as today
-  (`.gitworktrees/cloche/<suffix>`), so existing host scripts keep working. That is
-  one checkout of the result per run, replacing today's checkout, wipe and full copy.
+- **Extraction** moves that branch to the result commit (§2.3).
+- **The daemon creates no worktree**, before or after extraction (CLOCHE-Q238).
+  `.gitworktrees/cloche/<suffix>` no longer exists. A host step that wants files
+  creates its own checkout from the branch; the `merge` module does so only on a
+  conflict.
 
-### 2.5 Landing on the base branch (scaffold scripts)
+### 2.5 The `merge` module
 
-The scaffolded `merge.py` moves from `git rebase` in the worktree to:
+Merging a run's result into the base branch, and handling conflicts, is today a set
+of scripts copied into every project by `cloche init` (`merge.py`, `cleanup.py`, the
+fix-merge prompt). It becomes a module shipped with cloche and vendored by
+`cloche init` like `beads-tasks`, called from the standard main workflow.
+
+```
+.cloche/modules/merge/
+├── module.toml        exports = ["merge-result", "discard-result"]; requires = ["git"]
+├── README.md
+├── merge.cloche
+├── scripts/
+└── prompts/fix-merge.md
+```
+
+| Slot | Contract | What it does |
+|---|---|---|
+| `merge-result` | `kv: child_branch` (and the per-repo keys); `out: merged_sha` | Lands the run branch on the base branch as one squashed commit, in every repo the run extracted into. Deletes the run branch on success. |
+| `discard-result` | `kv: child_branch` | Deletes the run branch and any worktree the module made. Used on the failure path in place of `cleanup.py`. |
+
+`merge-result`, per repo:
 
 ```
 tree=$(git merge-tree --write-tree --merge-base=<run base> <base tip> <run branch>)
 new=$(git commit-tree $tree -p <base tip>)
-git merge --ff-only $new        # in the project directory
+git merge --ff-only $new        # in the project directory, as today
 ```
 
-- A run lands as **one squashed commit** (decided).
-- `merge --ff-only` fails if the base branch moved in between; the script recomputes
-  and retries.
-- On conflict (`merge-tree` exits 1) the branch is kept, and the fix-merge agent step
-  gets a worktree as today.
-- Needs git 2.38 or newer on the host.
+- **Clean merge:** nothing is checked out anywhere except the fast-forward of the
+  project's own checkout.
+- **Base moved in between:** `merge --ff-only` fails; the module recomputes and
+  retries.
+- **Conflict** (`merge-tree` exits 1): the module creates a worktree at the base
+  tip, runs `git merge --squash <run branch>` there to leave the conflicts in files,
+  publishes `worktree_path` and `base_branch`, and runs its fix-merge agent step.
+  When the agent has committed the resolution, the module lands that commit and
+  removes the worktree. This is the only case in which a worktree exists.
+- Needs git 2.38 or newer on the host (`cloche doctor` checks module `requires`; the
+  version check is added there).
 
-Existing projects' scripts are not required to change if the daemon keeps creating
-the post-extraction worktree.
+Projects swap or wrap the behaviour with a bind, like any slot: a project that opens
+pull requests instead binds `merge-result` to its own workflow.
 
 ## 3. Parallel runs
 
@@ -157,8 +188,8 @@ the post-extraction worktree.
   writes are append-only and content-addressed, so concurrent fetches into the live
   repo are safe.
 - **At landing** the fast-forward check is the only shared step, as today.
-- Host disk per run: the scoped repo plus the run's new objects, plus the result
-  checkout if the worktree is kept.
+- Host disk per run: the scoped repo plus the run's new objects. Nothing on the host
+  scales with the size of the tree.
 
 ## 4. How worktrees are used today (survey, 2026-12-06)
 
@@ -193,7 +224,8 @@ Findings:
 - The wrapper's `chown -R agent:agent /workspace`.
 - In `extract.go`: the wipe, the `docker cp` out, the `.git` pointer save and
   restore, the filesystem walk in `refuseUnsafeEntries`, the mass-deletion heuristic.
-- The upfront `git worktree add` and its rollback path.
+- `PrepareExtractWorktree`, the worktree rollback and removal paths, and the
+  scaffolded `merge.py`, `cleanup.py` and fix-merge prompt (moved into the module).
 
 ## 6. Behaviour changes
 
@@ -202,19 +234,51 @@ Findings:
   run (open question 2).
 - **Images need git** recent enough to receive a shallow push (1.9 or newer).
 - **Container `HEAD` may be a synthetic commit** when tracked paths are excluded.
-- **Host scripts** are unaffected if the post-extraction worktree is kept; otherwise
-  about 165 files in about 40 projects need the worktree step replaced.
-- Version: a minor bump if the worktree or non-git support is dropped; otherwise a
-  build bump.
+- **No daemon worktree.** Host scripts that read `.gitworktrees/cloche/<suffix>`
+  must change (§6.1).
+- **A run lands as one commit**, not one per extraction.
+- Version: a minor bump (backward-incompatible for host scripts).
+
+### 6.1 Migration notes for existing projects
+
+These notes ship in the changelog and in `docs/modules.md`, written so that an agent
+maintaining a project's scripts can apply them.
+
+What changed:
+
+| Before | After |
+|---|---|
+| The daemon creates `.gitworktrees/cloche/<suffix>` at the start of a run and extracts into it | No worktree. The result is the branch named by `child_branch` |
+| `child_branch`, `child_branch:<repo>`, `child_repo_path:<repo>`, `child_repos` | Unchanged |
+| The branch has one commit per extraction | Unchanged on the branch; the `merge` module squashes on landing |
+| `merge.py` / `merge-to-base.sh` rebase in the worktree; `cleanup.py` removes it | `merge-result` and `discard-result` slots of the `merge` module |
+| `worktree_path` is set by `merge.py` before the rebase | Set by the `merge` module, and only on a conflict |
+
+What a project's scripts need:
+
+| If a script… | Change it to… |
+|---|---|
+| Is an unmodified scaffold `merge.py`, `cleanup.py` or `fix-merge.md` | Delete it; run `cloche module add merge` and call `merge-result` / `discard-result` from the host workflow |
+| Fails when the worktree directory is missing (`if not os.path.isdir(worktree_dir)`) | Remove the check; test for the branch instead (`git rev-parse --verify <branch>`) |
+| Rebases or merges in the daemon's worktree | Use the `merge` module, or `git merge-tree --write-tree` as in §2.5 |
+| Runs tests, a review or a PR command inside the worktree | Create one first: `git worktree add --detach <dir> <child_branch>`, and remove it afterwards |
+| Reads a file from the result | `git show <child_branch>:<path>` |
+| Removes the daemon's worktree to save space | Delete the step |
+| Lists `.gitworktrees/` in `.gitignore` or `.clocheignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
+
+On this machine about 165 files in about 40 projects mention worktrees; 88 of them
+are copies of the scaffold `merge.py` and `cleanup.py` (§4).
 
 ## 7. Build order
 
-1. **Out.** Fetch-based extraction behind the existing `ExtractResults` hook. Works
-   against today's copy in, because the container already has a `.git` at the base.
-   This is the step that fixes the multi-hour copy out.
-2. **Worktree after extraction** instead of before (or dropped, per question 1).
+1. **Out.** Fetch-based extraction behind the existing `ExtractResults` hook,
+   publishing the branch by ref. Works against today's copy in, because the container
+   already has a `.git` at the base. This is the step that fixes the multi-hour copy
+   out. The daemon stops creating worktrees in the same change, so step 2 ships with
+   it.
+2. **`merge` module**, the scaffold in `cloche init` switched to it, this repo's own
+   `.cloche` scripts migrated, and the migration notes (§6.1) published.
 3. **In.** Scoped repo, push, start-order change; remove the snapshot and tar writer.
-4. **Scaffold.** `merge.py` on `merge-tree`, squash landing.
 
 ## 8. Not in this design
 
@@ -244,14 +308,20 @@ Not verified:
 - A real container, the agent user's permissions, and exec latency.
 - That `cloche-agent` leaves `/workspace` alone before its first step (start order).
 - Multi-repo projects and nested `[[repositories]]` checkouts.
+- The conflict path of the `merge` module (`merge --squash` in an on-demand worktree,
+  agent resolves, land).
 - The throwaway-git-directory fallback.
 - Resume from a committed image, and DRA containers with a read-only project.
 - Timing on a large repository.
 
-## 10. Open questions (saga feature `git-transport`)
+## 10. Open questions (saga batch CLOCHE-B58)
 
-1. Worktree after extraction: created by the daemon, on demand, or opt-in?
-2. May a run require a committed base (no live-tree fallback, no non-git projects)?
-3. Does the large repository need full history inside the container?
-4. Rollout: keep the copy path behind a switch for one release, or replace it?
-5. Is the shared `/workspace` volume for image-switch sync part of this work?
+1. Worktree after extraction: answered (CLOCHE-Q238). None from the daemon; the
+   `merge` module creates one on a conflict.
+2. CLOCHE-Q239: may a run require a committed base (no live-tree fallback)?
+3. CLOCHE-Q240: does the large repository need full history inside the container?
+4. CLOCHE-Q241: rollout behind a switch for one release, or replace outright? With
+   no daemon worktree, a switch would have to keep the whole old path, worktree
+   creation included; the recommendation is now to replace outright.
+5. CLOCHE-Q242: is the shared `/workspace` volume for image-switch sync part of this
+   work?
