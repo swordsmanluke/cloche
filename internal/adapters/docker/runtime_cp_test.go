@@ -30,12 +30,12 @@ func createScratchContainer(t *testing.T) string {
 	return id
 }
 
-// TestCopyProjectToContainer_WalkErrorPropagates verifies that when
+// TestSendStartArchive_WalkErrorPropagates verifies that when
 // writeTarFromProject fails (e.g. due to an unreadable file), the error is
 // returned to the caller instead of a silent success.  The key behavior under
 // test is that pipeW.CloseWithError(walkErr) is called rather than a clean
 // tw.Close() + pipeW.Close(), so docker cp sees a broken stream.
-func TestCopyProjectToContainer_WalkErrorPropagates(t *testing.T) {
+func TestSendStartArchive_WalkErrorPropagates(t *testing.T) {
 	skipDockerIfUnavailable(t)
 	if os.Getuid() == 0 {
 		t.Skip("running as root: chmod 000 does not restrict access, cannot force a walk error")
@@ -56,17 +56,17 @@ func TestCopyProjectToContainer_WalkErrorPropagates(t *testing.T) {
 	ctx := context.Background()
 	// Use at least one ignore pattern so the slow (piped) path is exercised.
 	patterns := []ignorePattern{{pattern: ".git", matchBase: true}}
-	err := copyProjectToContainer(ctx, dir, containerID, patterns)
+	err := sendStartArchive(ctx, containerID, startArchiveInput{ProjectDir: dir, Patterns: patterns})
 
-	assert.Error(t, err, "copyProjectToContainer must return an error when the tar walk fails")
-	assert.Contains(t, err.Error(), "building tar archive",
+	assert.Error(t, err, "sendStartArchive must return an error when the tar walk fails")
+	assert.Contains(t, err.Error(), "building start-up archive",
 		"error must identify that the tar build failed, not report success")
 }
 
-// TestCopyProjectToContainer_HappyPath verifies that a readable project is
+// TestSendStartArchive_HappyPath verifies that a readable project is
 // copied into the container successfully when ignore patterns are in use (the
 // slow piped path) and no error is returned.
-func TestCopyProjectToContainer_HappyPath(t *testing.T) {
+func TestSendStartArchive_HappyPath(t *testing.T) {
 	skipDockerIfUnavailable(t)
 
 	dir := t.TempDir()
@@ -78,6 +78,6 @@ func TestCopyProjectToContainer_HappyPath(t *testing.T) {
 
 	ctx := context.Background()
 	patterns := []ignorePattern{{pattern: ".git", matchBase: true}}
-	err := copyProjectToContainer(ctx, dir, containerID, patterns)
+	err := sendStartArchive(ctx, containerID, startArchiveInput{ProjectDir: dir, Patterns: patterns})
 	assert.NoError(t, err)
 }

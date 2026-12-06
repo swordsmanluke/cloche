@@ -291,6 +291,14 @@ func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *Conta
 			}
 			continue
 		}
+		// The container wrote this file: only a regular, non-symlink file is
+		// read (req-a308). A symlink there could point at any host file.
+		if err := requireRegularFile(tmp.Name()); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("refusing %s from container: %w", w, err)
+			}
+			continue
+		}
 		data, err := os.ReadFile(tmp.Name())
 		if err != nil || len(data) == 0 {
 			continue
@@ -374,4 +382,17 @@ func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(swept)
 	return swept, nil
+}
+
+// requireRegularFile fails unless p is a regular file and not a symlink
+// (the Go equivalent of `[ -f p ] && [ ! -L p ]`).
+func requireRegularFile(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", p)
+	}
+	return nil
 }
