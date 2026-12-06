@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -289,7 +288,6 @@ type Handler struct {
 	container         ContainerLogger
 	logBroadcast      *logstream.Broadcaster
 	taskProvider      TaskProvider
-	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
 	judgeLauncher     JudgeLauncher
 	taskStore         ports.TaskStore
 	activityStore     ports.ActivityStore
@@ -807,11 +805,8 @@ type apiRunDetail struct {
 	Steps          []apiStep        `json:"steps"`
 	ChildRuns      []apiRun         `json:"child_runs,omitempty"`
 	TokenUsage     []apiAgentTokens `json:"token_usage,omitempty"`
-	// ContainerStarts is the "container start-up" metrics section: one entry
-	// per container start. Omitted when no timings were recorded.
-	ContainerStarts []apiContainerStart `json:"container_starts,omitempty"`
-	PromptFile      string              `json:"prompt_file,omitempty"`
-	GitRevision     string              `json:"git_revision,omitempty"`
+	PromptFile     string           `json:"prompt_file,omitempty"`
+	GitRevision    string           `json:"git_revision,omitempty"`
 	// ParkedTitle and ParkedSeconds are set when State == "parked" (a run
 	// awaiting a help-thread reply): the question's title and how long ago
 	// the parked step completed. Backs the parked-run pane's header.
@@ -1044,16 +1039,6 @@ func (h *Handler) handleAPIRunDetail(w http.ResponseWriter, r *http.Request) {
 		TokenUsage:     aggregateTokenUsage(steps),
 		PromptFile:     resolvePromptFile(run.ProjectDir, run.WorkflowName),
 		GitRevision:    shortSHA(run.BaseSHA),
-	}
-
-	if h.startTimings != nil {
-		starts, err := h.startTimings.StartTimings(r.Context(), id)
-		if err != nil {
-			// Observational section: omit it rather than fail the run detail.
-			log.Printf("web: loading container start timings for run %s: %v", id, err)
-		} else {
-			detail.ContainerStarts = toAPIContainerStarts(starts)
-		}
 	}
 
 	// While running, the facts row's timing must agree with the task

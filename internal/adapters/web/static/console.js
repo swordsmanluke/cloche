@@ -2469,12 +2469,6 @@
                 return u.agent_name + ': ' + u.input_tokens + '/' + u.output_tokens;
             }).join(', '));
         }
-        // "container start-up" section: one part per container start, phases
-        // in order. Absent (no part at all) for runs without recorded timings.
-        (run.container_starts || []).forEach(function (st) {
-            leadParts.push('container start-up (' + st.kind + ', ' + st.total + '): ' +
-                st.phases.map(function (p) { return p.name + ' ' + p.duration; }).join(', '));
-        });
         if (run.prompt_file) {
             leadParts.push('prompt ' + run.prompt_file + (run.git_revision ? ' @ ' + run.git_revision : ''));
         }

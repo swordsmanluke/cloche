@@ -14,7 +14,6 @@ import (
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -267,9 +266,6 @@ type poolEntry struct {
 	exitOnce sync.Once
 	exitCh   chan struct{}
 	exitErr  error
-	// servicesAttempt is the attempt whose services this pool key holds
-	// (see ContainerPool.services); "" when its workflow declares none.
-	servicesAttempt string
 }
 
 func newPoolEntry() *poolEntry {
@@ -310,37 +306,6 @@ type ContainerPool struct {
 	// onExit is called when a ready container exits on its own (see
 	// OnContainerExit).
 	onExit func(containerID string)
-	// now is the clock for start timings (time.Now unless SetClock).
-	now func() time.Time
-	// startRecorder persists each container start's phase timings (nil: not
-	// recorded).
-	startRecorder ports.StartTimingsRecorder
-	// serviceStarter starts and tears down an attempt's support services.
-	serviceStarter ServiceStarter
-	// services maps an attempt ID (ContainerConfig.AttemptID, not the pool
-	// key: one attempt may hold several pool keys, one per container id and
-	// image) to its started services and the pool keys that use them.
-	services map[string]*attemptServices
-}
-
-// ServiceStarter starts an attempt's support services (cfg.Services on
-// network cfg.Network) and tears them down when the attempt ends. Start runs
-// once per attempt, before the attempt's first container starts; runLog
-// appends a line to the attempt's run log. Teardown must tolerate a
-// partially started attempt.
-type ServiceStarter interface {
-	Start(ctx context.Context, cfg ports.ContainerConfig, runLog func(line string)) error
-	Teardown(ctx context.Context, attemptID string) error
-}
-
-// attemptServices tracks one attempt's services. done is closed once Start
-// has returned (err holds its result) so concurrent SessionFor calls for the
-// same attempt wait for a single Start. keys are the pool keys whose
-// sessions use the services; the last one to clean up tears them down.
-type attemptServices struct {
-	done chan struct{}
-	err  error
-	keys map[string]bool
 }
 
 // NewContainerPool creates a ContainerPool backed by the given runtime.
@@ -351,34 +316,6 @@ func NewContainerPool(runtime ports.ContainerRuntime) *ContainerPool {
 		containerAttempt:  make(map[string]string),
 		pendingReady:      make(map[string]func(*pb.DaemonMessage) error),
 		agentReadyTimeout: agentReadyTimeoutDefault,
-		serviceStarter:    newServiceStarter(runtime),
-		services:          make(map[string]*attemptServices),
-	}
-}
-
-// SetServiceStarter replaces the pool's service starter.
-func (p *ContainerPool) SetServiceStarter(s ServiceStarter) {
-	p.serviceStarter = s
-}
-
-// SetClock sets the clock used to time container-start phases.
-func (p *ContainerPool) SetClock(now func() time.Time) { p.now = now }
-
-// SetStartTimingsRecorder sets where each container start's phase timings are
-// saved, keyed by cfg.RunID.
-func (p *ContainerPool) SetStartTimingsRecorder(r ports.StartTimingsRecorder) {
-	p.startRecorder = r
-}
-
-// recordStart saves the finished start record; a failure to save never
-// affects the start itself.
-func (p *ContainerPool) recordStart(ctx context.Context, cfg ports.ContainerConfig, t *domain.StartTimer) {
-	rec := t.Finish()
-	if p.startRecorder == nil || cfg.RunID == "" || len(rec.Phases) == 0 {
-		return
-	}
-	if err := p.startRecorder.SaveStartTimings(context.WithoutCancel(ctx), cfg.RunID, rec); err != nil {
-		log.Printf("pool: saving start timings for run %s: %v", cfg.RunID, err)
 	}
 }
 
@@ -432,17 +369,6 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	}
 	p.mu.Unlock()
 
-	// Time this start. The caller may already have begun the record (the
-	// clean-snapshot step runs before SessionFor); otherwise it starts here.
-	timer := domain.StartTimerFrom(ctx)
-	if timer == nil {
-		timer = domain.NewStartTimer(p.now)
-		ctx = domain.WithStartTimer(ctx, timer)
-	}
-	timer.End() // closes the snapshot phase, if the caller began one
-	timer.SetLocked(cfg.Locked != nil)
-	defer p.recordStart(ctx, cfg, timer)
-
 	// Build (declared images, including the default .cloche/Dockerfile) or
 	// pull (raw references) cfg.ImageSpec if missing or stale, mirroring the
 	// standalone-run path. Build from the live project dir (the seed snapshot
@@ -458,25 +384,12 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 			buildDir = cfg.ProjectDir
 		}
 		if buildDir != "" || !cfg.ImageSpec.Built() {
-			timer.Begin(domain.PhaseFreshness)
-			err := ensureImage(ctx, ensurer, buildDir, *cfg.ImageSpec, nil)
-			timer.End()
-			if err != nil {
+			if err := ensureImage(ctx, ensurer, buildDir, *cfg.ImageSpec, nil); err != nil {
 				p.mu.Lock()
 				delete(p.attempts, attemptID)
 				p.mu.Unlock()
 				return nil, err
 			}
-		}
-	}
-
-	// Support services start once per attempt, before its first container.
-	if len(cfg.Services) > 0 {
-		if err := p.acquireServices(ctx, attemptID, entry, cfg); err != nil {
-			p.mu.Lock()
-			delete(p.attempts, attemptID)
-			p.mu.Unlock()
-			return nil, fmt.Errorf("starting services for attempt %s: %w", serviceAttemptID(attemptID, cfg), err)
 		}
 	}
 
@@ -487,16 +400,11 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		p.mu.Lock()
 		delete(p.attempts, attemptID)
 		p.mu.Unlock()
-		p.releaseServices(context.WithoutCancel(ctx), attemptID, entry, false)
 		if cfg.Locked != nil && cfg.Image == DRAImage && strings.Contains(strings.ToLower(err.Error()), "no such image") {
 			return nil, fmt.Errorf("starting container for attempt %s: image %s is missing; build it with `make docker-dra`: %w", attemptID, DRAImage, err)
 		}
 		return nil, fmt.Errorf("starting container for attempt %s: %w", attemptID, err)
 	}
-
-	// The runtime has started the container; what remains is the agent's
-	// AgentReady (closed by the deferred recordStart on every exit).
-	timer.Begin(domain.PhaseAgentReady)
 
 	sess := &ContainerSession{ContainerID: containerID, locked: cfg.Locked, hostProjectDir: cfg.HostProjectDir}
 	if sess.hostProjectDir == "" {
@@ -569,7 +477,6 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		if cfg.Locked != nil {
 			p.releaseEgress(context.WithoutCancel(ctx), containerID)
 		}
-		p.releaseServices(context.WithoutCancel(ctx), attemptID, entry, false)
 		return nil, fmt.Errorf("session for attempt %s: %w", attemptID, entry.exitErr)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("waiting for AgentReady for attempt %s: %w", attemptID, ctx.Err())
@@ -588,7 +495,6 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		delete(p.containerAttempt, containerID)
 		delete(p.attempts, attemptID)
 		p.mu.Unlock()
-		p.releaseServices(bgCtx, attemptID, entry, false)
 
 		msg := fmt.Sprintf("agent in container %s did not send AgentReady within %s (attempt %s)", containerID, p.agentReadyTimeout, attemptID)
 		if logs != "" {
@@ -1070,9 +976,6 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 	p.mu.Unlock()
 
 	var errs []error
-	// Services go once the attempt's last pool key using them is cleaned
-	// up, after its containers; --keep-container keeps them.
-	defer p.releaseServices(context.WithoutCancel(ctx), attemptID, entry, keepContainer)
 	for _, sess := range sessions {
 		// Containers stopped from here on are stopped on purpose.
 		sess.mu.Lock()
@@ -1115,111 +1018,4 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 	}
 
 	return errors.Join(errs...)
-}
-
-// serviceAttemptID is the attempt whose services a SessionFor call uses:
-// cfg.AttemptID, or the pool key when the config names no attempt.
-func serviceAttemptID(poolKey string, cfg ports.ContainerConfig) string {
-	if cfg.AttemptID != "" {
-		return cfg.AttemptID
-	}
-	return poolKey
-}
-
-// acquireServices starts cfg.Services for the attempt unless an earlier pool
-// key of the same attempt already started them, and records poolKey as a
-// user of them. A failed Start is torn down and forgotten, so a retry starts
-// the services again.
-func (p *ContainerPool) acquireServices(ctx context.Context, poolKey string, entry *poolEntry, cfg ports.ContainerConfig) error {
-	attempt := serviceAttemptID(poolKey, cfg)
-	p.mu.Lock()
-	st, started := p.services[attempt]
-	if !started {
-		st = &attemptServices{done: make(chan struct{}), keys: map[string]bool{}}
-		p.services[attempt] = st
-	}
-	p.mu.Unlock()
-
-	if !started {
-		st.err = p.serviceStarter.Start(ctx, cfg, runLogFunc(cfg.RunLogDir))
-		if st.err != nil {
-			if tdErr := p.serviceStarter.Teardown(context.WithoutCancel(ctx), attempt); tdErr != nil {
-				log.Printf("pool: tearing down services for attempt %s after a failed start: %v", attempt, tdErr)
-			}
-			p.mu.Lock()
-			delete(p.services, attempt)
-			p.mu.Unlock()
-		}
-		close(st.done)
-	} else {
-		select {
-		case <-st.done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if st.err != nil {
-		return st.err
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.services[attempt] != st {
-		// Torn down by the attempt's last other key while this one waited.
-		return fmt.Errorf("services for attempt %s were torn down while starting", attempt)
-	}
-	st.keys[poolKey] = true
-	entry.servicesAttempt = attempt
-	return nil
-}
-
-// releaseServices drops poolKey's hold on its attempt's services and, when
-// it was the last key holding them, tears them down (unless keep, for
-// --keep-container runs). A no-op for keys whose workflows declare none.
-// Teardown errors are logged here: every caller is a cleanup path that is
-// already returning its own result (or another error).
-func (p *ContainerPool) releaseServices(ctx context.Context, poolKey string, entry *poolEntry, keep bool) {
-	p.mu.Lock()
-	attempt := entry.servicesAttempt
-	entry.servicesAttempt = ""
-	st := p.services[attempt]
-	if attempt == "" || st == nil {
-		p.mu.Unlock()
-		return
-	}
-	delete(st.keys, poolKey)
-	last := len(st.keys) == 0
-	if last {
-		delete(p.services, attempt)
-	}
-	p.mu.Unlock()
-
-	if !last {
-		return
-	}
-	if keep {
-		log.Printf("pool: keeping services for attempt %s (--keep-container)", attempt)
-		return
-	}
-	if err := p.serviceStarter.Teardown(ctx, attempt); err != nil {
-		log.Printf("pool: tearing down services for attempt %s: %v", attempt, err)
-	}
-}
-
-// runLogFunc returns a writer for one line of an attempt's run log (full.log
-// in dir). With no dir the line goes to the daemon log only.
-func runLogFunc(dir string) func(string) {
-	return func(line string) {
-		if dir == "" {
-			log.Printf("pool: %s", line)
-			return
-		}
-		w, err := logstream.NewAtDir(dir)
-		if err != nil {
-			log.Printf("pool: %s (run log unavailable: %v)", line, err)
-			return
-		}
-		defer w.Close()
-		w.Log(logstream.TypeStatus, line)
-	}
 }

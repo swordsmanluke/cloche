@@ -101,26 +101,6 @@ type Image struct {
 	SourceFile string
 }
 
-// DefaultServiceReadyTimeout is how long a service's ready command may keep
-// failing before the service counts as never ready, when the block sets no
-// ready_timeout.
-const DefaultServiceReadyTimeout = 60 * time.Second
-
-// Service is a workflow's `service <name> { ... }` block: a support
-// container (e.g. postgres) started once per attempt on the attempt's
-// network, reachable from the agent containers by Name. Image is a declared
-// image name or a raw Docker reference, resolved like container { image }.
-// Env holds the `env.X = "..."` keys. Ready, when set, is a command run
-// inside the service until it exits 0; ReadyTimeout bounds that wait
-// (DefaultServiceReadyTimeout when the block sets none).
-type Service struct {
-	Name         string
-	Image        string
-	Env          map[string]string
-	Ready        string
-	ReadyTimeout time.Duration
-}
-
 // BindGroups lists the slots each built-in bind group expands to. The group
 // names are reserved: no workflow may be called qa or tasks.
 var BindGroups = map[string][]string{
@@ -243,10 +223,6 @@ type Workflow struct {
 	Binds      []Bind    // workflow-scoped binds
 	SourceFile string    // file the workflow was parsed from; "" when unknown
 	Module     string    // name of the module that provides the workflow; "" for project workflows
-
-	// Services are the workflow's `service <name> { ... }` blocks, in
-	// declaration order. Duplicates are kept so validate can report them.
-	Services []Service
 }
 
 // SingleRepo returns the one repository name in repos, or "" when repos is
@@ -472,38 +448,6 @@ func (w *Workflow) ValidateConfig() []string {
 		}
 	}
 	return warnings
-}
-
-// ValidateServices returns the errors in the workflow's service blocks: a
-// name declared twice, a missing image, services in a host workflow (they
-// start with the attempt's containers), and services in a profile = "dra"
-// workflow (DRA containers sit behind the egress sidecar on an internal
-// network, which services cannot join).
-func (w *Workflow) ValidateServices() []string {
-	if len(w.Services) == 0 {
-		return nil
-	}
-	var errs []string
-	if w.Config["container.profile"] == "dra" {
-		errs = append(errs, fmt.Sprintf(
-			"workflow %q: a container { profile = \"dra\" } workflow may not declare services (DRA containers run on the egress sidecar's internal network); remove its service blocks", w.Name))
-	}
-	if w.Location == LocationHost {
-		errs = append(errs, fmt.Sprintf(
-			"workflow %q: services are only supported in container workflows; a host workflow may not declare them", w.Name))
-	}
-	seen := map[string]bool{}
-	for _, svc := range w.Services {
-		if seen[svc.Name] {
-			errs = append(errs, fmt.Sprintf("workflow %q: service %q is declared more than once", w.Name, svc.Name))
-			continue
-		}
-		seen[svc.Name] = true
-		if svc.Image == "" {
-			errs = append(errs, fmt.Sprintf("workflow %q: service %q: image is required (a declared image name or a raw Docker reference)", w.Name, svc.Name))
-		}
-	}
-	return errs
 }
 
 // NextSteps returns all target step names wired from the given (stepName, result) pair.
