@@ -220,13 +220,6 @@ func egressNetworkOf(ctx context.Context, containerID string) string {
 	return out
 }
 
-// teardownEgressFor removes the egress resources of a container, if it had any.
-func teardownEgressFor(ctx context.Context, containerID string) {
-	if network := egressNetworkOf(ctx, containerID); network != "" {
-		teardownEgress(ctx, network)
-	}
-}
-
 // DRAImage is the image `make install` builds from docker/cloche-dra.
 const DRAImage = "cloche-dra:latest"
 

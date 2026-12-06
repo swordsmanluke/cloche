@@ -110,8 +110,16 @@ func (r *Runtime) Start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	id, err := r.start(ctx, cfg)
 	if err != nil && cfg.Locked != nil {
 		// Don't leak the egress sidecar/network of a container that never started.
-		network, _ := egressNames(containerNameFor(cfg))
-		teardownEgress(context.Background(), network)
+		// A container docker created but failed to start is still attached
+		// to the network, which docker will not remove until it is gone.
+		name := containerNameFor(cfg)
+		network, _ := egressNames(name)
+		bg := context.Background()
+		removeSidecar(bg, network)
+		// Best effort: the container may never have been created, and the
+		// original start error is the one the caller needs.
+		_ = exec.CommandContext(bg, "docker", "rm", "-f", name).Run()
+		teardownEgress(bg, network)
 	}
 	return id, err
 }
@@ -687,12 +695,29 @@ func (r *Runtime) Logs(ctx context.Context, containerID string) (string, error) 
 }
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {
-	teardownEgressFor(ctx, containerID)
+	// Read the network names first: they come from the container's labels.
+	egressNet := egressNetworkOf(ctx, containerID)
+	if egressNet != "" {
+		removeSidecar(ctx, egressNet)
+	}
 	serviceNet := serviceNetworkOf(ctx, containerID)
 	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", containerID)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	// The egress network can only be removed once the main container is gone
+	// (docker refuses while one is attached, including a stopped one), so it
+	// is removed after the container, and even if removing the container
+	// failed (it is then disconnected first).
+	if egressNet != "" {
+		if err != nil {
+			// Best effort: the rm error below is the one returned; a failed
+			// disconnect only means the network removal may also fail.
+			_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "-f", egressNet, containerID).Run()
+		}
+		teardownEgress(ctx, egressNet)
+	}
+	if err != nil {
 		return fmt.Errorf("removing container: %s: %w", stderr.String(), err)
 	}
 	// The attempt's service network goes with its last container (agent or

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -13,8 +14,7 @@ import (
 
 // Step definitions for features/dra_wake_network_cleanup.feature
 // (wrapped_cloche-4qt). L1 implements the leak check (drawaketest
-// NetworksLeft/LeakReport) steps; steps tagged pending: L2 drive the wakes
-// and await the teardown fix.
+// NetworksLeft/LeakReport) steps; L2 drives the real wakes.
 
 func init() { registerScenarios(initDRAWakeNetworkCleanupScenarios) }
 
@@ -73,17 +73,43 @@ func initDRAWakeNetworkCleanupScenarios(ctx *godog.ScenarioContext) {
 		leakPath = "failed Start"
 		return nil
 	})
-	ctx.Step(`^a DRA wake is started and then closed$`, func() error {
-		return godog.ErrPending // pending: L2
+	// runWake starts a wake, optionally stops its container, and closes it.
+	runWake := func(c context.Context, stop bool) error {
+		w, err := drawaketest.Start(c, "netclean", nil)
+		if err != nil {
+			return err
+		}
+		defer w.Close()
+		if stop {
+			if out, err := exec.CommandContext(c, "docker", "stop", "-t", "1", w.ContainerID).CombinedOutput(); err != nil {
+				return fmt.Errorf("docker stop: %v: %s", err, out)
+			}
+		}
+		return nil
+	}
+	ctx.Step(`^a DRA wake is started and then closed$`, func(c context.Context) error {
+		leakPath = "normal Close"
+		return runWake(c, false)
 	})
-	ctx.Step(`^a DRA wake fails to start$`, func() error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^a DRA wake fails to start$`, func(c context.Context) error {
+		leakPath = "failed Start"
+		if err := drawaketest.StartFailing(c, "netclean"); err == nil {
+			return errors.New("wake started despite the invalid config")
+		}
+		return nil
 	})
-	ctx.Step(`^a DRA wake is started, its container is stopped and the wake is closed$`, func() error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^a DRA wake is started, its container is stopped and the wake is closed$`, func(c context.Context) error {
+		leakPath = "normal Close"
+		return runWake(c, true)
 	})
-	ctx.Step(`^a DRA wake is started and closed twice in a row$`, func() error {
-		return godog.ErrPending // pending: L2
+	ctx.Step(`^a DRA wake is started and closed twice in a row$`, func(c context.Context) error {
+		leakPath = "normal Close"
+		for i := 0; i < 2; i++ {
+			if err := runWake(c, false); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	ctx.Step(`^the leak check runs$`, func() error {
 		if len(leaked) > 0 {
@@ -95,7 +121,14 @@ func initDRAWakeNetworkCleanupScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^no new cloche-dra-drawake network remains$`, func() error {
-		return godog.ErrPending // pending: L2
+		now, err := drawaketest.NetworksLeft(drawaketest.NetworkPrefix)
+		if err != nil {
+			return err
+		}
+		if msg := drawaketest.LeakReport(leakPath, drawaketest.NewNetworks(before, now)); msg != "" {
+			return errors.New(msg)
+		}
+		return nil
 	})
 	ctx.Step(`^the failure lists the leaked network names$`, func() error {
 		for _, n := range leaked {
