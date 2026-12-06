@@ -1,0 +1,257 @@
+# Git as the transport between host and container
+
+Status: **design, round 1** (open questions: saga feature `git-transport`, batch CLOCHE-B58).
+Design only: nothing here changes code. Follows
+`2026-11-30-container-startup-speed-design.md` and keeps its guarantees (C1–C4, G1–G8).
+
+## 1. Problem
+
+Four paths move the whole of `/workspace` as a tar stream, `.git` and build output
+included, so their cost grows with repository size:
+
+| Path | Code | What moves |
+|---|---|---|
+| Copy in | `docker/runtime.go` `copyProjectToContainer` | host snapshot → container |
+| Extraction | `docker/extract.go` `extractGit` | wipe the worktree, then container → worktree; the copied `.git` is deleted afterwards |
+| Image-switch sync | `grpc/workspace_sync.go` | container → temp tar on host → next container |
+| Per-step snapshot | `grpc/snapshot.go` | container → tarball on host |
+
+On top of that the daemon makes two host checkouts per run: the temporary clean
+snapshot and the extraction worktree.
+
+Evidence:
+
+- This machine's `cloched.log`: 458 of 1,103 project copies took over 20 s, the
+  worst 213 s, with four concurrent copies at about 80 s each.
+- Reported from another machine (not measured here): a repository with 11 GB of
+  `.git` where concurrent runs spend hours copying out.
+
+A run needs only two things to cross the boundary: the base tree going in and the
+diff coming out. This design moves exactly those, as git objects.
+
+Scope: copy in and extraction. Image-switch sync and per-step snapshots carry
+untracked build output that git does not, so they are not changed here (§8).
+
+## 2. Design
+
+### 2.1 The per-run scoped repository
+
+One bare repository per run and per extracted repo, owned by the daemon, outside the
+project (`<run dir>/git/<repo>.git`). It is both the source the container is seeded
+from and the quarantine its results land in.
+
+- `objects/info/alternates` points at the live repository's object store, so it
+  holds no copy of history. In the prototype it was 132 KB.
+- One ref at the base commit, and a `shallow` file naming that commit, so a push
+  from it sends the tip only.
+- The daemon writes its config; the container can add objects and refs to it
+  through the git protocol and nothing else.
+
+### 2.2 In: the host pushes the base commit
+
+```
+docker exec <c> git init /workspace              (as the agent user)
+git -C <scoped> push "ext::docker exec -i -u agent <c> git %s /workspace" <base>:refs/heads/<branch>
+docker exec <c> git -C /workspace checkout <branch>
+```
+
+- Only the tip's commit, trees and blobs cross. The host writes nothing; the
+  container writes one pack and one checkout.
+- The container cannot read older history or other runs' objects: it holds only
+  what was pushed (G8, stricter than today).
+- Files arrive owned by the agent user, so the wrapper's `chown -R` goes.
+- The transport is `docker exec` stdio: no new port, no auth, no change to the
+  `cloche-agent` binary baked into images.
+
+**Tracked files excluded by `.clocheignore`, `ExcludePaths` or `CopyOnly`.** A push
+cannot filter paths, so when any tracked path is excluded the daemon builds a *seed
+commit* in the scoped repo: the base tree with those paths removed (temp index,
+`read-tree`, `rm --cached`, `write-tree`, `commit-tree`), and pushes that. The
+excluded blobs never reach the container. The container's `HEAD` is then a synthetic
+root commit, not the base SHA. When nothing is excluded, the real base commit is
+pushed and the SHAs match.
+
+**Full history** (`git_history = full`): the `shallow` file is omitted and the push
+sends all history. This is no worse than today but is still proportional to history
+size; see open question 3.
+
+**Small per-run files** (overrides, manifest, prompt, external-module dirs, auth)
+stay on `docker cp`, applied after the checkout.
+
+**Start order.** `docker exec` needs a running container, so the sequence becomes
+create → start → init, push, checkout → overrides and the other small copies → first
+step. Today the copies happen between create and start.
+
+### 2.3 Out: the host fetches the result
+
+```
+docker exec <c> git -C /workspace add -A && git commit --no-verify --allow-empty
+git -C <scoped> -c fetch.fsckObjects=true fetch --no-tags \
+    "ext::docker exec -i <c> git %s /workspace" HEAD:refs/cloche/result
+```
+
+Then, on the host, with no files checked out:
+
+1. **Validate the tree** with `ls-tree -r`. Symlinks (mode 120000) whose target is
+   absolute or escapes the tree are dropped unless identical at the base; submodule
+   entries (160000) not present at the base are dropped. Pipes, sockets and devices
+   cannot exist in a git tree. Dropped paths are reported as `Refused`, as today.
+2. **Restore what the agent never saw**: excluded tracked paths are put back from
+   the base with `update-index --index-info`; untouched override files are reset to
+   the base using the existing overrides manifest.
+3. **Re-author**: `commit-tree <tree> -p <branch tip>` with the cloche identity and
+   the existing commit message (container commit subjects included). The agent's own
+   history and authorship are not used.
+4. **Publish**: the live repo fetches that one commit from the scoped repo and
+   moves `cloche/<attempt>-<id>` with a compare-and-swap `update-ref`.
+
+Host-side git never reads config, hooks, attributes-driven filters or working files
+the agent wrote; it parses pack data and tree entries (G3).
+
+**If the container's `.git` is unusable** (deleted, re-initialised, corrupted): the
+daemon builds the tree with a throwaway git directory outside `/workspace`
+(`git --git-dir=/tmp/… --work-tree=/workspace add -A`, `write-tree`) and fetches
+that. It transfers the whole tree, but only in this case.
+
+**The deletion guard.** With `git add -A` run in the container, a file removed with
+plain `rm` is a staged deletion, and a push either completes or fails, so "the
+container copy was incomplete" can no longer produce a mass deletion. The
+`extractMaxDeletions` heuristic and its `CLOCHE_EXTRACT_ALLOW_MASS_DELETE` override
+can go.
+
+### 2.4 The branch and the worktree
+
+- **Start of run:** the branch `cloche/<attempt>-<id>` is created at the base commit
+  as a ref only. It pins the base against `git gc` and keeps the `child_branch`,
+  `child_branch:<repo>`, `child_repo_path:<repo>` and `child_repos` keys as they are.
+- **No worktree before extraction.** Nothing reads it before then (§4).
+- **After extraction:** see open question 1. The recommendation is that the daemon
+  creates the worktree at the result commit, at the same path as today
+  (`.gitworktrees/cloche/<suffix>`), so existing host scripts keep working. That is
+  one checkout of the result per run, replacing today's checkout, wipe and full copy.
+
+### 2.5 Landing on the base branch (scaffold scripts)
+
+The scaffolded `merge.py` moves from `git rebase` in the worktree to:
+
+```
+tree=$(git merge-tree --write-tree --merge-base=<run base> <base tip> <run branch>)
+new=$(git commit-tree $tree -p <base tip>)
+git merge --ff-only $new        # in the project directory
+```
+
+- A run lands as **one squashed commit** (decided).
+- `merge --ff-only` fails if the base branch moved in between; the script recomputes
+  and retries.
+- On conflict (`merge-tree` exits 1) the branch is kept, and the fix-merge agent step
+  gets a worktree as today.
+- Needs git 2.38 or newer on the host.
+
+Existing projects' scripts are not required to change if the daemon keeps creating
+the post-extraction worktree.
+
+## 3. Parallel runs
+
+- **During a run** each worker reads only its pinned base commit and writes only its
+  own scoped repo and branch. Git updates refs atomically one at a time, and object
+  writes are append-only and content-addressed, so concurrent fetches into the live
+  repo are safe.
+- **At landing** the fast-forward check is the only shared step, as today.
+- Host disk per run: the scoped repo plus the run's new objects, plus the result
+  checkout if the worktree is kept.
+
+## 4. How worktrees are used today (survey, 2026-12-06)
+
+77 `.cloche` directories on this machine; 165 script and workflow files mention
+worktrees.
+
+| Use | Where | Needs a directory? |
+|---|---|---|
+| Rebase the run branch onto the base, then remove the worktree | scaffolded `merge.py` (44 copies), `merge-to-base.sh` (3) | No, with §2.5 |
+| Remove leftover worktree and branch | `cleanup.py` (44), `cleanup-run.sh` (3), others | – |
+| Agent resolves rebase conflicts in the worktree (`worktree_path`) | scaffolded fix-merge step (39 `host.cloche`) | Yes, on conflict only |
+| Run tests or a review gate in the worktree on the host | Bailiwick `worktree-gate.py`, `review-prepare.py` | Yes |
+| Open a pull request from the worktree | candy `create-pr.sh` | Yes |
+| Read files from the result | shandalar `summarize-commit.sh` | Could use `git show` |
+| Create their own worktree on demand | job_huntr `prepare-merge.py`, shandalar `setup-worktree.sh` and `verify-merge.sh`, manager `run-tests.py` | Already independent of the daemon's |
+| Delete the daemon's worktrees early because they are large | manager `unclaim.py` | – |
+
+Findings:
+
+- Every use is **after** extraction. No script reads the worktree while the
+  container runs.
+- A directory is needed for conflict fixes and host-side gates, so "a checkout of the
+  result, when a host step wants one" is a real requirement; "a checkout before the
+  run" is not.
+- `whitepaper/result_branch.py` already handles daemons that create no worktree.
+
+## 5. What is removed
+
+- `copyProjectToContainer` and its tar writer; the `/workspace` pre-copy.
+- `materializeCleanSnapshot`, `cloneAt`, `shallowFetch`, the seed-dir memo and the
+  fallback to copying the live tree.
+- The wrapper's `chown -R agent:agent /workspace`.
+- In `extract.go`: the wipe, the `docker cp` out, the `.git` pointer save and
+  restore, the filesystem walk in `refuseUnsafeEntries`, the mass-deletion heuristic.
+- The upfront `git worktree add` and its rollback path.
+
+## 6. Behaviour changes
+
+- **A run always starts from a commit.** Uncommitted or untracked host files no
+  longer reach the container through the live-tree fallback; a failed seed fails the
+  run (open question 2).
+- **Images need git** recent enough to receive a shallow push (1.9 or newer).
+- **Container `HEAD` may be a synthetic commit** when tracked paths are excluded.
+- **Host scripts** are unaffected if the post-extraction worktree is kept; otherwise
+  about 165 files in about 40 projects need the worktree step replaced.
+- Version: a minor bump if the worktree or non-git support is dropped; otherwise a
+  build bump.
+
+## 7. Build order
+
+1. **Out.** Fetch-based extraction behind the existing `ExtractResults` hook. Works
+   against today's copy in, because the container already has a `.git` at the base.
+   This is the step that fixes the multi-hour copy out.
+2. **Worktree after extraction** instead of before (or dropped, per question 1).
+3. **In.** Scoped repo, push, start-order change; remove the snapshot and tar writer.
+4. **Scaffold.** `merge.py` on `merge-tree`, squash landing.
+
+## 8. Not in this design
+
+- Image-switch sync and per-step snapshots stay on tar. A per-attempt named volume
+  for `/workspace` would remove the sync copy and is the natural follow-up.
+- Seed images and overlay volumes from the earlier design: git transport removes the
+  host-side copies they targeted. They remain an option if the single in-container
+  checkout of a very large tree becomes the bottleneck.
+- A daemon-served git endpoint the container can fetch from on demand (lazy
+  history, partial clone).
+
+## 9. Prototype results and what is unverified
+
+Run with git 2.43, a local process standing in for `docker exec -i`:
+
+- Scoped repo with alternates and `shallow`: push of the tip only; receiver has one
+  commit and cannot read older objects.
+- Fetch of the result into the scoped repo with `fsckObjects`: 5 new objects.
+- Tree inspection, `commit-tree` on the base, fetch into the live repo: `fsck` clean.
+- Seed commit with an excluded directory: the excluded blob stayed out of the
+  container (188 KB against 500 KB); restored from the base in the result.
+- `merge-tree` landing after another worker moved the base: clean merge and
+  fast-forward; conflict case exits 1.
+
+Not verified:
+
+- A real container, the agent user's permissions, and exec latency.
+- That `cloche-agent` leaves `/workspace` alone before its first step (start order).
+- Multi-repo projects and nested `[[repositories]]` checkouts.
+- The throwaway-git-directory fallback.
+- Resume from a committed image, and DRA containers with a read-only project.
+- Timing on a large repository.
+
+## 10. Open questions (saga feature `git-transport`)
+
+1. Worktree after extraction: created by the daemon, on demand, or opt-in?
+2. May a run require a committed base (no live-tree fallback, no non-git projects)?
+3. Does the large repository need full history inside the container?
+4. Rollout: keep the copy path behind a switch for one release, or replace it?
+5. Is the shared `/workspace` volume for image-switch sync part of this work?
