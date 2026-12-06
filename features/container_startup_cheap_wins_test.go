@@ -17,8 +17,9 @@ import (
 
 func init() { registerScenarios(initContainerStartupScenarios) }
 
-// L1 steps (single archive, host symlink refusal) are real; the rest are
-// pending until L2 covers the freshness cache, running check and parallel DRA egress.
+// L1 steps (single archive, host symlink refusal) are here; the L2 steps
+// (freshness cache, running check, parallel DRA egress) are in
+// container_startup_l2_test.go.
 
 // startWorld is the per-scenario state of the L1 steps. Only the docker copy
 // is faked (it records the stream); the archive is built by the real code.
@@ -185,70 +186,5 @@ func initContainerStartupScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^a\ Dockerfile\ and\ base\ image\ that\ were\ already\ checked\ on\ this\ daemon$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^another\ container\ is\ started\ from\ them$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^no\ image\ freshness\ inspect\ checks\ run$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ Dockerfile\ changes\ or\ the\ base\ image\ is\ replaced$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^a\ container\ is\ started$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ image\ freshness\ checks\ run\ again$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^a\ normal\ workflow\ container\ that\ is\ running$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ start\-up\ waits\ for\ it\ to\ be\ running$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ wait\ ends\ well\ before\ the\ full\ settle\ window$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^a\ locked\ DRA\ container\ that\ is\ running$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ full\ settle\ window\ is\ observed\ before\ the\ start\ succeeds$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^a\ locked\ DRA\ with\ an\ egress\ allowlist$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ DRA\ container\ is\ started$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ egress\ sidecar\ and\ internal\ network\ are\ created\ while\ the\ files\ are\ being\ copied$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ DRA\ starts\ with\ egress\ limited\ to\ the\ allowlist$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ egress\ sidecar\ cannot\ be\ created$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ start\ fails\ and\ no\ agent\ runs$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^no\ container\ is\ left\ running\ without\ enforced\ egress$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^the\ internal\ network\ cannot\ be\ created$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^two\ locked\ DRAs\ starting\ at\ the\ same\ time$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^both\ containers\ are\ started$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
-	ctx.Step(`^each\ DRA\ has\ its\ own\ egress\ sidecar\ and\ its\ own\ internal\ network$`, func() error {
-		return godog.ErrPending // pending: L2
-	})
+	initStartupL2Steps(ctx)
 }

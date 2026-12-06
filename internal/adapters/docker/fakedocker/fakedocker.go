@@ -68,6 +68,11 @@ func (f *Fake) AddImage(ref string, labels map[string]string) error {
 	return os.WriteFile(filepath.Join(d, "ref"), []byte(ref+"\n"), 0o644)
 }
 
+// SetImageID gives ref a new image ID, as if a pull had replaced it.
+func (f *Fake) SetImageID(ref, id string) error {
+	return os.WriteFile(filepath.Join(f.dir, "images", imageKey(ref), "id"), []byte(id+"\n"), 0o644)
+}
+
 // HasImage reports whether ref is in the local image store.
 func (f *Fake) HasImage(ref string) bool {
 	_, err := os.Stat(filepath.Join(f.dir, "images", imageKey(ref)))
@@ -254,7 +259,7 @@ case "$cmd" in
         val=$(grep -F "$name=" "$d/labels" | head -n 1)
         val=${val#"$name="}
         if [ -n "$val" ]; then echo "$val"; else echo "<no value>"; fi ;;
-      *) echo "sha256:fake-$(key "$ref")" ;;
+      *) if [ -f "$d/id" ]; then cat "$d/id"; else echo "sha256:fake-$(key "$ref")"; fi ;;
     esac ;;
   build)
     tag=""; set_labels=""

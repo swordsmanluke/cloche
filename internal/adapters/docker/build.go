@@ -62,6 +62,25 @@ func (r *Runtime) EnsureImageWithOutput(ctx context.Context, projectDir string, 
 
 	currentHash := buildHash(content, spec.Args)
 
+	// One inspect of the base image replaces the four label/ID inspects when
+	// this exact Dockerfile + base image was already found fresh on this daemon.
+	key, cacheable := freshnessKeyFor(ctx, projectDir, spec, currentHash, content)
+	if cacheable && imageFreshness.has(key) {
+		log.Printf("image %s is up-to-date (cached freshness, dockerfile hash %s)", image, shortHash(currentHash))
+		return false, nil
+	}
+
+	built, err = r.ensureBuiltImageFresh(ctx, projectDir, spec, content, currentHash, onLine)
+	if err == nil && cacheable {
+		imageFreshness.add(key)
+	}
+	return built, err
+}
+
+// ensureBuiltImageFresh runs the full label/base-image inspect checks and
+// rebuilds when any says the image is stale.
+func (r *Runtime) ensureBuiltImageFresh(ctx context.Context, projectDir string, spec ports.ImageSpec, content []byte, currentHash string, onLine func(string)) (built bool, err error) {
+	image := spec.Tag
 	storedHash, err := imageLabel(ctx, image, dockerfileHashLabel)
 	if err != nil {
 		log.Printf("image %s not found or cannot inspect; building", image)
