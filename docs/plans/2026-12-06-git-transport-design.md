@@ -1,7 +1,7 @@
 # Git as the transport between host and container
 
-Status: **design, round 2** (all round-1 questions answered; saga feature
-`git-transport`, batch CLOCHE-B58).
+Status: **design, round 3** (round-1 questions answered in batch CLOCHE-B58; §2.7
+added, its questions open in batch CLOCHE-B59; saga feature `git-transport`).
 
 Rulings applied:
 
@@ -221,6 +221,43 @@ docker exec <c> rm /workspace/.git/shallow
 - Until the follow-up in §8 lands, an image switch after deepening still tars the
   deepened `.git` between containers.
 
+### 2.7 Files outside git: `.clocheinclude` (proposed; questions open)
+
+Until now the copy carried whatever was in the project directory, so files the build
+needs but git does not hold (game assets, caches keyed on inputs) reached the
+container whenever the live tree was copied. `games/manager` relies on this today:
+its `.clocheignore` re-includes an untracked 45 MB pack cache. Git transport carries
+tracked files only, so those files need their own route.
+
+- **`.clocheinclude`** at the project root, gitignore-style patterns with `!`
+  negation, read from the live project directory. It names files that git does not
+  track (untracked or ignored). A pattern that matches a tracked file does nothing.
+- **In:** after the checkout, the daemon streams a tar of the matching files from the
+  live project directory into `/workspace` and gives them to the agent user. This
+  reuses the existing tar writer and its symlink handling, cut down to the include
+  set. In the container the files are untracked or ignored, exactly as on the host.
+- **Not pinned to the base.** These files have no history, so the container gets
+  them as they are when it starts.
+- **Kept out of results.** Included files that are ignored by git never enter the
+  result. Included files that are merely untracked would be picked up by
+  `git add -A`, so they are recorded in the same manifest as overrides and dropped
+  from the result when unchanged.
+- **Out:** open (question 1 below). Results reach the host only as a reviewed branch
+  (G2), and untracked files cannot travel on a branch.
+- **Cost:** one copy per run, proportional to the included files. For multi-gigabyte
+  asset sets that is the original problem again; a read-only mount is the
+  alternative (question 2 below).
+- **`.clocheignore`** keeps one job: excluding *tracked* paths from the seed commit
+  (§2.2). Its lines about untracked directories (`node_modules/`, caches) become
+  no-ops and can be deleted; its negations that re-include untracked paths move to
+  `.clocheinclude`.
+- **Secrets:** a file named in `.clocheinclude` is readable by the agent. It must not
+  name credentials.
+
+This amends CLOCHE-A236: a run still starts from a committed base and uncommitted
+changes to tracked files still do not travel, but untracked files named in
+`.clocheinclude` do.
+
 ## 3. Parallel runs
 
 - **During a run** each worker reads only its pinned base commit and writes only its
@@ -305,6 +342,7 @@ What a project's scripts need:
 | Runs tests, a review or a PR command inside the worktree | Create one first: `git worktree add --detach <dir> <child_branch>`, and remove it afterwards |
 | Reads a file from the result | `git show <child_branch>:<path>` |
 | Removes the daemon's worktree to save space | Delete the step |
+| Relies on untracked or ignored files being in the container (assets, caches) | List them in `.clocheinclude` (§2.7) |
 | Lists `.gitworktrees/` in `.gitignore` or `.clocheignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
 
 On this machine about 165 files in about 40 projects mention worktrees; 88 of them
@@ -367,6 +405,7 @@ Not verified:
 - Timing on a large repository, for the seed push and for deepening.
 - `git bisect` end to end in a deepened workspace.
 
-## 10. Open questions
+## 10. Open questions (saga batch CLOCHE-B59)
 
-None. Batch CLOCHE-B58 is fully answered; the rulings are listed at the top.
+1. What should `.clocheinclude` do on the way out?
+2. Copy the included files in on every run, or mount them read-only?
