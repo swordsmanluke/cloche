@@ -71,7 +71,7 @@ sub-workflows** so the agent gets a clean environment.
 ### High-level phases
 
 ```
-plan-feature ─▶ bdd-test-plan ─▶ publish-test-plan ─▶ record-test-plan
+plan-feature ─▶ bdd-test-plan ─▶ publish-test-plan
                                                               │
    ┌──────────────────────────────────────────────────────────┘
    ▼
@@ -86,6 +86,29 @@ plan-feature ─▶ bdd-test-plan ─▶ publish-test-plan ─▶ record-test-pl
 update-docs ─▶ broader-docs ─▶ publish-docs ─▶ finalize ─▶ done
 ```
 
+### Composition
+
+`main` only claims the task, routes it, and runs four host workflows in order.
+Each also runs on its own, so a failed phase is re-run without redoing the ones
+before it:
+
+| Workflow | Does | Needs | Leaves |
+|----------|------|-------|--------|
+| `vertical-plan` | `plan-feature`, `stage-feature`, `bdd-test-plan`, `publish-test-plan` | the feature task | `vertical/<feature>/test-plan` |
+| `vertical-layers` | the `pick-next-layer` loop; closed layers are skipped | the test-plan branch | one branch per layer |
+| `vertical-docs` | `stage-docs`, `update-docs`, `publish-docs` | the layer branches | `vertical/<feature>/docs` |
+| `vertical-land` | `finalize` | the top of the stack | the feature on local base, task closed |
+
+```bash
+cloche run vertical-docs --issue <feature-id>   # redo only the docs phase
+cloche run vertical-land --issue <feature-id>   # land, e.g. after resolving a conflict by hand
+cloche run main --issue <feature-id>            # everything, from the top
+```
+
+Phases hand work to each other only through the local stack branches, never
+through KV, which is what lets them run in separate runs. `main` adds `claim`,
+`route`, `cleanup` and, on any failure, `unclaim`.
+
 ### Steps
 
 | Step | Type | Purpose |
@@ -93,12 +116,12 @@ update-docs ─▶ broader-docs ─▶ publish-docs ─▶ finalize ─▶ done
 | `plan-feature` | agent (host) | Reads the feature task; creates the first two child layer tasks via `bd create --parent --deps`. |
 | `bdd-test-plan` | sub-workflow | Container; agent writes `.feature` files (godog) + step stubs that fail loudly; commits to `<feature>/test-plan` branch. |
 | `publish-test-plan` | script | Records the test-plan branch locally. No PR, no human gate. |
-| `record-test-plan` | script | Sets `test_plan_branch` KV so `pick-next-layer` knows L1's base. |
-| `pick-next-layer` | script | `bd list --parent <feature>`; picks topmost open child with all deps closed; sets `current_layer_id` and `current_base_branch`. |
+| `pick-next-layer` | script | `bd list --parent <feature>`; picks topmost open child with all deps closed; sets `current_layer_id` and `current_base_branch` (the test-plan branch, found by name, for L1) and stages `stack.patch`. |
 | `implement-layer` | sub-workflow | Container; reads layer task, implements with mocks, runs tests + self-review, commits to `<feature>/<layer-id>` branch. |
 | `publish-layer` | script | Records the layer branch locally. No PR, no human gate on the happy path. |
 | `check-layer-status` | script | Reads `implement_status` KV. `ok` → close-layer; `stuck` → surfaces the help-needed report from `temp_file_dir/stuck-report.md` and routes to job failure. |
 | `close-layer` | script | Marks the layer task `closed` in bead. Clears layer-scoped KV. |
+| `stage-docs` | script | Picks the top of the stack (the last closed layer, or an existing newer docs branch), stages it as `stack.patch`, sets `current_base_branch`. |
 | `update-docs` | sub-workflow | Container; agent updates project docs (NOT inline code comments) on `<feature>/docs` branch. |
 | `broader-docs` | sub-workflow | Container; agent updates broader project-level docs. Failure here does not block the docs branch from being published. |
 | `publish-docs` | script | Records the docs branch locally. No PR, no human gate. |
