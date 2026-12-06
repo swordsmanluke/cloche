@@ -936,12 +936,16 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 	hostWorkflowName, _, _ := strings.Cut(req.WorkflowName, ":")
 	runID := domain.GenerateRunID(hostWorkflowName, attemptID)
 
+	executor := s.daemonExecutorFor(req.ProjectDir, taskID, attemptID)
+	if de, ok := executor.(*DaemonExecutor); ok {
+		de.keepContainer = req.KeepContainer
+	}
 	runner := &host.Runner{
 		Store:         s.store,
 		Captures:      s.captures,
 		LogBroadcast:  s.logBroadcast,
 		ActivityLog:   s.activityLoggerFor(req.ProjectDir),
-		Executor:      s.daemonExecutorFor(req.ProjectDir, taskID, attemptID),
+		Executor:      executor,
 		ExtraEnv:      envMapToSlice(req.Env),
 		TaskID:        taskID,
 		AttemptID:     attemptID,
