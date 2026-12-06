@@ -1,7 +1,7 @@
 # Git as the transport between host and container
 
-Status: **design, round 3** (round-1 questions answered in batch CLOCHE-B58; §2.7
-added, its questions open in batch CLOCHE-B59; saga feature `git-transport`).
+Status: **design, round 3** (all questions answered: batches CLOCHE-B58 and
+CLOCHE-B59; saga feature `git-transport`).
 
 Rulings applied:
 
@@ -12,6 +12,8 @@ Rulings applied:
 | CLOCHE-A236 | A run requires a committed base; if the base cannot be pushed the run fails. No live-tree fallback | §2.2, §5, §6 |
 | CLOCHE-A237 | Full history is needed for some work (for example `git bisect`). It is opt-in per workflow and added on demand: a shallow `dev` workflow followed by a full-history workflow does not make `dev` pull everything, and the full-history workflow sees the changes `dev` made | §2.6 |
 | CLOCHE-A238 | Replace the copy paths outright; no switch back to the old behaviour | §5, §7 |
+| CLOCHE-A240 | `.clocheinclude` is in only. Generated untracked files leave a container by being written to the run directory, and a host-side step copies them; changing untracked host files always takes a host-side action | §2.7 |
+| CLOCHE-A241 | Included files are copied in on every run | §2.7 |
 | CLOCHE-A239 | The shared `/workspace` volume for image-switch sync is a separate follow-up | §8 |
 Design only: nothing here changes code. Follows
 `2026-11-30-container-startup-speed-design.md` and keeps its guarantees (C1–C4, G1–G8).
@@ -221,7 +223,7 @@ docker exec <c> rm /workspace/.git/shallow
 - Until the follow-up in §8 lands, an image switch after deepening still tars the
   deepened `.git` between containers.
 
-### 2.7 Files outside git: `.clocheinclude` (proposed; questions open)
+### 2.7 Files outside git: `.clocheinclude`
 
 Until now the copy carried whatever was in the project directory, so files the build
 needs but git does not hold (game assets, caches keyed on inputs) reached the
@@ -242,11 +244,16 @@ tracked files only, so those files need their own route.
   result. Included files that are merely untracked would be picked up by
   `git add -A`, so they are recorded in the same manifest as overrides and dropped
   from the result when unchanged.
-- **Out:** open (question 1 below). Results reach the host only as a reviewed branch
-  (G2), and untracked files cannot travel on a branch.
-- **Cost:** one copy per run, proportional to the included files. For multi-gigabyte
-  asset sets that is the original problem again; a read-only mount is the
-  alternative (question 2 below).
+- **In only** (CLOCHE-A240). Nothing matching `.clocheinclude` is copied back.
+  Results reach the host only as a reviewed branch (G2), and untracked files cannot
+  travel on a branch.
+- **Getting generated untracked files out** (documented in `docs/workflows.md` and
+  the migration notes): the container step writes them to its run directory,
+  `/workspace/.cloche/runs/<run-id>/`, which is mounted from the host; a host-side
+  step then copies them where they belong. Changing untracked files on the host
+  always takes a host-side action.
+- **Cost:** one copy per run, proportional to the included files (CLOCHE-A241). A
+  read-only mount for very large sets is not built; it is listed in §8.
 - **`.clocheignore`** keeps one job: excluding *tracked* paths from the seed commit
   (§2.2). Its lines about untracked directories (`node_modules/`, caches) become
   no-ops and can be deleted; its negations that re-include untracked paths move to
@@ -343,6 +350,7 @@ What a project's scripts need:
 | Reads a file from the result | `git show <child_branch>:<path>` |
 | Removes the daemon's worktree to save space | Delete the step |
 | Relies on untracked or ignored files being in the container (assets, caches) | List them in `.clocheinclude` (§2.7) |
+| Expects untracked files a container generated to appear on the host | Have the container step write them to `.cloche/runs/<run-id>/` and add a host step that copies them into place |
 | Lists `.gitworktrees/` in `.gitignore` or `.clocheignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
 
 On this machine about 165 files in about 40 projects mention worktrees; 88 of them
@@ -357,8 +365,9 @@ are copies of the scaffold `merge.py` and `cleanup.py` (§4).
    it.
 2. **`merge` module**, the scaffold in `cloche init` switched to it, this repo's own
    `.cloche` scripts migrated, and the migration notes (§6.1) published.
-3. **In.** Scoped repo, push, start-order change; remove the snapshot, the tar
-   writer and the live-tree fallback.
+3. **In.** Scoped repo, push, start-order change, `.clocheinclude`; remove the
+   snapshot and the live-tree fallback, and cut the tar writer down to the include
+   set.
 4. **History on demand** (§2.6).
 
 Each step deletes the code it replaces in the same change; there is no switch back
@@ -369,6 +378,7 @@ to the copy paths (CLOCHE-A238).
 - Image-switch sync and per-step snapshots stay on tar. A per-attempt named volume
   for `/workspace` would remove the sync copy; it is a separate follow-up
   (CLOCHE-A239).
+- Read-only mounts for very large `.clocheinclude` sets.
 - A read-only mount of a per-base object store as git alternates, to avoid writing
   full history into the container (§2.6).
 - Seed images and overlay volumes from the earlier design: git transport removes the
@@ -405,7 +415,7 @@ Not verified:
 - Timing on a large repository, for the seed push and for deepening.
 - `git bisect` end to end in a deepened workspace.
 
-## 10. Open questions (saga batch CLOCHE-B59)
+## 10. Open questions
 
-1. What should `.clocheinclude` do on the way out?
-2. Copy the included files in on every run, or mount them read-only?
+None. Batches CLOCHE-B58 and CLOCHE-B59 are fully answered; the rulings are listed
+at the top.
