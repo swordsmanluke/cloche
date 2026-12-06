@@ -334,6 +334,11 @@ func main() {
 			webOpts = append(webOpts, web.WithHelpMCP(mcpSecret, srv.AskHelpForRun))
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
+		// TODO(wrapped_cloche-5ed.2): fake start timings, demo-only behind an
+		// env var until the Docker start path records real ones.
+		if os.Getenv("CLOCHE_FAKE_START_TIMINGS") != "" {
+			webOpts = append(webOpts, web.WithStartTimingsSource(web.NewFakeStartTimingsSource()))
+		}
 		webHandler, err := web.NewHandler(store, store, webOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create web handler: %v\n", err)
