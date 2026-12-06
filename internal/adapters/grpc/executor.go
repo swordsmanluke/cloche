@@ -330,6 +330,7 @@ func (d *DaemonExecutor) containerProjectDir(ctx context.Context, wf *domain.Wor
 	if !d.containerSeedTried[key] {
 		d.containerSeedTried[key] = true
 		children := filterChildSeeds(d.containerSeedChildren, names)
+		domain.StartTimerFrom(ctx).Begin(domain.PhaseSnapshot) // closed by the pool's SessionFor
 		dir, cleanup, err := materializeCleanSnapshot(ctx, d.projectDir, d.containerSeed, children)
 		if err != nil {
 			log.Printf("daemon executor: clean snapshot of %s at %s (repos=%s) failed, falling back to live tree: %v", d.projectDir, d.containerSeed.SHA, key, err)
@@ -1323,6 +1324,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	if d.hostExec != nil {
 		hostRunID = d.hostExec.HostRunID
 	}
+
+	// One record per container start; the snapshot step (when it runs)
+	// begins it, the pool and runtime add the later phases.
+	ctx = domain.WithStartTimer(ctx, domain.NewStartTimer(nil))
 
 	cfg := ports.ContainerConfig{
 		Image:          spec.Tag,

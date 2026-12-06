@@ -34,9 +34,11 @@ func TestAPIRunDetail_ContainerStarts(t *testing.T) {
 	require.NoError(t, store.CreateRun(context.Background(), domain.NewRun("r1", "develop")))
 	require.NoError(t, store.CreateRun(context.Background(), domain.NewRun("r2", "develop")))
 
-	h, err := NewHandler(store, store, WithStartTimingsSource(fakeStartTimingsSource{
-		byRun: map[string][]domain.StartTimings{"r1": {FakeStartTimings(true)}},
-	}))
+	ms := time.Millisecond
+	require.NoError(t, store.SaveStartTimings(context.Background(), "r1", domain.StartTimings{Locked: true, Phases: []domain.PhaseTiming{
+		{Phase: domain.PhaseFreshness, Duration: 85 * ms}, {Phase: domain.PhaseEgress, Duration: 1300 * ms}, {Phase: domain.PhaseCreate, Duration: 210 * ms},
+	}}))
+	h, err := NewHandler(store, store, WithStartTimingsSource(store))
 	require.NoError(t, err)
 
 	get := func(id string) (apiRunDetail, string) {
@@ -50,7 +52,7 @@ func TestAPIRunDetail_ContainerStarts(t *testing.T) {
 	d, _ := get("r1")
 	require.Len(t, d.ContainerStarts, 1)
 	assert.Equal(t, "locked", d.ContainerStarts[0].Kind)
-	assert.Len(t, d.ContainerStarts[0].Phases, 9)
+	assert.Len(t, d.ContainerStarts[0].Phases, 3)
 
 	d, body := get("r2")
 	assert.Empty(t, d.ContainerStarts)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/draauth"
 	"github.com/swordsmanluke/cloche/internal/mcpauth"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -125,6 +126,8 @@ func containerNameFor(cfg ports.ContainerConfig) string {
 
 func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
 	startTime := time.Now()
+	// timer is nil (a no-op) when the caller is not recording a start.
+	timer := domain.StartTimerFrom(ctx)
 	log.Printf("runtime.Start: creating container (image=%s workflow=%s attempt=%s)", cfg.Image, cfg.WorkflowName, cfg.AttemptID)
 
 	// Build docker create args
@@ -253,6 +256,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		if containerName == "" {
 			return "", fmt.Errorf("locked container needs a run or attempt id for its name")
 		}
+		timer.Begin(domain.PhaseEgress)
 		network, ip, err := startEgress(ctx, containerName, cfg.Image, cfg.Locked)
 		if err != nil {
 			return "", fmt.Errorf("starting egress sidecar: %w", err)
@@ -307,6 +311,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// docker create
+	timer.Begin(domain.PhaseCreate)
 	createCmd := exec.CommandContext(ctx, "docker", args...)
 	var stdout, stderr bytes.Buffer
 	createCmd.Stdout = &stdout
@@ -319,6 +324,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 
 	// 3. Copy project files into container, respecting .clocheignore
 	if cfg.ProjectDir != "" {
+		timer.Begin(domain.PhaseCopy)
 		t := time.Now()
 		log.Printf("runtime.Start: copying project files into %s", containerID)
 		patterns, err := parseClocheignore(cfg.ProjectDir)
@@ -345,6 +351,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			return "", err
 		}
 		log.Printf("runtime.Start: project copy done for %s (%.1fs)", containerID, time.Since(t).Seconds())
+		timer.Begin(domain.PhaseOverrides) // overrides, extra dirs, prompt, then auth
 
 		// Apply .cloche/overrides/ on top of the workspace: plain files are
 		// copied, *.merge.<ext> files are merged into their targets. Staged
@@ -416,6 +423,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// 4. Copy Claude auth files into container (each gets its own copy).
 	// Only copy auth-relevant files — not the full ~/.claude directory
 	// which contains large history, session, and debug data.
+	timer.Begin(domain.PhaseOverrides)
 	log.Printf("runtime.Start: copying auth files for %s", containerID)
 	if home, err := os.UserHomeDir(); err == nil {
 		claudeDir := home + "/.claude"
@@ -465,6 +473,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// 5. Start the container (skip for interactive — Attach handles start).
 	if !cfg.Interactive {
 		log.Printf("runtime.Start: starting container %s", containerID)
+		timer.Begin(domain.PhaseStart)
 		startCmd := exec.CommandContext(ctx, "docker", "start", containerID)
 		var startStderr bytes.Buffer
 		startCmd.Stderr = &startStderr
@@ -478,6 +487,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		// some hosts. Catching this here surfaces a concrete error instead of
 		// letting SessionFor hang for the full step timeout.
 		log.Printf("runtime.Start: verifying container %s reached running state", containerID)
+		timer.Begin(domain.PhaseRunning)
 		if err := r.waitForRunning(ctx, containerID, cfg.Locked != nil); err != nil {
 			// Capture logs before removal: a container that failed fast (e.g.
 			// the locked wrapper's lock-down failure) explains why only there.

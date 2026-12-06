@@ -356,6 +356,10 @@ func migrate(db *sql.DB) error {
 		return errHP
 	}
 
+	if err := migrateStartTimings(db); err != nil {
+		return err
+	}
+
 	// Step inputs: the exact input each execution of a step ran with (see
 	// domain.StepInput). One row per (run, step, attempt); deleted with the run.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS step_inputs (
@@ -541,6 +545,9 @@ func (s *Store) DeleteRun(ctx context.Context, id string) error {
 		return err
 	}
 	if _, err := s.write.ExecContext(ctx, `DELETE FROM step_inputs WHERE run_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.write.ExecContext(ctx, `DELETE FROM container_start_timings WHERE run_id = ?`, id); err != nil {
 		return err
 	}
 	_, err = s.write.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id)

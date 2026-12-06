@@ -311,6 +311,12 @@ func (f *Fake) FailRun(container string) error {
 	return f.behavior(container, "fail_run", "")
 }
 
+// FailCopy makes `docker cp` into the named container fail, as a copy that
+// breaks midway does.
+func (f *Fake) FailCopy(container string) error {
+	return f.behavior(container, "fail_cp", "")
+}
+
 // imageKey is a ref's directory name in the store; it must match the
 // script's `key` function.
 func imageKey(ref string) string {
@@ -346,6 +352,8 @@ case "$cmd" in
     c="$S/containers/$ref"
     if [ -d "$c" ]; then
       case "$fmt" in
+        *IPAddress*) echo 10.0.0.2 ;;
+        *State.ExitCode*) printf '%s 0 0001-01-01T00:00:00Z\n' "$(cat "$c/running")" ;;
         *State.Running*) cat "$c/running" ;;
         *Config.Labels*)
           name=$(printf '%s' "$fmt" | sed -n 's/.*Labels "\([^"]*\)".*/\1/p')
@@ -437,6 +445,33 @@ $2"; shift 2 ;;
     if [ -f "$b.exit_on_start" ]; then echo false > "$c/running"; else echo true > "$c/running"; fi
     if [ -f "$b.logs" ]; then cp "$b.logs" "$c/logs"; else : > "$c/logs"; fi
     echo "fake-container-$name" ;;
+  create)
+    name=""; net=""
+    while [ $# -gt 1 ]; do
+      case "$1" in
+        --name) name="$2"; shift 2 ;;
+        --network) net="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    c="$S/containers/$name"; mkdir -p "$c"
+    : > "$c/labels"; : > "$c/aliases"; : > "$c/env"; : > "$c/logs"
+    printf '%s\n' "$net" > "$c/network"; echo false > "$c/running"
+    echo "$name" ;;
+  start)
+    for n in "$@"; do [ -d "$S/containers/$n" ] && echo true > "$S/containers/$n/running"; done ;;
+  cp)
+    for a in "$@"; do
+      case "$a" in
+        -) cat > /dev/null ;;
+        *:*) n="${a%%:*}"
+          if [ -f "$S/behavior/$n.fail_cp" ]; then echo "Error: copy into $n failed" >&2; exit 1; fi ;;
+      esac
+    done ;;
+  wait)
+    n="$1"
+    while [ "$(cat "$S/containers/$n/running" 2>/dev/null)" = true ]; do sleep 0.05; done
+    echo 0 ;;
   exec)
     name="$1"
     if [ ! -d "$S/containers/$name" ] || [ "$(cat "$S/containers/$name/running")" != true ]; then

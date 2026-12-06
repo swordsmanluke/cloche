@@ -310,6 +310,11 @@ type ContainerPool struct {
 	// onExit is called when a ready container exits on its own (see
 	// OnContainerExit).
 	onExit func(containerID string)
+	// now is the clock for start timings (time.Now unless SetClock).
+	now func() time.Time
+	// startRecorder persists each container start's phase timings (nil: not
+	// recorded).
+	startRecorder ports.StartTimingsRecorder
 	// serviceStarter starts and tears down an attempt's support services.
 	serviceStarter ServiceStarter
 	// services maps an attempt ID (ContainerConfig.AttemptID, not the pool
@@ -354,6 +359,27 @@ func NewContainerPool(runtime ports.ContainerRuntime) *ContainerPool {
 // SetServiceStarter replaces the pool's service starter.
 func (p *ContainerPool) SetServiceStarter(s ServiceStarter) {
 	p.serviceStarter = s
+}
+
+// SetClock sets the clock used to time container-start phases.
+func (p *ContainerPool) SetClock(now func() time.Time) { p.now = now }
+
+// SetStartTimingsRecorder sets where each container start's phase timings are
+// saved, keyed by cfg.RunID.
+func (p *ContainerPool) SetStartTimingsRecorder(r ports.StartTimingsRecorder) {
+	p.startRecorder = r
+}
+
+// recordStart saves the finished start record; a failure to save never
+// affects the start itself.
+func (p *ContainerPool) recordStart(ctx context.Context, cfg ports.ContainerConfig, t *domain.StartTimer) {
+	rec := t.Finish()
+	if p.startRecorder == nil || cfg.RunID == "" || len(rec.Phases) == 0 {
+		return
+	}
+	if err := p.startRecorder.SaveStartTimings(context.WithoutCancel(ctx), cfg.RunID, rec); err != nil {
+		log.Printf("pool: saving start timings for run %s: %v", cfg.RunID, err)
+	}
 }
 
 // SetAgentReadyTimeout overrides the AgentReady timeout for this pool.
@@ -406,6 +432,17 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	}
 	p.mu.Unlock()
 
+	// Time this start. The caller may already have begun the record (the
+	// clean-snapshot step runs before SessionFor); otherwise it starts here.
+	timer := domain.StartTimerFrom(ctx)
+	if timer == nil {
+		timer = domain.NewStartTimer(p.now)
+		ctx = domain.WithStartTimer(ctx, timer)
+	}
+	timer.End() // closes the snapshot phase, if the caller began one
+	timer.SetLocked(cfg.Locked != nil)
+	defer p.recordStart(ctx, cfg, timer)
+
 	// Build (declared images, including the default .cloche/Dockerfile) or
 	// pull (raw references) cfg.ImageSpec if missing or stale, mirroring the
 	// standalone-run path. Build from the live project dir (the seed snapshot
@@ -421,7 +458,10 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 			buildDir = cfg.ProjectDir
 		}
 		if buildDir != "" || !cfg.ImageSpec.Built() {
-			if err := ensureImage(ctx, ensurer, buildDir, *cfg.ImageSpec, nil); err != nil {
+			timer.Begin(domain.PhaseFreshness)
+			err := ensureImage(ctx, ensurer, buildDir, *cfg.ImageSpec, nil)
+			timer.End()
+			if err != nil {
 				p.mu.Lock()
 				delete(p.attempts, attemptID)
 				p.mu.Unlock()
@@ -453,6 +493,10 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		}
 		return nil, fmt.Errorf("starting container for attempt %s: %w", attemptID, err)
 	}
+
+	// The runtime has started the container; what remains is the agent's
+	// AgentReady (closed by the deferred recordStart on every exit).
+	timer.Begin(domain.PhaseAgentReady)
 
 	sess := &ContainerSession{ContainerID: containerID, locked: cfg.Locked, hostProjectDir: cfg.HostProjectDir}
 	if sess.hostProjectDir == "" {

@@ -178,3 +178,9 @@ type TerminalResizer interface {
 type ContainerSizer interface {
 	ContainerSize(ctx context.Context, containerID string) (sizeBytes int64, err error)
 }
+
+// StartTimingsRecorder persists the phase timings of one container start,
+// keyed by the run it belongs to.
+type StartTimingsRecorder interface {
+	SaveStartTimings(ctx context.Context, runID string, t domain.StartTimings) error
+}

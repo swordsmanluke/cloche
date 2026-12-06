@@ -9,8 +9,7 @@ import (
 )
 
 // StartTimingsSource supplies the container start records of a run.
-// TODO(wrapped_cloche-5ed.2): replace fakeStartTimingsSource with a source
-// backed by the persisted records written by the Docker start path.
+// The sqlite store implements it from the records the Docker start path saves.
 type StartTimingsSource interface {
 	StartTimings(ctx context.Context, runID string) ([]domain.StartTimings, error)
 }
