@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // RepoSeed pins a repository's state for a clean snapshot: the commit to
@@ -48,7 +49,7 @@ type ChildRepoSeed struct {
 // It returns the snapshot directory, a cleanup func (os.RemoveAll on the temp
 // dir), and any error. On error it returns ("", a no-op cleanup, err) so
 // callers can always defer cleanup() unconditionally.
-func materializeCleanSnapshot(ctx context.Context, projectDir string, seed RepoSeed, children []ChildRepoSeed) (snapshotDir string, cleanup func(), err error) {
+func materializeCleanSnapshot(ctx context.Context, projectDir string, seed RepoSeed, children []ChildRepoSeed, gitHistory string) (snapshotDir string, cleanup func(), err error) {
 	noop := func() {}
 
 	tmp, err := os.MkdirTemp("", "cloche-snapshot-")
@@ -57,7 +58,7 @@ func materializeCleanSnapshot(ctx context.Context, projectDir string, seed RepoS
 	}
 	cleanup = func() { _ = os.RemoveAll(tmp) }
 
-	if err := cloneAt(ctx, projectDir, seed, tmp); err != nil {
+	if err := cloneAt(ctx, projectDir, seed, tmp, gitHistory); err != nil {
 		cleanup()
 		return "", noop, err
 	}
@@ -68,7 +69,7 @@ func materializeCleanSnapshot(ctx context.Context, projectDir string, seed RepoS
 			cleanup()
 			return "", noop, fmt.Errorf("child repo %q: %w", c.Path, err)
 		}
-		if err := cloneAt(ctx, filepath.Join(projectDir, c.Path), c.Seed, dest); err != nil {
+		if err := cloneAt(ctx, filepath.Join(projectDir, c.Path), c.Seed, dest, gitHistory); err != nil {
 			cleanup()
 			return "", noop, fmt.Errorf("child repo %q: %w", c.Path, err)
 		}
@@ -80,12 +81,20 @@ func materializeCleanSnapshot(ctx context.Context, projectDir string, seed RepoS
 // cloneAt clones src into dst (a nonexistent or empty directory) and checks
 // out seed.SHA — on a branch named seed.Branch when set, detached otherwise.
 // The clone is local, so git hardlinks the object store instead of copying.
-func cloneAt(ctx context.Context, src string, seed RepoSeed, dst string) error {
+//
+// gitHistory "full" clones all history; anything else (the default) fetches
+// only seed.SHA at --depth 1. Extraction never reads the container's .git, so
+// the shallow default only removes history the container rarely needs.
+func cloneAt(ctx context.Context, src string, seed RepoSeed, dst string, gitHistory string) error {
 	if seed.SHA == "" {
 		return fmt.Errorf("clone %s: empty seed SHA", src)
 	}
-	if out, err := exec.CommandContext(ctx, "git", "clone", "--quiet", "--no-checkout", src, dst).CombinedOutput(); err != nil {
-		return fmt.Errorf("git clone %s: %s: %w", src, strings.TrimSpace(string(out)), err)
+	if gitHistory == domain.GitHistoryFull {
+		if out, err := exec.CommandContext(ctx, "git", "clone", "--quiet", "--no-checkout", src, dst).CombinedOutput(); err != nil {
+			return fmt.Errorf("git clone %s: %s: %w", src, strings.TrimSpace(string(out)), err)
+		}
+	} else if err := shallowFetch(ctx, src, seed.SHA, dst); err != nil {
+		return err
 	}
 	args := []string{"-C", dst, "checkout", "--quiet"}
 	if seed.Branch != "" {
@@ -220,4 +229,23 @@ func safeJoin(base, name string) (string, error) {
 
 func hasPrefix(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
+}
+
+// shallowFetch initialises dst with origin = src and fetches only sha at depth
+// 1. The file:// form is required: git ignores --depth for plain local paths.
+func shallowFetch(ctx context.Context, src, sha, dst string) error {
+	absSrc, err := filepath.Abs(src)
+	if err != nil {
+		return fmt.Errorf("shallow clone %s: %w", src, err)
+	}
+	for _, args := range [][]string{
+		{"init", "--quiet", dst},
+		{"-C", dst, "remote", "add", "origin", absSrc},
+		{"-C", dst, "fetch", "--quiet", "--depth", "1", "--no-tags", "file://" + absSrc, sha},
+	} {
+		if out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s (shallow clone of %s): %s: %w", args[0], src, strings.TrimSpace(string(out)), err)
+		}
+	}
+	return nil
 }

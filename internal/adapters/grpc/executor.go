@@ -322,6 +322,13 @@ func (d *DaemonExecutor) containerProjectDir(ctx context.Context, wf *domain.Wor
 	if names != nil {
 		key = strings.Join(names, ",")
 	}
+	// History is part of the memo key: a full-history workflow must not
+	// reuse a shallow snapshot (or the reverse).
+	history := domain.GitHistoryShallow
+	if wf != nil {
+		history = wf.ResolveGitHistory()
+	}
+	key += "|" + history
 	if d.containerSeedTried == nil { // executors built without NewDaemonExecutor (tests)
 		d.containerSeedDirs = make(map[string]string)
 		d.containerSeedCleanups = make(map[string]func())
@@ -331,7 +338,7 @@ func (d *DaemonExecutor) containerProjectDir(ctx context.Context, wf *domain.Wor
 		d.containerSeedTried[key] = true
 		children := filterChildSeeds(d.containerSeedChildren, names)
 		domain.StartTimerFrom(ctx).Begin(domain.PhaseSnapshot) // closed by the pool's SessionFor
-		dir, cleanup, err := materializeCleanSnapshot(ctx, d.projectDir, d.containerSeed, children)
+		dir, cleanup, err := materializeCleanSnapshot(ctx, d.projectDir, d.containerSeed, children, history)
 		if err != nil {
 			log.Printf("daemon executor: clean snapshot of %s at %s (repos=%s) failed, falling back to live tree: %v", d.projectDir, d.containerSeed.SHA, key, err)
 		} else {

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // initSnapshotTestRepo creates a git repo in t.TempDir with two commits:
@@ -76,7 +78,7 @@ func readFile(t *testing.T, path string) string {
 func TestMaterializeCleanSnapshot_ExtractsTrackedFilesAtRef(t *testing.T) {
 	repo, head := initSnapshotTestRepo(t)
 
-	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head}, nil)
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head}, nil, "")
 	if err != nil {
 		t.Fatalf("materializeCleanSnapshot: %v", err)
 	}
@@ -103,7 +105,7 @@ func TestMaterializeCleanSnapshot_ExtractsTrackedFilesAtRef(t *testing.T) {
 func TestMaterializeCleanSnapshot_BadRef(t *testing.T) {
 	repo, _ := initSnapshotTestRepo(t)
 
-	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}, nil)
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}, nil, "")
 	defer cleanup()
 	if err == nil {
 		t.Fatalf("expected error for nonexistent ref, got nil (snap=%q)", snap)
@@ -116,7 +118,7 @@ func TestMaterializeCleanSnapshot_BadRef(t *testing.T) {
 func TestMaterializeCleanSnapshot_NonGitDir(t *testing.T) {
 	dir := t.TempDir() // not a git repo
 
-	snap, cleanup, err := materializeCleanSnapshot(context.Background(), dir, RepoSeed{SHA: "HEAD"}, nil)
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), dir, RepoSeed{SHA: "HEAD"}, nil, "")
 	defer cleanup()
 	if err == nil {
 		t.Fatalf("expected error for non-git dir, got nil (snap=%q)", snap)
@@ -169,7 +171,7 @@ func TestMaterializeCleanSnapshot_IncludesChildRepos(t *testing.T) {
 	childHead := initNestedRepo(t, repo, filepath.Join("repos", "child"))
 
 	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head},
-		[]ChildRepoSeed{{Path: filepath.Join("repos", "child"), Seed: RepoSeed{SHA: childHead}}})
+		[]ChildRepoSeed{{Path: filepath.Join("repos", "child"), Seed: RepoSeed{SHA: childHead}}}, "")
 	if err != nil {
 		t.Fatalf("materializeCleanSnapshot: %v", err)
 	}
@@ -190,7 +192,7 @@ func TestMaterializeCleanSnapshot_ChildArchiveFailureFailsSnapshot(t *testing.T)
 
 	// Declared child that doesn't exist as a git repo.
 	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head},
-		[]ChildRepoSeed{{Path: filepath.Join("repos", "ghost"), Seed: RepoSeed{SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}})
+		[]ChildRepoSeed{{Path: filepath.Join("repos", "ghost"), Seed: RepoSeed{SHA: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}}, "")
 	defer cleanup()
 	if err == nil {
 		t.Fatalf("expected error for unarchivable child repo, got nil (snap=%q)", snap)
@@ -201,7 +203,7 @@ func TestMaterializeCleanSnapshot_ChildPathEscapeRejected(t *testing.T) {
 	repo, head := initSnapshotTestRepo(t)
 
 	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head},
-		[]ChildRepoSeed{{Path: filepath.Join("..", "outside"), Seed: RepoSeed{SHA: head}}})
+		[]ChildRepoSeed{{Path: filepath.Join("..", "outside"), Seed: RepoSeed{SHA: head}}}, "")
 	defer cleanup()
 	if err == nil {
 		t.Fatalf("expected error for escaping child path, got nil (snap=%q)", snap)
@@ -279,7 +281,7 @@ func TestMaterializeCleanSnapshot_ProducesGitCheckout(t *testing.T) {
 	head := gitIn("rev-parse", "HEAD")
 
 	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head, Branch: "main"},
-		[]ChildRepoSeed{{Path: filepath.Join("repos", "child"), Seed: RepoSeed{SHA: childHead}}})
+		[]ChildRepoSeed{{Path: filepath.Join("repos", "child"), Seed: RepoSeed{SHA: childHead}}}, "")
 	if err != nil {
 		t.Fatalf("materializeCleanSnapshot: %v", err)
 	}
@@ -341,5 +343,97 @@ func TestFilterChildSeeds(t *testing.T) {
 	// Empty (non-nil) names → no children at all.
 	if got := filterChildSeeds(children, []string{}); len(got) != 0 {
 		t.Fatalf("empty names: got %+v, want none", got)
+	}
+}
+
+func isShallow(t *testing.T, dir string) bool {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--is-shallow-repository").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-parse --is-shallow-repository: %s: %v", out, err)
+	}
+	return strings.TrimSpace(string(out)) == "true"
+}
+
+func commitCount(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-list", "--count", "HEAD").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-list: %s: %v", out, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestMaterializeCleanSnapshot_DefaultIsShallowAtBase(t *testing.T) {
+	repo, head := initSnapshotTestRepo(t)
+	for _, mode := range []string{"", domain.GitHistoryShallow} {
+		snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head, Branch: "main"}, nil, mode)
+		if err != nil {
+			t.Fatalf("mode %q: %v", mode, err)
+		}
+		if !isShallow(t, snap) {
+			t.Errorf("mode %q: snapshot is not shallow", mode)
+		}
+		if got := commitCount(t, snap); got != "1" {
+			t.Errorf("mode %q: %s commits, want 1", mode, got)
+		}
+		out, _ := exec.Command("git", "-C", snap, "rev-parse", "HEAD").Output()
+		if strings.TrimSpace(string(out)) != head {
+			t.Errorf("mode %q: HEAD = %s, want %s", mode, out, head)
+		}
+		if got := readFile(t, filepath.Join(snap, "A")); got != "v2" {
+			t.Errorf("mode %q: A = %q, want v2", mode, got)
+		}
+		cleanup()
+	}
+}
+
+func TestMaterializeCleanSnapshot_ShallowAtNonTipBase(t *testing.T) {
+	repo, head := initSnapshotTestRepo(t)
+	// Move the source past the seed commit; the clone must still pin the seed.
+	for _, args := range [][]string{
+		{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "later"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	}
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	out, _ := exec.Command("git", "-C", snap, "rev-parse", "HEAD").Output()
+	if strings.TrimSpace(string(out)) != head {
+		t.Errorf("HEAD = %s, want %s", out, head)
+	}
+}
+
+func TestMaterializeCleanSnapshot_FullHasHistory(t *testing.T) {
+	repo, head := initSnapshotTestRepo(t)
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head}, nil, domain.GitHistoryFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if isShallow(t, snap) {
+		t.Error("full snapshot is shallow")
+	}
+	if got := commitCount(t, snap); got != "2" {
+		t.Errorf("%s commits, want 2", got)
+	}
+}
+
+func TestMaterializeCleanSnapshot_ChildReposFollowHistoryMode(t *testing.T) {
+	repo, head := initSnapshotTestRepo(t)
+	childHead := initNestedRepo(t, repo, filepath.Join("repos", "child"))
+	snap, cleanup, err := materializeCleanSnapshot(context.Background(), repo, RepoSeed{SHA: head},
+		[]ChildRepoSeed{{Path: filepath.Join("repos", "child"), Seed: RepoSeed{SHA: childHead}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if !isShallow(t, filepath.Join(snap, "repos", "child")) {
+		t.Error("child clone is not shallow by default")
 	}
 }

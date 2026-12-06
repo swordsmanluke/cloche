@@ -80,9 +80,8 @@ type ContainerConfig struct {
 	// full.log. Empty means they go to the daemon log only.
 	RunLogDir string
 	// GitHistory is the workflow's resolved clone depth ("shallow" or
-	// "full"; empty means shallow). Surfaced only: the container start does
-	// not act on it yet.
-	// TODO(wrapped_cloche-vnq L2): make container creation honour it.
+	// "full"; empty means shallow). It selects the clone depth of the
+	// snapshot the container is seeded from.
 	GitHistory string
 }
 

@@ -2044,7 +2044,8 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		log.Printf("run %s: %s lists its root repo, seeding container from live tree", runID, req.ProjectDir)
 	} else if baseSHA != "" {
 		snapDir, cleanup, snapErr := materializeCleanSnapshot(ctx, req.ProjectDir,
-			RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children)
+			RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children,
+			workflowGitHistory(req.ProjectDir, workflowName))
 		if snapErr != nil {
 			log.Printf("run %s: clean snapshot at %s failed, falling back to live tree: %v", runID, baseSHA, snapErr)
 		} else {
@@ -6009,4 +6010,20 @@ func repeatFailureSignal(taskID string, st attention.FailureStreak, threshold in
 		Title:    fmt.Sprintf(repeatFailureTitlePrefix+"%s keeps failing at step %s", taskID, step),
 		Evidence: evidence,
 	}, true
+}
+
+// workflowGitHistory resolves the clone depth for a container workflow from
+// its .cloche/<name>.cloche file: "full" when any step asks for it, otherwise
+// "shallow". An unreadable or unparsable file yields "shallow"; the run fails
+// on the same error later, so no history is lost.
+func workflowGitHistory(projectDir, workflowName string) string {
+	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", workflowName+".cloche"))
+	if err != nil {
+		return domain.GitHistoryShallow
+	}
+	wf, err := dsl.ParseForContainer(string(data))
+	if err != nil {
+		return domain.GitHistoryShallow
+	}
+	return wf.ResolveGitHistory()
 }

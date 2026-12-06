@@ -7,13 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeCloneRecorder stands in for the container clone until L2 wires the
-// resolved mode into container creation; it records the mode requested.
-// TODO(wrapped_cloche-vnq L2): replace with the real shallow/full clone.
-type fakeCloneRecorder struct{ modes []string }
-
-func (f *fakeCloneRecorder) Clone(mode string) { f.modes = append(f.modes, mode) }
-
 func gitHistoryWF(modes map[string]string) *Workflow {
 	w := &Workflow{Name: "w", Steps: map[string]*Step{}}
 	for name, m := range modes {
@@ -39,9 +32,7 @@ func TestResolveGitHistory(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rec := &fakeCloneRecorder{}
-			rec.Clone(gitHistoryWF(c.steps).ResolveGitHistory())
-			assert.Equal(t, []string{c.want}, rec.modes)
+			assert.Equal(t, c.want, gitHistoryWF(c.steps).ResolveGitHistory())
 		})
 	}
 }

@@ -91,6 +91,10 @@ type ExtractResult struct {
 	TargetDir string
 	Branch    string
 	CommitSHA string
+	// Refused lists container-written paths extraction dropped instead of
+	// publishing: symlinks pointing outside the worktree (that were not
+	// already in the base commit) and non-regular files (req-a308).
+	Refused []string
 }
 
 // dockerCp is a package-private hook so tests can override docker cp with
@@ -255,6 +259,11 @@ func extractGit(ctx context.Context, opts ExtractOptions) (ExtractResult, error)
 		"GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email,
 	)
 
+	refused, err := refuseUnsafeEntries(ctx, opts.WorktreeDir, opts.BaseSHA)
+	if err != nil {
+		return ExtractResult{}, err
+	}
+
 	addFilesCmd := exec.CommandContext(ctx, "git", "add", "-A")
 	addFilesCmd.Dir = opts.WorktreeDir
 	addFilesCmd.Env = gitEnv
@@ -291,7 +300,88 @@ func extractGit(ctx context.Context, opts ExtractOptions) (ExtractResult, error)
 		TargetDir: opts.WorktreeDir,
 		Branch:    opts.Branch,
 		CommitSHA: commitSHA,
+		Refused:   refused,
 	}, nil
+}
+
+// refuseUnsafeEntries removes, from the freshly copied worktree, entries a
+// container wrote that must not be published: named pipes, sockets and devices,
+// and symlinks whose target is absolute or escapes the worktree (a link to a
+// host file would publish a pointer at it). A symlink identical to one tracked
+// at baseSHA is the project's own and stays. Returns the refused paths,
+// slash-separated and relative to the worktree.
+func refuseUnsafeEntries(ctx context.Context, worktree, baseSHA string) ([]string, error) {
+	var refused []string
+	err := filepath.WalkDir(worktree, func(p string, d os.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		rel, err := filepath.Rel(worktree, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		if rel == ".git" { // a file in a linked worktree, a dir otherwise
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		mode := d.Type()
+		switch {
+		case mode.IsDir(), mode.IsRegular():
+			return nil
+		case mode&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			if symlinkStaysInside(rel, target) || symlinkTrackedAtBase(ctx, worktree, baseSHA, filepath.ToSlash(rel), target) {
+				return nil
+			}
+		}
+		if err := os.Remove(p); err != nil {
+			return fmt.Errorf("removing refused entry %q: %w", rel, err)
+		}
+		log.Printf("extract: refused container-written %s %q (not a regular file or a contained symlink)", modeKind(mode), rel)
+		refused = append(refused, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scanning extracted worktree: %w", err)
+	}
+	return refused, nil
+}
+
+func modeKind(m os.FileMode) string {
+	if m&os.ModeSymlink != 0 {
+		return "symlink"
+	}
+	return "special file"
+}
+
+// symlinkStaysInside reports whether a relative link at rel resolves within
+// the worktree.
+func symlinkStaysInside(rel, target string) bool {
+	if filepath.IsAbs(target) {
+		return false
+	}
+	resolved := filepath.Join(filepath.Dir(rel), target)
+	return resolved != ".." && !strings.HasPrefix(resolved, ".."+string(filepath.Separator))
+}
+
+// symlinkTrackedAtBase reports whether baseSHA already holds a symlink at rel
+// with exactly this target.
+func symlinkTrackedAtBase(ctx context.Context, worktree, baseSHA, rel, target string) bool {
+	out, err := exec.CommandContext(ctx, "git", "-C", worktree, "ls-tree", "-z", baseSHA, "--", rel).Output()
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(out)) // mode type sha<TAB>path
+	if len(fields) < 3 || fields[0] != "120000" {
+		return false
+	}
+	blob, err := exec.CommandContext(ctx, "git", "-C", worktree, "cat-file", "blob", fields[2]).Output()
+	return err == nil && string(blob) == target
 }
 
 // extractMaxDeletions is the threshold above which the extraction sanity gate

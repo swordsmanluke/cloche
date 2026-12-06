@@ -1267,6 +1267,16 @@ steps share one container, so if any step sets `git_history = "full"`, every ste
 in that workflow, including steps that say `"shallow"` or set nothing, runs in a
 container with full history.
 
+How it works: the container is seeded from a clean snapshot of the project at the
+base commit. A shallow snapshot fetches only that commit (`git fetch --depth 1`
+from the host repo) and checks it out; a full one clones all history. Commits an
+agent makes in a shallow clone work normally. Extraction never reads the
+container's history: it copies the container's tree into the run's worktree and
+commits it on top of the base commit, so shallow and full containers extract the
+same way. During extraction, symlinks the container wrote that point outside the
+worktree (and any non-regular files) are dropped rather than published; a symlink
+identical to one already tracked at the base commit is kept.
+
 Any other value is rejected: `cloche validate` and the parser report the step name
 and the allowed values (`"shallow"` and `"full"`).
 
