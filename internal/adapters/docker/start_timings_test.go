@@ -178,3 +178,44 @@ func TestSessionFor_TimingDoesNotChangeTheDockerCommands(t *testing.T) {
 	}
 	assert.Equal(t, norm(callsWithout), norm(callsWith))
 }
+
+// Repro for the TestSessionFor_TimingDoesNotChangeTheDockerCommands flake.
+//
+// Root cause: SessionFor starts `go p.watchExit(...)`, which outlives the call
+// (it ends only in CleanupAttempt, which these tests never call). The fake
+// container's state dir vanishes when its test ends, so `docker wait` returns
+// and, the agent being ready, the watcher sleeps exitGrace (2s) and then runs
+// `docker logs att1-develop` (plus wait/inspect) through whatever `docker` is first on PATH *at that moment*. PATH is
+// process-global (t.Setenv), so a watcher leaked by an earlier test's pool
+// records its calls in the fake of whichever test is running 2s later, and the
+// victim's own watcher calls may not have happened yet when it reads Calls().
+// The bug is in the tests (leaked pool + unsynchronised read of the call
+// log), not in ContainerPool: the watcher is working as designed.
+func TestSessionFor_LeakedWatcherDoesNotTouchAnotherEnvsDocker(t *testing.T) {
+	// The victim env is installed first, so when the leaker subtest ends and
+	// t.Setenv restores PATH, `docker` resolves to the victim's fake.
+	victim := newStartEnv(t)
+	require.NoError(t, victim.fake.ResetCalls())
+
+	// The leaker's watcher runs `docker wait` against the leaker's fake, which
+	// reports the container running until its state dir is removed (the
+	// subtest's TempDir cleanup). When wait ends, the agent being ready, the
+	// watcher sleeps exitGrace and then runs `docker logs` on the current PATH.
+	t.Run("leaker", func(t *testing.T) {
+		leaker := newStartEnv(t)
+		require.NoError(t, leaker.start(t)) // its watchExit goroutine outlives the subtest
+	})
+
+	// Nothing was started in the victim, so it must see no docker calls at all.
+	deadline := time.Now().Add(exitGrace + 3*time.Second)
+	for time.Now().Before(deadline) {
+		calls, err := victim.fake.Calls()
+		require.NoError(t, err)
+		if len(calls) > 0 {
+			t.Fatalf("docker calls from another test's pool leaked into this env: %v", calls)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+const exitGrace = 2 * time.Second // mirrors docker.exitGrace (unexported)
