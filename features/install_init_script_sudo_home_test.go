@@ -2,6 +2,10 @@ package features_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/cucumber/godog"
 )
@@ -16,6 +20,16 @@ import (
 func init() { registerScenarios(initInstallSudoHomeScenarios) }
 
 func initInstallSudoHomeScenarios(ctx *godog.ScenarioContext) {
+	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		dir := sudoHomeW.dir
+		sudoHomeW = sudoHomeWorld{}
+		if dir != "" {
+			if err := os.RemoveAll(dir); err != nil {
+				return c, fmt.Errorf("removing sandbox: %w", err)
+			}
+		}
+		return c, nil
+	})
 	ctx.Step(`^the install script is run via sudo by user "([^"]*)" whose home is a temporary directory$`, sudoHomeRunViaSudo)
 	ctx.Step(`^the install script is run directly by user "([^"]*)" with no SUDO_USER$`, sudoHomeRunDirect)
 	ctx.Step(`^the unit generator runs without PREFIX set$`, sudoHomeRunNoPrefix)
@@ -27,10 +41,58 @@ func initInstallSudoHomeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^nothing was written under "([^"]*)" and the real systemctl was not invoked$`, sudoHomeNothingTouched)
 }
 
-func sudoHomeRunViaSudo(context.Context, string) error { return godog.ErrPending } // pending: L1
-func sudoHomeRunDirect(context.Context, string) error  { return godog.ErrPending } // pending: L1
-func sudoHomeRunNoPrefix(context.Context) error        { return godog.ErrPending } // pending: L1
-func sudoHomeRunCustomPrefix(context.Context) error    { return godog.ErrPending } // pending: L1
+// sudoHomeWorld is the sandbox for scripts/install-init-script_sudo_home_test.sh
+// --sandbox: it runs the real installer under fake id/getent/sudo/systemctl
+// (fakeId, fakeGetent, fakeSudo, fakeSystemctl) against a temp CLOCHE_INIT_ROOT.
+type sudoHomeWorld struct {
+	dir, mode, out string
+	etcBefore      string
+}
+
+var sudoHomeW sudoHomeWorld
+
+const sudoHomeRealUnit = "/etc/systemd/system/cloched.service"
+
+func sudoHomeRunSandbox(prefix string) error {
+	if sudoHomeW.mode == "" {
+		return fmt.Errorf("no Given step set the run mode")
+	}
+	dir, err := os.MkdirTemp("", "install-sudo-home-")
+	if err != nil {
+		return err
+	}
+	sudoHomeW.dir = dir
+	_, statErr := os.Lstat(sudoHomeRealUnit)
+	sudoHomeW.etcBefore = fmt.Sprint(statErr == nil)
+	args := []string{"../scripts/install-init-script_sudo_home_test.sh", "--sandbox", dir, sudoHomeW.mode}
+	if prefix != "" {
+		args = append(args, prefix)
+	}
+	out, err := exec.Command("bash", args...).CombinedOutput()
+	sudoHomeW.out = string(out)
+	if err != nil {
+		return fmt.Errorf("sandbox run failed: %w\n%s", err, out)
+	}
+	return nil
+}
+
+func sudoHomeRunViaSudo(_ context.Context, user string) error {
+	return sudoHomeSetMode("sudo", user)
+}
+func sudoHomeRunDirect(_ context.Context, user string) error {
+	return sudoHomeSetMode("direct", user)
+}
+func sudoHomeSetMode(mode, user string) error {
+	if user != "alice" { // the shell harness fixes the fake user
+		return fmt.Errorf("sandbox only knows user alice, got %q", user)
+	}
+	sudoHomeW = sudoHomeWorld{mode: mode}
+	return nil
+}
+func sudoHomeRunNoPrefix(context.Context) error { return sudoHomeRunSandbox("") }
+func sudoHomeRunCustomPrefix(context.Context) error {
+	return sudoHomeRunSandbox(os.TempDir() + "/custom-prefix")
+}
 func sudoHomeExecStartUnderHome(context.Context, string, string) error {
 	return godog.ErrPending // pending: L2
 }
@@ -39,4 +101,20 @@ func sudoHomeNoPathUnder(context.Context, string) error          { return godog.
 func sudoHomePathStartsWith(context.Context, string, string) error {
 	return godog.ErrPending // pending: L2
 }
-func sudoHomeNothingTouched(context.Context, string) error { return godog.ErrPending } // pending: L1
+func sudoHomeNothingTouched(_ context.Context, root string) error {
+	if root != "/etc" {
+		return fmt.Errorf("unsupported root %q", root)
+	}
+	_, err := os.Lstat(sudoHomeRealUnit)
+	if (err == nil) != (sudoHomeW.etcBefore == "true") {
+		return fmt.Errorf("%s changed during the run", sudoHomeRealUnit)
+	}
+	log, err := os.ReadFile(sudoHomeW.dir + "/state/systemctl.log")
+	if err != nil || !strings.Contains(string(log), "systemctl") {
+		return fmt.Errorf("fakeSystemctl was not called; output:\n%s", sudoHomeW.out)
+	}
+	if _, err := os.Stat(sudoHomeW.dir + "/root/etc/systemd/system/cloched.service"); err != nil {
+		return fmt.Errorf("unit not written to the fake root: %w\n%s", err, sudoHomeW.out)
+	}
+	return nil
+}
