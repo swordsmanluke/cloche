@@ -1344,24 +1344,21 @@ func TestServer_ExtractRun_ValidRun(t *testing.T) {
 	rt := &mockInspectRuntime{}
 	srv := server.NewClocheServer(store, rt)
 
-	targetDir := t.TempDir()
 	srv.SetPrepareWorktreeFn(func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
-		return docker.ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
+		return docker.ExtractWorktree{Branch: opts.Branch}, nil
 	})
 	srv.SetExtractResultsFn(func(_ context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
 		return docker.ExtractResult{
-			TargetDir: opts.WorktreeDir,
 			Branch:    opts.Branch,
 			CommitSHA: "deadbeefcafe",
 		}, nil
 	})
 
 	resp, err := srv.ExtractRun(ctx, &pb.ExtractRunRequest{
-		Id:    "extract-valid-run",
-		AtDir: targetDir,
+		Id: "extract-valid-run",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, targetDir, resp.TargetDir)
+	assert.Empty(t, resp.TargetDir, "git mode creates a branch, not a directory")
 	assert.Equal(t, "cloche/extract-valid-run", resp.Branch)
 	assert.Equal(t, "deadbeefcafe", resp.CommitSha)
 }
@@ -5989,4 +5986,20 @@ func TestServer_RunWorkflow_ResolvesContainerImage(t *testing.T) {
 			assert.Equal(t, tc.want, rt.ensuredSpecs()[0])
 		})
 	}
+}
+
+func TestServer_ExtractRun_GitModeRejectsAt(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	run := domain.NewRun("extract-at-run", "develop")
+	run.ContainerID = "container-extract-at"
+	run.BaseSHA = "abc123sha"
+	run.ProjectDir = t.TempDir()
+	require.NoError(t, store.CreateRun(context.Background(), run))
+	srv := server.NewClocheServer(store, &mockInspectRuntime{})
+
+	_, err = srv.ExtractRun(context.Background(), &pb.ExtractRunRequest{Id: "extract-at-run", AtDir: t.TempDir()})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--no-git")
 }

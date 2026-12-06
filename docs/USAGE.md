@@ -869,8 +869,9 @@ workflow develop {
 - **Files in**: `docker cp` copies the project into `/workspace/`. No bind mounts. Override files from `.cloche/overrides/` are applied on top. `.git/` is included.
 - **Overrides stay out of results**: overrides shape the container's environment, not the run's output. Cloche records a hash of each file it writes from `.cloche/overrides/` (in `/etc/cloche/overrides.json`, outside `/workspace`, owned by root). At extraction, any of those files the agent left unchanged is put back as it was at the base commit, or removed if the base commit didn't have it, so it never reaches `cloche/<run-id>`. An override file the agent edited is kept and committed like any other change.
 - **Merging config overrides**: a file in `.cloche/overrides/` named with `.merge` just before its extension is merged into the matching project file instead of replacing it. `.claude/settings.merge.json` merges into `.claude/settings.json`; `app.merge.yaml` into `app.yaml`; `pyproject.merge.toml` into `pyproject.toml`. Supported formats are JSON, YAML (`.yaml`/`.yml`) and TOML. Merging follows JSON Merge Patch (RFC 7386): maps merge recursively, scalars and lists replace the project's value, and `null` deletes a key (YAML `null`/`~`; TOML has no null, so TOML merges can't delete keys). If the project file doesn't exist, or isn't copied into the container (`.clocheignore`, repo selection), the merge applies to an empty document and the host file is never read. The merged file is re-serialised (sorted keys, no comments) and, like any override, left out of the result branch unless the agent edits it. Any problem fails the run at container start rather than falling back to a copy: a merge file or target that doesn't parse, a top level that isn't a map, a YAML file with more than one document or non-string keys, an unsupported extension, or a plain override and a merge file for the same target. `cloche validate` runs the same checks.
-- **Files out**: On completion, the daemon extracts results via `docker cp` into a git worktree and commits to a `cloche/<run-id>` branch. If the agent made commits inside the container, their messages are preserved in the squash commit (like `git merge --squash`). When no container commits exist, the commit message includes a file-change summary instead.
-- **Deletions on the way out**: a file tracked at the run's base commit but absent from the container tree is landed as a deletion only when the container's own git recorded it — committed, or staged with `git rm` / `git add -A`. Tracked files that `.clocheignore` kept out of the container are restored from the base commit, never deleted. Deletions that are neither (an agent `rm` without staging, or an incomplete project copy) are landed too, unless there are more than 50 of them and they outnumber additions 2:1 — then extraction refuses to commit, since that pattern usually means the container never had the full project. Set `CLOCHE_EXTRACT_ALLOW_MASS_DELETE=1` on the daemon to override.
+- **Files out**: On completion, the daemon commits the container's `/workspace` inside the container (`git add -A`, `commit --no-verify`), fetches that commit into a per-run scoped bare repository (`.cloche/runs/<run-id>/git/`, objects shared with your repo), validates the tree, re-authors it as one cloche commit on the branch tip and moves the `cloche/<run-id>` branch with a compare-and-swap. Nothing is copied out of the container and no worktree is created: cost follows the size of the change, and the daemon logs per-phase timings. If the agent made commits inside the container, their messages are preserved in the squash commit (like `git merge --squash`); its history and authorship are not used. When no container commits exist, the commit message includes a file-change summary instead. If the container's `.git` is missing or damaged, the tree is built from a throwaway git dir in the container's `/tmp` instead (nothing is written to `/workspace`). Two extractions onto one branch do not lose each other: if the branch moved meanwhile, the results are merged (an overlapping edit fails the extraction rather than overwriting).
+- **Refused entries**: symlinks whose target is absolute or escapes the tree, and submodule entries, are dropped from the result unless the base commit already has the identical entry; they are reported as Refused.
+- **Deletions on the way out**: a file tracked at the run's base commit but absent from the container's tree is landed as a deletion, whether the agent used `git rm` or plain `rm`. Tracked files that `.clocheignore` kept out of the container are restored from the base commit, never deleted. The former mass-deletion guard and its environment-variable override are gone: the result is read from the container's git, not from a copy that could be incomplete.
 - **Auth files**: `~/.claude/.credentials.json` is copied into each container at `/home/agent/.claude/` for Claude Code session reuse. Autonomous (workflow) containers also get a `settings.json` reduced to its auth/env keys (`env`, `apiKeyHelper`, `forceLoginMethod`, `forceLoginOrgUUID`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`) — host hooks, model, effort/thinking, permissions and plugins are deliberately left behind so an agent step is driven by its prompt alone. Interactive consoles get the full `settings.json`, `settings.local.json` and `~/.claude.json`. Copied (not bind-mounted) so each container gets its own isolated copy.
 - **Network**: Containers have network access (needed for API calls).
 - **Cleanup**: Containers are removed after successful runs unless `--keep-container` is set. Failed runs always keep their container. Support services declared with `service` blocks follow the same rule (see [Service Blocks](workflows.md#service-blocks)).
@@ -1411,24 +1412,24 @@ Delete a retained Docker container by container ID or run ID.
 cloche extract <id> [--at <dir>] [--branch <name>] [--no-git]
 ```
 
-Copies the container's `/workspace` into a target directory on the host. The container must still exist — run the workflow with `--keep-container` to retain it.
+Extracts the container's `/workspace`. The container must still exist — run the workflow with `--keep-container` to retain it.
 
-**Git mode (default):** Creates a git worktree and a branch with the extracted files committed on top of the run's base SHA. The branch and worktree are kept in place after extraction.
+**Git mode (default):** Creates a branch at the run's base SHA and commits the container's result on top of it (the fetch-based extraction described under "Files out"). No worktree or directory is created; check the branch out yourself if you need files (`git worktree add --detach <dir> <branch>`).
 
 **`--no-git` mode:** Performs a plain file copy with no git operations. Requires `--at`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--at <dir>` | `.gitworktrees/cloche/<runID>` | Target directory (must be empty or nonexistent). Required when `--no-git` is set. |
+| `--at <dir>` | _(none)_ | Target directory (must be empty or nonexistent). Only with `--no-git`, where it is required; git mode rejects it. |
 | `--branch <name>` | `cloche/<runID>` | Branch name to create (git mode only). |
-| `--no-git` | _(off)_ | Skip worktree, branch, and commit. Only copy files. Requires `--at`. |
+| `--no-git` | _(off)_ | Skip branch and commit. Only copy files. Requires `--at`. |
 
 `<id>` accepts the same forms as `cloche status` and `cloche logs`: run ID, task ID, attempt ID, or composite `task:attempt`.
 
 On success, prints:
 ```
-Extracted to: <absolute-target-dir>
-Branch: <branch-name>        # omitted when --no-git
+Extracted to: <absolute-target-dir>   # --no-git only
+Branch: <branch-name>                  # omitted when --no-git
 ```
 
 ### `cloche health`

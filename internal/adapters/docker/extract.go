@@ -8,41 +8,31 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path"
-	"path/filepath"
-	"sort"
 	"strings"
 )
 
-// PrepareOptions controls PrepareExtractWorktree.
+// PrepareOptions controls PrepareExtractBranch.
 type PrepareOptions struct {
 	ProjectDir string
 	BaseSHA    string
-	TargetDir  string
 	Branch     string
 }
 
-// ExtractWorktree is the result of a successful PrepareExtractWorktree call.
-// Callers pass it (by its fields) into ExtractResults to run the extraction
-// into the prepared worktree, and are responsible for its eventual teardown.
+// ExtractWorktree is the result of a successful PrepareExtractBranch call: the
+// ref-only result branch extraction will move. The daemon creates no worktree.
 type ExtractWorktree struct {
-	Dir    string
 	Branch string
 }
 
 // ExtractOptions controls ExtractResults.
 //
-// In git mode (NoGit = false), WorktreeDir must point at a worktree that was
-// previously prepared by PrepareExtractWorktree (or any equivalent worktree
-// checked out at BaseSHA on the Branch). Branch is used only for attribution
-// in the commit message — the checkout state of the worktree is what controls
-// which branch the commit lands on.
-//
-// In NoGit mode, the extraction is a plain docker cp into TargetDir and no
-// git operations happen.
+// In git mode (NoGit = false), RepoDir is the live host repository and Branch a
+// branch in it created by PrepareExtractBranch; the container's result is
+// fetched, validated, re-authored and published onto that branch. In NoGit
+// mode, the extraction is a plain docker cp into TargetDir and no git
+// operations happen.
 type ExtractOptions struct {
 	ContainerID  string
-	WorktreeDir  string
 	Branch       string
 	BaseSHA      string
 	RunID        string
@@ -51,7 +41,7 @@ type ExtractOptions struct {
 
 	// ContainerSubPath, when non-empty, restricts extraction to a subdirectory
 	// of the container's /workspace. Used by multi-repo projects to extract
-	// each repository into its own worktree. Empty = extract the whole
+	// each repository onto its own branch. Empty = extract the whole
 	// /workspace (single-repo or legacy behavior).
 	ContainerSubPath string
 
@@ -69,6 +59,12 @@ type ExtractOptions struct {
 
 	TargetDir string
 	NoGit     bool
+
+	// RepoDir is the live host repository the result branch belongs to (git mode).
+	RepoDir string
+	// ScopedDir is the per-run bare repository the container's result is fetched
+	// into. Defaulted to a directory under the OS temp dir.
+	ScopedDir string
 }
 
 // containerWorkspacePath returns the absolute container path for a sub. Empty
@@ -91,9 +87,11 @@ type ExtractResult struct {
 	TargetDir string
 	Branch    string
 	CommitSHA string
+	// Timings lists the extraction's phases in order, for the daemon log.
+	Timings []PhaseTiming
 	// Refused lists container-written paths extraction dropped instead of
-	// publishing: symlinks pointing outside the worktree (that were not
-	// already in the base commit) and non-regular files (req-a308).
+	// publishing: symlinks pointing outside the tree and submodule entries
+	// (that were not already in the base commit) (req-a308).
 	Refused []string
 }
 
@@ -142,43 +140,6 @@ func checkBranchNotExists(ctx context.Context, projectDir, branch string) error 
 	return nil
 }
 
-// PrepareExtractWorktree creates a git worktree at opts.TargetDir checked out
-// on a new branch opts.Branch, branched from opts.BaseSHA. The caller owns the
-// lifecycle — teardown (git worktree remove + branch -D) is not performed here.
-func PrepareExtractWorktree(ctx context.Context, opts PrepareOptions) (ExtractWorktree, error) {
-	if opts.ProjectDir == "" {
-		return ExtractWorktree{}, fmt.Errorf("ProjectDir is required")
-	}
-	if opts.BaseSHA == "" {
-		return ExtractWorktree{}, fmt.Errorf("BaseSHA is required")
-	}
-	if opts.TargetDir == "" {
-		return ExtractWorktree{}, fmt.Errorf("TargetDir is required")
-	}
-	if opts.Branch == "" {
-		return ExtractWorktree{}, fmt.Errorf("Branch is required")
-	}
-
-	if err := checkTargetEmpty(opts.TargetDir); err != nil {
-		return ExtractWorktree{}, err
-	}
-	if err := checkBranchNotExists(ctx, opts.ProjectDir, opts.Branch); err != nil {
-		return ExtractWorktree{}, err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(opts.TargetDir), 0755); err != nil {
-		return ExtractWorktree{}, fmt.Errorf("creating worktree parent: %w", err)
-	}
-
-	addCmd := exec.CommandContext(ctx, "git", "worktree", "add", "-b", opts.Branch, opts.TargetDir, opts.BaseSHA)
-	addCmd.Dir = opts.ProjectDir
-	if out, err := addCmd.CombinedOutput(); err != nil {
-		return ExtractWorktree{}, fmt.Errorf("git worktree add: %s: %w", out, err)
-	}
-
-	return ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
-}
-
 // ExtractResults copies the container workspace into a pre-existing worktree
 // and commits it (git mode), or copies it into a plain target directory
 // (NoGit mode).
@@ -186,7 +147,13 @@ func ExtractResults(ctx context.Context, opts ExtractOptions) (ExtractResult, er
 	if opts.NoGit {
 		return extractNoGit(ctx, opts)
 	}
-	return extractGit(ctx, opts)
+	if opts.RepoDir == "" {
+		return ExtractResult{}, fmt.Errorf("RepoDir is required in git mode")
+	}
+	if opts.BaseSHA == "" {
+		return ExtractResult{}, fmt.Errorf("no base SHA recorded for run %s", opts.RunID)
+	}
+	return extractFetch(ctx, opts)
 }
 
 func extractNoGit(ctx context.Context, opts ExtractOptions) (ExtractResult, error) {
@@ -204,406 +171,6 @@ func extractNoGit(ctx context.Context, opts ExtractOptions) (ExtractResult, erro
 		return ExtractResult{}, fmt.Errorf("docker cp from container: %w", err)
 	}
 	return ExtractResult{TargetDir: opts.TargetDir}, nil
-}
-
-func extractGit(ctx context.Context, opts ExtractOptions) (ExtractResult, error) {
-	if opts.WorktreeDir == "" {
-		return ExtractResult{}, fmt.Errorf("WorktreeDir is required in git mode")
-	}
-	if opts.BaseSHA == "" {
-		return ExtractResult{}, fmt.Errorf("no base SHA recorded for run %s", opts.RunID)
-	}
-
-	gitPointerPath := filepath.Join(opts.WorktreeDir, ".git")
-	gitPointer, err := os.ReadFile(gitPointerPath)
-	if err != nil {
-		return ExtractResult{}, fmt.Errorf("reading worktree .git pointer: %w", err)
-	}
-
-	containerCommits := containerCommitsFromDocker(ctx, opts.ContainerID, opts.BaseSHA, opts.ContainerSubPath)
-
-	entries, err := os.ReadDir(opts.WorktreeDir)
-	if err != nil {
-		return ExtractResult{}, fmt.Errorf("reading worktree dir: %w", err)
-	}
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(opts.WorktreeDir, e.Name())); err != nil {
-			return ExtractResult{}, fmt.Errorf("wiping worktree entry %q: %w", e.Name(), err)
-		}
-	}
-
-	cpSrc := opts.ContainerID + ":" + containerWorkspacePath(opts.ContainerSubPath) + "/."
-	if err := dockerCp(ctx, cpSrc, opts.WorktreeDir+"/"); err != nil {
-		return ExtractResult{}, fmt.Errorf("docker cp from container: %w", err)
-	}
-
-	// docker cp may have landed a .git (file or dir) from the container on top
-	// of the worktree. Remove it and restore the worktree pointer.
-	if err := os.RemoveAll(gitPointerPath); err != nil {
-		return ExtractResult{}, fmt.Errorf("removing copied .git: %w", err)
-	}
-	if err := os.WriteFile(gitPointerPath, gitPointer, 0644); err != nil {
-		return ExtractResult{}, fmt.Errorf("restoring worktree .git pointer: %w", err)
-	}
-
-	name := opts.AuthorName
-	if name == "" {
-		name = defaultExtractAuthorName
-	}
-	email := opts.AuthorEmail
-	if email == "" {
-		email = defaultExtractAuthorEmail
-	}
-	gitEnv := append(os.Environ(),
-		"GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email,
-		"GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email,
-	)
-
-	refused, err := refuseUnsafeEntries(ctx, opts.WorktreeDir, opts.BaseSHA)
-	if err != nil {
-		return ExtractResult{}, err
-	}
-
-	addFilesCmd := exec.CommandContext(ctx, "git", "add", "-A")
-	addFilesCmd.Dir = opts.WorktreeDir
-	addFilesCmd.Env = gitEnv
-	if out, err := addFilesCmd.CombinedOutput(); err != nil {
-		return ExtractResult{}, fmt.Errorf("git add: %s: %w", out, err)
-	}
-
-	if err := restoreUntouchedOverrides(ctx, opts, gitEnv); err != nil {
-		return ExtractResult{}, err
-	}
-
-	if err := guardStagedDeletions(ctx, opts, gitEnv); err != nil {
-		return ExtractResult{}, err
-	}
-
-	commitMsg := buildCommitMessage(ctx, opts.WorktreeDir, gitEnv, opts.RunID, opts.WorkflowName, opts.Result, containerCommits)
-	commitCmd := exec.CommandContext(ctx, "git", "commit", "-F", "-", "--allow-empty")
-	commitCmd.Dir = opts.WorktreeDir
-	commitCmd.Env = gitEnv
-	commitCmd.Stdin = strings.NewReader(commitMsg)
-	if out, err := commitCmd.CombinedOutput(); err != nil {
-		return ExtractResult{}, fmt.Errorf("git commit: %s: %w", out, err)
-	}
-
-	revCmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
-	revCmd.Dir = opts.WorktreeDir
-	revOut, err := revCmd.Output()
-	if err != nil {
-		return ExtractResult{}, fmt.Errorf("git rev-parse HEAD: %w", err)
-	}
-	commitSHA := strings.TrimSpace(string(revOut))
-
-	return ExtractResult{
-		TargetDir: opts.WorktreeDir,
-		Branch:    opts.Branch,
-		CommitSHA: commitSHA,
-		Refused:   refused,
-	}, nil
-}
-
-// refuseUnsafeEntries removes, from the freshly copied worktree, entries a
-// container wrote that must not be published: named pipes, sockets and devices,
-// and symlinks whose target is absolute or escapes the worktree (a link to a
-// host file would publish a pointer at it). A symlink identical to one tracked
-// at baseSHA is the project's own and stays. Returns the refused paths,
-// slash-separated and relative to the worktree.
-func refuseUnsafeEntries(ctx context.Context, worktree, baseSHA string) ([]string, error) {
-	var refused []string
-	err := filepath.WalkDir(worktree, func(p string, d os.DirEntry, werr error) error {
-		if werr != nil {
-			return werr
-		}
-		rel, err := filepath.Rel(worktree, p)
-		if err != nil || rel == "." {
-			return err
-		}
-		if rel == ".git" { // a file in a linked worktree, a dir otherwise
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		mode := d.Type()
-		switch {
-		case mode.IsDir(), mode.IsRegular():
-			return nil
-		case mode&os.ModeSymlink != 0:
-			target, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			if symlinkStaysInside(rel, target) || symlinkTrackedAtBase(ctx, worktree, baseSHA, filepath.ToSlash(rel), target) {
-				return nil
-			}
-		}
-		if err := os.Remove(p); err != nil {
-			return fmt.Errorf("removing refused entry %q: %w", rel, err)
-		}
-		log.Printf("extract: refused container-written %s %q (not a regular file or a contained symlink)", modeKind(mode), rel)
-		refused = append(refused, filepath.ToSlash(rel))
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("scanning extracted worktree: %w", err)
-	}
-	return refused, nil
-}
-
-func modeKind(m os.FileMode) string {
-	if m&os.ModeSymlink != 0 {
-		return "symlink"
-	}
-	return "special file"
-}
-
-// symlinkStaysInside reports whether a relative link at rel resolves within
-// the worktree.
-func symlinkStaysInside(rel, target string) bool {
-	if filepath.IsAbs(target) {
-		return false
-	}
-	resolved := filepath.Join(filepath.Dir(rel), target)
-	return resolved != ".." && !strings.HasPrefix(resolved, ".."+string(filepath.Separator))
-}
-
-// symlinkTrackedAtBase reports whether baseSHA already holds a symlink at rel
-// with exactly this target.
-func symlinkTrackedAtBase(ctx context.Context, worktree, baseSHA, rel, target string) bool {
-	out, err := exec.CommandContext(ctx, "git", "-C", worktree, "ls-tree", "-z", baseSHA, "--", rel).Output()
-	if err != nil {
-		return false
-	}
-	fields := strings.Fields(string(out)) // mode type sha<TAB>path
-	if len(fields) < 3 || fields[0] != "120000" {
-		return false
-	}
-	blob, err := exec.CommandContext(ctx, "git", "-C", worktree, "cat-file", "blob", fields[2]).Output()
-	return err == nil && string(blob) == target
-}
-
-// extractMaxDeletions is the threshold above which the extraction sanity gate
-// kicks in for *unattributed* deletions. Combined with the deletions >
-// additions*2 ratio check, this catches "container was incomplete" cases
-// without flagging legitimate large refactors. Tuned for cloche projects where
-// a typical run touches at most a few dozen files.
-const extractMaxDeletions = 50
-
-// guardStagedDeletions sorts the deletions `git add -A` staged in the worktree
-// by how they came about, and lets through only the ones the agent actually
-// decided on. Extraction stages "everything tracked at BaseSHA that is absent
-// from the container tree" as a deletion, which conflates three cases:
-//
-//   - Deliberate: the agent deleted the file and git in the container knows
-//     it (the deletion is committed or staged relative to BaseSHA). Landed
-//     unconditionally — a refactor that removes a subsystem is still a
-//     refactor at 500 files.
-//   - Incidental: the file is tracked but .clocheignore kept it out of the
-//     container. The agent never saw it, so its absence carries no intent.
-//     Restored from BaseSHA so the extracted commit leaves it alone.
-//   - Unattributed: absent from the container tree but never staged or
-//     committed as deleted there. Either an agent `rm` without `git rm`, or a
-//     container whose /workspace copy was incomplete (see bug cloche-9d59).
-//     Committing the latter overwrites the branch with a wholesale "delete
-//     most of the project" commit, poisoning subsequent runs that read from
-//     it, so only this bucket is subject to the mass-delete heuristic.
-//
-// CLOCHE_EXTRACT_ALLOW_MASS_DELETE=1 bypasses the heuristic; ignored-file
-// restoration still happens. A failure to read git state (host or container)
-// degrades to the permissive side rather than blocking on a transient error.
-func guardStagedDeletions(ctx context.Context, opts ExtractOptions, gitEnv []string) error {
-	staged, err := stagedPaths(ctx, opts.WorktreeDir, gitEnv, "D")
-	if err != nil || len(staged) == 0 {
-		return nil
-	}
-
-	if opts.ProjectDir != "" {
-		patterns, perr := parseClocheignore(opts.ProjectDir)
-		if perr != nil {
-			log.Printf("extract: parsing .clocheignore for deletion guard: %v", perr)
-		}
-		var ignored []string
-		var kept []string
-		for _, p := range staged {
-			if excludedFromCopy(patterns, path.Join(strings.Trim(opts.ContainerSubPath, "/"), p)) {
-				ignored = append(ignored, p)
-			} else {
-				kept = append(kept, p)
-			}
-		}
-		if len(ignored) > 0 {
-			if err := restoreFromBase(ctx, opts.WorktreeDir, gitEnv, opts.BaseSHA, ignored); err != nil {
-				return fmt.Errorf("restoring %d .clocheignore'd tracked files: %w", len(ignored), err)
-			}
-			log.Printf("extract: run %s: restored %d tracked file(s) excluded from the container by .clocheignore (%s)",
-				opts.RunID, len(ignored), samplePaths(ignored, 3))
-			staged = kept
-		}
-	}
-
-	if os.Getenv("CLOCHE_EXTRACT_ALLOW_MASS_DELETE") == "1" {
-		// Operator opt-out for mass deletions the container's git can't vouch for.
-		return nil
-	}
-
-	deliberate := containerRecordedDeletions(ctx, opts.ContainerID, opts.BaseSHA, opts.ContainerSubPath)
-	var unattributed []string
-	for _, p := range staged {
-		if !deliberate[p] {
-			unattributed = append(unattributed, p)
-		}
-	}
-	if len(unattributed) <= extractMaxDeletions {
-		return nil
-	}
-	adds, err := stagedPaths(ctx, opts.WorktreeDir, gitEnv, "A")
-	if err != nil || len(unattributed) <= len(adds)*2 {
-		return nil
-	}
-	return fmt.Errorf(
-		"extraction would delete %d files the container's git never recorded as deleted (e.g. %s), with only %d additions; refusing to commit. "+
-			"%d further deletion(s) are recorded in the container and would be kept. "+
-			"This usually means the container's /workspace was incomplete — check the project copy. "+
-			"If the agent removed these files without `git rm`, have it stage the deletion, or override with CLOCHE_EXTRACT_ALLOW_MASS_DELETE=1.",
-		len(unattributed), samplePaths(unattributed, 3), len(adds), len(staged)-len(unattributed))
-}
-
-// stagedPaths lists the paths staged in the worktree with the given
-// --diff-filter status. Renames are not collapsed, so a file the container
-// moved shows up as D plus A here exactly as it does in the container's own
-// diff against BaseSHA — the two views must agree for the intersection in
-// guardStagedDeletions to be meaningful.
-func stagedPaths(ctx context.Context, worktreeDir string, gitEnv []string, filter string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--no-renames", "--diff-filter="+filter, "--name-only", "-z")
-	cmd.Dir = worktreeDir
-	cmd.Env = gitEnv
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	return splitNUL(out), nil
-}
-
-// containerRecordedDeletions returns the set of paths (relative to the
-// container repo root) whose deletion the container's git index records
-// relative to baseSHA — i.e. committed by the agent, or staged and not yet
-// committed. Working-tree-only absences are deliberately not included: an
-// un-staged missing file looks identical whether the agent `rm`'d it or the
-// project copy never delivered it. Returns an empty set on any error.
-func containerRecordedDeletions(ctx context.Context, containerID, baseSHA, containerSubPath string) map[string]bool {
-	out, err := dockerExec(ctx, containerID,
-		"git", "-c", "safe.directory=*", "-C", containerWorkspacePath(containerSubPath),
-		"diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z", baseSHA)
-	if err != nil {
-		detail := ""
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			detail = ": " + strings.TrimSpace(string(exitErr.Stderr))
-		}
-		log.Printf("extract: reading recorded deletions from container %s (%s): %v%s",
-			containerID, containerWorkspacePath(containerSubPath), err, detail)
-		return nil
-	}
-	set := make(map[string]bool)
-	for _, p := range splitNUL(out) {
-		set[p] = true
-	}
-	return set
-}
-
-// restoreUntouchedOverrides undoes, in the staged worktree, every file that
-// .cloche/overrides/ wrote into the container and the agent left as written.
-// Overrides shape the container's environment; they are not part of the
-// run's result. A file that existed at BaseSHA is restored from it; one the
-// override created is removed. Files the agent edited afterwards are kept.
-// A container without a manifest (started by an older cloche) is extracted
-// as before, overrides included.
-func restoreUntouchedOverrides(ctx context.Context, opts ExtractOptions, gitEnv []string) error {
-	m, found, err := readOverridesManifest(ctx, opts.ContainerID)
-	if err != nil {
-		return err
-	}
-	if !found {
-		log.Printf("extract: run %s: container has no overrides manifest; override files are extracted as-is", opts.RunID)
-		return nil
-	}
-	paths, err := untouchedOverrides(m, opts.WorktreeDir, opts.ContainerSubPath)
-	if err != nil {
-		return fmt.Errorf("checking override files: %w", err)
-	}
-	if len(paths) == 0 {
-		return nil
-	}
-	sort.Strings(paths)
-
-	literalEnv := append(append([]string{}, gitEnv...), "GIT_LITERAL_PATHSPECS=1")
-	atBase, err := pathsAtCommit(ctx, opts.WorktreeDir, literalEnv, opts.BaseSHA, paths)
-	if err != nil {
-		return fmt.Errorf("listing override files at base: %w", err)
-	}
-	var restore, remove []string
-	for _, p := range paths {
-		if atBase[p] {
-			restore = append(restore, p)
-		} else {
-			remove = append(remove, p)
-		}
-	}
-	if len(restore) > 0 {
-		if err := restoreFromBase(ctx, opts.WorktreeDir, literalEnv, opts.BaseSHA, restore); err != nil {
-			return fmt.Errorf("restoring %d override file(s): %w", len(restore), err)
-		}
-	}
-	if len(remove) > 0 {
-		cmd := exec.CommandContext(ctx, "git", "rm", "--cached", "-q", "-f", "--ignore-unmatch",
-			"--pathspec-from-file=-", "--pathspec-file-nul")
-		cmd.Dir = opts.WorktreeDir
-		cmd.Env = literalEnv
-		cmd.Stdin = strings.NewReader(strings.Join(remove, "\x00"))
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("unstaging override files: %s: %w", out, err)
-		}
-		for _, p := range remove {
-			if err := os.Remove(filepath.Join(opts.WorktreeDir, filepath.FromSlash(p))); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("removing override file %s: %w", p, err)
-			}
-		}
-	}
-	log.Printf("extract: run %s: left %d override file(s) out of the result (%d restored, %d removed: %s)",
-		opts.RunID, len(paths), len(restore), len(remove), samplePaths(paths, 3))
-	return nil
-}
-
-// pathsAtCommit reports which of paths are files in commit sha.
-func pathsAtCommit(ctx context.Context, worktreeDir string, gitEnv []string, sha string, paths []string) (map[string]bool, error) {
-	args := append([]string{"ls-tree", "-r", "-z", "--name-only", sha, "--"}, paths...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = worktreeDir
-	cmd.Env = gitEnv
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	set := make(map[string]bool)
-	for _, p := range splitNUL(out) {
-		set[p] = true
-	}
-	return set, nil
-}
-
-// restoreFromBase checks the given paths out of baseSHA into the worktree,
-// which also re-stages them so the pending commit no longer deletes them.
-func restoreFromBase(ctx context.Context, worktreeDir string, gitEnv []string, baseSHA string, paths []string) error {
-	cmd := exec.CommandContext(ctx, "git", "checkout", baseSHA, "--pathspec-from-file=-", "--pathspec-file-nul")
-	cmd.Dir = worktreeDir
-	cmd.Env = gitEnv
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git checkout: %s: %w", out, err)
-	}
-	return nil
 }
 
 // splitNUL splits -z style git output into its non-empty entries.
@@ -637,13 +204,20 @@ func samplePaths(paths []string, n int) string {
 // agent commit messages (like `git merge --squash` would), so reviewers can
 // still see every step's wording.
 func buildCommitMessage(ctx context.Context, worktreeDir string, gitEnv []string, runID, workflowName, result string, containerCommits string) string {
+	return buildCommitMessageFor(ctx, worktreeDir, gitEnv, []string{"diff", "--cached"}, runID, workflowName, result, containerCommits)
+}
+
+// buildCommitMessageFor is buildCommitMessage with the diff the summary
+// describes given as the leading git arguments: `diff --cached` for a staged
+// worktree, `diff <base> <tree>` for the fetch path, which has no index.
+func buildCommitMessageFor(ctx context.Context, worktreeDir string, gitEnv []string, diffArgs []string, runID, workflowName, result string, containerCommits string) string {
 	bookkeeping := fmt.Sprintf("cloche run %s: %s (%s)", runID, workflowName, result)
 	title := firstAgentCommitSubject(containerCommits)
 	if title == "" {
 		title = bookkeeping
 	}
 
-	statCmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--stat", "--stat-width=72")
+	statCmd := exec.CommandContext(ctx, "git", append(append([]string{}, diffArgs...), "--stat", "--stat-width=72")...)
 	statCmd.Dir = worktreeDir
 	statCmd.Env = gitEnv
 	statOut, _ := statCmd.Output()
@@ -666,7 +240,7 @@ func buildCommitMessage(ctx context.Context, worktreeDir string, gitEnv []string
 		body.WriteString("Squashed commits:\n\n")
 		body.WriteString(containerCommits)
 	} else {
-		nsCmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--name-status")
+		nsCmd := exec.CommandContext(ctx, "git", append(append([]string{}, diffArgs...), "--name-status")...)
 		nsCmd.Dir = worktreeDir
 		nsCmd.Env = gitEnv
 		nsOut, err := nsCmd.Output()

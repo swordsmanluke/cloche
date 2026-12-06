@@ -392,7 +392,7 @@ decides three things:
 
 - **Container copy** — only the listed repositories, plus their `depends_on`, are copied
   in. All containers in an attempt use the same list.
-- **Extraction** — result branches and worktrees are created only for the listed
+- **Extraction** — result branches are created only for the listed
   repositories, not for those that came in through `depends_on`.
 - **The project root** — a root repository (`path = "."`) is an ordinary repository: it
   is copied whole and extracted only when it's listed. Otherwise only `.cloche/`,
@@ -1262,7 +1262,7 @@ under the host run's scope so host steps can read them:
 | Key | Value | Description |
 |-----|-------|-------------|
 | `child_run_id` | run ID | The container sub-workflow's run ID. |
-| `child_branch` | `cloche/<attempt>-<container>` | Branch the daemon pre-created and extracted the container's results onto. Until the daemon stops creating worktrees (git-transport step 2) one also exists at `.gitworktrees/cloche/<branch-suffix>`; host scripts must not depend on it. The `merge` module works with or without it. |
+| `child_branch` | `cloche/<attempt>-<container>` | Branch the daemon pre-created (as a ref only; no worktree) and extracted the container's results onto. |
 | `child_repos` | comma-separated names | Repos the sub-workflow declared (multi-repo runs). |
 | `child_branch:<repo>` | branch name | Per-repo result branch (multi-repo runs). |
 | `child_repo_path:<repo>` | path | Per-repo host path (multi-repo runs). |
@@ -1273,6 +1273,8 @@ Convention keys set by the generated scaffold scripts (not by the daemon):
 |-----|--------|-------------|
 | `task_prompt_path` | `prepare-prompt.py` | Path to the task description file under `temp_file_dir`; read in-container via `clo get`. |
 | `merged_sha` | `merge-result` (merge module) | SHA of the squashed commit landed on the base branch (comma-separated for multi-repo runs; also `merged_sha:<repo>`). |
+| `worktree_path` | `merge-result` (merge module) | The worktree holding the conflicts (set only on a conflict); feeds the fix-merge prompt as `{{ $worktree_path }}`. |
+| `base_branch` | `merge-result` (merge module) | The branch being merged into (set only on a conflict); feeds the fix-merge prompt as `{{ $base_branch }}`. |
 
 Use `temp_file_dir` for intermediate files that need to be passed between steps:
 
@@ -1313,11 +1315,11 @@ container with full history.
 How it works: the container is seeded from a clean snapshot of the project at the
 base commit. A shallow snapshot fetches only that commit (`git fetch --depth 1`
 from the host repo) and checks it out; a full one clones all history. Commits an
-agent makes in a shallow clone work normally. Extraction never reads the
-container's history: it copies the container's tree into the run's worktree and
-commits it on top of the base commit, so shallow and full containers extract the
-same way. During extraction, symlinks the container wrote that point outside the
-worktree (and any non-regular files) are dropped rather than published; a symlink
+agent makes in a shallow clone work normally. Extraction never uses the
+container's history: it fetches the container's tree and commits it on top of the
+base commit, so shallow and full containers extract the same way. During
+extraction, symlinks the container wrote that are absolute or point outside the
+tree, and new submodule entries, are dropped rather than published; an entry
 identical to one already tracked at the base commit is kept.
 
 Any other value is rejected: `cloche validate` and the parser report the step name

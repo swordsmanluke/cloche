@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 )
@@ -129,9 +132,29 @@ func includeFilesFor(resolver IncludeResolver, srcDir string, repoPaths []string
 	return out, nil
 }
 
-// UntouchedManifestFiles returns the manifest paths (relative to worktreeDir)
-// whose content in worktreeDir still matches the recorded digest: the files
-// extraction leaves out of the result branch.
-func UntouchedManifestFiles(files map[string]string, worktreeDir string) ([]string, error) {
-	return untouchedOverrides(overridesManifest{Version: overridesManifestVersion, Files: files}, worktreeDir, "")
+// UntouchedManifestFiles returns the manifest paths (relative to dir) whose
+// file in dir still matches the recorded digest. Extraction applies the same
+// rule to the result tree (untouchedOverrides); this directory form serves the
+// .clocheinclude tests, which model the container workspace as a directory.
+func UntouchedManifestFiles(files map[string]string, dir string) ([]string, error) {
+	var out []string
+	for rel, want := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		info, err := os.Lstat(full)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		got, err := fileDigest(full)
+		if err != nil {
+			return nil, err
+		}
+		if got == want {
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

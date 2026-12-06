@@ -267,3 +267,38 @@ cloche validate                              # parse, bind, contract, requires a
 Git modules are pinned to a commit in `.cloche/modules.lock` and committed. Local-path
 modules are used in place. Nothing in a module runs at install or update time; review
 the diff before merging, as for any agent output.
+
+## Migrating from the daemon's worktree
+
+Since the fetch-based extraction release (minor version bump; backward-incompatible for
+scripts that read `.gitworktrees/cloche/<suffix>`) the daemon no longer creates a worktree.
+The result of a container sub-workflow is the branch named by `child_branch`, a ref only.
+Written so that an agent maintaining a project's scripts can apply it.
+
+| Before | After |
+|---|---|
+| The daemon creates `.gitworktrees/cloche/<suffix>` at the start of a run and extracts into it | No worktree. The result is the branch named by `child_branch` |
+| `child_branch`, `child_branch:<repo>`, `child_repo_path:<repo>`, `child_repos` | Unchanged |
+| The branch has one commit per extraction | Unchanged on the branch; the `merge` module squashes on landing |
+| `merge.py` / `merge-to-base.sh` rebase in the worktree; `cleanup.py` removes it | `merge-result` and `discard-result` slots of the `merge` module |
+| `worktree_path` is set by `merge.py` before the rebase | Set by the `merge` module, and only on a conflict |
+| Results are `docker cp`'d out of the container, and a mass deletion is refused unless an environment variable overrides it | Results are fetched with git; the guard and the variable are gone |
+| `cloche extract <id> [--at <dir>]` creates a worktree | Creates only the branch; `--at` is rejected without `--no-git` |
+
+What a project's scripts need:
+
+| If a script… | Change it to… |
+|---|---|
+| Is an unmodified scaffold `merge.py`, `cleanup.py` or `fix-merge.md` | Delete it; run `cloche module add merge` and call `merge-result` / `discard-result` from the host workflow |
+| Fails when the worktree directory is missing (`if not os.path.isdir(worktree_dir)`) | Remove the check; test for the branch instead (`git rev-parse --verify <branch>`) |
+| Rebases or merges in the daemon's worktree | Use the `merge` module, or `git merge-tree --write-tree` |
+| Runs tests, a review or a PR command inside the worktree | Create one first: `git worktree add --detach <dir> <child_branch>`, and remove it afterwards |
+| Reads a file from the result | `git show <child_branch>:<path>` |
+| Removes the daemon's worktree to save space | Delete the step |
+| Relies on untracked or ignored files being in the container (assets, caches) | List them in `.clocheinclude` |
+| Expects untracked files a container generated to appear on the host | Have the container step write them to `.cloche/runs/<run-id>/` and add a host step that copies them into place |
+| Lists `.gitworktrees/` in `.gitignore` or `.clocheignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
+
+Extraction also now refuses (and reports as Refused) symlinks that are absolute or escape
+the tree and new submodule entries a container wrote, unless the base commit has the
+identical entry.

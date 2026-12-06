@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -360,7 +361,7 @@ var _ engine.WorkflowStepTimeoutResolver = (*DaemonExecutor)(nil)
 // Package-level hooks so tests can stub out the docker extract functions
 // without standing up real containers or git operations.
 var (
-	prepareExtractWorktreeFn = docker.PrepareExtractWorktree
+	prepareExtractWorktreeFn = docker.PrepareExtractBranch // ref only: the daemon makes no worktree
 	extractResultsFn         = docker.ExtractResults
 )
 
@@ -396,10 +397,9 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 		})
 	}
 	if succeeded {
-		for key, repos := range d.worktrees {
-			for _, p := range repos {
-				removeExtractWorktree(ctx, p.Repo.Path, p.Worktree, false)
-			}
+		// The result branches hold the run's results and are consumed by later
+		// steps; there is no worktree to remove.
+		for key := range d.worktrees {
 			delete(d.worktrees, key)
 		}
 	}
@@ -546,8 +546,8 @@ func (d *DaemonExecutor) updateHostRun(ctx context.Context, mutate func(*domain.
 	}
 }
 
-// repoWorktree pairs a resolved repo with the extract worktree+branch the
-// daemon prepared in that repo's git dir. BaseSHA is the commit the worktree
+// repoWorktree pairs a resolved repo with the extract branch (a ref only; the
+// daemon creates no worktree) the daemon prepared in that repo's git dir. BaseSHA is the commit the worktree
 // was branched from; extraction must reuse it rather than re-resolving, since
 // the repo's HEAD can move while the container runs (e.g. an intent scan
 // committing scan state) and the container's copy only has history up to the
@@ -556,31 +556,6 @@ type repoWorktree struct {
 	Repo     resolvedRepo
 	Worktree docker.ExtractWorktree
 	BaseSHA  string
-}
-
-// removeExtractWorktree removes a pre-created extraction worktree. The
-// extraction branch holds the run's committed results and is what downstream
-// steps (merge-to-base, finalize, cleanup-run.sh) consume, so it is only
-// deleted when deleteBranch is set — i.e. when the branch never carried
-// results (rollback of a failed prepare). Deleting it on a successful run
-// raced with those consumers and orphaned the extraction commit. The git
-// commands run with cwd = repoDir, which must be the repo
-// whose git tracks the branch/worktree (the wrapper-project root for legacy
-// single-tree mode, or a per-repo path for multi-repo). Best-effort: errors
-// are logged but not returned.
-func removeExtractWorktree(ctx context.Context, repoDir string, wt docker.ExtractWorktree, deleteBranch bool) {
-	rmCmd := exec.CommandContext(ctx, "git", "worktree", "remove", "--force", wt.Dir)
-	rmCmd.Dir = repoDir
-	if out, err := rmCmd.CombinedOutput(); err != nil {
-		log.Printf("daemon executor: git worktree remove %s: %s: %v", wt.Dir, out, err)
-	}
-	if deleteBranch && wt.Branch != "" {
-		brCmd := exec.CommandContext(ctx, "git", "branch", "-D", wt.Branch)
-		brCmd.Dir = repoDir
-		if out, err := brCmd.CombinedOutput(); err != nil {
-			log.Printf("daemon executor: git branch -D %s: %s: %v", wt.Branch, out, err)
-		}
-	}
 }
 
 // WorkflowStepTimeout implements engine.WorkflowStepTimeoutResolver. It
@@ -987,7 +962,8 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 				log.Printf("daemon executor: extracting results for repo %q to branch %s", p.Repo.Name, p.Worktree.Branch)
 				if _, err := d.extractResults(ctx, docker.ExtractOptions{
 					ContainerID:      session.ContainerID,
-					WorktreeDir:      p.Worktree.Dir,
+					RepoDir:          p.Repo.Path,
+					ScopedDir:        scopedRepoDir(d.projectDir, childRunID, p.Repo.Name),
 					Branch:           p.Worktree.Branch,
 					BaseSHA:          p.BaseSHA,
 					RunID:            childRunID,
@@ -1103,7 +1079,16 @@ func (d *DaemonExecutor) recordTouchedRepositories(ctx context.Context, hostRunI
 	}
 }
 
-// prepareExtractWorktrees pre-creates one extraction worktree+branch per repo
+// scopedRepoDir is the per-run bare repository results are fetched into,
+// inside the run's own directory and outside any project checkout.
+func scopedRepoDir(projectDir, runID, repoName string) string {
+	if repoName == "" {
+		repoName = "repo"
+	}
+	return filepath.Join(projectDir, ".cloche", "runs", runID, "git", repoName+".git")
+}
+
+// prepareExtractWorktrees pre-creates one extraction branch (ref only) per repo
 // the workflow extracts into, recording them on the executor under key (the
 // container id's workspaceSlot). Called once per container id, on the first
 // sub-workflow that uses it. Writes
@@ -1125,20 +1110,19 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 	for _, r := range repos {
 		baseSHA := d.resolveRepoBaseSHA(ctx, r.Path)
 		if baseSHA == "" {
-			rollbackWorktrees(ctx, prepared)
+			rollbackBranches(ctx, prepared)
 			return fmt.Errorf("could not resolve base SHA for repo %q at %s", r.Name, r.Path)
 		}
 		wt, prepErr := prepareExtractWorktreeFn(ctx, docker.PrepareOptions{
 			ProjectDir: r.Path,
 			BaseSHA:    baseSHA,
-			TargetDir:  filepath.Join(r.Path, ".gitworktrees", "cloche", branchSuffix),
 			Branch:     branchName,
 		})
 		if prepErr != nil {
-			rollbackWorktrees(ctx, prepared)
+			rollbackBranches(ctx, prepared)
 			return fmt.Errorf("preparing worktree for repo %q: %w", r.Name, prepErr)
 		}
-		log.Printf("daemon executor: prepared extract worktree at %s on branch %s (repo=%q)", wt.Dir, wt.Branch, r.Name)
+		log.Printf("daemon executor: created extract branch %s at %s in %s (repo=%q, no worktree)", wt.Branch, baseSHA, r.Path, r.Name)
 		prepared = append(prepared, repoWorktree{Repo: r, Worktree: wt, BaseSHA: baseSHA})
 	}
 	d.worktrees[key] = prepared
@@ -1146,12 +1130,16 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 	return nil
 }
 
-// rollbackWorktrees removes any worktrees that were prepared as part of a
-// multi-repo prepare batch that subsequently failed. Best-effort.
-// Calls removeExtractWorktree for each entry; errors are logged, not returned.
-func rollbackWorktrees(ctx context.Context, prepared []repoWorktree) {
+// rollbackBranches deletes the branches created for earlier repos of a
+// multi-repo prepare batch that subsequently failed, so a retry can create them
+// again. Best-effort: errors are logged, not returned.
+func rollbackBranches(ctx context.Context, prepared []repoWorktree) {
 	for _, p := range prepared {
-		removeExtractWorktree(ctx, p.Repo.Path, p.Worktree, true)
+		cmd := exec.CommandContext(ctx, "git", "update-ref", "-d", "refs/heads/"+p.Worktree.Branch)
+		cmd.Dir = p.Repo.Path
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("daemon executor: deleting branch %s in %s: %s: %v", p.Worktree.Branch, p.Repo.Path, bytes.TrimSpace(out), err)
+		}
 	}
 }
 

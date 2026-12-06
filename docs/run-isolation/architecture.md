@@ -147,10 +147,11 @@ step**, providing the input for a later resume.
 
 ## 5. Output isolation — extract, publish, close-on-publish
 
-- **Extract worktree.** The daemon replays the container's commits onto a
-  **per-run** worktree (`.gitworktrees/cloche/<run>-_default`) branched at `baseSHA`,
-  then renames it to the expected stack branch. This is existing behaviour and is the
-  output analogue of the input snapshot.
+- **Extraction.** The daemon creates a ref-only branch at `baseSHA` at run start, then
+  fetches the container's result into a **per-run** scoped bare repo
+  (`.cloche/runs/<run>/git/`), validates the tree, and commits it on the branch with a
+  compare-and-swap. No worktree is created. The branch is then renamed to the expected
+  stack branch. This is the output analogue of the input snapshot.
 - **publish-branch is ref-only.** `wrapper:.cloche/scripts/vertical-publish-branch.sh`
   uses `git branch -f` (via `rename_extracted_to`) and `git push` — it **never checks
   out the working tree** (header comment, lines 52-56). So the shared checkout stays

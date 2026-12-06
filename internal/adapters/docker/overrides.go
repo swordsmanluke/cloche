@@ -125,30 +125,23 @@ func writeOverridesManifest(ctx context.Context, containerID string, m overrides
 	return nil
 }
 
-// readContainerFile returns the content of the regular file at p inside the
-// container. A missing file yields an error wrapping fs.ErrNotExist. It is a
-// package-private hook so tests can supply content without Docker.
+// readContainerFile returns the content of the file at p inside the
+// container, read with `docker exec cat` as the container's own user. A missing
+// file yields an error wrapping fs.ErrNotExist. It is a package-private hook so
+// tests can supply content without Docker.
 var readContainerFile = func(ctx context.Context, containerID, p string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", "cp", containerID+":"+p, "-")
+	cmd := exec.CommandContext(ctx, "docker", "exec", containerID, "cat", "--", p)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
-		if strings.Contains(msg, "Could not find the file") || strings.Contains(msg, "No such container:path") {
+		if strings.Contains(msg, "No such file or directory") {
 			return nil, fmt.Errorf("%s: %w", msg, fs.ErrNotExist)
 		}
-		return nil, fmt.Errorf("docker cp %s: %s: %w", p, msg, err)
+		return nil, fmt.Errorf("reading %s from container: %s: %w", p, msg, err)
 	}
-	tr := tar.NewReader(&stdout)
-	hdr, err := tr.Next()
-	if err != nil {
-		return nil, fmt.Errorf("reading %s from container: %w", p, err)
-	}
-	if hdr.Typeflag != tar.TypeReg {
-		return nil, fmt.Errorf("%s in container is not a regular file", p)
-	}
-	return io.ReadAll(tr)
+	return stdout.Bytes(), nil
 }
 
 // readOverridesManifest fetches and parses the container's overrides
@@ -181,46 +174,4 @@ func readOverridesManifest(ctx context.Context, containerID string) (m overrides
 // inside /workspace.
 func validManifestPath(p string) bool {
 	return p != "" && !path.IsAbs(p) && path.Clean(p) == p && p != ".." && !strings.HasPrefix(p, "../")
-}
-
-// untouchedOverrides sorts the manifest's paths that fall under worktreeDir's
-// slice of /workspace (containerSubPath) into those still holding exactly
-// what the override wrote. Paths are returned relative to the worktree. Files
-// the agent edited, deleted, or replaced with a non-regular file are omitted:
-// edits are kept as deliberate, and deletions go through the normal deletion
-// handling.
-func untouchedOverrides(m overridesManifest, worktreeDir, containerSubPath string) ([]string, error) {
-	sub := strings.Trim(containerSubPath, "/")
-	if sub == "." {
-		sub = ""
-	}
-	var out []string
-	for p, want := range m.Files {
-		rel := p
-		if sub != "" {
-			if !strings.HasPrefix(p, sub+"/") {
-				continue
-			}
-			rel = strings.TrimPrefix(p, sub+"/")
-		}
-		full := filepath.Join(worktreeDir, filepath.FromSlash(rel))
-		info, err := os.Lstat(full)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		got, err := fileDigest(full)
-		if err != nil {
-			return nil, err
-		}
-		if got == want {
-			out = append(out, rel)
-		}
-	}
-	return out, nil
 }

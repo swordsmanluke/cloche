@@ -445,12 +445,12 @@ Examples:
   cloche delete abc123
 `,
 
-	"extract": `cloche extract — Extract container results to a local directory or git worktree
+	"extract": `cloche extract — Extract container results to a git branch or a local directory
 
-Copies the container's /workspace into a target directory on the host. In
-git mode (default), creates a git worktree and a branch with the extracted
-files committed on top of the run's base SHA. In --no-git mode, performs a
-plain file copy with no git operations.
+In git mode (default), creates a branch at the run's base SHA and commits the
+container's result on top of it; no worktree or directory is created. In
+--no-git mode, copies the container's /workspace into a directory with no git
+operations.
 
 The container must still exist (run with --keep-container to retain it).
 
@@ -463,16 +463,15 @@ Arguments:
 
 Flags:
   --at <dir>        Target directory (must be empty or nonexistent).
-                    Default (git mode): .gitworktrees/cloche/<runID>.
-                    Required when --no-git is set.
+                    Only with --no-git, where it is required.
   --branch <name>   Branch name to create (git mode only).
                     Default: cloche/<runID>. Ignored with --no-git.
-  --no-git          Skip worktree, branch, and commit. Only copy the
+  --no-git          Skip branch and commit. Only copy the
                     container's /workspace into <dir>. Requires --at.
 
 Output:
-  Extracted to: <absolute-target-dir>
-  Branch: <branch-name>        (omitted when --no-git)
+  Extracted to: <absolute-target-dir>   (--no-git only)
+  Branch: <branch-name>                  (omitted when --no-git)
 
 Exit codes:
   0    Extraction succeeded.

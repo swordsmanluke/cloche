@@ -7,7 +7,7 @@ This document covers the various ways to install Cloche on your machine.
 All installation methods require:
 
 - **Docker** — Cloche runs workflows in containers
-- **Git** — result extraction uses git worktrees
+- **Git** — result extraction uses git (fetch into a per-run scoped repository; no worktrees)
 
 ## Build from Source
 

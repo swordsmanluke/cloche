@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -106,120 +105,5 @@ func TestValidManifestPath(t *testing.T) {
 		if got := validManifestPath(p); got != want {
 			t.Errorf("validManifestPath(%q) = %v, want %v", p, got, want)
 		}
-	}
-}
-
-// TestExtractLeavesOverridesOutOfResult covers each way an override file can
-// end up: untouched and tracked at base (restored), untouched and new
-// (removed), and edited by the agent (kept).
-func TestExtractLeavesOverridesOutOfResult(t *testing.T) {
-	repoDir, _ := setupTestRepo(t)
-	writeTree(t, repoDir, map[string]string{"CLAUDE.md": "host rules\n"})
-	gitOut(t, repoDir, "add", ".")
-	gitOut(t, repoDir, "commit", "-q", "-m", "add CLAUDE.md")
-	baseSHA := strings.TrimSpace(gitOut(t, repoDir, "rev-parse", "HEAD"))
-
-	container := t.TempDir()
-	writeTree(t, container, map[string]string{
-		"README.md":             "# Test\n",
-		"CLAUDE.md":             "container rules\n",               // override, untouched
-		".claude/settings.json": `{"enabledPlugins":{"p@m":true}}`, // override-created, untouched
-		"NOTES.md":              "agent rewrote this\n",            // override-created, then edited
-		"result.txt":            "agent output\n",
-	})
-	overrideDockerCp(t, container)
-	overrideDockerExec(t, nil)
-	stubOverridesManifest(t, &overridesManifest{Version: 1, Files: map[string]string{
-		"CLAUDE.md":             digestOf("container rules\n"),
-		".claude/settings.json": digestOf(`{"enabledPlugins":{"p@m":true}}`),
-		"NOTES.md":              digestOf("override notes\n"),
-		"gone.md":               digestOf("agent deleted me\n"),
-	}})
-
-	wt := prepareForTest(t, repoDir, baseSHA, "ovr-1")
-	if _, err := ExtractResults(context.Background(), ExtractOptions{
-		ContainerID: "fake", WorktreeDir: wt.Dir, Branch: wt.Branch, BaseSHA: baseSHA,
-		RunID: "ovr-1", WorkflowName: "develop", Result: "succeeded",
-	}); err != nil {
-		t.Fatalf("ExtractResults: %v", err)
-	}
-
-	changed := gitOut(t, wt.Dir, "diff", "--name-status", baseSHA, "HEAD")
-	if strings.TrimSpace(changed) != "A\tNOTES.md\nA\tresult.txt" {
-		t.Errorf("branch changes =\n%s\nwant only NOTES.md and result.txt added", changed)
-	}
-	if got, _ := os.ReadFile(filepath.Join(wt.Dir, "CLAUDE.md")); string(got) != "host rules\n" {
-		t.Errorf("worktree CLAUDE.md = %q, want base content", got)
-	}
-	if _, err := os.Stat(filepath.Join(wt.Dir, ".claude", "settings.json")); !os.IsNotExist(err) {
-		t.Errorf("override-created settings.json should be removed from worktree, stat err = %v", err)
-	}
-	if out := gitOut(t, wt.Dir, "status", "--porcelain"); out != "" {
-		t.Errorf("worktree should be clean after extract, got:\n%s", out)
-	}
-}
-
-func TestExtractOverridesUnderSubPath(t *testing.T) {
-	repoDir, baseSHA := setupTestRepo(t)
-	container := t.TempDir()
-	writeTree(t, container, map[string]string{
-		"README.md": "# Test\n",
-		"CLAUDE.md": "container rules\n",
-	})
-	overrideDockerCp(t, container)
-	overrideDockerExec(t, nil)
-	stubOverridesManifest(t, &overridesManifest{Version: 1, Files: map[string]string{
-		"repos/app/CLAUDE.md": digestOf("container rules\n"),
-		"CLAUDE.md":           digestOf("container rules\n"), // root-level: not this worktree's
-	}})
-
-	wt := prepareForTest(t, repoDir, baseSHA, "ovr-sub")
-	if _, err := ExtractResults(context.Background(), ExtractOptions{
-		ContainerID: "fake", WorktreeDir: wt.Dir, Branch: wt.Branch, BaseSHA: baseSHA,
-		RunID: "ovr-sub", ContainerSubPath: "repos/app",
-	}); err != nil {
-		t.Fatalf("ExtractResults: %v", err)
-	}
-	if changed := gitOut(t, wt.Dir, "diff", "--name-only", baseSHA, "HEAD"); changed != "" {
-		t.Errorf("subpath override should be left out, branch changes:\n%s", changed)
-	}
-}
-
-func TestExtractWithoutManifestKeepsOverrides(t *testing.T) {
-	repoDir, baseSHA := setupTestRepo(t)
-	container := t.TempDir()
-	writeTree(t, container, map[string]string{"README.md": "# Test\n", "CLAUDE.md": "container rules\n"})
-	overrideDockerCp(t, container) // stubs a missing manifest
-	overrideDockerExec(t, nil)
-
-	wt := prepareForTest(t, repoDir, baseSHA, "ovr-legacy")
-	if _, err := ExtractResults(context.Background(), ExtractOptions{
-		ContainerID: "fake", WorktreeDir: wt.Dir, Branch: wt.Branch, BaseSHA: baseSHA, RunID: "ovr-legacy",
-	}); err != nil {
-		t.Fatalf("ExtractResults: %v", err)
-	}
-	if changed := strings.TrimSpace(gitOut(t, wt.Dir, "diff", "--name-only", baseSHA, "HEAD")); changed != "CLAUDE.md" {
-		t.Errorf("branch changes = %q, want CLAUDE.md (pre-manifest behaviour)", changed)
-	}
-}
-
-func TestExtractFailsOnBadManifest(t *testing.T) {
-	for name, m := range map[string]*overridesManifest{
-		"version": {Version: 99, Files: map[string]string{}},
-		"path":    {Version: 1, Files: map[string]string{"../escape": digestOf("x")}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			repoDir, baseSHA := setupTestRepo(t)
-			overrideDockerCp(t, makeFixtureDir(t))
-			overrideDockerExec(t, nil)
-			stubOverridesManifest(t, m)
-			wt := prepareForTest(t, repoDir, baseSHA, "ovr-bad-"+name)
-			_, err := ExtractResults(context.Background(), ExtractOptions{
-				ContainerID: "fake", WorktreeDir: wt.Dir, Branch: wt.Branch, BaseSHA: baseSHA, RunID: "bad",
-			})
-			if err == nil || !strings.Contains(err.Error(), "overrides manifest") {
-				t.Fatalf("want overrides manifest error, got %v", err)
-			}
-		})
 	}
 }

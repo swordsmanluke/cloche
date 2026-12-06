@@ -7,7 +7,7 @@ task loop. Each covers one step; read them in order the first time.
 2. [Create a bead task](2-create-a-bead-task.md) — the default task tracker in five minutes
 3. [Run the loop](3-run-the-loop.md) — start, watch, and stop the orchestration loop
 4. [Passing data between steps](4-passing-data-between-steps.md) — the KV store, files, and prompt templates
-5. [How changes land](5-how-changes-land.md) — worktrees, branches, and the merge step
+5. [How changes land](5-how-changes-land.md) — branches and the merge step
 6. [Swapping the task tracker](6-swapping-the-task-tracker.md) — replace beads with your own tracker
 
 ## Prerequisites

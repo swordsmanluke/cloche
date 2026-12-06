@@ -64,7 +64,9 @@ func extractRun(ctx context.Context, client pb.ClocheServiceClient, id, atDir, b
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Extracted to: %s\n", resp.TargetDir)
+	if resp.TargetDir != "" {
+		fmt.Fprintf(stdout, "Extracted to: %s\n", resp.TargetDir)
+	}
 	if resp.Branch != "" {
 		fmt.Fprintf(stdout, "Branch: %s\n", resp.Branch)
 	}

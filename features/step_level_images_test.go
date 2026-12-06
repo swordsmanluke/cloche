@@ -14,7 +14,7 @@ package features_test
 //     directory operations the real sync uses, with forced failures.
 //   - spyWorkspaceSyncer records each sync in the same event log, so a
 //     scenario can see which step each sync preceded, then runs the real one.
-//   - fakeExtractResults stands in for docker cp: it commits the extracted
+//   - fakeExtractResults stands in for the fetch: it commits the extracted
 //     container's in-memory /workspace to the real git worktree branch.
 //
 // The one exception is the L3 scenario, which runs the real sync against
@@ -281,26 +281,37 @@ func (s spyWorkspaceSyncer) Sync(ctx context.Context, owner, target string) erro
 	return s.next.Sync(ctx, owner, target)
 }
 
-// fakeExtractResults stands in for docker.ExtractResults (docker cp from the
-// container, then commit): it replaces the worktree's files with the
-// container's in-memory /workspace and commits them to the branch.
+// fakeExtractResults stands in for docker.ExtractResults: it replaces the
+// files of a temporary checkout of the result branch with the container's
+// in-memory /workspace and commits them to the branch. The checkout is the
+// fake's own device; the daemon creates none.
 func (r *simgRuntime) fakeExtractResults(_ context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
 	r.mu.Lock()
 	files := copyFiles(r.files[opts.ContainerID])
 	r.mu.Unlock()
-	entries, err := os.ReadDir(opts.WorktreeDir)
+	tmp, err := os.MkdirTemp("", "simg-extract-")
+	if err != nil {
+		return docker.ExtractResult{}, err
+	}
+	defer os.RemoveAll(tmp)
+	wt := filepath.Join(tmp, "wt")
+	if _, err := simgGit(opts.RepoDir, "worktree", "add", "--detach", wt, opts.Branch); err != nil {
+		return docker.ExtractResult{}, err
+	}
+	defer func() { _, _ = simgGit(opts.RepoDir, "worktree", "remove", "--force", wt) }()
+	entries, err := os.ReadDir(wt)
 	if err != nil {
 		return docker.ExtractResult{}, err
 	}
 	for _, e := range entries {
 		if e.Name() != ".git" {
-			if err := os.RemoveAll(filepath.Join(opts.WorktreeDir, e.Name())); err != nil {
+			if err := os.RemoveAll(filepath.Join(wt, e.Name())); err != nil {
 				return docker.ExtractResult{}, err
 			}
 		}
 	}
 	for rel, body := range files {
-		p := filepath.Join(opts.WorktreeDir, filepath.FromSlash(rel))
+		p := filepath.Join(wt, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return docker.ExtractResult{}, err
 		}
@@ -308,13 +319,18 @@ func (r *simgRuntime) fakeExtractResults(_ context.Context, opts docker.ExtractO
 			return docker.ExtractResult{}, err
 		}
 	}
-	if _, err := simgGit(opts.WorktreeDir, "add", "-A"); err != nil {
+	if _, err := simgGit(wt, "add", "-A"); err != nil {
 		return docker.ExtractResult{}, err
 	}
-	if _, err := simgGit(opts.WorktreeDir, "commit", "--allow-empty", "-m", "extract "+opts.RunID); err != nil {
+	if _, err := simgGit(wt, "commit", "--allow-empty", "-m", "extract "+opts.RunID); err != nil {
 		return docker.ExtractResult{}, err
 	}
-	return docker.ExtractResult{TargetDir: opts.WorktreeDir, Branch: opts.Branch}, nil
+	sha, err := simgGit(wt, "rev-parse", "HEAD")
+	if err != nil {
+		return docker.ExtractResult{}, err
+	}
+	_, err = simgGit(opts.RepoDir, "update-ref", "refs/heads/"+opts.Branch, strings.TrimSpace(sha))
+	return docker.ExtractResult{Branch: opts.Branch}, err
 }
 
 func simgGit(dir string, args ...string) (string, error) {

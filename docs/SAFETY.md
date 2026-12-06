@@ -149,7 +149,7 @@ exception is the run directory `.cloche/runs/<runID>`, which is bind-mounted at
 `/workspace/.cloche/runs/<runID>`.) This is a deliberate security choice:
 
 - The agent cannot modify your host filesystem directly.
-- Changes are only extracted back via `docker cp` to a git branch after the run
+- Changes are only extracted back, via a git fetch into a quarantine repository, to a git branch after the run
   completes.
 - You review the changes in a branch before merging.
 

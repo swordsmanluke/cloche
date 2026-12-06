@@ -253,18 +253,17 @@ func (w *gitHistoryWorld) writeSymlink() error {
 }
 
 func (w *gitHistoryWorld) extract() error {
-	wt, err := docker.PrepareExtractWorktree(context.Background(), docker.PrepareOptions{
-		ProjectDir: w.repo, BaseSHA: w.base,
-		TargetDir: filepath.Join(w.repo, ".gitworktrees", "cloche", "bdd"),
-		Branch:    "cloche/bdd",
+	wt, err := docker.PrepareExtractBranch(context.Background(), docker.PrepareOptions{
+		ProjectDir: w.repo, BaseSHA: w.base, Branch: "cloche/bdd",
 	})
 	if err != nil {
 		return err
 	}
 	w.wt = wt
 	w.result, err = docker.ExtractFromLocalWorkspace(context.Background(), docker.ExtractOptions{
-		ContainerID: "local", WorktreeDir: wt.Dir, Branch: wt.Branch,
+		ContainerID: "local", RepoDir: w.repo, Branch: wt.Branch,
 		BaseSHA: w.base, RunID: "bdd", WorkflowName: "develop", Result: "succeeded",
+		ScopedDir: filepath.Join(w.repo, ".cloche", "runs", "bdd", "git", "repo.git"),
 	}, w.snap)
 	return err
 }
@@ -287,9 +286,6 @@ func (w *gitHistoryWorld) expectSymlinkRefused() error {
 }
 
 func (w *gitHistoryWorld) expectNotPublished() error {
-	if _, err := os.Lstat(filepath.Join(w.wt.Dir, "leak")); err == nil {
-		return fmt.Errorf("symlink present in the extracted worktree")
-	}
 	if tree := w.git(w.repo, "ls-tree", "-r", "--name-only", w.result.Branch); strings.Contains(tree, "leak") {
 		return fmt.Errorf("symlink published on the branch: %s", tree)
 	}

@@ -104,7 +104,7 @@ func (s *ClocheServer) SetExtractResultsFn(fn func(ctx context.Context, opts doc
 
 // SetPrepareWorktreeFn overrides the worktree-preparation function for testing.
 func (s *ClocheServer) SetPrepareWorktreeFn(fn func(ctx context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error)) {
-	s.prepareWorktreeFn = fn
+	s.prepareBranchFn = fn
 }
 
 // LoopIsSubpath exposes loopIsSubpath for testing.

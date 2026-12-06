@@ -1009,13 +1009,13 @@ func TestDaemonExecutor_WorkflowStep_PreCreatesWorktree(t *testing.T) {
 	origPrepare := prepareExtractWorktreeFn
 	prepareExtractWorktreeFn = func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
 		prepareCalls++
-		return docker.ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
+		return docker.ExtractWorktree{Branch: opts.Branch}, nil
 	}
 	t.Cleanup(func() { prepareExtractWorktreeFn = origPrepare })
 
 	origExtract := extractResultsFn
 	extractResultsFn = func(_ context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
-		return docker.ExtractResult{TargetDir: opts.WorktreeDir, Branch: opts.Branch}, nil
+		return docker.ExtractResult{Branch: opts.Branch}, nil
 	}
 	t.Cleanup(func() { extractResultsFn = origExtract })
 
@@ -1077,7 +1077,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_RecordsBaseSHA(t *testing.T) {
 
 	origPrepare := prepareExtractWorktreeFn
 	prepareExtractWorktreeFn = func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
-		return docker.ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
+		return docker.ExtractWorktree{Branch: opts.Branch}, nil
 	}
 	t.Cleanup(func() { prepareExtractWorktreeFn = origPrepare })
 
@@ -1185,7 +1185,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_MultiRepo(t *testing.T) {
 	origPrepare := prepareExtractWorktreeFn
 	prepareExtractWorktreeFn = func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
 		preparedDirs = append(preparedDirs, opts.ProjectDir)
-		return docker.ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
+		return docker.ExtractWorktree{Branch: opts.Branch}, nil
 	}
 	t.Cleanup(func() { prepareExtractWorktreeFn = origPrepare })
 
@@ -1244,7 +1244,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_RollbackOnFailure(t *testing.T) 
 	prepareExtractWorktreeFn = func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
 		callCount++
 		if callCount == 1 {
-			return docker.ExtractWorktree{Dir: opts.TargetDir + "-first", Branch: opts.Branch}, nil
+			return docker.ExtractWorktree{Branch: opts.Branch}, nil
 		}
 		return docker.ExtractWorktree{}, fmt.Errorf("simulated prepare failure for beta")
 	}
@@ -1287,7 +1287,7 @@ func TestDaemonExecutor_PrepareExtractWorktrees_SingleRepoBackCompat(t *testing.
 
 	origPrepare := prepareExtractWorktreeFn
 	prepareExtractWorktreeFn = func(_ context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error) {
-		return docker.ExtractWorktree{Dir: opts.TargetDir, Branch: opts.Branch}, nil
+		return docker.ExtractWorktree{Branch: opts.Branch}, nil
 	}
 	t.Cleanup(func() { prepareExtractWorktreeFn = origPrepare })
 
