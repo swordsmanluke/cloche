@@ -18,16 +18,19 @@ The **vertical** workflow flips this around. Instead of one large pass, a featur
 built in three phases:
 
 1. **Test plan.** An agent reads the feature description and writes Gherkin/godog
-   scenarios that capture the user-facing behavior. Branch pushed to origin automatically.
+   scenarios that capture the user-facing behavior. Kept as a local branch.
 2. **Layer loop.** The feature is built in thin top-to-bottom slices. The first layer
    is the user-facing surface, with everything below it mocked. Each subsequent layer
-   replaces one set of mocks with real implementation. Branches pushed automatically;
+   replaces one set of mocks with real implementation. Each is kept as a local branch;
    a stuck layer fails the job immediately so a human can investigate.
 3. **Documentation.** After the final layer completes, an agent updates project
-   docs to reflect the new feature. Branch pushed to origin automatically.
+   docs to reflect the new feature. Kept as a local branch.
 
-Then `finalize` fast-forward-merges the entire stack into the user-specified base
-branch and deletes the stack branches from origin.
+Then `finalize` squashes the stack into one commit, lands it on the local base
+branch by fast-forward, and deletes the stack branches.
+
+The whole loop works against the **local** base branch. Nothing in it fetches
+from or pushes to a remote; only the `changelog` and `release` workflows do.
 
 ## Concepts
 
@@ -89,17 +92,17 @@ update-docs ─▶ broader-docs ─▶ publish-docs ─▶ finalize ─▶ done
 |------|------|---------|
 | `plan-feature` | agent (host) | Reads the feature task; creates the first two child layer tasks via `bd create --parent --deps`. |
 | `bdd-test-plan` | sub-workflow | Container; agent writes `.feature` files (godog) + step stubs that fail loudly; commits to `<feature>/test-plan` branch. |
-| `publish-test-plan` | script | Pushes the test-plan branch to origin. No PR, no human gate. |
+| `publish-test-plan` | script | Records the test-plan branch locally. No PR, no human gate. |
 | `record-test-plan` | script | Sets `test_plan_branch` KV so `pick-next-layer` knows L1's base. |
 | `pick-next-layer` | script | `bd list --parent <feature>`; picks topmost open child with all deps closed; sets `current_layer_id` and `current_base_branch`. |
 | `implement-layer` | sub-workflow | Container; reads layer task, implements with mocks, runs tests + self-review, commits to `<feature>/<layer-id>` branch. |
-| `publish-layer` | script | Pushes the layer branch to origin. No PR, no human gate on the happy path. |
+| `publish-layer` | script | Records the layer branch locally. No PR, no human gate on the happy path. |
 | `check-layer-status` | script | Reads `implement_status` KV. `ok` → close-layer; `stuck` → surfaces the help-needed report from `temp_file_dir/stuck-report.md` and routes to job failure. |
 | `close-layer` | script | Marks the layer task `closed` in bead. Clears layer-scoped KV. |
 | `update-docs` | sub-workflow | Container; agent updates project docs (NOT inline code comments) on `<feature>/docs` branch. |
 | `broader-docs` | sub-workflow | Container; agent updates broader project-level docs. Failure here does not block the docs branch from being published. |
-| `publish-docs` | script | Pushes the docs branch to origin. No PR, no human gate. |
-| `finalize` | script | Fetches the full branch stack, rebases the top onto the current base, fast-forward-merges base to the rebased top, pushes base, deletes all stack branches from origin, closes the feature task. |
+| `publish-docs` | script | Records the docs branch locally. No PR, no human gate. |
+| `finalize` | script | Squashes the stack to one commit, rebases it onto the current local base, bumps the version, fast-forwards local base to it (retrying if base moved), deletes the stack branches, closes the feature task. Never touches a remote. |
 
 ### `implement-vertical-layer` (container sub-workflow)
 
@@ -141,29 +144,27 @@ vertical_base_branch (e.g. main)
                  └─ vertical/<feature>/docs  — documentation
 ```
 
-Each branch is a linear descendant of the one below it. No PRs are opened during
-the run; branches are pushed straight to origin after each phase so the next
-phase's container can base off them.
+Each branch holds everything below it plus its own phase. No PRs are opened
+during the run and nothing is pushed. A container receives only the commit it
+was seeded with (local base at dispatch), so `pick-next-layer` writes the stack
+so far as `stack.patch` in the run's temp dir and the next container applies it
+on top of its seed.
 
-`finalize` performs the merge:
+`finalize` lands the stack, in a throwaway worktree:
 
 ```bash
-# rebase top-of-stack onto current base (handles base moving during the run)
-git checkout vertical/<feature>/docs
-git rebase origin/<base>
-# fast-forward base to the rebased top
-git checkout <base>
-git merge --ff-only vertical/<feature>/docs
-git push origin <base>
-# delete all stack branches from origin
-git push origin --delete vertical/<feature>/test-plan
-git push origin --delete vertical/<feature>/<L1-id>
-# ... (all layers) ...
-git push origin --delete vertical/<feature>/docs
+# one commit for the feature, cut where the stack forked off base
+git reset --soft "$(git merge-base <base> vertical/<feature>/docs)"
+git commit -m "<feature title> (<feature id>)"
+# rebase onto the current local base (handles base moving during the run)
+git rebase <base>
+# bump VERSION, then fast-forward local base; if base moved meanwhile, rebase again
+git merge --ff-only <rebased top>     # in the shared checkout
+# delete the stack branches
+git branch -D vertical/<feature>/test-plan vertical/<feature>/<L1-id> ... vertical/<feature>/docs
 ```
 
-The fast-forward captures every commit in the stack as individual commits on the
-base branch. If the rebase produces genuine conflicts (base moved incompatibly),
+The base branch gets one commit per feature plus the version bump. If the rebase produces genuine conflicts (base moved incompatibly),
 `finalize` fails loudly with instructions for manual resolution.
 
 ## Configuration
