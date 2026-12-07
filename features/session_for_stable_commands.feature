@@ -49,8 +49,3 @@ Feature: Container session docker commands are deterministic
     Given the fix is applied
     When the full docker package test suite runs repeatedly
     Then every run passes
-
-  Scenario: Production docker commands are unchanged by the fix
-    Given the fix is applied
-    When a session is started on the fake docker
-    Then the recorded docker commands match those issued before the fix

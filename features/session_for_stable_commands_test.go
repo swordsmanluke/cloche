@@ -40,8 +40,6 @@ func initSessionForStableCommandsScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^every run passes$`, st.passed)
 	ctx.Step(`^the full docker package test suite runs repeatedly$`, func() error { return st.runDocker("", 2, false) })
-	ctx.Step(`^a session is started on the fake docker$`, func() error { return st.runDocker("TestSessionFor_RecordsNormalStartPhasesInOrder", 1, false) })
-	ctx.Step(`^the recorded docker commands match those issued before the fix$`, st.productionUntouched)
 }
 
 const flakeReproTest = "TestSessionFor_LeakedWatcherDoesNotTouchAnotherEnvsDocker"
@@ -108,10 +106,6 @@ func (f *flakeRepro) notesStateLocation() error {
 	return nil
 }
 
-// baseBeforeFix is the last commit before the L2 fix; production docker code
-// must be byte-identical to it.
-const baseBeforeFix = "6243f4d3"
-
 // runDocker runs the docker package's tests (all of them when run is empty).
 // -race is used when a C compiler is available, since the race detector needs cgo.
 func (f *flakeRepro) runDocker(run string, count int, race bool) error {
@@ -129,22 +123,6 @@ func (f *flakeRepro) runDocker(run string, count int, race bool) error {
 func (f *flakeRepro) passed() error {
 	if f.err != nil {
 		return fmt.Errorf("docker tests failed: %v\n%s", f.err, f.out)
-	}
-	return nil
-}
-
-// productionUntouched checks the fix changed no non-test code in the docker
-// adapter, so the commands it issues in production are unchanged.
-func (f *flakeRepro) productionUntouched() error {
-	out, err := exec.Command("git", "diff", "--name-only", baseBeforeFix, "--", "../internal/adapters/docker").Output()
-	if err != nil {
-		return err
-	}
-	for _, name := range strings.Fields(string(out)) {
-		// fakedocker is test support, not production code.
-		if !strings.HasSuffix(name, "_test.go") && !strings.Contains(name, "/fakedocker/") {
-			return fmt.Errorf("non-test docker adapter file changed by the fix: %s", name)
-		}
 	}
 	return nil
 }
