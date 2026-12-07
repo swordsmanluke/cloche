@@ -518,6 +518,8 @@ message GetTaskResponse {
   string status = 3;
   string project_dir = 4;
   repeated AttemptSummary attempts = 5;
+  // Git branch the task's work is based on; "main" when the task sets none.
+  string base_branch = 6;
 }
 
 message GetAttemptRequest {

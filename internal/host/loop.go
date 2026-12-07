@@ -523,7 +523,10 @@ func (l *Loop) runPhased() {
 			// because the phase's KV is namespaced by it.
 			attempt := l.newAttempt(taskID)
 			attempt.Repos = taskRepos
-			if l.claimFn != nil && taskID != "" {
+			// A task whose base: label is unusable is not claimed and runs no
+			// workflow; it is recorded below as a failed attempt.
+			baseBranch, tracked, baseErr := l.baseBranchFor(taskID, taskRepos)
+			if l.claimFn != nil && taskID != "" && baseErr == nil {
 				claim, err := l.claimFn(context.Background(), l.config.ProjectDir, taskID, attempt.ID)
 				if err != nil {
 					log.Printf("orchestration loop: claim-task failed for %s task %s: %v", l.config.ProjectDir, taskID, err)
@@ -548,6 +551,10 @@ func (l *Loop) runPhased() {
 				}
 			}
 
+			if tracked && baseErr == nil {
+				baseErr = l.storeBaseBranch(taskID, baseBranch)
+			}
+
 			// Launch main in a goroutine.
 			inFlight++
 			launched++
@@ -566,6 +573,11 @@ func (l *Loop) runPhased() {
 					l.completeAttempt(aid, overallState)
 					completions <- result{state: overallState, errMsg: fmt.Sprintf("task %s failed", tid)}
 				}()
+
+				if baseErr != nil {
+					l.recordDispatchFailure(tid, ttitle, aid, taskRepos, baseErr)
+					return
+				}
 
 				// Phase 2: main — do the work.
 				mainResult, err := l.mainFn(context.Background(), l.config.ProjectDir, tid, ttitle, aid)
@@ -909,6 +921,59 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 	}
 
 	return "", "", nil, false
+}
+
+// baseBranchFor reads the picked task's base branch from the labels seen at
+// assignment and checks that it exists. tracked is false for the untracked
+// sentinel task, which carries no tracker data.
+func (l *Loop) baseBranchFor(taskID string, repos []string) (branch string, tracked bool, err error) {
+	v, ok := l.taskLabels.Load(taskID)
+	if !ok || taskID == "" {
+		return "", false, nil
+	}
+	labels, _ := v.([]string)
+	branch, err = BaseBranchFromLabels(labels)
+	if err == nil && branch != "" {
+		err = CheckBaseBranch(l.config.ProjectDir, branch, repos)
+	}
+	return branch, true, err
+}
+
+// storeBaseBranch writes the base branch onto the task record; "" clears it,
+// so removing the label takes effect.
+func (l *Loop) storeBaseBranch(taskID, branch string) error {
+	if l.taskStore == nil {
+		return nil
+	}
+	ctx := context.Background()
+	task, err := l.taskStore.GetTask(ctx, taskID)
+	if err == nil && task.BaseBranch != branch {
+		task.BaseBranch = branch
+		err = l.taskStore.SaveTask(ctx, task)
+	}
+	if err != nil {
+		return fmt.Errorf("storing base branch of task %s: %w", taskID, err)
+	}
+	return nil
+}
+
+// recordDispatchFailure leaves a failed main run carrying cause, so a dispatch
+// that never started a workflow still shows in `cloche list` and the dashboard.
+func (l *Loop) recordDispatchFailure(taskID, taskTitle, attemptID string, repos []string, cause error) {
+	log.Printf("orchestration loop: not dispatching task %s for %s: %v", taskID, l.config.ProjectDir, cause)
+	run := domain.NewRun(domain.GenerateRunID("main", attemptID), "main")
+	run.ProjectDir = l.config.ProjectDir
+	run.IsHost = true
+	run.TaskID = taskID
+	run.TaskTitle = taskTitle
+	run.AttemptID = attemptID
+	run.Repository = domain.SingleRepo(repos)
+	run.Repositories = domain.ResolveRunRepositories(run.Repository, "", nil, repos)
+	run.Start()
+	run.Fail(cause.Error())
+	if err := l.store.CreateRun(context.Background(), run); err != nil {
+		log.Printf("orchestration loop: failed to record dispatch failure of task %s: %v", taskID, err)
+	}
 }
 
 // createAttemptForTask ensures a Task record exists in the store and creates a

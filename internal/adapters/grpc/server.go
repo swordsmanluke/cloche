@@ -2582,6 +2582,7 @@ func (s *ClocheServer) GetTask(ctx context.Context, req *pb.GetTaskRequest) (*pb
 		Title:      task.Title,
 		Status:     state.Status,
 		ProjectDir: task.ProjectDir,
+		BaseBranch: task.EffectiveBaseBranch(),
 	}
 	for _, a := range task.Attempts {
 		resp.Attempts = append(resp.Attempts, &pb.AttemptSummary{

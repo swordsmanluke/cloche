@@ -23,6 +23,9 @@ const (
 	TaskSourceUserInitiated TaskSource = "user-initiated"
 )
 
+// DefaultBaseBranch is the base branch of a task that has none set.
+const DefaultBaseBranch = "main"
+
 // Task is the top-level work unit. It may come from an external task tracker
 // or be created by a manual `cloche run` invocation.
 type Task struct {
@@ -33,6 +36,18 @@ type Task struct {
 	ProjectDir string
 	CreatedAt  time.Time
 	Attempts   []*Attempt
+	// BaseBranch is the git branch the task's work is based on; empty means
+	// unset. Read it through EffectiveBaseBranch.
+	BaseBranch string
+}
+
+// EffectiveBaseBranch returns the task's base branch, or DefaultBaseBranch
+// when none is set.
+func (t *Task) EffectiveBaseBranch() string {
+	if t.BaseBranch == "" {
+		return DefaultBaseBranch
+	}
+	return t.BaseBranch
 }
 
 // DeriveStatus computes the task status from the latest attempt's result.

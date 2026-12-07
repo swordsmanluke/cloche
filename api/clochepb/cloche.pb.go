@@ -3342,12 +3342,14 @@ func (x *AttemptSummary) GetEndedAt() string {
 }
 
 type GetTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	ProjectDir    string                 `protobuf:"bytes,4,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	Attempts      []*AttemptSummary      `protobuf:"bytes,5,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TaskId     string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Title      string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Status     string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	ProjectDir string                 `protobuf:"bytes,4,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	Attempts   []*AttemptSummary      `protobuf:"bytes,5,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	// Git branch the task's work is based on; "main" when the task sets none.
+	BaseBranch    string `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3415,6 +3417,13 @@ func (x *GetTaskResponse) GetAttempts() []*AttemptSummary {
 		return x.Attempts
 	}
 	return nil
+}
+
+func (x *GetTaskResponse) GetBaseBranch() string {
+	if x != nil {
+		return x.BaseBranch
+	}
+	return ""
 }
 
 type GetAttemptRequest struct {
@@ -6866,14 +6875,16 @@ const file_cloche_proto_rawDesc = "" +
 	"\x06result\x18\x03 \x01(\tR\x06result\x12\x1d\n" +
 	"\n" +
 	"started_at\x18\x04 \x01(\tR\tstartedAt\x12\x19\n" +
-	"\bended_at\x18\x05 \x01(\tR\aendedAt\"\xb0\x01\n" +
+	"\bended_at\x18\x05 \x01(\tR\aendedAt\"\xd1\x01\n" +
 	"\x0fGetTaskResponse\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1f\n" +
 	"\vproject_dir\x18\x04 \x01(\tR\n" +
 	"projectDir\x125\n" +
-	"\battempts\x18\x05 \x03(\v2\x19.cloche.v1.AttemptSummaryR\battempts\"2\n" +
+	"\battempts\x18\x05 \x03(\v2\x19.cloche.v1.AttemptSummaryR\battempts\x12\x1f\n" +
+	"\vbase_branch\x18\x06 \x01(\tR\n" +
+	"baseBranch\"2\n" +
 	"\x11GetAttemptRequest\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x01 \x01(\tR\tattemptId\"\xb5\x01\n" +

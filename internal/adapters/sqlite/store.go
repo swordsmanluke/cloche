@@ -276,6 +276,10 @@ func migrate(db *sql.DB) error {
 	// Idempotent — ignored if column already exists.
 	db.Exec(`ALTER TABLE attempts ADD COLUMN repos TEXT NOT NULL DEFAULT ''`)
 
+	// Base branch a task's work is based on; empty means unset.
+	// Idempotent — ignored if column already exists.
+	db.Exec(`ALTER TABLE tasks ADD COLUMN base_branch TEXT NOT NULL DEFAULT ''`)
+
 	// Single-row counter behind NextAttemptID.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS attempt_id_sequence (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1146,20 +1150,20 @@ func scanLogFiles(rows *sql.Rows) ([]*ports.LogFileEntry, error) {
 
 func (s *Store) SaveTask(ctx context.Context, task *domain.Task) error {
 	_, err := s.write.ExecContext(ctx,
-		`INSERT OR REPLACE INTO tasks (id, title, source, project_dir, created_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		task.ID, task.Title, string(task.Source), task.ProjectDir, formatTime(task.CreatedAt),
+		`INSERT OR REPLACE INTO tasks (id, title, source, project_dir, created_at, base_branch)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		task.ID, task.Title, string(task.Source), task.ProjectDir, formatTime(task.CreatedAt), task.BaseBranch,
 	)
 	return err
 }
 
 func (s *Store) GetTask(ctx context.Context, id string) (*domain.Task, error) {
 	row := s.read.QueryRowContext(ctx,
-		`SELECT id, title, source, project_dir, created_at FROM tasks WHERE id = ?`, id)
+		`SELECT id, title, source, project_dir, created_at, base_branch FROM tasks WHERE id = ?`, id)
 
 	task := &domain.Task{}
 	var createdAt string
-	err := row.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt)
+	err := row.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt, &task.BaseBranch)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("task %q not found", id)
 	}
@@ -1184,10 +1188,10 @@ func (s *Store) ListTasks(ctx context.Context, projectDir string) ([]*domain.Tas
 	)
 	if projectDir == "" {
 		rows, err = s.read.QueryContext(ctx,
-			`SELECT id, title, source, project_dir, created_at FROM tasks ORDER BY created_at DESC`)
+			`SELECT id, title, source, project_dir, created_at, base_branch FROM tasks ORDER BY created_at DESC`)
 	} else {
 		rows, err = s.read.QueryContext(ctx,
-			`SELECT id, title, source, project_dir, created_at FROM tasks WHERE project_dir = ? ORDER BY created_at DESC`,
+			`SELECT id, title, source, project_dir, created_at, base_branch FROM tasks WHERE project_dir = ? ORDER BY created_at DESC`,
 			projectDir)
 	}
 	if err != nil {
@@ -1199,7 +1203,7 @@ func (s *Store) ListTasks(ctx context.Context, projectDir string) ([]*domain.Tas
 	for rows.Next() {
 		task := &domain.Task{}
 		var createdAt string
-		if err := rows.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt); err != nil {
+		if err := rows.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt, &task.BaseBranch); err != nil {
 			return nil, err
 		}
 		task.CreatedAt = parseTime(createdAt)
@@ -1237,7 +1241,7 @@ func (s *Store) ListTasksByIDs(ctx context.Context, ids []string) ([]*domain.Tas
 	inClause := strings.Join(placeholders, ",")
 
 	rows, err := s.read.QueryContext(ctx,
-		`SELECT id, title, source, project_dir, created_at FROM tasks WHERE id IN (`+inClause+`) ORDER BY created_at DESC`,
+		`SELECT id, title, source, project_dir, created_at, base_branch FROM tasks WHERE id IN (`+inClause+`) ORDER BY created_at DESC`,
 		args...)
 	if err != nil {
 		return nil, err
@@ -1248,7 +1252,7 @@ func (s *Store) ListTasksByIDs(ctx context.Context, ids []string) ([]*domain.Tas
 	for rows.Next() {
 		task := &domain.Task{}
 		var createdAt string
-		if err := rows.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt); err != nil {
+		if err := rows.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt, &task.BaseBranch); err != nil {
 			return nil, err
 		}
 		task.CreatedAt = parseTime(createdAt)

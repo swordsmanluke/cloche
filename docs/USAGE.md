@@ -411,10 +411,35 @@ object:
 | `title` | no | Short summary |
 | `description` | no | Full description |
 | `metadata` | no | Arbitrary key-value pairs |
+| `repos` | no | Repository names the task needs (see [Repository Declarations](#repository-declarations)) |
+| `priority` | no | `0` is the most urgent |
+| `labels` | no | Tracker labels, e.g. `urgent` or [`base:<branch>`](#task-base-branch) |
 
 The daemon picks the first task with status `open` and runs `main` with that task's
 ID set in `CLOCHE_TASK_ID`. Tasks are deduplicated within a timeout window to prevent
 rapid reassignment of the same task.
+
+### Task base branch
+
+Label a tracker task `base:<branch>` (with beads: `bd label add <id> base:release/1.x`)
+to set the git branch its work is based on. `cloche status <task-id>` shows it; with no
+label it is `main`. Your `list-tasks` workflow must pass the task's `labels` through: the
+`beads-tasks` and `github-tasks` modules do, but the `get-tasks.py` that `cloche init`
+generates does not until you add `"labels": task.get("labels") or []` to the object it prints.
+
+The task loop reads the label each time it dispatches the task, so changing or removing it
+takes effect on the next dispatch. `cloche run --issue <id>` leaves the stored value alone.
+
+When set, the branch must exist locally or as `origin/<branch>` (nothing is fetched) in
+each repository the task lists in `repos`, in every `[[repositories]]` entry when it lists
+none, or in the project directory when none are configured. A missing branch, an invalid
+branch name or a second `base:` label fails the dispatch: no `claim-task` or `main` step
+runs, there is no fallback to another branch, and the attempt is recorded as failed with
+the reason (`cloche poll <task-id>` prints it in full). It counts as a failed attempt for `stop_on_error` and
+`max_consecutive_failures`. The task keeps its previously stored base branch.
+
+The base branch is recorded and checked only: runs do not yet start from it or merge
+into it.
 
 ### Host Workflow Example
 
@@ -1228,7 +1253,7 @@ status for that task. With a step ID and `--input`, prints the input that step r
 
 | Argument | Output |
 |----------|--------|
-| Task ID | Task status, title, project, latest attempt ID, result, end timestamp, and total tokens consumed across all attempts (omitted if no usage data). When the task is `waiting` at a poll step, also shows the step name, time since last poll, and poll count (e.g. `Waiting: code-review — last polled 4m ago (3 polls)`). When the run has an open help thread (`clo ask` / `ask_user` blocked awaiting a reply), also shows `Pending question: <title> (<channel>/<name>)` — this can appear even while the run is otherwise `running`. When a help-channel ask went unanswered past `park_after`, shows `parked — awaiting reply: <title> (<channel>/<name>)`; reply with `cloche threads reply <channel>/<name> ...` to resume. |
+| Task ID | Task status, title, base branch (`Base:    <branch>`, the git branch the task's work is based on; `main` when none is set. Set another with a [`base:<branch>` label](#task-base-branch)), project, latest attempt ID, result, end timestamp, and total tokens consumed across all attempts (omitted if no usage data). When the task is `waiting` at a poll step, also shows the step name, time since last poll, and poll count (e.g. `Waiting: code-review — last polled 4m ago (3 polls)`). When the run has an open help thread (`clo ask` / `ask_user` blocked awaiting a reply), also shows `Pending question: <title> (<channel>/<name>)` — this can appear even while the run is otherwise `running`. When a help-channel ask went unanswered past `park_after`, shows `parked — awaiting reply: <title> (<channel>/<name>)`; reply with `cloche threads reply <channel>/<name> ...` to resume. |
 | _(none)_ | Daemon version, web dashboard status (`Web: http://<addr>` if up, or `Web: DOWN (<error>)` if configured but its listener is down), run statistics (past hour), active tasks with attempt IDs and in-progress runs shown as composite IDs (e.g. `cloche-1234:aj19:main`), a "Needs you" section (see below), and per-agent token burn rate for the last hour (omitted if no usage data). In a project directory, also shows project name, concurrency, loop state, a `Slots: <busy>/<max> busy · <queued> queued` line reporting orchestration loop concurrency-slot usage, and the count of resumable (parked) runs. The web dashboard line is omitted entirely if the dashboard isn't configured (`CLOCHE_HTTP`/`[daemon] http` unset). |
 
 | Flag | Description |

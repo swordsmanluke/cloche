@@ -19,6 +19,10 @@ lines to stdout, one JSON object per line:
 - `status` — only `"open"` tasks are dispatched (other statuses: `in-progress`,
   `closed`).
 - `title` / `description` — whatever your prompt-building step needs.
+- `labels` (optional) — array of tracker labels. `base:<branch>` records the
+  task's base branch; the dispatch fails if that branch doesn't exist. Runs
+  don't start from it or merge into it yet. The generated `get-tasks.py` does
+  not emit `labels`.
 - Print nothing (exit 0) when there's no ready work — the loop idles.
 - Exit non-zero only for real errors; that surfaces as a `list-tasks` failure.
 

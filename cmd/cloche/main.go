@@ -518,6 +518,10 @@ func cmdStatusTaskLatest(ctx context.Context, client pb.ClocheServiceClient, tas
 	if resp.Title != "" {
 		fmt.Printf("Title:   %s\n", resp.Title)
 	}
+	// Empty only when the daemon predates base_branch; it applies the default.
+	if resp.BaseBranch != "" {
+		fmt.Printf("Base:    %s\n", resp.BaseBranch)
+	}
 	fmt.Printf("Status:  %s\n", colorStatus(resp.Status))
 	if resp.ProjectDir != "" {
 		fmt.Printf("Project: %s\n", resp.ProjectDir)

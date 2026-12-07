@@ -2254,3 +2254,25 @@ func TestSaveAttempt_NoReposReadsBackEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.Repos)
 }
+
+func TestTaskBaseBranchRoundTrip(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: "t1", ProjectDir: "/p", BaseBranch: "release/1.x"}))
+
+	got, err := store.GetTask(ctx, "t1")
+	require.NoError(t, err)
+	assert.Equal(t, "release/1.x", got.BaseBranch)
+	for _, dir := range []string{"", "/p"} {
+		all, err := store.ListTasks(ctx, dir)
+		require.NoError(t, err)
+		require.Len(t, all, 1)
+		assert.Equal(t, "release/1.x", all[0].BaseBranch)
+	}
+	byID, err := store.ListTasksByIDs(ctx, []string{"t1"})
+	require.NoError(t, err)
+	require.Len(t, byID, 1)
+	assert.Equal(t, "release/1.x", byID[0].BaseBranch)
+}
