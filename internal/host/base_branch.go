@@ -32,13 +32,36 @@ func BaseBranchFromLabels(labels []string) (string, error) {
 		return "", fmt.Errorf("task has more than one %s label (%s); keep only one", BaseBranchLabelPrefix, strings.Join(found, ", "))
 	}
 	branch := strings.TrimPrefix(found[0], BaseBranchLabelPrefix)
-	// check-ref-format accepts refs/heads/-x and refs/heads/HEAD, which
-	// `git branch` refuses.
-	if strings.HasPrefix(branch, "-") || branch == "HEAD" ||
-		exec.Command("git", "check-ref-format", "refs/heads/"+branch).Run() != nil {
+	if !validBranchName(branch) {
 		return "", fmt.Errorf("label %q: %q is not a valid git branch name", found[0], branch)
 	}
 	return branch, nil
+}
+
+// ResolveBaseBranch returns a task's base branch from its list-tasks
+// base_branch field and its labels, or "" when neither sets one. An empty
+// field defers to the label. Bad labels (see BaseBranchFromLabels) are an error
+// even when the field is set, as are a field and a label that disagree.
+func ResolveBaseBranch(field string, labels []string) (string, error) {
+	labelled, err := BaseBranchFromLabels(labels)
+	if err != nil || field == "" {
+		return labelled, err
+	}
+	if labelled != "" && labelled != field {
+		return "", fmt.Errorf("task's base_branch field %q and label %q name different branches; make them agree or drop one", field, BaseBranchLabelPrefix+labelled)
+	}
+	if !validBranchName(field) {
+		return "", fmt.Errorf("base_branch field: %q is not a valid git branch name", field)
+	}
+	return field, nil
+}
+
+// validBranchName reports whether git accepts name for a branch.
+func validBranchName(name string) bool {
+	// check-ref-format accepts refs/heads/-x and refs/heads/HEAD, which
+	// `git branch` refuses.
+	return !strings.HasPrefix(name, "-") && name != "HEAD" &&
+		exec.Command("git", "check-ref-format", "refs/heads/"+name).Run() == nil
 }
 
 // CheckBaseBranch verifies that branch exists, as a local branch or as

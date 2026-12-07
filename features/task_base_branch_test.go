@@ -193,6 +193,11 @@ func (w *baseBranchWorld) dispatch() error {
 	if err != nil {
 		return err
 	}
+	return w.dispatchLine(line)
+}
+
+// dispatchLine is dispatch over a list-tasks line given as raw JSON.
+func (w *baseBranchWorld) dispatchLine(line []byte) error {
 	if err := os.WriteFile(filepath.Join(w.project, ".cloche", "tasks.jsonl"), append(line, '\n'), 0o644); err != nil {
 		return err
 	}

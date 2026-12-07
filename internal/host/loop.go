@@ -143,6 +143,7 @@ type Loop struct {
 	onAttemptFailed     func(projectDir, taskID string) // optional; notified when a task's attempt fails
 	onTaskResult        func(TaskResult)                // optional; notified when a task finishes, fails or parks
 	taskLabels          sync.Map                        // task id -> []string labels seen at assignment
+	taskBaseFields      sync.Map                        // task id -> string base_branch field seen at assignment
 	launchGate          func() bool                     // optional; true holds back new launches (budget cap)
 	gateLogged          atomic.Bool
 	emergencyOverflow   atomic.Bool // urgent tasks launch even while the launch gate holds
@@ -523,7 +524,7 @@ func (l *Loop) runPhased() {
 			// because the phase's KV is namespaced by it.
 			attempt := l.newAttempt(taskID)
 			attempt.Repos = taskRepos
-			// A task whose base: label is unusable is not claimed and runs no
+			// A task whose base branch is unusable is not claimed and runs no
 			// workflow; it is recorded below as a failed attempt.
 			baseBranch, tracked, baseErr := l.baseBranchFor(taskID, taskRepos)
 			if l.claimFn != nil && taskID != "" && baseErr == nil {
@@ -916,6 +917,7 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 		}
 		l.dedup[task.ID] = now
 		l.taskLabels.Store(task.ID, append([]string(nil), task.Labels...))
+		l.taskBaseFields.Store(task.ID, task.BaseBranch)
 		log.Printf("orchestration loop: assigned task %s for %s", task.ID, l.config.ProjectDir)
 		return task.ID, task.Title, task.Repos, true
 	}
@@ -923,8 +925,8 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 	return "", "", nil, false
 }
 
-// baseBranchFor reads the picked task's base branch from the labels seen at
-// assignment and checks that it exists. tracked is false for the untracked
+// baseBranchFor resolves the picked task's base branch from the base_branch
+// field and labels seen at assignment and checks that it exists. tracked is false for the untracked
 // sentinel task, which carries no tracker data.
 func (l *Loop) baseBranchFor(taskID string, repos []string) (branch string, tracked bool, err error) {
 	v, ok := l.taskLabels.Load(taskID)
@@ -932,7 +934,9 @@ func (l *Loop) baseBranchFor(taskID string, repos []string) (branch string, trac
 		return "", false, nil
 	}
 	labels, _ := v.([]string)
-	branch, err = BaseBranchFromLabels(labels)
+	f, _ := l.taskBaseFields.Load(taskID)
+	field, _ := f.(string)
+	branch, err = ResolveBaseBranch(field, labels)
 	if err == nil && branch != "" {
 		err = CheckBaseBranch(l.config.ProjectDir, branch, repos)
 	}
@@ -940,7 +944,7 @@ func (l *Loop) baseBranchFor(taskID string, repos []string) (branch string, trac
 }
 
 // storeBaseBranch writes the base branch onto the task record; "" clears it,
-// so removing the label takes effect.
+// so removing the field or label takes effect.
 func (l *Loop) storeBaseBranch(taskID, branch string) error {
 	if l.taskStore == nil {
 		return nil

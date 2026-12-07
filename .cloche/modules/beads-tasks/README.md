@@ -7,7 +7,7 @@ standard task-management contract; see `docs/modules.md`.
 
 | Workflow | `kv:` | `out:` | Behavior |
 |---|---|---|---|
-| `list-tasks` | — | `tasks_path` | Writes ready, open, non-epic tasks as JSONL. A task is ready when it carries the `ready` label (`bd update <id> --add-label ready`), `bd` considers it ready, and every closed dependency has a succeeded cloche run. |
+| `list-tasks` | — | `tasks_path` | Writes ready, open, non-epic tasks as JSONL. A task is ready when it carries the `ready` label (`bd update <id> --add-label ready`), `bd` considers it ready, and every closed dependency has a succeeded cloche run. A task with exactly one `base:<branch>` label also gets `base_branch`. |
 | `claim-task` | `task_id` | `task_title`, `task_body_path` | Sets the task `in_progress`. A closed task sets `claim_status = unavailable` and fails. |
 | `close-task` | `task_id` | — | `bd close`. |
 | `release-task` | `task_id` | — | Sets the task back to `open`. |

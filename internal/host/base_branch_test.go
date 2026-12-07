@@ -33,6 +33,38 @@ func TestBaseBranchFromLabels(t *testing.T) {
 	}
 }
 
+func TestResolveBaseBranch(t *testing.T) {
+	for _, tc := range []struct {
+		field  string
+		labels []string
+		want   string
+	}{
+		{"", nil, ""},
+		{"", []string{"base:a"}, "a"},
+		{"a", []string{"ready"}, "a"},
+		{"a", []string{"base:a"}, "a"},
+	} {
+		got, err := ResolveBaseBranch(tc.field, tc.labels)
+		require.NoError(t, err, tc)
+		assert.Equal(t, tc.want, got, tc)
+	}
+
+	for _, tc := range []struct {
+		field  string
+		labels []string
+	}{
+		{"-x", nil},
+		{"HEAD", nil},
+		{" a", nil},
+		{"a", []string{"base:b"}},
+		{"a", []string{"base:"}},
+		{"a", []string{"base:a", "base:b"}},
+	} {
+		_, err := ResolveBaseBranch(tc.field, tc.labels)
+		assert.Error(t, err, tc)
+	}
+}
+
 func baseTestRepo(t *testing.T, dir string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, 0o755))

@@ -311,6 +311,10 @@ expects zero or more JSON objects on stdout, one task per line:
 
     {"id": "...", "title": "...", "description": "...", "status": "open"}
 
+Optional "labels" and "base_branch" are passed along too: a bd label
+base:<branch> sets the task's base branch. With several base: labels
+base_branch is left off and the daemon rejects the task.
+
 Only tasks with status "open" are dispatched. To use a different tracker
 (GitHub Issues, Jira, Linear, ...), replace this script with one that emits
 the same JSONL — see .cloche/docs/init/6-swapping-the-task-tracker.md.
@@ -366,12 +370,18 @@ for task in json.loads(ready.stdout or "[]"):
             break
 
     if not blocked:
-        print(json.dumps({
+        labels = task.get("labels") or []
+        item = {
             "id": task["id"],
             "title": task.get("title", ""),
             "description": task.get("description", ""),
             "status": "open",
-        }))
+            "labels": labels,
+        }
+        bases = [label[len("base:"):] for label in labels if label.startswith("base:")]
+        if len(bases) == 1:
+            item["base_branch"] = bases[0]
+        print(json.dumps(item))
 `
 
 var claimTaskPyScript = `#!/usr/bin/env python3

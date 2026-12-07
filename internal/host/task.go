@@ -32,6 +32,9 @@ type Task struct {
 	// list-tasks output carries none. Labels are the tracker labels.
 	Priority *int     `json:"priority,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
+	// BaseBranch is the git branch the task's work is based on; empty defers
+	// to the base:<branch> label. Resolve it with ResolveBaseBranch.
+	BaseBranch string `json:"base_branch,omitempty"`
 }
 
 // UrgentLabel is the label create-task sets on a task made from an urgent

@@ -59,6 +59,7 @@ object with the following fields:
 | `metadata` | no | Arbitrary key-value pairs |
 | `repos` | no | `[[repositories]]` names this task needs in its containers; omit for all (see [Repository Declarations](#repository-declarations)) |
 | `labels` | no | Tracker labels; `base:<branch>` sets the task's [base branch](USAGE.md#task-base-branch) |
+| `base_branch` | no | The task's [base branch](USAGE.md#task-base-branch); empty or omitted defers to the `base:` label, and naming a different branch than the label fails the dispatch |
 
 The daemon picks the first task with status `open` (or empty, for backward
 compatibility) and runs `main` with that task ID. Tasks are deduplicated within a

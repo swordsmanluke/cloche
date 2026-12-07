@@ -5,6 +5,8 @@
 #   1. bd considers it ready (open, not blocked/deferred)
 #   2. It carries the "ready" label (so tickets can exist without being run)
 #   3. All its closed dependencies have a succeeded cloche run
+# A task with exactly one base:<branch> label also gets "base_branch". With
+# several it gets none, and the daemon rejects it from the labels.
 set -uo pipefail
 
 out="$PWD/.cloche/runs/list-tasks.jsonl"
@@ -25,7 +27,8 @@ fi
 task_count=$(echo "$json" | jq 'length')
 
 for (( i=0; i<task_count; i++ )); do
-  task=$(echo "$json" | jq -c ".[$i]")
+  task=$(echo "$json" | jq -c ".[$i]"' | [(.labels // [])[] | select(startswith("base:")) | ltrimstr("base:")] as $bases
+    | if ($bases | length) == 1 then .base_branch = $bases[0] else . end')
   task_id=$(echo "$json" | jq -r ".[$i].id")
 
   # Get closed dependency IDs
