@@ -85,6 +85,56 @@ With `NO_INIT_SCRIPT=1`, or when no unit or script is installed, `make install`
 never touches the service manager: it stops the daemon with `cloche shutdown`
 and starts it with `nohup`, as before.
 
+#### Extra environment variables for cloched (systemd only)
+
+To give the service more environment variables, write them to
+`~/.config/cloche/env` in the home of the user `cloched` runs as. The file is
+optional: `make install` never creates or changes it, and `cloched` starts
+without it. Only systemd installs read it; init.d installs do not.
+
+The file is not shell. Write one `KEY=value` per line, with no `export` and no
+`$VAR` expansion (`$HOME` is not replaced, so write paths in full). Lines
+starting with `#` are comments.
+
+```
+# ~/.config/cloche/env
+PROJECT_REGION=eu
+PROJECT_CACHE_DIR=/home/alice/.cache/project
+```
+
+Values in the file override the installer's `HOME` and `PATH`: systemd applies
+`EnvironmentFile=` over `Environment=`, whatever the line order in the unit.
+A `PATH=` line replaces the whole `PATH`, so include `$PREFIX/bin` and every
+other directory `cloched` needs, written out in full.
+
+Restart `cloched` after editing the file:
+
+```
+sudo systemctl restart cloched
+```
+
+Use `systemctl` for this: `cloche shutdown --restart` starts `cloched` outside
+systemd, which does not read the file.
+
+**Existing installs:** `make install` leaves an existing unit untouched, so a
+unit written by an earlier version does not load the file. Either add this line
+to the `[Service]` section of `/etc/systemd/system/cloched.service`, replacing
+`<home>` with that user's home directory:
+
+```
+EnvironmentFile=-<home>/.config/cloche/env
+```
+
+then reload systemd and restart:
+
+```
+sudo systemctl daemon-reload
+sudo systemctl restart cloched
+```
+
+Or remove the unit as described below (which includes `daemon-reload`) and run
+`make install` again to regenerate it.
+
 #### Disabling or removing the service
 
 systemd:

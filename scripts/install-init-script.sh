@@ -27,6 +27,15 @@
 #   install-init-script.sh start     start cloched through the service manager
 # stop/start use sudo when not root and exit non-zero on failure.
 #
+# Extra environment for cloched (systemd only):
+#   The generated unit loads ~/.config/cloche/env from the home of the user
+#   cloched runs as. The file is optional: this script never creates or changes
+#   it, and cloched starts without it. It uses systemd EnvironmentFile= syntax:
+#   KEY=value lines, not shell (no "export", no $VAR expansion). Its values
+#   OVERRIDE the installer's HOME and PATH: systemd applies EnvironmentFile=
+#   over Environment= whatever the line order. The init.d script has no
+#   equivalent and does not read the file.
+#
 # Environment:
 #   PREFIX            install prefix; cloched is $PREFIX/bin/cloched
 #   NO_INIT_SCRIPT    opt-out (see above)
@@ -118,6 +127,7 @@ Type=simple
 User=$1
 ${group_line}Environment="HOME=$2"
 Environment="PATH=$3"
+EnvironmentFile=-$2/.config/cloche/env
 WorkingDirectory=$2
 ExecStart=$CLOCHED_BIN
 Restart=on-failure

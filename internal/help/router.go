@@ -150,12 +150,30 @@ func (r *Router) Ask(ctx context.Context, p AskParams) (AskResult, error) {
 		r.mu.Unlock()
 		return AskResult{}, fmt.Errorf("run %s already has an open ask pending; wait for the reply or fold your question into it", p.RunID)
 	}
+	// Claim the run's slot under the same lock as the check, so a concurrent
+	// ask cannot slip in while this one is being persisted.
+	replyCh := make(chan string, 1)
+	pa := &pendingAsk{replyCh: replyCh}
+	r.pending[p.RunID] = pa
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		// Reply frees the slot early; don't remove a later ask's claim.
+		if r.pending[p.RunID] == pa {
+			delete(r.pending, p.RunID)
+		}
+		r.mu.Unlock()
+	}()
 
 	thread, err := r.resolveOrCreateThread(ctx, p)
 	if err != nil {
 		return AskResult{}, err
 	}
+
+	// Set before the question is persisted, so a quick reply finds this ask.
+	r.mu.Lock()
+	pa.threadID = thread.ID
+	r.mu.Unlock()
 
 	msg := &domain.HelpMessage{
 		ID:        domain.GenerateHelpMessageID(),
@@ -166,23 +184,14 @@ func (r *Router) Ask(ctx context.Context, p AskParams) (AskResult, error) {
 		AskKey:    effectiveKey,
 		CreatedAt: time.Now(),
 	}
-	if err := r.store.AppendMessage(ctx, msg); err != nil {
-		return AskResult{}, fmt.Errorf("help: append message: %w", err)
-	}
+	// State first: a reply to the appended question must not be overwritten.
 	if err := r.store.SetThreadState(ctx, thread.ID, domain.ThreadStateAwaitingUser); err != nil {
 		return AskResult{}, fmt.Errorf("help: set thread state: %w", err)
 	}
+	if err := r.store.AppendMessage(ctx, msg); err != nil {
+		return AskResult{}, fmt.Errorf("help: append message: %w", err)
+	}
 	r.notifyChanged(p.RunID)
-
-	replyCh := make(chan string, 1)
-	r.mu.Lock()
-	r.pending[p.RunID] = &pendingAsk{threadID: thread.ID, replyCh: replyCh}
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		delete(r.pending, p.RunID)
-		r.mu.Unlock()
-	}()
 
 	r.postToChannels(*thread, *msg)
 
