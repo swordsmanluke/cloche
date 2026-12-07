@@ -17,6 +17,118 @@
 - `50db20b` Added the BDD test plan and `features/group_binds` scenarios for group binds and bind settings.
 - `fc029023` Added `features/ask_user_park.feature` (steps pending) for the ask_user park-before-timeout fix.
 
+## v3.40.1 — 2026-12-07
+
+### Breaking
+
+- `db302ec` Containers are seeded by a git push of the base commit; the snapshot and live-tree fallback are removed, so uncommitted and untracked files no longer arrive. Migration: commit them or list them in `.clocheinclude`; images need git 1.9+.
+- `ea06eaa` Results are extracted with git fetch and the daemon creates no worktree; `cloche extract --at` now requires `--no-git`. Migration: use the `merge` module or create a worktree from `child_branch`.
+- `6840fda` Containers get only the base commit unless the workflow asks for full history. Migration: set `git_history = "full"` on steps that need history.
+
+### Features
+
+- `d6108d5` `git_history = "full"` workflows now deepen a shallow workspace in place before their first step.
+- `76532a6` Files named by `.clocheinclude` are copied into the container and recorded in the overrides manifest.
+- `43804f7` Add `.clocheinclude` pattern handling, with `cloche validate` and `cloche doctor` warnings.
+- `62a0146` The `merge` module resolves conflicts in an on-demand worktree with a `fix-merge` agent step; `cloche doctor` requires host git 2.38+.
+- `5b2a33a` Add the bundled `merge` module (`merge-result`, `discard-result`) and use it in the `cloche init` scaffold in place of the merge and cleanup scripts.
+- `d04a6a9` Add the `git_history` step key (`"shallow"` or `"full"`).
+- `8569e92` Record per-phase container start-up timings and persist them with the run.
+- `247779c` Support `service` blocks: per-attempt network, readiness polling and teardown.
+- `bcb5571` `container { image }` accepts `{{ $key }}` read from the run's KV store.
+- `c2ffa5a` Steps can set their own `container { image }`, with `/workspace` synced between containers.
+- `ca7b6fd` Add named `image` blocks with per-image builds and image selection.
+- `7081f2d` `make install` registers `cloched` as a systemd or init.d service (`NO_INIT_SCRIPT=1` skips).
+
+### Fixes
+
+- `09898a4` Daemon shutdown cancels host runs and stops within a bounded time instead of waiting on them.
+- `92cbd19` Release tasks claimed by orphaned loop runs at daemon startup via `release-task`.
+- `b6bec7d` Detect a DRA agent container exiting and clean up its egress sidecar and network.
+- `3968494` `cloche stop` on a DRA wake-up now frees the DRA without a daemon restart.
+- `9113db6` DRA containers reach the daemon HTTP API through the egress sidecar; `cloche doctor` warns if the listener is unreachable.
+
+### UI/UX
+
+- `981b382` `cloche shutdown --force` prints the IDs of cancelled runs; the help text also says container runs are cancelled, which `docs/USAGE.md` contradicts (uncertain — please review).
+
+### Internal
+
+- `0d4c246` Drop a feature scenario that diffed the tree against a hard-coded commit.
+- `31e56be` Document the vertical workflow as four re-runnable host workflows.
+- `346494b` Fix a flaky Docker-command timing test.
+- `f121df0` Document that the vertical workflow lands on local main without a remote.
+- `3223e9e` Document DRA egress network teardown order and leak check.
+- `2cd6cd8` Comment intentionally ignored errors in the Docker adapter.
+- `2c1759b` Handle a swallowed Setenv error in network cleanup test steps.
+- `3eec9fa` Add test plan for the DRA wake network leak.
+- `b7def19` Document the `.clocheinclude` copy into containers.
+- `b62b3b2` Add test plan for `.clocheinclude`.
+- `62142ef` Document the `cloche doctor` host git check.
+- `b678003` Add test plan for the merge module.
+- `1328e4b` Align the git transport design's build order with the filed issues.
+- `a763f85` Update AGENTS.md: commit locally, push only when asked.
+- `aeb6809` Git transport design: keep the tar writer for `.clocheinclude`.
+- `f2804a8` Git transport design: apply `.clocheinclude` rulings.
+- `b339299` Git transport design: add `.clocheinclude`.
+- `868574f` Git transport design: history on demand.
+- `9d6b205` Git transport design: merge module and no daemon worktree.
+- `b582620` Add the git transport design doc.
+- `9d0e45a` Multitenant design part 4: tenant administration (design only).
+- `ad72992` Remove a stale status note from the `git_history` docs.
+- `869ba2c` Add test plan for shallow clone; this commit also deletes the start-up speed-ups from `6535942` and `7ac283b` (uncertain — please review).
+- `eba2b97` Document container start-up speed-ups that are no longer in the code (uncertain — please review).
+- `6535942` Cache image freshness, poll normal runs faster and overlap DRA egress setup; later removed by `869ba2c`, so not in this release (uncertain — please review).
+- `7ac283b` Collapse a duplicate start-archive wrapper; the start-archive code was later removed by `869ba2c`.
+- `7dd4be7` Add test plan for container start-up speed-ups.
+- `4f10c55` Document per-phase start-up timings.
+- `a83cb28` Clean up the start-timings code and log a swallowed error.
+- `146b172` Add test plan for start-up timings; this commit also deletes the orphaned-service startup sweep (uncertain — please review).
+- `4918fcf` Document the `install-init-script` PREFIX default under sudo.
+- `e62dff1` Default the new `install-init-script` PREFIX to the installing user's home under sudo.
+- `07b782c` Surface a sandbox cleanup error in an install-script test.
+- `9559e7b` Add test plan for the install-script sudo PREFIX bug.
+- `93d387f` Document a startup sweep of orphaned services that is no longer in the code (uncertain — please review).
+- `139d25d` Sweep orphaned services and networks at daemon startup; later removed by `146b172`, so not in this release (uncertain — please review).
+- `1c9d07e` Remove a stub-only test for the service sweep.
+- `926b7ee` Add test plan for the service sweep.
+- `8103d53` Document support service cleanup.
+- `b1d65cb` Add test plan for support services.
+- `fe6b664` Document bounded daemon shutdown.
+- `b2c3ba2` Add test plan for bounded shutdown.
+- `af66b5f` Document releasing orphaned task claims at startup.
+- `16b6f22` Drop an unused return value from orphaned-task release.
+- `ebef0d9` Add test plan for orphaned-task release.
+- `3aa70a6` Add test plan for DRA container exit.
+- `b524e7b` Multitenant design part 3: remote workflow runners (design only).
+- `f74726a` Document KV-templated image names.
+- `fc16ce2` Handle run-status write errors on resume.
+- `62c1c50` Add test plan for KV-templated image names.
+- `7299649` Document step-level images.
+- `b3f3492` Add a real-Docker test harness for workspace sync.
+- `128881b` Add a pending workspace sync scenario.
+- `0534749` Add test plan for step-level images.
+- `c4c3a85` Document named image blocks.
+- `d7e78fc` Add test plan for named image blocks.
+- `0e071ef` Multitenant design part 2: roles, authentication and API keys (design only).
+- `936363e` Multitenant design part 1: tenancy model (design only).
+- `57af336` Add the multiple images and support services design doc.
+- `b428a15` Add the monorepo subset design doc.
+- `0fcf82b` Document that stopping a DRA wake-up frees the DRA.
+- `5b7bd2c` Add test plan for stopping a DRA wake-up.
+- `eadc785` Add the container start-up speed design doc.
+- `22ee570` Document boot-time registration of `cloched`.
+- `5b3f959` Intermediate dry-run version of the service install.
+- `946954f` Add test plan for boot registration; this commit also reverts the DRA symlink lock-down fix from `b218f6c` (uncertain — please review).
+- `0524941` Document DRA access to the HTTP API.
+- `c9f5f1c` Clean up the DRA wake test harness.
+- `7017bab` Add test plan for DRA HTTP API access.
+- `7e4f72f` Document DRA symlink lock-down, which is no longer in the code (uncertain — please review).
+- `3c3d74d` Drop a duplicated lock-down test.
+- `b218f6c` Lock project symlinks as links so dangling links don't block DRA start; reverted by `946954f`, so not in this release (uncertain — please review).
+- `f72dd0e` Add test plan for DRA lock-down with dangling symlinks.
+- `a685d67` Skip changelogs in a feature-test source scan.
+
 ## v3.35.8 — 2026-11-20
 
 ### Features

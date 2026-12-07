@@ -13,6 +13,31 @@
 - `ask_user` no longer returns a timeout to Claude agents after ~60s, before `park_after` can park the run: blocking `tools/call` requests on `/mcp` now reply as an SSE stream with 15s keepalives when the client accepts `text/event-stream`.
 - `cloche stop` on a DRA wake-up left the DRA refused as "already running" until a daemon restart. A stopped wake-up now starts no fallback session, records `cancelled` (or `parked`) in `dra-sessions.json`, and frees the DRA once its container teardown and `notes.md` copy-back finish, or after 2 minutes if the teardown hangs (its late copy-back is then dropped).
 
+## v3.40.1 — 2026-12-07
+
+### Breaking changes
+
+- Containers could be seeded from the live working tree, carrying in files that were not part of the base commit. The host now pushes the base commit into the container with git, so uncommitted changes and untracked files never arrive, a failed push fails the run, and images need git 1.9 or newer. Migration: commit what runs need, or list untracked files (never credentials) in `.clocheinclude`, moving any `.clocheignore` negations for untracked paths there.
+- The daemon no longer creates `.gitworktrees/cloche/<suffix>` for run results; the result is only the branch named by `child_branch`, and `cloche extract --at <dir>` is rejected without `--no-git`. Host scripts that read that worktree will fail. Migration: run `cloche module add merge` and call `merge-result` / `discard-result`, or create your own worktree from `child_branch` ([migration table](docs/modules.md#migrating-from-the-daemons-worktree)).
+- Copying full history into every container is unneeded for most workflows. Containers now hold only the base commit by default. Migration: set `git_history = "full"` on a step that runs `git log`, `git blame` or `git bisect` (it applies to that workflow's whole container).
+
+### Features
+
+- Files git does not hold, such as local seed data or caches, can still be needed by a run. List them in `.clocheinclude` at the project root to copy them into containers (never back out); `cloche validate` and `cloche doctor` warn about patterns that match nothing. ([design](docs/plans/2026-12-06-git-transport-design.md))
+- Landing a run's branch relied on per-project rebase scripts. The bundled `merge` module provides `merge-result` (one squashed commit, with an agent step for conflicts) and `discard-result`, and `cloche init` now uses it. It needs host git 2.38 or newer, which `cloche doctor` checks. ([design](docs/plans/2026-12-06-git-transport-design.md))
+- A project was limited to one image per workflow. Declare named `image <name> { dockerfile = ... }` blocks, select them with `container { image = ... }` on a workflow or step (`/workspace` is synced when steps switch images), or pick one at run time with `{{ $key }}` from the KV store. ([design](docs/plans/2026-12-03-multi-image-and-services-design.md))
+- Tests often need a database or another backing process. `service <name> { image = ... ready = ... }` blocks in a container workflow start support containers on a per-attempt network, wait until they are ready, and remove them afterwards. ([design](docs/plans/2026-12-03-multi-image-and-services-design.md))
+- Slow container starts were hard to diagnose. The run detail view now shows per-phase start-up timings for each container.
+- `cloched` had to be started by hand after a reboot. `make install` now registers it as a systemd or init.d service, which asks for `sudo`; set `NO_INIT_SCRIPT=1` to skip.
+
+### Notable fixes
+
+- `cloched` could hang on shutdown while host runs were active. It now cancels host runs and exits within about 20s (`CLOCHE_SHUTDOWN_GRACE` sets the wait), and `cloche shutdown --force` prints the cancelled run IDs.
+- Tasks claimed by loop runs stayed claimed after a daemon restart. The daemon now runs `release-task` for them at startup.
+- A DRA wake-up could hang after its agent container exited. The daemon now notices the exit, fails the in-flight steps and removes the egress sidecar and network.
+- DRA containers could not reach the daemon's HTTP API. It is now forwarded through the egress sidecar; a loopback-only listener (the default) is still unreachable, and `cloche doctor` warns about it.
+- `cloche stop` on a DRA wake-up left the DRA refused as "already running" until a daemon restart. A stopped wake-up now frees the DRA once its teardown finishes, or after 2 minutes.
+
 ## v3.35.8 — 2026-11-20
 
 ### Features
