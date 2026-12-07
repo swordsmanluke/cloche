@@ -187,8 +187,8 @@ func TestBuildPushSeed(t *testing.T) {
 		{Name: "core", Path: filepath.Join("libs", "core"), Seed: RepoSeed{SHA: "coresha", Branch: "trunk"}},
 		{Name: "unborn", Path: "libs/unborn"},
 	}
-	seed := buildPushSeed("/proj", RepoSeed{SHA: "base", Branch: "main"}, children, "shallow")
-	if seed == nil || seed.RepoDir != "/proj" || seed.BaseSHA != "base" || seed.Branch != "main" || seed.FullHistory {
+	seed := buildPushSeed("/proj", RepoSeed{SHA: "base", Branch: "main"}, children)
+	if seed == nil || seed.RepoDir != "/proj" || seed.BaseSHA != "base" || seed.Branch != "main" {
 		t.Fatalf("root seed = %+v", seed)
 	}
 	if len(seed.Nested) != 1 {
@@ -197,10 +197,7 @@ func TestBuildPushSeed(t *testing.T) {
 	if n := seed.Nested[0]; n.Path != "libs/core" || n.RepoDir != filepath.Join("/proj", "libs", "core") || n.BaseSHA != "coresha" || n.Branch != "trunk" {
 		t.Fatalf("nested seed = %+v", n)
 	}
-	if !buildPushSeed("/proj", RepoSeed{SHA: "base"}, nil, "full").FullHistory {
-		t.Fatal("git_history = full must send history")
-	}
-	if buildPushSeed("/proj", RepoSeed{}, children, "shallow") != nil {
+	if buildPushSeed("/proj", RepoSeed{}, children) != nil {
 		t.Fatal("no base commit: no seed, so the start fails instead of copying the live tree")
 	}
 }

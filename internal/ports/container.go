@@ -24,11 +24,15 @@ type PushSeed struct {
 	// into its own repository at /workspace/<Path>. The outer repository cannot
 	// see them: their paths are untracked or ignored there.
 	Nested []PushSeedRepo
-	// FullHistory sends the base's whole history instead of the tip only
-	// (git_history = "full").
-	// TODO(wrapped_cloche-19w): deepen in place when the workflow starts
-	// instead of shipping history with the first push.
-	FullHistory bool
+}
+
+// Deepener turns a shallow /workspace into a full-history one in place: it
+// brings the base commit's real history into the container and removes the
+// shallow marker, leaving the working tree, index and commits made in the
+// container untouched. Called at most once per workspace, before the first
+// step of a workflow with git_history = "full" (see grpc.DeepenGate).
+type Deepener interface {
+	Deepen(ctx context.Context, containerID string, seed *PushSeed) error
 }
 
 // PushSeedRepo is one nested repository of a PushSeed.

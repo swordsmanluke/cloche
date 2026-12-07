@@ -55,6 +55,7 @@ type ClocheServer struct {
 	taskStore     ports.TaskStore     // optional; creates Task records
 	activityStore ports.ActivityStore // optional; backs per-project activity loggers
 	container     ports.ContainerRuntime
+	deepener      ports.Deepener        // nil = docker.Deepener; tests substitute
 	pool          *docker.ContainerPool // optional; manages agent sessions for DaemonExecutor
 	defaultImage  string
 	logBroadcast  *logstream.Broadcaster
@@ -2038,8 +2039,7 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	if names := sel.CopyNames(); names != nil {
 		containerEnv = append(containerEnv, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}
-	pushSeed := buildPushSeed(req.ProjectDir, RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children,
-		workflowGitHistory(req.ProjectDir, workflowName))
+	pushSeed := buildPushSeed(req.ProjectDir, RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children)
 
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:          image,
@@ -2070,6 +2070,26 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		log.Printf("run %s: failed to start container: %v", runID, err)
 		s.stopProjectLoop(req.ProjectDir, fmt.Sprintf("container failed to start for run %s: %v", runID, err))
 		return
+	}
+
+	// This path hands the whole workflow to the in-container agent, bypassing
+	// the executor's deepen gate: deepen right after the seed for git_history = "full".
+	if workflowGitHistory(req.ProjectDir, workflowName) == domain.GitHistoryFull {
+		deepener := s.deepener
+		if deepener == nil {
+			deepener = docker.Deepener{}
+		}
+		if err := deepener.Deepen(ctx, containerID, pushSeed); err != nil {
+			if run, _ := s.store.GetRun(ctx, runID); run != nil {
+				run.Fail(fmt.Sprintf("deepening workspace history failed: %v", err))
+				_ = s.store.UpdateRun(ctx, run)
+			}
+			if s.logBroadcast != nil {
+				s.logBroadcast.Finish(runID)
+			}
+			log.Printf("run %s: deepening workspace history failed: %v", runID, err)
+			return
+		}
 	}
 
 	s.mu.Lock()
@@ -5309,7 +5329,7 @@ func (s *ClocheServer) Console(stream pb.ClocheService_ConsoleServer) error {
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:       image,
 		ProjectDir:  projectDir,
-		SeedPush:    buildPushSeed(projectDir, captureRepoSeed(projectDir), consoleChildren, domain.GitHistoryShallow),
+		SeedPush:    buildPushSeed(projectDir, captureRepoSeed(projectDir), consoleChildren),
 		RunID:       containerName,
 		Interactive: true,
 		Cmd:         []string{agentCmd},

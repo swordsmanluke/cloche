@@ -132,7 +132,7 @@ func SeedWorkspace(ctx context.Context, t SeedTransport, seed ports.PushSeed, fi
 		if r.RepoDir == "" || r.BaseSHA == "" {
 			return fmt.Errorf("seeding workspace: nested repository %q has no base commit to push (CLOCHE-A236)", r.Path)
 		}
-		if err := seedOneRepo(ctx, t, r, filter, seed.FullHistory); err != nil {
+		if err := seedOneRepo(ctx, t, r, filter); err != nil {
 			return err
 		}
 	}
@@ -152,7 +152,7 @@ const WorkspacePrepScript = `chown agent:agent /workspace` +
 	` && { [ ! -d /workspace/.cloche/runs ] || chown -R agent:agent /workspace/.cloche/runs; }`
 
 // seedOneRepo seeds one repository: r.Path ("" = the project root) under /workspace.
-func seedOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, filter PathFilter, full bool) error {
+func seedOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, filter PathFilter) error {
 	dir := workspaceDir
 	prefix := ""
 	if p := strings.Trim(path.Clean(r.Path), "/"); p != "" && p != "." {
@@ -184,11 +184,10 @@ func seedOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, fil
 		return fmt.Errorf("seeding workspace: %w", err)
 	}
 	// The shallow file makes the push send the tip only: no parents, so no
-	// history reaches the container. A full-history workflow sends it all.
-	if !full {
-		if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
-			return fmt.Errorf("seeding workspace: writing shallow file: %w", err)
-		}
+	// history reaches the container. A full-history workflow deepens in place
+	// later (see DeepenWorkspace).
+	if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
+		return fmt.Errorf("seeding workspace: writing shallow file: %w", err)
 	}
 	if _, err := gitOutput(ctx, scoped, env,
 		"-c", "protocol.ext.allow=always",

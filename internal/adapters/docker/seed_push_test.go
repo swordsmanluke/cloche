@@ -274,16 +274,6 @@ func TestSeedWorkspace_NestedRepositoriesEachInTheirOwnPlace(t *testing.T) {
 	}
 }
 
-func TestSeedWorkspace_FullHistoryPushesTheHistory(t *testing.T) {
-	repo, tip := seedRepo(t)
-	root := filepath.Join(t.TempDir(), "workspace")
-	require.NoError(t, os.MkdirAll(root, 0o755))
-	require.NoError(t, SeedWorkspace(context.Background(), &fakeExecTransport{root: root},
-		ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master", FullHistory: true}, nil))
-	assert.Equal(t, "3", git(t, root, "rev-list", "--count", "--all"))
-	assert.NoFileExists(t, filepath.Join(root, ".git", "shallow"))
-}
-
 func TestSeedWorkspace_FailedNestedPushFailsTheSeed(t *testing.T) {
 	outer, outerTip := seedRepo(t)
 	child, childTip := seedRepo(t)

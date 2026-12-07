@@ -534,14 +534,14 @@ $2"; shift 2 ;;
     fi
     # A container with a workspace dir (see EnableWorkspace) really runs git
     # commands as itself, with /workspace mapped to that dir. Commands run as
-    # root (chown, rm) and anything but git are not run.
+    # root (chown, rm) and anything but git and rm are not run.
     W="$S/containers/$name/workspace"
     if [ -d "$W" ] && [ $# -gt 0 ]; then
       if [ -f "$S/behavior/$name.fail_push" ]; then
         case " $* " in *" receive-pack "*) echo "fake docker: cannot exec receive-pack in $name" >&2; exit 1 ;; esac
       fi
       if [ "$user" = root ]; then cat >> "$S/containers/$name/root_stdin"; exit 0; fi
-      [ "$1" = git ] || exit 0
+      case "$1" in git|rm) ;; *) exit 0 ;; esac
       n=$#; i=0
       while [ $i -lt $n ]; do
         a="$1"; shift

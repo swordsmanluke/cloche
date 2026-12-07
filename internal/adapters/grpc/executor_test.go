@@ -1649,17 +1649,8 @@ func TestDaemonExecutor_PushSeedFor_SurvivesLaterCheckout(t *testing.T) {
 	assert.Equal(t, seedSHA, seed.BaseSHA, "the pinned base, not what the live tree has now")
 	assert.Equal(t, tmpDir, seed.RepoDir)
 	assert.Equal(t, "main", seed.Branch)
-	assert.False(t, seed.FullHistory)
 	// The commit it names still holds the file the checkout removed.
 	assert.Contains(t, gitCmd(t, tmpDir, "ls-tree", "--name-only", seed.BaseSHA), "vertical.cloche")
-}
-
-func TestDaemonExecutor_PushSeedFor_FullHistoryWorkflow(t *testing.T) {
-	de := NewDaemonExecutor(DaemonExecutorConfig{ProjectDir: t.TempDir(), ContainerSeed: RepoSeed{SHA: "abc"}})
-	wf := &domain.Workflow{Name: "develop", Location: domain.LocationContainer,
-		Steps: map[string]*domain.Step{"a": {Name: "a", Config: map[string]string{"git_history": domain.GitHistoryFull}}}}
-	assert.True(t, seedFor(t, de, wf).FullHistory)
-	assert.False(t, seedFor(t, de, &domain.Workflow{Name: "x"}).FullHistory)
 }
 
 // TestDaemonExecutor_ExecuteContainerStep_PushesPinnedBase exercises the full

@@ -1305,8 +1305,15 @@ step investigate {
 - `"shallow"` (the default when the key is absent): the container's repository holds
   the base commit only; the host pushes the tip and nothing older.
 - `"full"`: the container's repository has the full history up to the base commit
-  (for steps that run `git log`, `git blame` or `git bisect`). Today the history is
-  pushed with the base; a later release deepens in place when the workflow starts.
+  (for steps that run `git log`, `git blame` or `git bisect`). Every workspace is
+  seeded shallow; when a `"full"` workflow is about to run its first step, the
+  daemon deepens a shallow workspace in place: it pushes the base commit's
+  ancestors into the container and removes `.git/shallow`. The working tree, the
+  index and commits already made in the container (by an earlier shallow workflow,
+  say) are untouched. Deepening happens at most once per workspace, and earlier
+  shallow workflows pay nothing: only the workflow that asks for history does the
+  work. The next attempt starts shallow again. If the push fails, the run fails
+  with an error saying that deepening the workspace history failed.
 
 **One step's `"full"` applies to the whole workflow's container.** A workflow's
 steps share one container, so if any step sets `git_history = "full"`, every step
@@ -1315,8 +1322,12 @@ container with full history.
 
 How it works: the container is seeded by pushing the base commit from the host into a
 repository initialised in the container (see
-[run-isolation/architecture.md](run-isolation/architecture.md)). A shallow push sends
-only that commit's tree; a full one sends all history. Commits an
+[run-isolation/architecture.md](run-isolation/architecture.md)). The seed push sends
+only that commit's tree; deepening then pushes the base's parents (and their
+ancestors) from a per-run scoped repository, so the container sees the base's
+history and no other run's objects. When the base was delivered as a seed commit
+(hidden paths), history attaches through the seed commit's parents; older commits
+still contain the hidden files, so their blobs are sent with the history. Commits an
 agent makes in a shallow repository work normally. Extraction never uses the
 container's history: it fetches the container's tree and commits it on top of the
 base commit, so shallow and full containers extract the same way. During

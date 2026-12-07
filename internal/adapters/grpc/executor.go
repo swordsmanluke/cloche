@@ -129,6 +129,10 @@ type DaemonExecutor struct {
 	// single-element slice with an unnamed repo).
 	worktrees map[string][]repoWorktree
 
+	// deepen deepens a shallow workspace once, before the first step of a
+	// git_history = "full" workflow.
+	deepen *DeepenGate
+
 	// containerSeed pins the state projectDir was at when this executor was
 	// constructed — captured before any host workflow step has had a chance
 	// to run. Container starts push this commit rather than whatever the
@@ -244,6 +248,9 @@ type DaemonExecutorConfig struct {
 	// KeepContainer is the run's --keep-container flag. Containers, and the
 	// services of workflows that declare them, outlive a successful run.
 	KeepContainer bool
+	// Deepener deepens a shallow workspace for git_history = "full"
+	// workflows. Nil uses docker.Deepener.
+	Deepener ports.Deepener
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
@@ -258,7 +265,12 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 			return extractResultsFn(ctx, opts)
 		}
 	}
+	deepener := cfg.Deepener
+	if deepener == nil {
+		deepener = docker.Deepener{}
+	}
 	return &DaemonExecutor{
+		deepen:                NewDeepenGate(deepener),
 		hostExec:              cfg.HostExec,
 		pool:                  cfg.Pool,
 		store:                 cfg.Store,
@@ -293,12 +305,8 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 // .clocheignore, ExcludePaths or CopyOnly are filtered by the runtime, which
 // pushes a seed commit without them. Nil when no base was pinned: the runtime
 // fails the start (CLOCHE-A236) instead of copying the live tree.
-func (d *DaemonExecutor) pushSeedFor(wf *domain.Workflow, sel *config.RepoSelection) *ports.PushSeed {
-	history := domain.GitHistoryShallow
-	if wf != nil {
-		history = wf.ResolveGitHistory()
-	}
-	return buildPushSeed(d.projectDir, d.containerSeed, filterChildSeeds(d.containerSeedChildren, sel.CopyNames()), history)
+func (d *DaemonExecutor) pushSeedFor(_ *domain.Workflow, sel *config.RepoSelection) *ports.PushSeed {
+	return buildPushSeed(d.projectDir, d.containerSeed, filterChildSeeds(d.containerSeedChildren, sel.CopyNames()))
 }
 
 // Ensure DaemonExecutor satisfies engine.StepExecutor and
@@ -1373,6 +1381,12 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		d.onContainerStart(session.ContainerID)
 	}
 	d.recordSessionContainer(ctx, poolKey, session.ContainerID)
+
+	// A full-history workflow deepens a still-shallow workspace before its
+	// first step; shallow workflows skip this entirely.
+	if _, err := d.deepen.BeforeFirstStep(ctx, d.workspaceSlot(wf.ContainerID()), session.ContainerID, wf.ResolveGitHistory(), cfg.SeedPush); err != nil {
+		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
+	}
 
 	// Hand the workspace over when this step runs in a different container
 	// of the same container ID than the previous step (an image switch).

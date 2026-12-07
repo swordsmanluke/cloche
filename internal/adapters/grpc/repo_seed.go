@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/config"
-	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -88,15 +87,14 @@ func childRepoSeeds(projectDir string) ([]ChildRepoSeed, error) {
 // root repository at base and each selected nested checkout at its own pinned
 // state. Nil when there is no committed base; the runtime then fails the start
 // (CLOCHE-A236) rather than copy the live tree.
-func buildPushSeed(projectDir string, base RepoSeed, children []ChildRepoSeed, gitHistory string) *ports.PushSeed {
+func buildPushSeed(projectDir string, base RepoSeed, children []ChildRepoSeed) *ports.PushSeed {
 	if base.SHA == "" {
 		return nil
 	}
 	seed := &ports.PushSeed{
-		RepoDir:     projectDir,
-		BaseSHA:     base.SHA,
-		Branch:      base.Branch,
-		FullHistory: gitHistory == domain.GitHistoryFull,
+		RepoDir: projectDir,
+		BaseSHA: base.SHA,
+		Branch:  base.Branch,
 	}
 	for _, c := range children {
 		if c.Path == "." || c.Seed.SHA == "" {

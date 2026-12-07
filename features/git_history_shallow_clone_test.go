@@ -259,12 +259,21 @@ func (w *gitHistoryWorld) startContainer() error {
 			os.Setenv(k, v)
 		}
 	}()
+	seed := &ports.PushSeed{RepoDir: w.repo, BaseSHA: w.base, Branch: "main"}
 	_, err = (&docker.Runtime{}).Start(context.Background(), ports.ContainerConfig{
 		Image: "cloche-agent:latest", WorkflowName: "develop",
 		ProjectDir: w.repo, HostProjectDir: w.repo,
 		RunID: "run1", AttemptID: "att1", TaskID: "task1", Cmd: []string{"cloche-agent"},
-		SeedPush: &ports.PushSeed{RepoDir: w.repo, BaseSHA: w.base, Branch: "main", FullHistory: w.history == domain.GitHistoryFull},
+		SeedPush: seed,
 	})
+	if err != nil {
+		return err
+	}
+	// A full-history workflow's container is deepened in place after the seed
+	// (the daemon's deepen gate does this before the first step).
+	if w.history == domain.GitHistoryFull {
+		return docker.Deepener{}.Deepen(context.Background(), "att1-develop", seed)
+	}
 	return err
 }
 
