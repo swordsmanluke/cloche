@@ -78,10 +78,15 @@ const lockdownFailedExitCode = 97
 // lockedWrapperCmd is the root-side setup + privilege drop for a locked
 // container. Project files become root-owned and non-writable; the agent user
 // owns only the writable paths and the run's own state dirs.
+//
+// Symlinks in the project are locked as links, never followed (CLOCHE-A164):
+// `chown -h` changes the link itself, and the mode pass skips links, because
+// GNU chmod dereferences them and fails on a dangling one (Linux has no mode
+// on a symlink; in-tree targets are visited by find on their own).
 func lockedWrapperCmd(containerCmd []string, writable []string) string {
 	var b strings.Builder
-	b.WriteString("find /workspace -path /workspace/.cloche/runs -prune -o -exec chown root:root {} +")
-	b.WriteString(" && find /workspace -path /workspace/.cloche/runs -prune -o -exec chmod go-w,u-w {} +")
+	b.WriteString("find /workspace -path /workspace/.cloche/runs -prune -o -exec chown -h root:root {} +")
+	b.WriteString(" && find /workspace -path /workspace/.cloche/runs -prune -o ! -type l -exec chmod go-w,u-w {} +")
 	b.WriteString(" && mkdir -p /workspace/.cloche/output /workspace/.cloche/runs")
 	b.WriteString(" && chown -R agent:agent /workspace/.cloche/output /workspace/.cloche/runs")
 	for _, w := range writable {
@@ -98,6 +103,13 @@ func lockedWrapperCmd(containerCmd []string, writable []string) string {
 	b.WriteString(" && exec gosu agent " + strings.Join(containerCmd, " "))
 	fmt.Fprintf(&b, " || { echo 'cloche: locked container lock-down could not be applied; refusing to start the agent' >&2; exit %d; }", lockdownFailedExitCode)
 	return b.String()
+}
+
+// LockedWrapperCmd exposes lockedWrapperCmd to the BDD features
+// (features/dra_lockdown_symlinks_test.go), which run it against a temp
+// project with stubbed chown/gosu.
+func LockedWrapperCmd(containerCmd []string, writable []string) string {
+	return lockedWrapperCmd(containerCmd, writable)
 }
 
 func egressNames(containerName string) (network, sidecar string) {
@@ -284,6 +296,14 @@ func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *Conta
 			}
 			continue
 		}
+		// The container wrote this file: only a regular, non-symlink file is
+		// read (req-a308). A symlink there could point at any host file.
+		if err := requireRegularFile(tmp.Name()); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("refusing %s from container: %w", w, err)
+			}
+			continue
+		}
 		data, err := os.ReadFile(tmp.Name())
 		if err != nil || len(data) == 0 {
 			continue
@@ -367,4 +387,17 @@ func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(swept)
 	return swept, nil
+}
+
+// requireRegularFile fails unless p is a regular file and not a symlink
+// (the Go equivalent of `[ -f p ] && [ ! -L p ]`).
+func requireRegularFile(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() { // Lstat: a symlink is not regular
+		return fmt.Errorf("%s is not a regular file", p)
+	}
+	return nil
 }

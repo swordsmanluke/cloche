@@ -77,6 +77,9 @@ user. The one writable project path is the DRA's `notes.md`: created if missing,
 copied back to the same path in the host project when the attempt ends. The file can be
 edited in place but not replaced, and nothing else in its directory is writable. (The
 run's own `.cloche/runs` and `.cloche/output` state stays writable, as for any run.)
+Symlinks are locked as links: the link becomes root-owned and its target is never followed,
+so a dangling link (say, in a gitignored data folder) does not stop the DRA from starting.
+The write-back reads `notes.md` only if it is a regular file, not a symlink.
 
 ### Network
 
@@ -99,6 +102,12 @@ the host's loopback. The gRPC listener binds `0.0.0.0` by default, but the HTTP 
 `localhost:8080`, which a DRA cannot reach there. `cloche doctor` warns about this in a
 project with a DRA; bind the HTTP listener where the gateway reaches it (for example
 `http = "0.0.0.0:8080"`, which also exposes the dashboard on your other interfaces).
+
+The sidecar and network are created while the host prepares the rest of the start (copy
+filter, overrides, auth files). The main container is created only once both are done; if
+either fails the start fails, and a sidecar or network already created is removed. Each DRA
+container gets its own sidecar and network. A locked container's start still watches it for
+the full settle window (5 x 300ms) and fails closed, while other starts poll every 50ms.
 
 When the run ends (or the main container exits, or never becomes ready) the sidecar is
 stopped and removed, even if the main container is kept (failed runs, `--keep-container`);

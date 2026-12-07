@@ -3,6 +3,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -263,14 +264,19 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		args = append(args, "-e", e)
 	}
 
+	// A locked start prepares its host side while the egress is set up; other
+	// starts prepare once the container is running (below).
+	var prep *hostPrep
+	defer func() { prep.remove() }()
 	if cfg.Locked != nil {
 		if containerName == "" {
 			return "", fmt.Errorf("locked container needs a run or attempt id for its name")
 		}
 		timer.Begin(domain.PhaseEgress)
-		network, ip, err := startEgress(ctx, containerName, cfg.Image, cfg.Locked)
+		var network, ip string
+		network, ip, prep, err = prepareWithEgress(ctx, cfg, seeded, containerName)
 		if err != nil {
-			return "", fmt.Errorf("starting egress sidecar: %w", err)
+			return "", err
 		}
 		args = append(args, lockedNetworkArgs(network, ip)...)
 	}
@@ -331,6 +337,9 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	createCmd.Stdout = &stdout
 	createCmd.Stderr = &stderr
 	if err := createCmd.Run(); err != nil {
+		// The image may have been removed behind the daemon's back: drop its
+		// cached freshness so the next start checks it again.
+		imageFreshness.forget(cfg.Image)
 		return "", fmt.Errorf("creating container: %s: %w", stderr.String(), err)
 	}
 	containerID := strings.TrimSpace(stdout.String())
@@ -341,13 +350,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// step. docker exec needs a running container, so nothing is copied before
 	// the start. The live project tree is never copied in: only the base commit
 	// is pushed, plus the .clocheinclude files.
-	var patterns []ignorePattern
-	if seeded {
-		patterns, err = r.projectPatterns(ctx, cfg, containerID)
-		if err != nil {
-			return "", err
-		}
-	}
 	fail := func(err error) (string, error) {
 		exec.CommandContext(context.Background(), "docker", "rm", "-f", containerID).Run()
 		return "", err
@@ -375,12 +377,15 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	if wrapped {
 		if seeded {
 			timer.Begin(domain.PhaseSeed)
-			log.Printf("runtime.Start: seeding /workspace of %s from %s", containerID, shortSHA(cfg.SeedPush.BaseSHA))
-			filter, err := SeedFilter(cfg)
-			if err != nil {
+		}
+		if prep == nil {
+			if prep, err = prepareHost(cfg, seeded, containerName); err != nil {
 				return fail(err)
 			}
-			if err := SeedWorkspace(ctx, dockerSeedTransport{containerID}, *cfg.SeedPush, filter); err != nil {
+		}
+		if seeded {
+			log.Printf("runtime.Start: seeding /workspace of %s from %s", containerID, shortSHA(cfg.SeedPush.BaseSHA))
+			if err := SeedWorkspace(ctx, dockerSeedTransport{containerID}, *cfg.SeedPush, prep.seedFilter); err != nil {
 				return fail(err)
 			}
 		} else if out, err := (dockerSeedTransport{containerID}).Exec(ctx, "root", "sh", "-c",
@@ -388,7 +393,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			// A resumed container's workspace came with its image.
 			return fail(seedErr("preparing /workspace", out, err))
 		}
-		if err := r.copySmallFiles(ctx, cfg, containerID, patterns, timer); err != nil {
+		if err := r.copySmallFiles(ctx, cfg, containerID, prep, timer); err != nil {
 			return fail(err)
 		}
 		// An interactive console is released when it is attached, so its
@@ -412,24 +417,22 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 
 // projectPatterns is the run's copy filter: .clocheignore plus the repo
 // selection (unselected repos left out, copy-only limits).
-func (r *Runtime) projectPatterns(ctx context.Context, cfg ports.ContainerConfig, containerID string) ([]ignorePattern, error) {
+func projectPatterns(cfg ports.ContainerConfig, label string) ([]ignorePattern, error) {
 	patterns, err := parseClocheignore(cfg.ProjectDir)
 	if err != nil {
-		exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
 		return nil, fmt.Errorf("parsing .clocheignore: %w", err)
 	}
 	patterns = append(patterns, excludePatterns(cfg.ExcludePaths)...)
 	if len(cfg.ExcludePaths) > 0 {
-		log.Printf("runtime.Start: leaving unselected repos out of %s: %s", containerID, strings.Join(cfg.ExcludePaths, ", "))
+		log.Printf("runtime.Start: leaving unselected repos out of %s: %s", label, strings.Join(cfg.ExcludePaths, ", "))
 	}
 	if len(cfg.CopyOnly) > 0 {
 		only, err := copyOnlyPatterns(cfg.ProjectDir, cfg.CopyOnly)
 		if err != nil {
-			exec.CommandContext(ctx, "docker", "rm", "-f", containerID).Run()
 			return nil, fmt.Errorf("limiting project copy: %w", err)
 		}
 		patterns = append(patterns, only...)
-		log.Printf("runtime.Start: limiting copy into %s to: %s", containerID, strings.Join(cfg.CopyOnly, ", "))
+		log.Printf("runtime.Start: limiting copy into %s to: %s", label, strings.Join(cfg.CopyOnly, ", "))
 	}
 	return patterns, nil
 }
@@ -488,7 +491,7 @@ func (r *Runtime) startFailure(containerID string, cause error) error {
 // container is running (the start wrapper is still waiting). docker cp leaves
 // what it writes owned by root or the host user, so the copied paths are handed
 // to the agent user.
-func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig, containerID string, patterns []ignorePattern, timer *domain.StartTimer) error {
+func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig, containerID string, prep *hostPrep, timer *domain.StartTimer) error {
 	var owned, ownedTree []string      // container paths to chown: single, whole tree
 	timer.Begin(domain.PhaseOverrides) // the seed phase is over
 	if cfg.ProjectDir != "" {
@@ -503,18 +506,7 @@ func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig,
 		}
 		timer.Begin(domain.PhaseOverrides) // overrides, extra dirs, prompt, then auth
 
-		// Apply .cloche/overrides/ on top of the workspace: plain files are
-		// copied, *.merge.<ext> files are merged into their targets. Staged
-		// on the host first so a bad merge file fails the run before
-		// anything reaches the container.
-		stageDir, err := os.MkdirTemp("", "cloche-overrides")
-		if err != nil {
-			return fmt.Errorf("staging overrides: %w", err)
-		}
-		defer os.RemoveAll(stageDir)
-		if err := stageOverrides(cfg.ProjectDir, patterns, stageDir); err != nil {
-			return fmt.Errorf("applying .cloche/overrides: %w", err)
-		}
+		stageDir := prep.overridesDir
 		staged, err := stagedPaths(stageDir)
 		if err != nil {
 			return fmt.Errorf("listing staged overrides: %w", err)
@@ -537,18 +529,15 @@ func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig,
 		// extraction can keep it out of the result branch. Written even when
 		// there are no overrides: a missing manifest then reliably means
 		// "pre-manifest container".
-		manifest, err := buildOverridesManifest(stageDir)
+		manifest := prep.manifest
 		// Included files are recorded too, so unchanged ones stay out of the
 		// result branch. An override at the same path wins: it was copied last.
 		for rel, d := range includeDigests {
-			if _, ok := manifest.Files[rel]; !ok && err == nil {
+			if _, ok := manifest.Files[rel]; !ok {
 				manifest.Files[rel] = d
 			}
 		}
-		if err == nil {
-			err = writeOverridesManifest(ctx, containerID, manifest)
-		}
-		if err != nil {
+		if err := writeOverridesManifest(ctx, containerID, manifest); err != nil {
 			return fmt.Errorf("writing overrides manifest: %w", err)
 		}
 	}
@@ -582,44 +571,17 @@ func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig,
 		log.Printf("runtime.Start: prompt done for %s", containerID)
 	}
 
-	// 4. Copy Claude auth files into container (each gets its own copy).
-	// Only copy auth-relevant files — not the full ~/.claude directory
-	// which contains large history, session, and debug data.
+	// 4. Copy Claude auth files into container (each gets its own copy), as
+	// staged by stageAuthFiles.
 	timer.Begin(domain.PhaseOverrides)
 	log.Printf("runtime.Start: copying auth files for %s", containerID)
-	if home, err := os.UserHomeDir(); err == nil {
-		claudeDir := home + "/.claude"
-		// Stage auth files in a temp directory, then docker cp the
-		// directory into the container. This avoids needing `docker exec`
-		// (container isn't running yet) and ensures the directory exists.
-		tmpAuth, tmpErr := os.MkdirTemp("", "cloche-auth")
-		if tmpErr == nil {
-			defer os.RemoveAll(tmpAuth)
-			// Autonomous runs get credentials plus the auth/env keys of
-			// settings.json only (see filterAgentSettings); settings.local.json
-			// is host permissions and is not copied. Interactive consoles get
-			// all three files unchanged.
-			for _, name := range []string{".credentials.json", "settings.json", "settings.local.json"} {
-				src := filepath.Join(claudeDir, name)
-				data, err := os.ReadFile(src)
-				if err != nil {
-					continue
-				}
-				if !cfg.Interactive {
-					if name == "settings.local.json" {
-						continue
-					}
-					if name == "settings.json" {
-						var kept []string
-						data, kept = filterAgentSettings(data)
-						log.Printf("runtime.Start: settings.json for %s reduced to auth keys %v (autonomous run)", containerID, kept)
-					}
-				}
-				os.WriteFile(filepath.Join(tmpAuth, name), data, 0644)
-			}
-			exec.CommandContext(ctx, "docker", "cp", tmpAuth+"/.", containerID+":/home/agent/.claude/").Run()
-			ownedTree = append(ownedTree, "/home/agent/.claude")
+	if prep.authDir != "" {
+		if _, err := dockerRun(ctx, "cp", prep.authDir+"/.", containerID+":/home/agent/.claude/"); err != nil {
+			log.Printf("runtime.Start: copying auth files into %s: %v", containerID, err) // best effort
 		}
+		ownedTree = append(ownedTree, "/home/agent/.claude")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
 		// ~/.claude.json contains UI state needed by interactive Claude Code
 		// sessions (e.g. "already set up" flag). Copy it for interactive
 		// containers; skip for autonomous runs where it causes cached
@@ -719,9 +681,53 @@ func startedSuccessfully(status *ports.ContainerStatus) bool {
 // has already started, so the whole window is observed and the wrapper's
 // lockdownFailedExitCode anywhere in it is reported as a failure.
 func (r *Runtime) waitForRunning(ctx context.Context, containerID string, settle bool) error {
-	const attempts = 5
-	const interval = 300 * time.Millisecond
+	attempts, interval := runningPollSchedule(settle)
+	if err := pollRunning(ctx, r.Inspect, containerID, settle, attempts, interval); err != errNotRunningYet {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("waiting for running state: %w", ctx.Err())
+	}
 
+	// Fetch the actual status string for a meaningful error message.
+	stateCmd := exec.CommandContext(context.Background(), "docker", "inspect",
+		"--format", "{{.State.Status}}", containerID)
+	stateOut, _ := stateCmd.Output()
+	state := strings.TrimSpace(string(stateOut))
+	if state == "" {
+		state = "unknown"
+	}
+	return fmt.Errorf("stuck in %q state after start (not running)", state)
+}
+
+// Running-check schedules. Normal runs poll every normalRunningInterval for
+// about the same total window as before, so a container that is already
+// Running is seen at once and a slow one within tens of milliseconds instead
+// of 300ms. Locked containers keep the full settle window (5 observations,
+// 300ms apart): the lock-down wrapper can fail after the container started,
+// and shortening the window would let that failure be missed (G6).
+const (
+	normalRunningAttempts = 30
+	normalRunningInterval = 50 * time.Millisecond
+	settleAttempts        = 5
+	settleInterval        = 300 * time.Millisecond
+)
+
+func runningPollSchedule(settle bool) (int, time.Duration) {
+	if settle {
+		return settleAttempts, settleInterval
+	}
+	return normalRunningAttempts, normalRunningInterval
+}
+
+// errNotRunningYet is pollRunning's "window elapsed without a verdict".
+var errNotRunningYet = errors.New("not running within the polling window")
+
+// pollRunning inspects the container up to attempts times, interval apart.
+// It returns nil once the container counts as started (see waitForRunning),
+// a definite error for a lock-down failure or cancellation, and
+// errNotRunningYet when the window ends without a verdict.
+func pollRunning(ctx context.Context, inspect func(context.Context, string) (*ports.ContainerStatus, error), containerID string, settle bool, attempts int, interval time.Duration) error {
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
 			select {
@@ -730,7 +736,7 @@ func (r *Runtime) waitForRunning(ctx context.Context, containerID string, settle
 			case <-time.After(interval):
 			}
 		}
-		status, err := r.Inspect(ctx, containerID)
+		status, err := inspect(ctx, containerID)
 		if err != nil {
 			if ctx.Err() != nil {
 				return fmt.Errorf("waiting for running state: %w", ctx.Err())
@@ -754,20 +760,7 @@ func (r *Runtime) waitForRunning(ctx context.Context, containerID string, settle
 			return nil
 		}
 	}
-
-	if ctx.Err() != nil {
-		return fmt.Errorf("waiting for running state: %w", ctx.Err())
-	}
-
-	// Fetch the actual status string for a meaningful error message.
-	stateCmd := exec.CommandContext(context.Background(), "docker", "inspect",
-		"--format", "{{.State.Status}}", containerID)
-	stateOut, _ := stateCmd.Output()
-	state := strings.TrimSpace(string(stateOut))
-	if state == "" {
-		state = "unknown"
-	}
-	return fmt.Errorf("stuck in %q state after start (not running)", state)
+	return errNotRunningYet
 }
 
 // TeardownSidecar removes the egress sidecar of a locked container, if any.
@@ -894,7 +887,7 @@ func (r *Runtime) Remove(ctx context.Context, containerID string) error {
 	// The attempt's service network goes with its last container (agent or
 	// service); while one is attached docker could not remove it anyway.
 	if serviceNet != "" {
-		removeNetworkIfEmpty(ctx, serviceNet)
+		_ = removeNetworkIfEmpty(ctx, serviceNet) // best effort: a missing network is fine
 	}
 	return nil
 }
@@ -995,6 +988,7 @@ func (r *Runtime) CommitContainerAs(ctx context.Context, containerID, tag string
 
 // RemoveImage removes a Docker image by tag.
 func (r *Runtime) RemoveImage(ctx context.Context, imageTag string) error {
+	imageFreshness.forget(imageTag) // a removed image is no longer verified fresh
 	cmd := exec.CommandContext(ctx, "docker", "rmi", imageTag)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

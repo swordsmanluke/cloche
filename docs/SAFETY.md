@@ -272,6 +272,8 @@ runs under tighter limits than a workflow run (see `docs/dras.md`):
   CLI; questions go through `cloche questions ask|await|read`. No compilers, `make`, `git`, tracker CLI, push credentials or tracker data.
 - **Read-only project.** Everything under `/workspace` is root-owned and not writable by
   the agent user, except the DRA's own `notes.md` (copied in at start, back out at end).
+  Symlinks are locked as links (the link becomes root-owned); their targets are never
+  followed or touched, so a dangling link does not stop the DRA from starting.
 - **Enforced network allowlist.** The container joins a Docker `--internal` network with
   no route out. An egress sidecar relays only the model API (HTTPS CONNECT) and the
   daemon port on the host (TCP forward). No `--privileged`, no extra

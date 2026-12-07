@@ -36,6 +36,10 @@ func generateRequestID() string {
 type ContainerSession struct {
 	ContainerID string
 
+	// seed is what the container's /workspace was pushed from when this daemon
+	// started it. Nil for a container started from a committed image.
+	seed *ports.PushSeed
+
 	// locked/hostProjectDir are set for locked-down (DRA) containers so the
 	// writable paths can be copied back to the host when the attempt ends.
 	locked         *ports.LockedConfig
@@ -56,6 +60,13 @@ type ContainerSession struct {
 	// stopWatch ends the container exit watcher; CleanupAttempt calls it
 	// before stopping the container on purpose.
 	stopWatch context.CancelFunc
+}
+
+// SeededCommit is the host commit the container was seeded with for the
+// repository at subPath ("" = the project root), or "" when this daemon did not
+// seed it. A reused session keeps the commit of its original start.
+func (cs *ContainerSession) SeededCommit(subPath string) string {
+	return cs.seed.CommitFor(subPath)
 }
 
 func (cs *ContainerSession) exitedChan() chan struct{} {
@@ -498,7 +509,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	// AgentReady (closed by the deferred recordStart on every exit).
 	timer.Begin(domain.PhaseAgentReady)
 
-	sess := &ContainerSession{ContainerID: containerID, locked: cfg.Locked, hostProjectDir: cfg.HostProjectDir}
+	sess := &ContainerSession{ContainerID: containerID, seed: cfg.SeedPush, locked: cfg.Locked, hostProjectDir: cfg.HostProjectDir}
 	if sess.hostProjectDir == "" {
 		sess.hostProjectDir = cfg.ProjectDir
 	}

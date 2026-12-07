@@ -615,7 +615,7 @@ local tag Cloche built, `cloche validate` warns and tells you to declare it with
 Dockerfile contents or build args change (the `cloche.dockerfile.hash` label covers the
 Dockerfile plus the args sorted by name, so reordering `args` lines does not rebuild),
 when it was built from another project directory, or when its local base image changed.
-Changes to other files in the build context do not trigger a rebuild. Build args are
+Changes to other files in the build context do not trigger a rebuild. A fresh result is remembered per daemon process for each tag, source directory, Dockerfile+args hash and base image ID, so later starts cost one base-image inspect instead of four; a changed Dockerfile, args or base image misses the cache and runs the full checks. Only fresh results are cached. The cache does not re-check the image itself: if you remove a project image by hand, the next start may fail at container creation (which drops the cached result), and a hand re-tag goes unnoticed while the cached result applies. Build args are
 passed to `docker build` as `--build-arg NAME=value`.
 
 ### Validation
@@ -779,7 +779,8 @@ All values are quoted strings.
   attempt keeps its stopped agent containers for debugging, so the `cloche-<attempt>`
   network is removed with the last of them (`cloche delete`); after a successful attempt
   it goes with the services. Service containers and the network carry the label
-  `cloche.attempt=<attempt id>`.
+  `cloche.attempt=<attempt id>`. Services orphaned by a daemon restart are removed at the
+  next startup (see [Container Isolation Model](USAGE.md#container-isolation-model)).
 - **Isolation:** services publish no host ports and get no project files, auth files, KV
   or volumes. Load fixtures from an ordinary step, like `seed` above.
 

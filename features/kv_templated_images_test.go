@@ -362,6 +362,7 @@ func (w *kvimgWorld) newExecutor(allWFs map[string]*domain.Workflow) *adaptgrpc.
 		Image:          simgProjectImage,
 		AllWFs:         allWFs,
 		ExtractResults: w.rt.fakeExtractResults,
+		ContainerSeed:  simgSeed(w.root),
 	})
 }
 

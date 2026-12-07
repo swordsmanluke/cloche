@@ -316,7 +316,7 @@ func (s *serviceStarter) Teardown(ctx context.Context, attemptID string) error {
 	if st != nil {
 		network = st.network
 	}
-	removeNetworkIfEmpty(ctx, network)
+	_ = removeNetworkIfEmpty(ctx, network) // best effort: a missing network is fine
 	if len(errs) > 0 {
 		return fmt.Errorf("removing services of attempt %s: %s", attemptID, strings.Join(errs, "; "))
 	}
@@ -324,13 +324,15 @@ func (s *serviceStarter) Teardown(ctx context.Context, attemptID string) error {
 }
 
 // removeNetworkIfEmpty removes network unless a container (running or kept
-// stopped) is still attached. Best effort: a missing network is fine.
-func removeNetworkIfEmpty(ctx context.Context, network string) {
+// stopped) is still attached. It lists with `ps -a`: `network inspect` only
+// shows running containers.
+func removeNetworkIfEmpty(ctx context.Context, network string) error {
 	out, err := dockerRun(ctx, "ps", "-a", "-q", "--filter", "network="+network)
 	if err != nil || out != "" {
-		return
+		return err
 	}
-	_, _ = dockerRun(ctx, "network", "rm", network)
+	_, err = dockerRun(ctx, "network", "rm", network)
+	return err
 }
 
 // serviceNetworkOf returns the service network a container joined (its

@@ -364,7 +364,14 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 
 	// When
 	ctx.Step(`^the operator runs "([^"]*)"$`, s.theOperatorRuns)
-	ctx.Step(`^the daemon is restarted$`, s.theDaemonIsRestarted)
+	// reverted_behaviour_restored.feature words its restart the same way; its
+	// Given steps set revertedRestart to take the step over.
+	ctx.Step(`^the daemon is restarted$`, func() error {
+		if revertedRestart != nil {
+			return revertedRestart()
+		}
+		return s.theDaemonIsRestarted()
+	})
 	ctx.Step(`^the dispatched run completes$`, s.theDispatchedRunCompletes)
 
 	// Then

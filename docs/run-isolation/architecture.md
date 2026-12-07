@@ -98,6 +98,14 @@ as §1, one level down.
   attempt's repo selection; `executeContainerStep` sets it on the container config
   with the live project dir (read only for `.clocheignore`, overrides and
   `.clocheinclude`).
+- The same pinned seed gives each repo's result branch its parent (`repoBaseSHA`), even
+  if `HEAD` has moved since: the result is the container's whole tree, so any other
+  parent would revert work. The `current_base_branch` KV key does not change it.
+  Before extracting, `checkSeededBase` compares that parent with the commit the
+  container was actually seeded with; on a mismatch or unknown seed nothing is
+  published, the step fails with the reason in its log, and the container is kept.
+  A parked container resumed from its committed image (`StartFromImage`) records no
+  seed, so its result is refused this way.
 - Callers that don't set `ContainerSeed` (non-git projects, most tests) have no base
   to push; a real container start then fails with CLOCHE-A236.
 
@@ -118,7 +126,8 @@ step**, providing the input for a later resume.
 
 ## 5. Output isolation — extract, publish, close-on-publish
 
-- **Extraction.** The daemon creates a ref-only branch at `baseSHA` at run start, then
+- **Extraction.** The daemon creates a ref-only branch at the seeded commit before the
+  container's work begins (for host sub-workflows, see §3a), then
   fetches the container's result into a **per-run** scoped bare repo
   (`.cloche/runs/<run>/git/`), validates the tree, and commits it on the branch with a
   compare-and-swap. No worktree is created. The branch is then renamed to the expected

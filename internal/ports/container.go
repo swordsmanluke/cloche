@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"io"
+	"path"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -24,6 +25,25 @@ type PushSeed struct {
 	// into its own repository at /workspace/<Path>. The outer repository cannot
 	// see them: their paths are untracked or ignored there.
 	Nested []PushSeedRepo
+}
+
+// CommitFor returns the base commit of the repository at the project-relative
+// subPath ("" or "." = the project root), or "" when the seed does not carry
+// that repository. Safe on a nil seed.
+func (s *PushSeed) CommitFor(subPath string) string {
+	if s == nil {
+		return ""
+	}
+	want := path.Clean(subPath) // "" cleans to "."
+	if want == "." {
+		return s.BaseSHA
+	}
+	for _, n := range s.Nested {
+		if path.Clean(n.Path) == want {
+			return n.BaseSHA
+		}
+	}
+	return ""
 }
 
 // Deepener turns a shallow /workspace into a full-history one in place: it

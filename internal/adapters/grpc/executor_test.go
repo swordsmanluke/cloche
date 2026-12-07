@@ -2058,3 +2058,35 @@ func TestDaemonExecutor_BindEnvSatisfiesContractEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "success", res.Result)
 }
+
+// The result branch of each repo is cut at the commit its containers are seeded
+// with: not at a HEAD that moved since, and not at the current_base_branch KV.
+// The result is the container's whole tree, so any other parent reverts work.
+func TestDaemonExecutor_PrepareExtractWorktrees_CutsAtSeededCommits(t *testing.T) {
+	tmpDir := t.TempDir()
+	child := filepath.Join(tmpDir, "repos", "lib")
+	initGitRepo(t, child)
+	writeConfigTOML(t, tmpDir, [][2]string{{"lib", "repos/lib"}})
+	initGitRepo(t, tmpDir)
+	seeded := gitHEAD(child)
+
+	containerWF := buildContainerWFForTest("develop")
+	de := NewDaemonExecutor(DaemonExecutorConfig{
+		Store:                 &recordingRunStore{ctxKeys: map[string]string{"current_base_branch": "elsewhere"}},
+		ProjectDir:            tmpDir,
+		TaskID:                "task-seed",
+		AttemptID:             "att-seed",
+		AllWFs:                map[string]*domain.Workflow{"develop": containerWF},
+		ContainerSeed:         RepoSeed{SHA: gitHEAD(tmpDir)},
+		ContainerSeedChildren: []ChildRepoSeed{{Name: "lib", Path: "repos/lib", Seed: RepoSeed{SHA: seeded}}},
+	})
+
+	require.NoError(t, os.WriteFile(filepath.Join(child, "later"), []byte("y"), 0644))
+	gitCmd(t, child, "add", "later")
+	gitCmd(t, child, "commit", "-m", "later")
+	gitCmd(t, child, "branch", "elsewhere")
+
+	require.NoError(t, de.prepareExtractWorktrees(context.Background(), "slot", containerWF))
+
+	assert.Equal(t, seeded, gitCmd(t, child, "rev-parse", "cloche/att-seed-_default"))
+}

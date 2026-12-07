@@ -125,6 +125,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "failed to init runtime: %v\n", err)
 		os.Exit(1)
 	}
+	// Support services and networks of attempts the restart orphaned. Runs
+	// after FailStaleAttempts, so attempts the old daemon left "running" count.
+	if _, ok := runtime.(*docker.Runtime); ok {
+		n, err := docker.SweepOrphanedServices(context.Background(),
+			docker.StoreRunningCheck(context.Background(), store))
+		docker.ReportServiceSweep(os.Stderr, n, err)
+	}
 	// The egress sidecars and networks of wakes the restart interrupted were
 	// owned by the old daemon's pool; remove them before any new wake starts.
 	if _, ok := runtime.(*docker.Runtime); ok {

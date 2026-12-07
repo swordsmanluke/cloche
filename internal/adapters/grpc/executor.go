@@ -906,10 +906,16 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		}
 
 		prepared, hasWorktrees := d.worktrees[slot]
+		var seedErrs []string
 		if hasWorktrees && session != nil {
 			authorName, authorEmail := resolveGitIdentity(d.projectDir)
 			var touchedRepos []string
 			for _, p := range prepared {
+				if err := checkSeededBase(session, p.Repo, p.BaseSHA); err != nil {
+					log.Printf("ERROR daemon executor: %v", err)
+					seedErrs = append(seedErrs, err.Error())
+					continue
+				}
 				log.Printf("daemon executor: extracting results for repo %q to branch %s", p.Repo.Name, p.Worktree.Branch)
 				if _, err := d.extractResults(ctx, docker.ExtractOptions{
 					ContainerID:      session.ContainerID,
@@ -965,6 +971,15 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, kvRunID, "child_run_id", childRunID)
 		}
 
+		// A refused result fails the step, so the host workflow does not carry
+		// on as if its branch held the run's work. succeeded = false also keeps
+		// the container, which still holds that work. Written after
+		// extractContainerLogs, which creates the step log.
+		if len(seedErrs) > 0 {
+			succeeded = false
+			d.appendStepLog(step.Name, strings.Join(seedErrs, "\n"))
+		}
+
 		// Note: CleanupAttempt is called by the deferred function above.
 	}
 
@@ -977,35 +992,33 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	return domain.StepResult{Result: "fail"}, nil
 }
 
-// resolveRepoBaseSHA picks the git SHA the extract worktree for a particular
-// repo should be branched from. Sub-workflows often pick their own base at
-// runtime (e.g. vertical's per-layer base = the previously-merged layer's
-// branch), so the host's HEAD is the wrong default — we use it only as a last
-// resort.
+// repoBaseSHA is the commit a repo's result branch is cut at: the commit this
+// executor seeds containers with, never a later HEAD or another branch. The
+// result is the container's whole tree, so on any other parent it would revert
+// whatever that parent holds and the seed does not.
 //
-// Lookup order:
-//  1. current_base_branch KV at the host run's scope (set by host steps that
-//     pick a branch — e.g. vertical-pick-layer.sh), resolved against repoDir.
-//  2. repoDir's HEAD.
-//
-// Branch names are resolved against either the local branch or its origin
-// remote-tracking ref (since freshly pushed branches may not have a local
-// tracking branch on the host).
-func (d *DaemonExecutor) resolveRepoBaseSHA(ctx context.Context, repoDir string) string {
-	if d.store != nil && d.taskID != "" {
-		var hostRunID string
-		if d.hostExec != nil {
-			hostRunID = d.hostExec.HostRunID
-		}
-		val, found, _ := d.store.GetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "current_base_branch")
-		if found && val != "" {
-			if sha := gitResolveRef(repoDir, val); sha != "" {
-				return sha
-			}
-			log.Printf("daemon executor: current_base_branch=%q could not be resolved in %s; falling back to HEAD", val, repoDir)
-		}
+// seed is nil when no base was pinned; no container can start then
+// (CLOCHE-A236), and HEAD only gives the branch somewhere to point.
+// checkSeededBase refuses to extract onto it from a container seeded otherwise.
+func repoBaseSHA(seed *ports.PushSeed, r resolvedRepo) string {
+	if seed == nil {
+		return gitHEAD(r.Path)
 	}
-	return gitHEAD(repoDir)
+	return seed.CommitFor(r.SubPath)
+}
+
+// checkSeededBase reports whether a result from session's container may be
+// committed onto a branch cut at baseSHA: only when that is the commit the
+// container was seeded with.
+func checkSeededBase(session *docker.ContainerSession, r resolvedRepo, baseSHA string) error {
+	switch seeded := session.SeededCommit(r.SubPath); seeded {
+	case baseSHA:
+		return nil
+	case "":
+		return fmt.Errorf("cannot establish the seeded commit of container %s for repo %q; not publishing its result", session.ContainerID, r.Name)
+	default:
+		return fmt.Errorf("seeded commit mismatch for repo %q: container %s was seeded with %s but the result branch was cut at %s; not publishing its result", r.Name, session.ContainerID, seeded, baseSHA)
+	}
 }
 
 // recordTouchedRepositories appends repoNames to hostRunID's persisted
@@ -1057,12 +1070,13 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 	branchSuffix := d.attemptID + "-" + wf.ContainerID()
 	branchName := "cloche/" + branchSuffix
 
+	seed := d.pushSeedFor(wf, sel)
 	var prepared []repoWorktree
 	for _, r := range repos {
-		baseSHA := d.resolveRepoBaseSHA(ctx, r.Path)
+		baseSHA := repoBaseSHA(seed, r)
 		if baseSHA == "" {
 			rollbackBranches(ctx, prepared)
-			return fmt.Errorf("could not resolve base SHA for repo %q at %s", r.Name, r.Path)
+			return fmt.Errorf("no seeded commit for repo %q at %s: could not resolve base SHA", r.Name, r.Path)
 		}
 		wt, prepErr := prepareExtractWorktreeFn(ctx, docker.PrepareOptions{
 			ProjectDir: r.Path,
@@ -1525,8 +1539,15 @@ func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *do
 	if d.taskID == "" || d.attemptID == "" {
 		return
 	}
-	exitErr := d.pool.ExitErr(ctx, session)
-	if exitErr == nil {
+	if exitErr := d.pool.ExitErr(ctx, session); exitErr != nil {
+		d.appendStepLog(stepName, exitErr.Error())
+	}
+}
+
+// appendStepLog appends msg to <stepName>.log in the host log directory, which
+// the host runner appends to the run log on step completion.
+func (d *DaemonExecutor) appendStepLog(stepName, msg string) {
+	if d.taskID == "" || d.attemptID == "" {
 		return
 	}
 	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
@@ -1539,7 +1560,7 @@ func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *do
 		log.Printf("daemon executor: failed to open %s.log: %v", stepName, err)
 		return
 	}
-	_, err = fmt.Fprintf(f, "\n%s\n", exitErr)
+	_, err = fmt.Fprintf(f, "\n%s\n", msg)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

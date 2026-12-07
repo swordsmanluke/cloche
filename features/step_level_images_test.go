@@ -281,6 +281,15 @@ func (s spyWorkspaceSyncer) Sync(ctx context.Context, owner, target string) erro
 	return s.next.Sync(ctx, owner, target)
 }
 
+// simgSeed is the seed the daemon pins for a run of the project at root. An
+// executor without one never publishes a result.
+// The error is dropped because a failed rev-parse leaves the SHA empty, so the
+// scenarios that expect a result fail.
+func simgSeed(root string) adaptgrpc.RepoSeed {
+	sha, _ := simgGit(root, "rev-parse", "HEAD")
+	return adaptgrpc.RepoSeed{SHA: strings.TrimSpace(sha), Branch: "main"}
+}
+
 // fakeExtractResults stands in for docker.ExtractResults: it replaces the
 // files of a temporary checkout of the result branch with the container's
 // in-memory /workspace and commits them to the branch. The checkout is the
@@ -487,6 +496,7 @@ func (w *simgWorld) runAll() error {
 		ResumeMode:      w.resume,
 		WorkspaceSyncer: spyWorkspaceSyncer{rt: w.rt, next: adaptgrpc.NewWorkspaceSyncer(w.rt.pool)},
 		ExtractResults:  w.rt.fakeExtractResults,
+		ContainerSeed:   simgSeed(w.root),
 	})
 	w.exec = exec
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

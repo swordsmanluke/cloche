@@ -74,6 +74,11 @@ func (f *Fake) AddImage(ref string, labels map[string]string) error {
 	return os.WriteFile(filepath.Join(d, "ref"), []byte(ref+"\n"), 0o644)
 }
 
+// SetImageID gives ref a new image ID, as if a pull had replaced it.
+func (f *Fake) SetImageID(ref, id string) error {
+	return os.WriteFile(filepath.Join(f.dir, "images", imageKey(ref), "id"), []byte(id+"\n"), 0o644)
+}
+
 // HasImage reports whether ref is in the local image store.
 func (f *Fake) HasImage(ref string) bool {
 	_, err := os.Stat(filepath.Join(f.dir, "images", imageKey(ref)))
@@ -265,6 +270,19 @@ func (f *Fake) AddContainer(name, network string, labels map[string]string, runn
 	return nil
 }
 
+// AddNetwork adds a network with the given labels, as if created earlier.
+func (f *Fake) AddNetwork(name string, labels map[string]string) error {
+	d := filepath.Join(f.dir, "networks", name)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	var b strings.Builder
+	for k, v := range labels {
+		fmt.Fprintf(&b, "%s=%s\n", k, v)
+	}
+	return os.WriteFile(filepath.Join(d, "labels"), []byte(b.String()), 0o644)
+}
+
 // HasNetwork reports whether the network exists.
 func (f *Fake) HasNetwork(name string) bool {
 	_, err := os.Stat(filepath.Join(f.dir, "networks", name))
@@ -344,6 +362,32 @@ func (f *Fake) FailCopy(container string) error {
 	return f.behavior(container, "fail_cp", "")
 }
 
+// FailStart makes `docker start` of the named container fail.
+func (f *Fake) FailStart(container string) error {
+	return f.behavior(container, "fail_start", "")
+}
+
+// NotRunningFor makes the named container's next n state inspects report it as
+// not yet running, as a container slow to start does.
+func (f *Fake) NotRunningFor(container string, n int) error {
+	return f.behavior(container, "not_running_for", fmt.Sprintf("%d\n", n))
+}
+
+// HoldNetworkCreate makes `docker network create` of the named network block
+// until the returned release function is called.
+func (f *Fake) HoldNetworkCreate(network string) (release func() error, err error) {
+	if err := f.behavior(network, "hold_network", ""); err != nil {
+		return nil, err
+	}
+	return func() error {
+		err := os.Remove(filepath.Join(f.dir, "behavior", network+".hold_network"))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}, nil
+}
+
 // imageKey is a ref's directory name in the store; it must match the
 // script's `key` function.
 func imageKey(ref string) string {
@@ -382,7 +426,12 @@ case "$cmd" in
     if [ -d "$c" ]; then
       case "$fmt" in
         *IPAddress*) echo 10.0.0.2 ;;
-        *State.ExitCode*) printf '%s 0 0001-01-01T00:00:00Z\n' "$(cat "$c/running")" ;;
+        *State.ExitCode*)
+          running=$(cat "$c/running"); slow="$S/behavior/$ref.not_running_for"
+          if [ -f "$slow" ] && [ "$(cat "$slow")" -gt 0 ]; then
+            echo $(($(cat "$slow") - 1)) > "$slow"; running=false
+          fi
+          printf '%s 0 0001-01-01T00:00:00Z\n' "$running" ;;
         *State.Running*) cat "$c/running" ;;
         *Config.Labels*)
           name=$(printf '%s' "$fmt" | sed -n 's/.*Labels "\([^"]*\)".*/\1/p')
@@ -401,7 +450,7 @@ case "$cmd" in
         val=$(grep -F "$name=" "$d/labels" | head -n 1)
         val=${val#"$name="}
         if [ -n "$val" ]; then echo "$val"; else echo "<no value>"; fi ;;
-      *) echo "sha256:fake-$(key "$ref")" ;;
+      *) if [ -f "$d/id" ]; then cat "$d/id"; else echo "sha256:fake-$(key "$ref")"; fi ;;
     esac ;;
   build)
     tag=""; set_labels=""
@@ -425,6 +474,17 @@ $2"; shift 2 ;;
   network)
     sub="$1"; shift
     case "$sub" in
+      ls)
+        want=""
+        while [ $# -gt 0 ]; do
+          case "$1" in --filter) case "$2" in label=*) want="${2#label=}" ;; esac; shift 2 ;; *) shift ;; esac
+        done
+        for d in "$S"/networks/*/; do
+          [ -d "$d" ] || continue
+          if [ -z "$want" ]; then basename "$d"; continue; fi
+          grep -q "^$want=" "$d/labels" || continue
+          printf '%s|%s\n' "$(basename "$d")" "$(sed -n 's/^cloche.attempt=//p' "$d/labels")"
+        done ;;
       create)
         labels=""
         while [ $# -gt 1 ]; do
@@ -432,6 +492,7 @@ $2"; shift 2 ;;
 $2"; shift 2 ;; *) shift ;; esac
         done
         n="$1"
+        while [ -f "$S/behavior/$n.hold_network" ]; do sleep 0.02; done
         if [ -d "$S/networks/$n" ]; then echo "Error response from daemon: network with name $n already exists" >&2; exit 1; fi
         mkdir -p "$S/networks/$n"; printf '%s\n' "$labels" | sed '/^$/d' > "$S/networks/$n/labels"
         echo "fake-network-$n" ;;
@@ -488,7 +549,10 @@ $2"; shift 2 ;;
     printf '%s\n' "$net" > "$c/network"; echo false > "$c/running"
     echo "$name" ;;
   start)
-    for n in "$@"; do [ -d "$S/containers/$n" ] && echo true > "$S/containers/$n/running"; done ;;
+    for n in "$@"; do
+      if [ -f "$S/behavior/$n.fail_start" ]; then echo "Error response from daemon: cannot start $n" >&2; exit 1; fi
+      [ -d "$S/containers/$n" ] && echo true > "$S/containers/$n/running"
+    done ;;
   cp)
     stdin_tar=0
     for a in "$@"; do
@@ -560,10 +624,10 @@ $2"; shift 2 ;;
   rm)
     for n in "$@"; do case "$n" in -*) ;; *) rm -rf "$S/containers/$n" ;; esac; done ;;
   ps)
-    filters=""
+    filters=""; fmt=""
     while [ $# -gt 0 ]; do
       case "$1" in --filter) filters="$filters
-$2"; shift 2 ;; *) shift ;; esac
+$2"; shift 2 ;; --format) fmt="$2"; shift 2 ;; *) shift ;; esac
     done
     for c in "$S"/containers/*/; do
       [ -d "$c" ] || continue
@@ -579,7 +643,12 @@ $2"; shift 2 ;; *) shift ;; esac
           network=*) [ "$(cat "$c/network")" = "${f#network=}" ] || ok=0 ;;
         esac
       done
-      [ "$ok" = 1 ] && basename "$c"
+      [ "$ok" = 1 ] || continue
+      case "$fmt" in
+        *'.Label "'*)
+          printf '%s|%s|%s\n' "$(basename "$c")" "$(sed -n 's/^cloche.attempt=//p' "$c/labels")" "$(sed -n 's/^cloche.keep=//p' "$c/labels")" ;;
+        *) basename "$c" ;;
+      esac
     done ;;
   images)
     want=""

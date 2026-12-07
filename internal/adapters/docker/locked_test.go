@@ -78,8 +78,8 @@ func TestDRAProfile_ForwardsHTTPPort(t *testing.T) {
 
 func TestLockedWrapperCmd(t *testing.T) {
 	cmd := lockedWrapperCmd([]string{"cloche-agent"}, []string{".cloche/dras/a/notes.md"})
-	assert.Contains(t, cmd, "chown root:root")
-	assert.Contains(t, cmd, "chmod go-w,u-w")
+	assert.Contains(t, cmd, "-exec chown -h root:root {} +")
+	assert.Contains(t, cmd, "! -type l -exec chmod go-w,u-w {} +")
 	assert.Contains(t, cmd, "chown agent:agent '/workspace/.cloche/dras/a/notes.md'")
 	assert.NotContains(t, cmd, "chown -R agent:agent /workspace ")
 	assert.NotContains(t, cmd, "; exec")
@@ -298,4 +298,31 @@ func TestSweepOrphanedEgress(t *testing.T) {
 	assert.NotContains(t, calls, "rm -f cloche-dra-live-egress")
 	assert.NotContains(t, calls, "network rm cloche-dra-live")
 	assert.NotContains(t, calls, "network rm bridge")
+}
+
+// symlinkCopyRuntime stands in for a container that wrote a symlink where the
+// host expects a regular file: CopyFrom leaves a symlink at dst.
+type symlinkCopyRuntime struct {
+	ports.ContainerRuntime
+	target string
+}
+
+func (r symlinkCopyRuntime) CopyFrom(_ context.Context, _, _, dst string) error {
+	if err := os.Remove(dst); err != nil {
+		return err
+	}
+	return os.Symlink(r.target, dst)
+}
+
+func TestCopyWritableOut_RefusesContainerWrittenSymlink(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	require.NoError(t, os.WriteFile(secret, []byte("host secret"), 0o600))
+	proj := t.TempDir()
+	sess := &ContainerSession{ContainerID: "c", hostProjectDir: proj,
+		locked: &ports.LockedConfig{WritablePaths: []string{"notes.md"}}}
+	err := copyWritableOut(context.Background(), symlinkCopyRuntime{target: secret}, sess)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refusing notes.md from container")
+	assert.NoFileExists(t, filepath.Join(proj, "notes.md"), "nothing may be published to the host")
 }
