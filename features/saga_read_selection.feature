@@ -37,6 +37,12 @@ Feature: Saga module reads choice answers given by selection
     When read.sh reads that choice question
     Then the read output is exactly "Selected: A, B"
 
+  Scenario: A free-text "Other" answer is read back as an Other line
+    Given a choice question with options "Yes" and "No" answered with the free text "Use the branch in every repo" under Other
+    When read.sh reads that choice question
+    Then the read exits 0
+    And the read output is exactly "Other: Use the branch in every repo"
+
   Scenario: An answer with neither selection nor text is still unanswered
     Given a choice question answered with an empty selection and no text
     When read.sh reads that choice question

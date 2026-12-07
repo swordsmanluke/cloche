@@ -101,6 +101,14 @@ func initSagaReadSelectionScenarios(ctx *godog.ScenarioContext) {
 		show = selectionShow([]string{a, b, c}, []int{p1, p2}, nil)
 		return nil
 	})
+	ctx.Step(`^a choice question with options "([^"]*)" and "([^"]*)" answered with the free text "([^"]*)" under Other$`, func(a, b, other string) error {
+		// Real shape: the free text is in "other"; there is no "select" or "text" key.
+		bs, err := json.Marshal(map[string]any{"id": "Q1", "status": map[string]any{"state": "in-force"},
+			"options": []map[string]any{{"position": 1, "label": a}, {"position": 2, "label": b}},
+			"answers": []any{map[string]any{"author": "human", "other": other}}})
+		show = string(bs)
+		return err
+	})
 	ctx.Step(`^a choice question answered with an empty selection and no text$`, func() error {
 		show = selectionShow([]string{"Yes", "No"}, []int{}, nil)
 		return nil
