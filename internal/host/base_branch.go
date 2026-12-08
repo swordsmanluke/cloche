@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // BaseBranchLabelPrefix starts the tracker label ("base:<branch>") that sets a
@@ -77,6 +78,18 @@ type BaseCommit struct {
 func CheckBaseBranch(projectDir, branch string, repos []string) error {
 	_, err := ResolveBaseCommits(projectDir, branch, repos)
 	return err
+}
+
+// DefaultBaseCommit returns the commit of the local default branch
+// (domain.DefaultBaseBranch) in the repository at dir, or "" when it has none;
+// work with no base branch then uses the checked-out HEAD there.
+// origin/<default> alone does not count.
+func DefaultBaseCommit(dir string) (string, error) {
+	sha, err := refCommit(dir, "refs/heads/"+domain.DefaultBaseBranch)
+	if err != nil {
+		return "", fmt.Errorf("checking for a local %s branch in %s: %w", domain.DefaultBaseBranch, dir, err)
+	}
+	return sha, nil
 }
 
 // ResolveBaseCommits returns the commit branch names in every repository the

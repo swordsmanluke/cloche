@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -814,6 +815,14 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 		if err := host.CheckBaseBranch(req.ProjectDir, req.BaseBranch, req.Repos); err != nil {
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
+	} else if req.IssueId != "" && attemptIDFromContext(ctx) == "" {
+		// A run for an existing task uses the base branch stored on it. An
+		// inherited attempt already has its base fixed.
+		stored, err := s.storedBaseBranch(ctx, req.IssueId, req.ProjectDir, req.Repos)
+		if err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		req.BaseBranch = stored
 	}
 
 	// Parse optional step from workflow_name ("workflow:step" format).
@@ -1117,6 +1126,33 @@ func attemptIDFromContext(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// storedBaseBranch returns the base branch recorded on task taskID, or "" when
+// the task is unknown or has none. A branch that cannot be resolved is an
+// error: falling back to the default would land the work somewhere else.
+func (s *ClocheServer) storedBaseBranch(ctx context.Context, taskID, projectDir string, repos []string) (string, error) {
+	if s.taskStore == nil {
+		return "", nil
+	}
+	task, err := s.taskStore.GetTask(ctx, taskID)
+	if errors.Is(err, ports.ErrTaskNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the base branch of task %s: %w", taskID, err)
+	}
+	if task.BaseBranch == "" {
+		return "", nil
+	}
+	err = host.ValidateBaseBranchName(task.BaseBranch)
+	if err == nil {
+		err = host.CheckBaseBranch(projectDir, task.BaseBranch, repos)
+	}
+	if err != nil {
+		return "", fmt.Errorf("stored base branch of task %s: %w (--base replaces it)", taskID, err)
+	}
+	return task.BaseBranch, nil
 }
 
 // ensureTaskAndAttempt creates (or looks up) a Task record and creates a new
@@ -2096,11 +2132,12 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		containerEnv = append(containerEnv, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}
 	root := RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}
-	// A --base run seeds the selected repositories from that branch instead.
-	// An unresolvable branch fails the run: no HEAD fallback.
+	// A run with a base branch seeds the selected repositories from it instead;
+	// an unresolvable one fails the run, with no fallback. Without one they
+	// start from local main where there is one.
 	baseBranch, baseErr := attemptBaseBranch(ctx, s.store, attemptID)
-	if baseErr == nil && baseBranch != "" && baseSHA != "" {
-		root, children, baseErr = applyBaseBranch(req.ProjectDir, baseBranch, repos, root, children)
+	if baseErr == nil && baseSHA != "" {
+		root, children, baseErr = applyRunBase(req.ProjectDir, baseBranch, repos, root, children)
 		baseSHA = root.SHA
 	}
 	if baseErr != nil {

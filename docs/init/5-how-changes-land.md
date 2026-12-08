@@ -23,25 +23,26 @@ branch in your repo.
 
 `merge-result` is a slot filled by the `merge` module vendored in
 `.cloche/modules/merge` (bound in `host.cloche`). It reads the branch and never
-checks anything out except the fast-forward of your own branch:
+checks anything out except the fast-forward of a checked-out base branch:
 
 1. Reads `child_branch` (or `child_repos` plus the per-repo keys) from the KV
    store.
-2. Merges the run branch into your current branch's tip in memory
+2. Merges the run branch into the base branch's tip in memory
    (`git merge-tree --write-tree`), and records the result as **one squashed
    commit** on top of that tip.
-3. Fast-forwards your branch to it. If your branch moved in the meantime, it
+3. Moves the base branch to it. If the base branch moved in the meantime, it
    recomputes and retries.
 4. Deletes the run branch (and the daemon's worktree, if there is one), and
    publishes `merged_sha`.
 
 A run that extracted into several repos lands in each of them.
 
-For a run with a [base branch](../USAGE.md#task-base-branch) (`cloche run --base`, or a
-task-loop task with a `base_branch` field or `base:` label), the result lands on that
-branch instead of your current branch. If it is not checked out, only its ref moves and
-your checkout is left alone. An older vendored `merge` module ignores the base branch;
-[update it first](../USAGE.md#task-base-branch).
+The [base branch](../USAGE.md#task-base-branch) is the one named
+by `cloche run --base` or by the task (`base_branch` field, `base:` label, or the value stored
+on it for `cloche run --issue`). With none it is your local `main`, even if you have another
+branch checked out; a repo with no local `main` uses the checked-out branch. If the target is
+not checked out, only its ref moves and your checkout is left alone. An older vendored
+`merge` module does not follow these rules; [update it](../USAGE.md#task-base-branch).
 
 ## When the merge conflicts
 

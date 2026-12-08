@@ -207,7 +207,7 @@ Two keys carry the base:
   scripts move it up the stack and clear it between layers.
 
 When a run has a base branch (the task's `base_branch` or `base:` label under the
-task loop, or `cloche run --base`), the daemon seeds both keys of a host run with
+task loop, `cloche run --base`, or the stored base under `cloche run --issue`), the daemon seeds both keys of a host run with
 it before the first step. It writes only a key that is absent, so a value set by
 hand as above, or changed or cleared by a script, is kept. If a key cannot be
 read or written, the step fails. A resumed run is a new attempt and is seeded

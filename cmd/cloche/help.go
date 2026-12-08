@@ -187,16 +187,29 @@ Flags:
                        Without this flag, a User-Initiated task is created.
   --repos a,b          Comma-separated repository names (from [[repositories]])
                        the run touches.
-  --base <branch>      Set the task's base branch, replacing a stored one. It
-                       must exist locally or as origin/<branch> in every repo
-                       in --repos (all configured repos when omitted; the
-                       project directory when none are configured). Those repos
-                       are seeded, and their result branches cut, from it
-                       instead of HEAD; a local branch wins over origin/<branch>
-                       and nothing is fetched. A bundled merge step still lands
-                       on the checked-out branch, not this one.
+  --base <branch>      The branch the run starts from and lands on. Stored as
+                       the task's base branch, replacing a stored one. It must
+                       exist locally or as origin/<branch> in every repo in
+                       --repos (all configured repos when omitted; the project
+                       directory when none are configured). A local branch wins
+                       over origin/<branch> and nothing is fetched.
   --keep-container     Do not remove the container after the run completes.
                        Useful for debugging.
+
+Base branch:
+  A run starts from its base branch, and the merge module lands the result
+  there. It is the first of:
+    1. --base <branch>
+    2. with --issue, the base branch stored on that task (set by an earlier
+       --base, or by the task loop from the task's base_branch field or
+       base:<branch> label)
+    3. local main, even if another branch is checked out. A repository with no
+       local main uses its checked-out branch; origin/main alone does not count.
+  A base from 1 or 2 that cannot be resolved is an error, with no fallback.
+  The default is never stored on the task. A resumed run keeps its base.
+
+  To stack work, cut a branch per layer from the one below and run each with
+  --base on its own branch; main is untouched until you land the stack.
 
 The command prints the workflow ID, task ID, and attempt ID on success.
 Use the task ID with "cloche status", "cloche logs", and "cloche list".
@@ -208,6 +221,7 @@ Examples:
   cloche run build --keep-container
   cloche run develop -p "Fix auth bug" -i TASK-123
   cloche run develop -p "Backport the fix" --base release/1.x
+  git branch feature/a main && cloche run develop -p "Layer 1" --base feature/a
 `,
 
 	"resume": `cloche resume — Resume a failed workflow run

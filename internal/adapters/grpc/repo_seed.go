@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
@@ -109,6 +110,82 @@ func applyBaseBranch(projectDir, branch string, repos []string, root RepoSeed, c
 		}
 	}
 	return root, children, nil
+}
+
+// applyRunBase is applyBaseBranch for a run with a base branch, else
+// applyDefaultBase.
+func applyRunBase(projectDir, branch string, repos []string, root RepoSeed, children []ChildRepoSeed) (RepoSeed, []ChildRepoSeed, error) {
+	if branch == "" {
+		return applyDefaultBase(projectDir, repos, root, children)
+	}
+	return applyBaseBranch(projectDir, branch, repos, root, children)
+}
+
+// applyDefaultBase is applyBaseBranch for a run with no base branch: each
+// selected repository that has a local default branch (main) moves to its tip.
+// A repository without one keeps its captured HEAD, and one captured on main
+// keeps the commit captured then, whatever lands on main later in the run.
+// children is not modified.
+func applyDefaultBase(projectDir string, repos []string, root RepoSeed, children []ChildRepoSeed) (RepoSeed, []ChildRepoSeed, error) {
+	selected, err := selectedRepos(projectDir, repos)
+	if err != nil {
+		return RepoSeed{}, nil, err
+	}
+	children = slices.Clone(children)
+	captured := map[string]string{"": root.Branch}
+	for _, c := range children {
+		captured[c.Name] = c.Seed.Branch
+	}
+	for _, r := range selected {
+		name := r.Name
+		if r.SubPath == "" {
+			name = ""
+		}
+		if captured[name] == domain.DefaultBaseBranch {
+			continue
+		}
+		// Without its own .git, git would answer from the enclosing repository.
+		if r.SubPath != "" && !hasDotGit(r.Path) {
+			continue
+		}
+		sha, err := host.DefaultBaseCommit(r.Path)
+		if err != nil {
+			return RepoSeed{}, nil, err
+		}
+		if sha == "" {
+			continue
+		}
+		seed := RepoSeed{SHA: sha, Branch: domain.DefaultBaseBranch}
+		if r.SubPath == "" {
+			root = seed
+			continue
+		}
+		for i := range children {
+			if children[i].Name == r.Name {
+				children[i].Seed = seed
+			}
+		}
+	}
+	return root, children, nil
+}
+
+// selectedRepos returns the repositories an attempt that selected repos lands
+// results in. An unreadable config counts as no [[repositories]].
+func selectedRepos(projectDir string, repos []string) ([]resolvedRepo, error) {
+	cfg, err := config.Load(projectDir)
+	if err != nil {
+		cfg = nil
+	}
+	sel, err := cfg.SelectRepositories(projectDir, repos)
+	if err != nil {
+		return nil, err
+	}
+	return sel.Extract, nil
+}
+
+func hasDotGit(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
 }
 
 // buildPushSeed is the seed for a container of the project at projectDir: the

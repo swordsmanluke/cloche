@@ -94,6 +94,8 @@ func (s *ClocheServer) WakeDRA(ctx context.Context, projectDir, name, message st
 		release()
 		return "", fmt.Errorf("daemon executor unavailable")
 	}
+	// A wake-up lands no work, so its agent reads the project as checked out.
+	exec.seedFromHEAD = true
 	if exec.allWFs == nil {
 		exec.allWFs = map[string]*domain.Workflow{}
 	}

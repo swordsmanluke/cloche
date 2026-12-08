@@ -46,12 +46,12 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
 §2.2.
 
 - `baseSHA := gitHEAD(req.ProjectDir)` and `childRepoSeeds(req.ProjectDir)` in
-  `launchAndTrack` (`internal/adapters/grpc/server.go`) pin the base and each nested
+  `launchAndTrack` (`internal/adapters/grpc/server.go`) capture the base and each nested
   checkout. A declared checkout that can't be seeded clears the base, so the start
   fails instead of silently omitting the repo. `buildPushSeed`
   (`internal/adapters/grpc/repo_seed.go`) turns them into a `ports.PushSeed`.
-- **Base branch** (`cloche run --base`, or the task's `base_branch` field or `base:`
-  label under the task loop). It is recorded on the attempt (`Attempt.BaseBranch`,
+- **Base branch** (`cloche run --base`, the stored base of the task `cloche run --issue`
+  names, or the task's `base_branch` field or `base:` label under the task loop). It is recorded on the attempt (`Attempt.BaseBranch`,
   inherited by resume attempts), and `applyBaseBranch` (`repo_seed.go`) moves the
   repositories in the `--repos` selection from HEAD to its tip, resolved by
   `host.ResolveBaseCommits`: local branch, else `origin/<branch>`, never fetched. Other
@@ -60,6 +60,9 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   in each selected nested repository; without one it gets one in the project root only.
   A host workflow run also publishes the branch as the `run_base_branch` KV key, which the
   `merge` module lands on.
+- **Default.** With no base branch, `applyDefaultBase` (`repo_seed.go`) moves each selected
+  repository that has a local `main` to its tip; one without keeps HEAD. The `merge` module
+  applies the same rule when `run_base_branch` is unset. DRA wake-ups keep HEAD.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
   scoped repo (alternates to the live object store, a `shallow` file naming the pushed
@@ -104,9 +107,10 @@ as §1, one level down.
   capture happens in `daemonExecutorForResume` (`park.go`) for the park/resume
   path. If a declared nested repo can't be seeded, both are cleared and the
   container start fails.
-- For an attempt with a base branch, `DaemonExecutor.pinBaseSeed` moves that pinned state onto the
-  base branch when the first container needs it, not at construction, so a branch gone
-  by then fails the step (no HEAD fallback). Later containers reuse those commits.
+- `DaemonExecutor.pinBaseSeed` moves that pinned state onto the attempt's base branch, or
+  the default (local `main` where there is one), when the first container needs it, not at
+  construction, so a base branch gone by then fails the step (no fallback). Later
+  containers reuse those commits.
 - `DaemonExecutor.pushSeedFor` builds the `PushSeed` from that pinned state and the
   attempt's repo selection; `executeContainerStep` sets it on the container config
   with the live project dir (read only for `.clocheignore`, overrides and

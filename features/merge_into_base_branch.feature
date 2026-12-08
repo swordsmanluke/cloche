@@ -81,6 +81,16 @@ Feature: A run's results land on its base branch
     Then "feature/a" has not moved in any landing repository
     And after fix-merge "feature/a" in each landing repository gains exactly one squashed commit
 
+  Scenario: With no run_base_branch a conflict with local main is resolved and landed there
+    Given a landing project with "develop" checked out
+    And a landing run that conflicts with the local branch "main"
+    And the landing run context has no run_base_branch, leaving "main" the default
+    When the landing host workflow calls merge-result
+    Then the landing conflict worktree starts at the tip of "main"
+    And merge-result publishes "main" as base_branch
+    And after fix-merge the resolution lands on "main" as one squashed commit
+    And the landing branch "develop" is unchanged
+
   # ─── L2: the daemon publishes run_base_branch ─────────────────────────────
 
   Scenario: cloche run --base develops and merges into that branch
@@ -96,7 +106,7 @@ Feature: A run's results land on its base branch
     Then the landing branch "feature/a" gains exactly one squashed commit with the run's changes
     And the landing branch "main" is unchanged
 
-  Scenario: Without --base the result lands on the checked-out branch as before
+  Scenario: Without --base the result lands on local main
     Given a landing project with "main" checked out and a branch "feature/a"
     When the user runs a develop-and-merge workflow without --base
     Then the landing branch "main" gains exactly one squashed commit with the run's changes

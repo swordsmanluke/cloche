@@ -145,13 +145,17 @@ type DaemonExecutor struct {
 	// repos, so each selected one is pushed on its own.
 	containerSeedChildren []ChildRepoSeed
 
-	// baseBranch is the attempt's --base branch, "" for none. pinBaseSeed
-	// moves the seed onto it the first time a container needs one; baseMu
-	// guards that and basePinned. baseErr is why the branch could not be read.
+	// baseBranch is the attempt's base branch, "" for none. pinBaseSeed moves
+	// the seed onto it, or onto the default, the first time a container needs
+	// one; baseMu guards that and basePinned. baseErr is why the branch could
+	// not be read.
 	baseBranch string
-	baseErr    error
-	baseMu     sync.Mutex
-	basePinned bool
+	// seedFromHEAD keeps an executor with no base branch on the captured
+	// HEADs. Only WakeDRA sets it: a wake-up lands no work.
+	seedFromHEAD bool
+	baseErr      error
+	baseMu       sync.Mutex
+	basePinned   bool
 
 	// seedMu makes seedScriptBaseKeys' check-then-write atomic.
 	seedMu sync.Mutex
@@ -320,11 +324,12 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 	}
 }
 
-// pinBaseSeed moves the container seed of a --base run onto the base branch.
-// It runs when the first container needs a seed, not when the executor is
-// built, so a branch that has disappeared by then fails the start; the commits
-// it finds then serve every later container and result branch. Without a base
-// branch it does nothing. Call it before pushSeedFor.
+// pinBaseSeed moves the container seed onto the attempt's base branch, or
+// without one onto local main in each repository that has it. It runs when the
+// first container needs a seed, not when the executor is built, so a base
+// branch that has disappeared by then fails the start; the commits it finds
+// then serve every later container and result branch. Call it before
+// pushSeedFor.
 func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 	if d.baseErr != nil {
 		return d.baseErr
@@ -332,10 +337,10 @@ func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 	d.baseMu.Lock()
 	defer d.baseMu.Unlock()
 	// No captured seed means the start fails anyway (CLOCHE-A236).
-	if d.baseBranch == "" || d.basePinned || d.containerSeed.SHA == "" {
+	if d.basePinned || d.containerSeed.SHA == "" || (d.baseBranch == "" && d.seedFromHEAD) {
 		return nil
 	}
-	root, children, err := applyBaseBranch(d.projectDir, d.baseBranch, attemptRepos(ctx, d.store, d.attemptID), d.containerSeed, d.containerSeedChildren)
+	root, children, err := applyRunBase(d.projectDir, d.baseBranch, attemptRepos(ctx, d.store, d.attemptID), d.containerSeed, d.containerSeedChildren)
 	if err != nil {
 		return err
 	}
@@ -619,7 +624,7 @@ func (d *DaemonExecutor) publishRunBaseBranch(ctx context.Context) error {
 		return d.baseErr
 	}
 	if d.baseBranch == "" {
-		return nil
+		return d.publishDefaultBaseBranch(ctx)
 	}
 	if d.store == nil || d.taskID == "" {
 		return fmt.Errorf("cannot publish run_base_branch %q: the run has no context store", d.baseBranch)
@@ -628,6 +633,51 @@ func (d *DaemonExecutor) publishRunBaseBranch(ctx context.Context) error {
 		return fmt.Errorf("publishing run_base_branch %q: %w", d.baseBranch, err)
 	}
 	return d.seedScriptBaseKeys(ctx)
+}
+
+// publishDefaultBaseBranch sets run_base_branch to main for a run with no base
+// branch whose repositories all have a local main, at least one of them not
+// checked out. The current merge module picks that by itself; this is for
+// copies vendored earlier, which would land main-based work on the checkout.
+// A value already there is kept. Mixed repositories get no key, as one name
+// cannot cover them.
+func (d *DaemonExecutor) publishDefaultBaseBranch(ctx context.Context) error {
+	if d.seedFromHEAD || d.store == nil || d.taskID == "" {
+		return nil
+	}
+	repos, err := selectedRepos(d.projectDir, attemptRepos(ctx, d.store, d.attemptID))
+	if err != nil {
+		// Not fatal: the key only helps older merge modules, and a config
+		// edited mid-run must not stop later steps.
+		return nil
+	}
+	elsewhere := false
+	for _, r := range repos {
+		if (r.SubPath != "" && !hasDotGit(r.Path)) || gitHEAD(r.Path) == "" {
+			return nil
+		}
+		sha, err := host.DefaultBaseCommit(r.Path)
+		if err != nil || sha == "" {
+			return err
+		}
+		elsewhere = elsewhere || gitBranch(r.Path) != domain.DefaultBaseBranch
+	}
+	if !elsewhere {
+		return nil
+	}
+	d.seedMu.Lock()
+	defer d.seedMu.Unlock()
+	_, found, err := d.store.GetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), "run_base_branch")
+	if err != nil {
+		return fmt.Errorf("reading run_base_branch: %w", err)
+	}
+	if found {
+		return nil
+	}
+	if err := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), "run_base_branch", domain.DefaultBaseBranch); err != nil {
+		return fmt.Errorf("publishing run_base_branch %q: %w", domain.DefaultBaseBranch, err)
+	}
+	return nil
 }
 
 // seedScriptBaseKeys gives workflow scripts the attempt's base branch under the

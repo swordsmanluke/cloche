@@ -3,7 +3,8 @@
 # one squashed commit, then delete the run branch.
 #
 # The base branch is the run context's run_base_branch (one name for every
-# repo) or, without it, whatever each repo has checked out.
+# repo) or, without it, chosen per repo: the local main, else whatever the repo
+# has checked out.
 #
 # Per repo (needs git 2.38+ for merge-tree --write-tree):
 #   tree=$(git merge-tree --write-tree --merge-base=<run base> <base tip> <run branch>)
@@ -218,22 +219,24 @@ repos=$(resolve_repos) || exit 1
 run_base=$(read_run_base_branch) || exit 1
 
 # Pass 1: validate every repo and find conflicts before landing any.
-declare -a P_NAME P_PATH P_BRANCH P_BASE P_SRC P_STATE
+declare -a P_NAME P_PATH P_BRANCH P_BASE P_SRC P_STATE P_FROM_HEAD
 i=0
 while IFS='|' read -r name path branch; do
   if ! git -C "$path" rev-parse --verify -q "refs/heads/$branch" >/dev/null; then
     echo "error: branch $branch does not exist in $path" >&2
     exit 1
   fi
-  if [ -n "$run_base" ]; then
-    base_branch=$run_base
+  from_head=0
+  if [ -n "$run_base" ] || has_local_main "$path"; then
+    base_branch=${run_base:-main}
     # Landing a branch on itself would then delete it with the run branch.
     if [ "$base_branch" = "$branch" ]; then
-      echo "error: run_base_branch $base_branch is the run branch itself" >&2
+      echo "error: base branch $base_branch is the run branch itself" >&2
       exit 1
     fi
     refuse_other_worktree "$path" "$base_branch" || exit 1
   else
+    from_head=1
     base_branch=$(git -C "$path" symbolic-ref --short -q HEAD) || {
       echo "error: $path has a detached HEAD; check out the base branch" >&2
       exit 1
@@ -242,7 +245,7 @@ while IFS='|' read -r name path branch; do
   fi
   STATE="" SRC=""
   check_repo "$path" "$branch" "$base_branch" || exit 1
-  P_NAME[i]=$name P_PATH[i]=$path P_BRANCH[i]=$branch P_BASE[i]=$base_branch P_SRC[i]=$SRC P_STATE[i]=$STATE
+  P_NAME[i]=$name P_PATH[i]=$path P_BRANCH[i]=$branch P_BASE[i]=$base_branch P_SRC[i]=$SRC P_STATE[i]=$STATE P_FROM_HEAD[i]=$from_head
   i=$((i + 1))
 done <<<"$repos"
 
@@ -263,7 +266,7 @@ for ((j = 0; j < i; j++)); do
 
   # A base that is not checked out here moves without touching the checkout.
   here=1
-  if [ -n "$run_base" ] && ! checked_out_here "$path" "$base_branch"; then
+  if [ "${P_FROM_HEAD[j]}" -eq 0 ] && ! checked_out_here "$path" "$base_branch"; then
     here=0
   fi
 

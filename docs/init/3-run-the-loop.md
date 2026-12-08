@@ -18,7 +18,7 @@ The loop is two-phase, matching the two workflows in `.cloche/host.cloche`:
    `develop` container workflow, merge the result, close the task, clean up.
 
 With the starter tasks: the first pass runs *Validate Agent works* (the agent
-creates `./agent_test` and the change is merged to your branch); the next
+creates `./agent_test` and the change is merged to your local `main`); the next
 pass finds *Clean up cloche test files* unblocked and runs it, deleting the
 validation files. Two commits later your setup is proven end-to-end.
 

@@ -531,6 +531,10 @@ func initMergeIntoBaseBranchScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the landing branch "([^"]*)" holds the new commit followed by one squashed commit for the run$`, w.branchHoldsMovedThenSquashed)
 	ctx.Step(`^the landing branch "([^"]*)" is unchanged$`, w.branchNotMoved)
 	ctx.Step(`^a landing run that conflicts with the local branch "([^"]*)"$`, w.runConflictingWith)
+	ctx.Step(`^the landing run context has no run_base_branch, leaving "([^"]*)" the default$`, func(branch string) error {
+		w.target = branch // where the harness looks for the base tip
+		return nil
+	})
 	ctx.Step(`^the landing conflict worktree starts at the tip of "([^"]*)"$`, w.conflictWorktreeAtTip)
 	ctx.Step(`^merge-result publishes "([^"]*)" as base_branch$`, w.publishedBaseBranch)
 	ctx.Step(`^after fix-merge the resolution lands on "([^"]*)" as one squashed commit$`, w.resolutionLandsOn)

@@ -17,8 +17,9 @@ has no bare `child_branch` key; the script reports a missing key itself.
 ## Base branch
 
 The run context key `run_base_branch` names one branch that every repo of the run lands on.
-The daemon sets it for `cloche run --base` runs.
-Without it, each repo lands on the branch it has checked out (a detached HEAD is refused).
+The daemon sets it for runs with a base branch (`cloche run --base`, a task's stored base).
+Without it, each repo lands on its local `main`, or if it has none on the branch it has
+checked out (a detached HEAD is then refused).
 `base_branch` is not an input: the module publishes it on a conflict.
 
 | The branch named by `run_base_branch` | What happens |
@@ -44,7 +45,7 @@ copied or published.
 - `git` 2.38 or newer on the host `PATH` (`merge-tree --write-tree`).
 - `claude` on the host `PATH` for the `fix-merge` agent step (conflicts only).
 - `cloche` on the host `PATH` (`cloche get|set`), and GNU `realpath`.
-- Without `run_base_branch`, the project directory has the base branch checked out.
+- Without `run_base_branch`, a repo with no local `main` has the base branch checked out.
 
 ## Credentials
 

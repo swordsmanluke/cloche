@@ -29,13 +29,13 @@ Feature: Tasks picked by the task loop build on and land on their base branch
     And the loop-base branch "vertical/other/layer-1" gains exactly one commit with the run's changes
     And the loop-base branch "main" is unchanged
 
-  Scenario: A task with no base branch behaves as before
+  Scenario: A task with no base branch builds on and lands on local main
     Given a loop-base project with "develop" checked out and a branch "main"
     And a ready loop-base task with no base branch
     When the task loop runs the loop-base task through develop and merge
-    Then the loop-base branch "develop" gains exactly one commit with the run's changes
-    And the loop-base branch "main" is unchanged
-    And the loop-base run context has no "run_base_branch"
+    Then the loop-base branch "main" gains exactly one commit with the run's changes
+    And the loop-base branch "develop" is unchanged
+    And the loop-base run context has "run_base_branch" set to "main"
     And the loop-base run context has no "vertical_base_branch"
     And the loop-base run context has no "current_base_branch"
 

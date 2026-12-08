@@ -33,8 +33,8 @@ fail() {
 [ -d "$wt" ] && [ ! -L "$wt" ] || fail "conflict worktree $wt is missing"
 
 run_base=$(read_run_base_branch) || fail "cannot tell which branch the run lands on"
-if [ -n "$run_base" ]; then
-  base_tip=$(target_tip "$repo" "$run_base") || fail "base branch $run_base is gone"
+if [ -n "$run_base" ] || has_local_main "$repo"; then
+  base_tip=$(target_tip "$repo" "${run_base:-main}") || fail "base branch ${run_base:-main} is gone"
 else
   base_tip=$(git -C "$repo" rev-parse --verify HEAD)
 fi

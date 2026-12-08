@@ -12,6 +12,9 @@ import (
 // ErrAttemptNotFound is wrapped by GetAttempt when no such attempt exists.
 var ErrAttemptNotFound = errors.New("attempt not found")
 
+// ErrTaskNotFound is wrapped by GetTask when no such task exists.
+var ErrTaskNotFound = errors.New("task not found")
+
 // UsageQuery holds filter parameters for token usage aggregation queries.
 type UsageQuery struct {
 	ProjectDir string    // empty = all projects

@@ -44,7 +44,7 @@ Feature: cloche run --base chooses the branch a run starts from
     And the parent of the run's result branch is the tip of "feature/a"
     And the host still has "main" checked out with its files unchanged
 
-  Scenario: Without --base the run still starts from the current HEAD
+  Scenario: Without --base the run starts from local main
     Given a run-base project with "main" checked out
     And the branch "feature/a" holds a file that "main" does not have
     When the user runs a container workflow without --base to completion

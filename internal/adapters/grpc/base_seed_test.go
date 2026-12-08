@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -44,4 +45,32 @@ func TestPinBaseSeed_MissingBranchIsAnError(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"feature/gone"`)
+}
+
+// With no base branch the seed is local main, else the captured HEAD;
+// origin/main does not count.
+func TestPinBaseSeed_Default(t *testing.T) {
+	dir := t.TempDir()
+	initGitRepo(t, dir)
+	gitRun(t, dir, "checkout", "-q", "-B", "work")
+	// Error ignored: git fails for whichever of the two does not exist.
+	_ = exec.Command("git", "-C", dir, "branch", "-q", "-D", "main", "master").Run()
+	gitRun(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	head := captureRepoSeed(dir)
+
+	d := &DaemonExecutor{projectDir: dir, containerSeed: head}
+	require.NoError(t, d.pinBaseSeed(context.Background()))
+	assert.Equal(t, head, d.containerSeed)
+
+	gitRun(t, dir, "branch", "main", "HEAD~1")
+	d = &DaemonExecutor{projectDir: dir, containerSeed: head}
+	require.NoError(t, d.pinBaseSeed(context.Background()))
+	assert.Equal(t, "main", d.containerSeed.Branch)
+	assert.NotEqual(t, head.SHA, d.containerSeed.SHA)
+
+	// A DRA wake-up reads the checkout.
+	d = &DaemonExecutor{projectDir: dir, containerSeed: head, seedFromHEAD: true}
+	require.NoError(t, d.pinBaseSeed(context.Background()))
+	assert.Equal(t, head, d.containerSeed)
 }

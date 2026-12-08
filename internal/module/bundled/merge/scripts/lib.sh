@@ -38,7 +38,7 @@ resolve_repos() {
 # read_run_base_branch prints the branch the run context names as the landing
 # target (KV run_base_branch, one name for every repo), or nothing when the key
 # is not set. Any other read failure is an error: carrying on would land on
-# whatever is checked out. (base_branch is a different key: the module's own
+# the default branch instead. (base_branch is a different key: the module's own
 # output on a conflict, never an input.)
 read_run_base_branch() {
   local value err errfile rc=0
@@ -61,6 +61,13 @@ read_run_base_branch() {
     return 1
   fi
   printf '%s\n' "$value"
+}
+
+# has_local_main succeeds if the repo has a local main, the base of a run that
+# names none; without one the base is the checked-out branch. origin/main alone
+# does not count.
+has_local_main() {
+  git -C "$1" rev-parse --verify -q "refs/heads/main^{commit}" >/dev/null
 }
 
 # target_tip prints the commit the target branch is at: the local branch, else

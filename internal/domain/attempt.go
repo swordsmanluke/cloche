@@ -37,9 +37,11 @@ type Attempt struct {
 	// means every configured repo. Fixed when the attempt is created.
 	Repos []string
 	// BaseBranch is the branch this attempt's containers are seeded from and
-	// its results land on: `cloche run --base`, or for a task-loop dispatch the
-	// task's base_branch field or base: label. Empty means each repository's
-	// HEAD (not DefaultBaseBranch). Fixed when the attempt is created.
+	// its results land on: `cloche run --base`, the stored base of the task
+	// `cloche run --issue` names, or for a task-loop dispatch the task's
+	// base_branch field or base: label. Empty means the default, chosen per
+	// repository: local DefaultBaseBranch, or HEAD where there is none. Fixed
+	// when the attempt is created.
 	BaseBranch string
 }
 

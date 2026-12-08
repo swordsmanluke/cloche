@@ -5,6 +5,7 @@ package features_test
 // /workspace, and its "agent" adds one file to each repository it holds.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ type runBaseRuntime struct {
 	dir      string // holds the workspaces and the stand-in docker CLI
 	starts   []ports.ContainerConfig
 	ws       string                   // the last container's /workspace
+	writes   string                   // the file the agent adds; "": agent.txt
 	seen     map[string]bool          // files in it right after seeding
 	savedEnv map[string]*string       // nil: was unset
 	exits    map[string]chan struct{} // session containers, closed when stopped
@@ -106,7 +108,7 @@ func (r *runBaseRuntime) Start(ctx context.Context, cfg ports.ContainerConfig) (
 		if _, err := os.Stat(filepath.Join(ws, repo, ".git")); err != nil {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(ws, repo, "agent.txt"), []byte("agent\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(ws, repo, cmp.Or(r.writes, "agent.txt")), []byte("agent\n"), 0o644); err != nil {
 			return "", err
 		}
 	}

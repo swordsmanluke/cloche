@@ -315,6 +315,13 @@ func initLoopTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		return w.mib.branchNotMoved(branch)
 	})
 	ctx.Step(`^the loop-base run context has no "([^"]*)"$`, w.hasNoKey)
+	ctx.Step(`^the loop-base run context has "([^"]*)" set to "([^"]*)"$`, func(key, want string) error {
+		got, err := w.seenKey(key)
+		if err == nil && got != want {
+			err = fmt.Errorf("%s = %q, want %q", key, got, want)
+		}
+		return err
+	})
 	ctx.Step(`^a failed loop-base dispatch is recorded naming "([^"]*)"$`, w.dispatchFailureNames)
 	ctx.Step(`^the loop-base task is not claimed$`, func() error { return w.absent("claimed.log") })
 	ctx.Step(`^no loop-base workflow step runs$`, w.noStepRuns)

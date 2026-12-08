@@ -1166,7 +1166,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (*domain.Task, error) {
 	var createdAt string
 	err := row.Scan(&task.ID, &task.Title, &task.Source, &task.ProjectDir, &createdAt, &task.BaseBranch)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("task %q not found", id)
+		return nil, fmt.Errorf("task %q: %w", id, ports.ErrTaskNotFound)
 	}
 	if err != nil {
 		return nil, err
