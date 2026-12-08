@@ -50,14 +50,15 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   checkout. A declared checkout that can't be seeded clears the base, so the start
   fails instead of silently omitting the repo. `buildPushSeed`
   (`internal/adapters/grpc/repo_seed.go`) turns them into a `ports.PushSeed`.
-- **`cloche run --base`.** The branch is recorded on the attempt (`Attempt.BaseBranch`,
+- **Base branch** (`cloche run --base`, or the task's `base_branch` field or `base:`
+  label under the task loop). It is recorded on the attempt (`Attempt.BaseBranch`,
   inherited by resume attempts), and `applyBaseBranch` (`repo_seed.go`) moves the
   repositories in the `--repos` selection from HEAD to its tip, resolved by
-  `host.ResolveBaseBranch`: local branch, else `origin/<branch>`, never fetched. Other
+  `host.ResolveBaseCommits`: local branch, else `origin/<branch>`, never fetched. Other
   repositories, `depends_on` dependencies included, keep HEAD. An unresolvable branch
-  fails the run. A standalone `--base` run also gets a result branch in each selected
-  nested repository; without `--base` it gets one in the project root only. A host
-  workflow run also publishes the branch as the `run_base_branch` KV key, which the
+  fails the run. A standalone run with a base branch also gets a result branch
+  in each selected nested repository; without one it gets one in the project root only.
+  A host workflow run also publishes the branch as the `run_base_branch` KV key, which the
   `merge` module lands on.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
@@ -103,7 +104,7 @@ as §1, one level down.
   capture happens in `daemonExecutorForResume` (`park.go`) for the park/resume
   path. If a declared nested repo can't be seeded, both are cleared and the
   container start fails.
-- For a `--base` attempt, `DaemonExecutor.pinBaseSeed` moves that pinned state onto the
+- For an attempt with a base branch, `DaemonExecutor.pinBaseSeed` moves that pinned state onto the
   base branch when the first container needs it, not at construction, so a branch gone
   by then fails the step (no HEAD fallback). Later containers reuse those commits.
 - `DaemonExecutor.pushSeedFor` builds the `PushSeed` from that pinned state and the

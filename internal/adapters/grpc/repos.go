@@ -39,7 +39,7 @@ func attemptRepos(ctx context.Context, store ports.RunStore, attemptID string) [
 	return attempt.Repos
 }
 
-// attemptBaseBranch returns the --base branch attemptID was started with, or ""
+// attemptBaseBranch returns the base branch attemptID was started with, or ""
 // when it has none or no record. A failed read is an error: treating it as ""
 // would seed the run from HEAD.
 func attemptBaseBranch(ctx context.Context, store ports.RunStore, attemptID string) (string, error) {

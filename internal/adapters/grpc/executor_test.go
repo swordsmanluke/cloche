@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -2097,4 +2098,63 @@ func TestDaemonExecutor_PrepareExtractWorktrees_CutsAtSeededCommits(t *testing.T
 	require.NoError(t, de.prepareExtractWorktrees(context.Background(), "slot", containerWF))
 
 	assert.Equal(t, seeded, gitCmd(t, child, "rev-parse", "cloche/att-seed-_default"))
+}
+
+// baseKeyStore fails reads or writes of one context key.
+type baseKeyStore struct {
+	recordingRunStore
+	failRead, failWrite string
+}
+
+func (s *baseKeyStore) GetContextKey(ctx context.Context, task, attempt, run, key string) (string, bool, error) {
+	if key == s.failRead {
+		return "", false, errors.New("disk gone")
+	}
+	return s.recordingRunStore.GetContextKey(ctx, task, attempt, run, key)
+}
+
+func (s *baseKeyStore) SetContextKey(ctx context.Context, task, attempt, run, key, value string) error {
+	if key == s.failWrite {
+		return errors.New("disk gone")
+	}
+	return s.recordingRunStore.SetContextKey(ctx, task, attempt, run, key, value)
+}
+
+func baseKeyExecutor(t *testing.T, store ports.RunStore, base string) *DaemonExecutor {
+	de := NewDaemonExecutor(DaemonExecutorConfig{Store: store, ProjectDir: t.TempDir(), TaskID: "task", AttemptID: "att", BaseBranch: base})
+	de.SetHostExecutor(&host.Executor{HostRunID: "att-main"})
+	return de
+}
+
+func TestDaemonExecutor_PublishRunBaseBranch_SeedsOnlyAbsentScriptKeys(t *testing.T) {
+	ctx := context.Background()
+	store := &recordingRunStore{ctxKeys: map[string]string{"vertical_base_branch": "by-hand"}}
+	de := baseKeyExecutor(t, store, "feature/a")
+
+	require.NoError(t, de.publishRunBaseBranch(ctx))
+	assert.Equal(t, "by-hand", store.ctxKeys["vertical_base_branch"])
+	assert.Equal(t, "feature/a", store.ctxKeys["current_base_branch"])
+
+	for _, scripted := range []string{"feature/b", ""} {
+		store.ctxKeys["current_base_branch"] = scripted
+		require.NoError(t, de.publishRunBaseBranch(ctx))
+		assert.Equal(t, scripted, store.ctxKeys["current_base_branch"])
+	}
+}
+
+func TestDaemonExecutor_PublishRunBaseBranch_NoBaseWritesNothing(t *testing.T) {
+	store := &recordingRunStore{ctxKeys: map[string]string{}}
+	require.NoError(t, baseKeyExecutor(t, store, "").publishRunBaseBranch(context.Background()))
+	assert.Empty(t, store.ctxKeys)
+}
+
+func TestDaemonExecutor_Execute_ScriptKeyStoreErrorFailsStep(t *testing.T) {
+	for _, key := range []string{"vertical_base_branch", "current_base_branch"} {
+		for _, store := range []*baseKeyStore{{failRead: key}, {failWrite: key}} {
+			store.ctxKeys = map[string]string{}
+			_, err := baseKeyExecutor(t, store, "feature/a").Execute(context.Background(), &domain.Step{Name: "s"})
+			require.ErrorContains(t, err, key)
+			require.ErrorContains(t, err, "disk gone")
+		}
+	}
 }

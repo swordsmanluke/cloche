@@ -199,7 +199,28 @@ CLOCHE_TASK_ID=<feature-task-id> cloche set vertical_base_branch <branch>
 CLOCHE_TASK_ID=<feature-task-id> cloche run vertical
 ```
 
-`vertical_base_branch` defaults to `main`. There are no env-var-only configuration
+Two keys carry the base:
+
+- `vertical_base_branch` — the branch the stack is built on and `finalize` lands
+  on.
+- `current_base_branch` — the branch the current phase builds on. The phase
+  scripts move it up the stack and clear it between layers.
+
+When a run has a base branch (the task's `base_branch` or `base:` label under the
+task loop, or `cloche run --base`), the daemon seeds both keys of a host run with
+it before the first step. It writes only a key that is absent, so a value set by
+hand as above, or changed or cleared by a script, is kept. If a key cannot be
+read or written, the step fails. A resumed run is a new attempt and is seeded
+again.
+
+Stacking and `finalize` need a local base branch. Dispatch also accepts a branch
+known only as `origin/<branch>`, so create the local branch before running this
+workflow on one.
+
+Without a base branch neither key is written, and the scripts default both to
+`main`.
+
+There are no env-var-only configuration
 points — task-scoped KV is preferred everywhere because env vars don't propagate
 cleanly between host and container, and they are global to the host process.
 

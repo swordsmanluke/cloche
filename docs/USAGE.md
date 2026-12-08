@@ -449,11 +449,12 @@ runs, there is no fallback to another branch, and the attempt is recorded as fai
 the reason (`cloche poll <task-id>` prints it in full). It counts as a failed attempt for `stop_on_error` and
 `max_consecutive_failures`. The task keeps its previously stored base branch.
 
-Only [`cloche run --base`](#cloche-run) makes a run start from the base branch: a label,
-and the value stored on the task, are recorded and checked but do not change what a run is
-seeded from.
+A run has a base branch when the task loop dispatches a task with the field or label, or
+when it is started with [`cloche run --base`](#cloche-run). A task with neither runs from
+HEAD, not `main`. `cloche run` without `--base` also runs from HEAD, even if the task has a
+stored value.
 
-For a `--base` run, each repository in the `--repos` selection (every `[[repositories]]`
+For a run with a base branch, each repository in the `--repos` selection (every `[[repositories]]`
 entry when omitted, or the project directory when none are configured) is seeded from the
 tip of the local branch, else of `origin/<branch>`, and its result branch is cut at that
 same commit. Nothing is fetched. Other repositories, including a project root that is not
@@ -466,12 +467,12 @@ fails naming it; there is no fallback to HEAD. Your checkout is not
 switched or modified, and host steps, workflow files, `.cloche/overrides/` and
 `.clocheinclude` files still come from it.
 
-**Merging.** A host workflow run with `--base` has the branch name in its run context as
+**Merging.** A host workflow run with a base branch has the branch name in its run context as
 `run_base_branch`, and the [`merge` module](modules.md#the-merge-module) lands the result on
-that branch instead of the checked-out one; a resumed run does the same. Without `--base`
+that branch instead of the checked-out one; a resumed run does the same. Without a base branch
 the key is not set and each repository's result lands on the branch it has checked out.
 
-**Update an older vendored `merge` module before using `--base` with a workflow that
+**Update an older vendored `merge` module before using a base branch with a workflow that
 merges.** A copy without `run_base_branch` support ignores the key and lands on the
 checked-out branch, which puts the base branch's unmerged commits there too. `cloche init`
 does not overwrite an existing copy: replace `.cloche/modules/merge` with the one from the
@@ -929,7 +930,7 @@ workflow develop {
 
 ## Container Isolation Model
 
-- **Files in**: the host pushes the run's base commit (HEAD, or the [`--base` branch](#task-base-branch)) into a git repository initialised in `/workspace/` over `docker exec` (no bind mounts, no host-side checkout or copy). Only that commit's tree crosses: no older history and no other run's objects, so the container's `.git` holds one commit (a `git_history = "full"` workflow deepens the workspace in place before its first step; see [workflows.md](workflows.md#git-history-git_history)). Tracked paths hidden by `.clocheignore`, an unselected repo or a copy-only run are left out by pushing a seed commit without them, so the container's `HEAD` is then a synthetic commit that carries the base's parents. Nested `[[repositories]]` get their own push into their own directory. **Uncommitted changes and untracked files never reach the container** unless `.clocheinclude` names them (see [workflows.md](workflows.md#files-outside-git-clocheinclude)); if the push fails the run fails (CLOCHE-A236) rather than copying the live tree. Override files from `.cloche/overrides/`, the prompt and auth are copied in afterwards. Container images need git 1.9 or newer to receive the push.
+- **Files in**: the host pushes the run's base commit (HEAD, or the run's [base branch](#task-base-branch)) into a git repository initialised in `/workspace/` over `docker exec` (no bind mounts, no host-side checkout or copy). Only that commit's tree crosses: no older history and no other run's objects, so the container's `.git` holds one commit (a `git_history = "full"` workflow deepens the workspace in place before its first step; see [workflows.md](workflows.md#git-history-git_history)). Tracked paths hidden by `.clocheignore`, an unselected repo or a copy-only run are left out by pushing a seed commit without them, so the container's `HEAD` is then a synthetic commit that carries the base's parents. Nested `[[repositories]]` get their own push into their own directory. **Uncommitted changes and untracked files never reach the container** unless `.clocheinclude` names them (see [workflows.md](workflows.md#files-outside-git-clocheinclude)); if the push fails the run fails (CLOCHE-A236) rather than copying the live tree. Override files from `.cloche/overrides/`, the prompt and auth are copied in afterwards. Container images need git 1.9 or newer to receive the push.
 - **Overrides stay out of results**: overrides shape the container's environment, not the run's output. Cloche records a hash of each file it writes from `.cloche/overrides/` (in `/etc/cloche/overrides.json`, outside `/workspace`, owned by root). At extraction, any of those files the agent left unchanged is put back as it was at the base commit, or removed if the base commit didn't have it, so it never reaches `cloche/<run-id>`. An override file the agent edited is kept and committed like any other change.
 - **Merging config overrides**: a file in `.cloche/overrides/` named with `.merge` just before its extension is merged into the matching project file instead of replacing it. `.claude/settings.merge.json` merges into `.claude/settings.json`; `app.merge.yaml` into `app.yaml`; `pyproject.merge.toml` into `pyproject.toml`. Supported formats are JSON, YAML (`.yaml`/`.yml`) and TOML. Merging follows JSON Merge Patch (RFC 7386): maps merge recursively, scalars and lists replace the project's value, and `null` deletes a key (YAML `null`/`~`; TOML has no null, so TOML merges can't delete keys). If the project file doesn't exist, or isn't copied into the container (`.clocheignore`, repo selection), the merge applies to an empty document and the host file is never read. The merged file is re-serialised (sorted keys, no comments) and, like any override, left out of the result branch unless the agent edits it. Any problem fails the run at container start rather than falling back to a copy: a merge file or target that doesn't parse, a top level that isn't a map, a YAML file with more than one document or non-string keys, an unsupported extension, or a plain override and a merge file for the same target. `cloche validate` runs the same checks.
 - **Files out**: On completion, the daemon commits the container's `/workspace` inside the container (`git add -A`, `commit --no-verify`), fetches that commit into a per-run scoped bare repository (`.cloche/runs/<run-id>/git/`, objects shared with your repo), validates the tree, re-authors it as one cloche commit on the branch tip and moves the `cloche/<run-id>` branch with a compare-and-swap. The branch is always cut at the commit the container was seeded with, even if your repository has moved on since, so merging it keeps work that landed during the run. In a host workflow, a container whose seeded commit the daemon cannot establish publishes nothing, and the step fails with the reason in its log; this includes a parked container resumed from its committed image. Nothing is copied out of the container and no worktree is created: cost follows the size of the change, and the daemon logs per-phase timings. If the agent made commits inside the container, their messages are preserved in the squash commit (like `git merge --squash`); its history and authorship are not used. When no container commits exist, the commit message includes a file-change summary instead. If the container's `.git` is missing or damaged, the tree is built from a throwaway git dir in the container's `/tmp` instead (nothing is written to `/workspace`). Two extractions onto one branch do not lose each other: if the branch moved meanwhile, the results are merged (an overlapping edit fails the extraction rather than overwriting).
@@ -1797,8 +1798,9 @@ The following keys are written automatically and can be read with `cloche get`:
 | `workflow` | Current workflow name |
 | `run_id` | Run identifier |
 
-A host workflow run started with [`cloche run --base`](#task-base-branch) also has
-`run_base_branch` (the branch name), set before each of its steps.
+A host workflow run with a [base branch](#task-base-branch) also has
+`run_base_branch` (the branch name), set before each of its steps. `vertical_base_branch` and
+`current_base_branch` are seeded with the same name if absent; scripts may change them.
 
 **Step-level** (updated before each step):
 

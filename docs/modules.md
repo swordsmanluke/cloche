@@ -233,8 +233,8 @@ Requires `saga` and `jq` on the host `PATH`. See the module README.
 
 `.cloche/modules/merge` lands a finished run's result branch on the base branch and is
 vendored by `cloche init` (this repo's own host workflow binds to it too). The base
-branch is the one given to [`cloche run --base`](USAGE.md#task-base-branch), else the branch
-checked out in each repository. An older vendored copy ignores `--base`; see
+branch is the run's [base branch](USAGE.md#task-base-branch), else the branch
+checked out in each repository. An older vendored copy ignores the base branch; see
 [updating it](USAGE.md#task-base-branch).
 
 ```

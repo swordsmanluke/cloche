@@ -527,6 +527,11 @@ func (l *Loop) runPhased() {
 			// A task whose base branch is unusable is not claimed and runs no
 			// workflow; it is recorded below as a failed attempt.
 			baseBranch, tracked, baseErr := l.baseBranchFor(taskID, taskRepos)
+			if baseErr == nil {
+				// Set before the attempt is saved (it is stored on insert only):
+				// containers are seeded and results land from this field.
+				attempt.BaseBranch = baseBranch
+			}
 			if l.claimFn != nil && taskID != "" && baseErr == nil {
 				claim, err := l.claimFn(context.Background(), l.config.ProjectDir, taskID, attempt.ID)
 				if err != nil {
@@ -543,7 +548,16 @@ func (l *Loop) runPhased() {
 			}
 
 			// Create an Attempt record for this loop iteration.
-			attemptID := l.saveAttemptForTask(attempt, taskTitle, l.config.ProjectDir)
+			attemptID, saveErr := l.saveAttemptForTask(attempt, taskTitle, l.config.ProjectDir)
+			if saveErr != nil {
+				if attempt.BaseBranch != "" {
+					// Without the record the run would use HEAD and land on
+					// whatever is checked out.
+					baseErr = fmt.Errorf("recording base branch %q on attempt %s: %w", attempt.BaseBranch, attemptID, saveErr)
+				} else {
+					log.Printf("orchestration loop: failed to create attempt for task %s: %v", taskID, saveErr)
+				}
+			}
 			if v, ok := l.taskLabels.Load(taskID); ok && attemptID != "" {
 				if labels, _ := v.([]string); len(labels) > 0 {
 					// Recorded so paths that only know the run (parking) can
@@ -985,7 +999,8 @@ func (l *Loop) recordDispatchFailure(taskID, taskTitle, attemptID string, repos 
 // the store save fails, ensuring each concurrent run gets a unique container
 // pool key and KV namespace.
 func (l *Loop) createAttemptForTask(taskID, taskTitle, projectDir string) string {
-	return l.saveAttemptForTask(l.newAttempt(taskID), taskTitle, projectDir)
+	id, _ := l.saveAttemptForTask(l.newAttempt(taskID), taskTitle, projectDir) // only the ID is wanted, stored or not
+	return id
 }
 
 // newAttempt builds a running attempt with an ID from the store's counter.
@@ -1001,13 +1016,14 @@ func (l *Loop) newAttempt(taskID string) *domain.Attempt {
 // createAttemptForTask). Every attempt has a unique ID: without one,
 // concurrent tasks would share the same container pool key
 // (attemptID+":"+containerID) and get routed to the same container,
-// receiving the wrong task's environment vars.
-func (l *Loop) saveAttemptForTask(attempt *domain.Attempt, taskTitle, projectDir string) string {
+// receiving the wrong task's environment vars. The ID is returned even with an
+// error, which reports that the attempt record was not stored.
+func (l *Loop) saveAttemptForTask(attempt *domain.Attempt, taskTitle, projectDir string) (string, error) {
 	taskID := attempt.TaskID
 
 	if taskID == "" {
 		// Sentinel task: no record to persist, but still need a unique ID.
-		return attempt.ID
+		return attempt.ID, nil
 	}
 
 	ctx := context.Background()
@@ -1029,9 +1045,8 @@ func (l *Loop) saveAttemptForTask(attempt *domain.Attempt, taskTitle, projectDir
 	}
 
 	if err := l.store.SaveAttempt(ctx, attempt); err != nil {
-		log.Printf("orchestration loop: failed to create attempt for task %s: %v", taskID, err)
 		// Return the generated ID anyway so the pool key is still unique.
-		return attempt.ID
+		return attempt.ID, err
 	}
 	log.Printf("orchestration loop: created attempt %s for task %s", attempt.ID, taskID)
 
@@ -1043,7 +1058,7 @@ func (l *Loop) saveAttemptForTask(attempt *domain.Attempt, taskTitle, projectDir
 		})
 	}
 
-	return attempt.ID
+	return attempt.ID, nil
 }
 
 // completeAttempt marks the attempt with the given ID as finished with the

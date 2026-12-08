@@ -397,7 +397,7 @@ decides three things:
 - **Extraction** — result branches are created only for the listed
   repositories, not for those that came in through `depends_on`. A container workflow
   started directly by `cloche run` publishes a branch in the project root, and in listed
-  nested repositories only with [`--base`](USAGE.md#task-base-branch).
+  nested repositories only with a [base branch](USAGE.md#task-base-branch).
 - **The project root** — a root repository (`path = "."`) is an ordinary repository: it
   is copied whole and extracted only when it's listed. Otherwise only `.cloche/`,
   `.clocheignore`, `CLAUDE.md`, `AGENTS.md` and `.claude/` come from the root, with
@@ -1261,11 +1261,12 @@ Injection](#intent-injection)):
 | `intent` | formatted block | The requirements block `{{ $intent }}` resolves to and the auto-prepend inserts. |
 | `<workflow>:<step>:intent` | comma-separated req IDs | The requirement IDs selected for that step. |
 
-Set before each step of a host workflow run started with [`cloche run --base`](USAGE.md#task-base-branch):
+Set before each step of a host workflow run with a [base branch](USAGE.md#task-base-branch):
 
 | Key | Value | Description |
 |-----|-------|-------------|
-| `run_base_branch` | branch name | The `--base` branch, which `merge-result` (merge module) lands on. Not set without `--base`. If it cannot be written, the step fails. |
+| `run_base_branch` | branch name | The run's base branch, which `merge-result` (merge module) lands on. Not set without one. If it cannot be written, the step fails. |
+| `vertical_base_branch`, `current_base_branch` | branch name | Seeded with the run's base branch for [workflow scripts](design/vertical-workflow.md#configuration). Only an absent key is written, so scripts and `cloche set` own the value afterwards. Not set without a base branch. If a key cannot be read or written, the step fails. |
 
 Published after a container sub-workflow (a `workflow_name` step) completes,
 under the host run's scope so host steps can read them:

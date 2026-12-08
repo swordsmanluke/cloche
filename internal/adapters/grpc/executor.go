@@ -153,6 +153,9 @@ type DaemonExecutor struct {
 	baseMu     sync.Mutex
 	basePinned bool
 
+	// seedMu makes seedScriptBaseKeys' check-then-write atomic.
+	seedMu sync.Mutex
+
 	// sessionContainers maps each pool key this executor obtained a session
 	// for to that session's container ID, so cleanup can tell which
 	// containers the pool kept (see cleanupPoolKey).
@@ -603,7 +606,7 @@ func (d *DaemonExecutor) Execute(ctx context.Context, step *domain.Step) (domain
 	return d.executeContainerStep(ctx, step, wf)
 }
 
-// publishRunBaseBranch records a --base run's branch in the host run's context
+// publishRunBaseBranch records the attempt's base branch in the host run's context
 // as run_base_branch, which the merge module lands on. It runs before every
 // step, not once beside child_branch, because a resumed run is a new attempt
 // that may start at the merge step. An error must fail the step: without the
@@ -623,6 +626,30 @@ func (d *DaemonExecutor) publishRunBaseBranch(ctx context.Context) error {
 	}
 	if err := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), "run_base_branch", d.baseBranch); err != nil {
 		return fmt.Errorf("publishing run_base_branch %q: %w", d.baseBranch, err)
+	}
+	return d.seedScriptBaseKeys(ctx)
+}
+
+// seedScriptBaseKeys gives workflow scripts the attempt's base branch under the
+// keys they read. Unlike run_base_branch these belong to the scripts once set:
+// only an absent key is written, so a branch a script stacked on, a "" it
+// cleared the key to, and a value set by hand all survive later steps.
+func (d *DaemonExecutor) seedScriptBaseKeys(ctx context.Context) error {
+	// Parallel steps must not both find a key absent: the later write could
+	// then undo what the earlier step's script had set.
+	d.seedMu.Lock()
+	defer d.seedMu.Unlock()
+	for _, key := range []string{"vertical_base_branch", "current_base_branch"} {
+		_, found, err := d.store.GetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), key)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", key, err)
+		}
+		if found {
+			continue
+		}
+		if err := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), key, d.baseBranch); err != nil {
+			return fmt.Errorf("seeding %s with %q: %w", key, d.baseBranch, err)
+		}
 	}
 	return nil
 }
