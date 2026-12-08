@@ -565,6 +565,15 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 	hostRun.Start()
 	_ = r.Store.UpdateRun(ctx, hostRun)
 
+	preloaded := buildPreloadedResults(oldRun, wf, resumeFrom)
+	if replaysWorkflowStep(wf, preloaded) {
+		if err := r.carryChildKeys(ctx, oldRun, newRunID); err != nil {
+			hostRun.Fail(err.Error())
+			_ = r.Store.UpdateRun(context.Background(), hostRun)
+			return nil, err
+		}
+	}
+
 	// Persist ExtraEnv so future resumes can restore it.
 	saveExtraEnv(ctx, r.Store, oldRun.TaskID, r.AttemptID, newRunID, extraEnv)
 
@@ -598,8 +607,6 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 		}
 		stepExec = r.Executor
 	}
-
-	preloaded := buildPreloadedResults(oldRun, wf, resumeFrom)
 
 	var ulog *logstream.Writer
 	w, err := logstream.NewAtDir(newOutputDir)
@@ -685,6 +692,46 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 
 	log.Printf("host workflow: resume of %q (new attempt) completed for %s with state %s", wf.Name, oldRun.ProjectDir, engRun.State)
 	return result, nil
+}
+
+// replaysWorkflowStep reports whether a resume reuses the result of a
+// workflow_name step instead of running it again.
+func replaysWorkflowStep(wf *domain.Workflow, preloaded map[string]string) bool {
+	for name := range preloaded {
+		if step := wf.Steps[name]; step != nil && step.Type == domain.StepTypeWorkflow {
+			return true
+		}
+	}
+	return false
+}
+
+// carryChildKeys copies the child_* keys the old run's sub-workflows published
+// into the resumed run's context. The steps that wrote them are not run again,
+// and steps such as merge cannot find the result branches without them.
+func (r *Runner) carryChildKeys(ctx context.Context, oldRun *domain.Run, newRunID string) error {
+	if oldRun.TaskID == "" {
+		return nil
+	}
+	keys, err := r.Store.ListContextKeys(ctx, oldRun.TaskID, oldRun.AttemptID, oldRun.ID)
+	if err != nil {
+		return fmt.Errorf("listing the context of run %s: %w", oldRun.ID, err)
+	}
+	for _, key := range keys {
+		if !strings.HasPrefix(key, "child_") {
+			continue
+		}
+		value, ok, err := r.Store.GetContextKey(ctx, oldRun.TaskID, oldRun.AttemptID, oldRun.ID, key)
+		if err != nil {
+			return fmt.Errorf("reading %s of run %s: %w", key, oldRun.ID, err)
+		}
+		if !ok {
+			continue
+		}
+		if err := r.Store.SetContextKey(ctx, oldRun.TaskID, r.AttemptID, newRunID, key, value); err != nil {
+			return fmt.Errorf("carrying %s into resumed run %s: %w", key, newRunID, err)
+		}
+	}
+	return nil
 }
 
 // copySuccessfulStepOutputs copies step output files for steps that completed

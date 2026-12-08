@@ -56,7 +56,9 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   `host.ResolveBaseBranch`: local branch, else `origin/<branch>`, never fetched. Other
   repositories, `depends_on` dependencies included, keep HEAD. An unresolvable branch
   fails the run. A standalone `--base` run also gets a result branch in each selected
-  nested repository; without `--base` it gets one in the project root only.
+  nested repository; without `--base` it gets one in the project root only. A host
+  workflow run also publishes the branch as the `run_base_branch` KV key, which the
+  `merge` module lands on.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
   scoped repo (alternates to the live object store, a `shallow` file naming the pushed

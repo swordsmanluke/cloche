@@ -57,6 +57,19 @@ Feature: Git transport merge module (merge-result, discard-result)
     And the host file is not published or copied
     And the base branch is unchanged
 
+  Scenario Outline: A run_base_branch that cannot be trusted lands nothing
+    Given a project whose base branch has one commit
+    And a run branch with a commit
+    And <problem>
+    When the host workflow calls merge-result
+    Then merge-result fails
+    And nothing lands and the run branch is kept
+
+    Examples:
+      | problem                                             |
+      | run_base_branch cannot be read from the run context |
+      | run_base_branch names the run branch itself         |
+
   # --- L2: conflicts, discard, doctor ---
 
   Scenario: A conflicting run gets an on-demand worktree and the fix lands as one squashed commit

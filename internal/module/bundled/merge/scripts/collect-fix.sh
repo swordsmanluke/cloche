@@ -32,7 +32,12 @@ fail() {
 }
 [ -d "$wt" ] && [ ! -L "$wt" ] || fail "conflict worktree $wt is missing"
 
-base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+run_base=$(read_run_base_branch) || fail "cannot tell which branch the run lands on"
+if [ -n "$run_base" ]; then
+  base_tip=$(target_tip "$repo" "$run_base") || fail "base branch $run_base is gone"
+else
+  base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+fi
 
 # The agent should have committed. If it only staged the resolution, commit it
 # for them rather than lose the work.
@@ -45,7 +50,7 @@ fi
 
 fixed=$(git -C "$wt" rev-parse --verify "HEAD^{commit}")
 git -C "$repo" merge-base --is-ancestor "$fixed" "$base_tip" && fail "the fix-merge agent made no commit"
-# One commit directly on a base the project's HEAD descends from (the base may
+# One commit directly on a commit the base branch descends from (the base may
 # have moved since the worktree was made; landing recomputes against the tip).
 parents=$(git -C "$repo" rev-list --parents -n1 "$fixed")
 set -- $parents

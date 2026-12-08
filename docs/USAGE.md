@@ -466,10 +466,18 @@ fails naming it; there is no fallback to HEAD. Your checkout is not
 switched or modified, and host steps, workflow files, `.cloche/overrides/` and
 `.clocheinclude` files still come from it.
 
-**Merging is not base-aware yet.** The bundled `merge` module lands a result on the branch
-checked out in each repository. After `--base feature/a` with `main` checked out, that
-puts `feature/a`'s unmerged commits on `main` along with the run's changes. Do not use
-`--base` with a workflow that merges unless the base branch is the one checked out.
+**Merging.** A host workflow run with `--base` has the branch name in its run context as
+`run_base_branch`, and the [`merge` module](modules.md#the-merge-module) lands the result on
+that branch instead of the checked-out one; a resumed run does the same. Without `--base`
+the key is not set and each repository's result lands on the branch it has checked out.
+
+**Update an older vendored `merge` module before using `--base` with a workflow that
+merges.** A copy without `run_base_branch` support ignores the key and lands on the
+checked-out branch, which puts the base branch's unmerged commits there too. `cloche init`
+does not overwrite an existing copy: replace `.cloche/modules/merge` with the one from the
+current cloche repository, review the diff and commit it. The copy is current if
+`grep -r run_base_branch .cloche/modules/merge/scripts` finds a match. Merge scripts of your
+own must read the key themselves.
 
 ### Host Workflow Example
 
@@ -1251,7 +1259,9 @@ back to the old attempt. The command returns the new workflow ID and new attempt
 
 - **Host workflows:** Successful step outputs from the previous attempt are copied into
   the new attempt's directory. The new run executes from the resume step forward, with
-  those copied outputs available via `CLOCHE_PREV_OUTPUT`.
+  those copied outputs available via `CLOCHE_PREV_OUTPUT`. If a skipped step is a
+  `workflow_name` step, the old run's `child_*` KV keys are copied too, so later steps
+  such as the merge can find the result branches.
 - **Container workflows:** Each container from the failed attempt is committed to a
   Docker image (`docker commit`), capturing its filesystem state. New containers are
   started from those images (named `cloche-resume:<attemptID>-<containerID>`). The
@@ -1786,6 +1796,9 @@ The following keys are written automatically and can be read with `cloche get`:
 | `attempt_id` | Attempt identifier |
 | `workflow` | Current workflow name |
 | `run_id` | Run identifier |
+
+A host workflow run started with [`cloche run --base`](#task-base-branch) also has
+`run_base_branch` (the branch name), set before each of its steps.
 
 **Step-level** (updated before each step):
 

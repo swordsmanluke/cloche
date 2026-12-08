@@ -33,6 +33,8 @@ type gtmWorld struct {
 	realGit string
 
 	moveBase    bool
+	target      string // branch the run lands on; "" means the checked-out one
+	extraEnv    []string
 	outBuf      string
 	runErr      error
 	initDir     string
@@ -76,13 +78,17 @@ func (w *gtmWorld) reset() error {
 	fakeCloche := `#!/usr/bin/env bash
 f="$KV_DIR/$(printf %s "$2" | tr ':/' '__')"
 case "$1" in
-  get) [ -f "$f" ] && cat "$f" || exit 1 ;;
+  get)
+    if [ "$2" = "${KV_BROKEN:-}" ]; then echo "error: daemon unavailable" >&2; exit 1; fi
+    [ -f "$f" ] && cat "$f" || { echo "key not found: $2" >&2; exit 1; } ;;
   set) printf %s "$3" > "$f" ;;
   *) exit 2 ;;
 esac
 `
 	// git wrapper: logs every call; with MOVE_REPO set it advances the base
 	// branch right after the second merge-tree (the one that precedes landing).
+	// With MOVE_REF set it points that ref of MOVE_REPO at MOVE_SHA instead,
+	// leaving the checkout alone.
 	fakeGit := `#!/usr/bin/env bash
 echo "$*" >> "$GIT_LOG"
 "$REAL_GIT" "$@"
@@ -91,7 +97,9 @@ if [ -n "${MOVE_REPO:-}" ]; then
   for a in "$@"; do
     if [ "$a" = --write-tree ]; then
       n=$(cat "$MOVE_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$MOVE_COUNT"
-      if [ "$n" = 2 ]; then
+      if [ "$n" = 2 ] && [ -n "${MOVE_REF:-}" ]; then
+        "$REAL_GIT" -C "$MOVE_REPO" update-ref "$MOVE_REF" "$MOVE_SHA"
+      elif [ "$n" = 2 ]; then
         echo moved > "$MOVE_REPO/moved.txt"
         "$REAL_GIT" -C "$MOVE_REPO" add moved.txt >/dev/null 2>&1
         "$REAL_GIT" -C "$MOVE_REPO" commit -q -m "base moved" >/dev/null 2>&1
@@ -304,6 +312,13 @@ func (w *gtmWorld) runScript(script string) error {
 		if err != nil {
 			return err
 		}
+		if w.target != "" {
+			for _, ref := range []string{"refs/remotes/origin/", "refs/heads/"} {
+				if sha, err := w.git(r.dir, "rev-parse", "--verify", "-q", ref+w.target); err == nil {
+					head = sha
+				}
+			}
+		}
 		r.baseBefore = head
 	}
 	module := filepath.Join(gtmRepoRoot(), ".cloche", "modules", "merge")
@@ -316,7 +331,7 @@ func (w *gtmWorld) runScript(script string) error {
 	}
 	cmd := exec.Command("bash", filepath.Join(module, "scripts", script))
 	cmd.Dir = w.root
-	cmd.Env = w.env(extra...)
+	cmd.Env = w.env(append(extra, w.extraEnv...)...)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	w.runErr = cmd.Run()
@@ -395,8 +410,12 @@ func (w *gtmWorld) recordConflictWorktree(wt string) error {
 	if err != nil || !strings.Contains(string(data), "<<<<<<<") {
 		return fmt.Errorf("conflict markers not left in %s: %v", unmerged, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(w.kvDir, "base_branch")); string(b) != "main" {
-		return fmt.Errorf("base_branch = %q, want main", b)
+	want := w.target
+	if want == "" {
+		want = "main"
+	}
+	if err := w.publishedBaseBranch(want); err != nil {
+		return err
 	}
 	w.conflictSeen = append(w.conflictSeen, wt)
 	return nil
@@ -606,6 +625,52 @@ func (w *gtmWorld) baseUnchanged() error {
 		if head != r.baseBefore {
 			return fmt.Errorf("%s: base moved from %s to %s", r.dir, r.baseBefore, head)
 		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) publishedBaseBranch(branch string) error {
+	got, err := os.ReadFile(filepath.Join(w.kvDir, "base_branch"))
+	if err != nil || string(got) != branch {
+		return fmt.Errorf("base_branch = %q (%v), want %q", got, err, branch)
+	}
+	return nil
+}
+
+// ─── run_base_branch refusals ─────────────────────────────────────────────
+
+// setRunBaseBranch gives the module its run_base_branch input. These tests run
+// the scripts without a daemon; merge_into_base_branch_daemon_test.go covers
+// the daemon publishing it.
+func (w *gtmWorld) setRunBaseBranch(branch string) error {
+	w.target = branch
+	return os.WriteFile(filepath.Join(w.kvDir, "run_base_branch"), []byte(branch), 0o644)
+}
+
+func (w *gtmWorld) runBaseBranchUnreadable() error {
+	w.extraEnv = append(w.extraEnv, "KV_BROKEN=run_base_branch")
+	return nil
+}
+
+func (w *gtmWorld) runBaseBranchIsRunBranch() error {
+	return w.setRunBaseBranch(w.single().branch)
+}
+
+func (w *gtmWorld) checkoutUnchangedAndRunBranchKept() error {
+	r := w.single()
+	n, err := w.git(r.dir, "rev-list", "--count", "main")
+	if err != nil {
+		return err
+	}
+	if n != "1" {
+		return fmt.Errorf("main has %s commits, want 1", n)
+	}
+	n, err = w.git(r.dir, "rev-list", "--count", "main.."+r.branch)
+	if err != nil {
+		return fmt.Errorf("run branch lost: %w", err)
+	}
+	if n != "1" {
+		return fmt.Errorf("run branch has %s commits over main, want 1", n)
 	}
 	return nil
 }
@@ -876,6 +941,10 @@ func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^merge-result fails$`, w.mergeResultFails)
 	ctx.Step(`^the host file is not published or copied$`, w.hostFileNotPublished)
 	ctx.Step(`^the base branch is unchanged$`, w.baseUnchanged)
+
+	ctx.Step(`^run_base_branch cannot be read from the run context$`, w.runBaseBranchUnreadable)
+	ctx.Step(`^run_base_branch names the run branch itself$`, w.runBaseBranchIsRunBranch)
+	ctx.Step(`^nothing lands and the run branch is kept$`, w.checkoutUnchangedAndRunBranchKept)
 
 	// L2: conflict worktree, fix-merge, discard-result, doctor.
 	ctx.Step(`^a run branch that conflicts with the base branch$`, w.aConflictingRunBranch)

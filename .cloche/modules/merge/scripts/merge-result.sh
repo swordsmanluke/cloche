@@ -2,12 +2,18 @@
 # merge-result.sh — land each extracted repo's run branch on its base branch as
 # one squashed commit, then delete the run branch.
 #
+# The base branch is the run context's run_base_branch (one name for every
+# repo) or, without it, whatever each repo has checked out.
+#
 # Per repo (needs git 2.38+ for merge-tree --write-tree):
 #   tree=$(git merge-tree --write-tree --merge-base=<run base> <base tip> <run branch>)
 #   new=$(git commit-tree $tree -p <base tip>)
-#   git merge --ff-only $new          # in the project dir
+#   git merge --ff-only $new          # base checked out in the project dir
+#   git update-ref <base> $new <old>  # otherwise; the checkout is not touched
 # Nothing is checked out except that fast-forward. If the base moved in
-# between, the merge is recomputed. Publishes merged_sha.
+# between, the merge is recomputed. A base known only as origin/<branch> gets a
+# local branch at the landed commit; nothing is fetched or pushed. Publishes
+# merged_sha.
 #
 # Conflict (merge-tree exits 1): nothing lands. The script creates ONE worktree
 # at the base tip, runs `git merge --squash <run branch>` there to leave the
@@ -56,7 +62,7 @@ check_repo() {
   local repo="$1" branch="$2" base_branch="$3"
   local base_tip run_tip mb rc fix
   fix=$(fix_ref "$branch")
-  base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+  base_tip=$(target_tip "$repo" "$base_branch") || return 1
   SRC="refs/heads/$branch"
   if git -C "$repo" rev-parse --verify -q "$fix" >/dev/null; then SRC="$fix"; fi
   while :; do
@@ -103,7 +109,7 @@ prepare_conflict() {
   wt=$(module_worktree "$repo" "$branch")
   remove_module_worktree "$repo" "$branch"
   mkdir -p "$(dirname "$wt")"
-  base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+  base_tip=$(target_tip "$repo" "$base_branch") || return 1
   git -C "$repo" worktree add -q --detach "$wt" "$base_tip" >&2
   git -C "$wt" merge --squash "refs/heads/$branch" >&2 || rc=$?
   if [ "$rc" -ne 0 ] && [ -z "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
@@ -117,16 +123,53 @@ prepare_conflict() {
   echo "Merge conflict in ${name:-$repo} ($branch into $base_branch); worktree at $wt" >&2
 }
 
+# move_base moves the base branch to $3 and succeeds only if it did. $4 is
+# the local branch's value the merge was computed from ("" if there was none),
+# $5 is 1 if the repo's checkout is on the base branch.
+move_base() {
+  local repo="$1" base_branch="$2" new="$3" old="$4" here="$5"
+  if [ "$here" -eq 1 ]; then
+    # Let git move the files along with the ref.
+    if ! checked_out_here "$repo" "$base_branch"; then
+      echo "error: $repo is no longer on $base_branch" >&2
+      return 1
+    fi
+    git -C "$repo" merge --ff-only -q "$new" >/dev/null
+  else
+    # Compare-and-swap on the ref alone; an empty $old means "must not exist".
+    refuse_other_worktree "$repo" "$base_branch" || return 1
+    if checked_out_here "$repo" "$base_branch"; then
+      echo "error: $base_branch was checked out in $repo during the merge" >&2
+      return 1
+    fi
+    git -C "$repo" update-ref "refs/heads/$base_branch" "$new" "$old"
+  fi
+}
+
+# local_value prints the local branch's commit, or nothing if there is none.
+local_value() {
+  git -C "$1" rev-parse --verify -q "refs/heads/$2^{commit}" || true
+}
+
+# keep_base prints the base tip when there is nothing to add to it. A base
+# known only on origin ($4 empty) still becomes a local branch.
+keep_base() {
+  local repo="$1" base_branch="$2" tip="$3" old="$4" here="$5"
+  [ -n "$old" ] || move_base "$repo" "$base_branch" "$tip" "" "$here" >&2 || return 1
+  echo "$tip"
+}
+
 # land_repo lands one repo and prints the landed SHA on stdout.
 land_repo() {
-  local repo="$1" branch="$2" base_branch="$3" src="$4"
-  local attempt base_tip run_tip mb out rc tree new msg
+  local repo="$1" branch="$2" base_branch="$3" src="$4" here="$5"
+  local attempt old base_tip run_tip mb out rc tree new msg err
   for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
-    base_tip=$(git -C "$repo" rev-parse --verify HEAD)
+    old=$(local_value "$repo" "$base_branch")
+    base_tip=${old:-$(target_tip "$repo" "$base_branch")} || return 1
     run_tip=$(git -C "$repo" rev-parse --verify "$src^{commit}")
     if git -C "$repo" merge-base --is-ancestor "$run_tip" "$base_tip"; then
-      echo "$base_tip" # nothing to land
-      return 0
+      keep_base "$repo" "$base_branch" "$base_tip" "$old" "$here" # nothing to land
+      return
     fi
     mb=$(git -C "$repo" merge-base "$base_tip" "$run_tip") || {
       echo "error: $branch shares no history with $base_branch" >&2
@@ -146,8 +189,8 @@ land_repo() {
     tree=${out%%$'\n'*}
     refuse_unsafe_symlinks "$repo" "$mb" "$run_tip" >&2 || return 1
     if [ "$tree" = "$(git -C "$repo" rev-parse "$base_tip^{tree}")" ]; then
-      echo "$base_tip" # the run changed nothing relative to the base
-      return 0
+      keep_base "$repo" "$base_branch" "$base_tip" "$old" "$here" # the run changed nothing
+      return
     fi
     if [ "$src" = "refs/heads/$branch" ]; then
       msg=$(printf 'Merge %s\n\n%s\n' "$branch" "$(git -C "$repo" log --reverse --format='* %s' "$mb..$run_tip")")
@@ -156,13 +199,13 @@ land_repo() {
       msg=$(printf 'Merge %s (conflicts resolved)\n\n%s\n' "$branch" "$(git -C "$repo" log -1 --format=%B "$run_tip")")
     fi
     new=$(git -C "$repo" commit-tree "$tree" -p "$base_tip" -m "$msg")
-    if git -C "$repo" merge --ff-only -q "$new" >/dev/null 2>&1; then
+    if err=$(move_base "$repo" "$base_branch" "$new" "$old" "$here" 2>&1); then
       echo "$new"
       return 0
     fi
-    if [ "$(git -C "$repo" rev-parse HEAD)" = "$base_tip" ]; then
-      echo "error: fast-forward of $base_branch failed (local changes in the way?)" >&2
-      git -C "$repo" merge --ff-only "$new" >&2 || true
+    if [ "$(local_value "$repo" "$base_branch")" = "$old" ]; then
+      echo "error: could not move $base_branch (local changes in the way?)" >&2
+      echo "$err" >&2
       return 1
     fi
     echo "base branch moved (attempt $attempt/$MAX_ATTEMPTS); recomputing" >&2
@@ -172,6 +215,7 @@ land_repo() {
 }
 
 repos=$(resolve_repos) || exit 1
+run_base=$(read_run_base_branch) || exit 1
 
 # Pass 1: validate every repo and find conflicts before landing any.
 declare -a P_NAME P_PATH P_BRANCH P_BASE P_SRC P_STATE
@@ -181,10 +225,21 @@ while IFS='|' read -r name path branch; do
     echo "error: branch $branch does not exist in $path" >&2
     exit 1
   fi
-  base_branch=$(git -C "$path" symbolic-ref --short -q HEAD) || {
-    echo "error: $path has a detached HEAD; check out the base branch" >&2
-    exit 1
-  }
+  if [ -n "$run_base" ]; then
+    base_branch=$run_base
+    # Landing a branch on itself would then delete it with the run branch.
+    if [ "$base_branch" = "$branch" ]; then
+      echo "error: run_base_branch $base_branch is the run branch itself" >&2
+      exit 1
+    fi
+    refuse_other_worktree "$path" "$base_branch" || exit 1
+  else
+    base_branch=$(git -C "$path" symbolic-ref --short -q HEAD) || {
+      echo "error: $path has a detached HEAD; check out the base branch" >&2
+      exit 1
+    }
+    base_branch=${base_branch#heads/} # --short keeps it if a tag has the name
+  fi
   STATE="" SRC=""
   check_repo "$path" "$branch" "$base_branch" || exit 1
   P_NAME[i]=$name P_PATH[i]=$path P_BRANCH[i]=$branch P_BASE[i]=$base_branch P_SRC[i]=$SRC P_STATE[i]=$STATE
@@ -206,16 +261,23 @@ shas=()
 for ((j = 0; j < i; j++)); do
   name=${P_NAME[j]} path=${P_PATH[j]} branch=${P_BRANCH[j]} base_branch=${P_BASE[j]}
 
+  # A base that is not checked out here moves without touching the checkout.
+  here=1
+  if [ -n "$run_base" ] && ! checked_out_here "$path" "$base_branch"; then
+    here=0
+  fi
+
   # Local uncommitted state would otherwise block the fast-forward.
   stashed=0
   tag="cloche/merge-result: $branch"
-  if git -C "$path" stash push --include-untracked -q -m "$tag" >/dev/null 2>&1 &&
+  if [ "$here" -eq 1 ] &&
+    git -C "$path" stash push --include-untracked -q -m "$tag" >/dev/null 2>&1 &&
     git -C "$path" stash list | grep -qF "$tag"; then
     stashed=1
   fi
 
   rc=0
-  sha=$(land_repo "$path" "$branch" "$base_branch" "${P_SRC[j]}") || rc=$?
+  sha=$(land_repo "$path" "$branch" "$base_branch" "${P_SRC[j]}" "$here") || rc=$?
   if [ "$stashed" -eq 1 ]; then
     restore_stash "$path" || true
   fi

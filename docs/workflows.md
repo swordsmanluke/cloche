@@ -1261,6 +1261,12 @@ Injection](#intent-injection)):
 | `intent` | formatted block | The requirements block `{{ $intent }}` resolves to and the auto-prepend inserts. |
 | `<workflow>:<step>:intent` | comma-separated req IDs | The requirement IDs selected for that step. |
 
+Set before each step of a host workflow run started with [`cloche run --base`](USAGE.md#task-base-branch):
+
+| Key | Value | Description |
+|-----|-------|-------------|
+| `run_base_branch` | branch name | The `--base` branch, which `merge-result` (merge module) lands on. Not set without `--base`. If it cannot be written, the step fails. |
+
 Published after a container sub-workflow (a `workflow_name` step) completes,
 under the host run's scope so host steps can read them:
 

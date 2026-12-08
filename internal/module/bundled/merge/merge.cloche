@@ -1,6 +1,7 @@
 // merge-result: land every extracted repo's run branch on its base branch as
 // one squashed commit. Reads child_branch (single repo) or child_repos plus
 // child_branch:<repo> / child_repo_path:<repo> (multi-repo) from the run KV.
+// The base branch is KV run_base_branch if set, else the checked-out branch.
 // No contract kv: is declared because a multi-repo run has no bare
 // child_branch key and a kv: requirement is mandatory.
 //

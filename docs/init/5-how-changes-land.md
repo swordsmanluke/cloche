@@ -37,6 +37,11 @@ checks anything out except the fast-forward of your own branch:
 
 A run that extracted into several repos lands in each of them.
 
+For a `cloche run --base <branch>` run, the result lands on `<branch>` instead of your
+current branch. If `<branch>` is not checked out, only its ref moves and your checkout
+is left alone. An older vendored `merge` module ignores `--base`;
+[update it first](../USAGE.md#task-base-branch).
+
 ## When the merge conflicts
 
 `merge-result` fails and keeps the run branch, so the workflow unclaims the task

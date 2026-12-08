@@ -578,6 +578,11 @@ func (d *DaemonExecutor) SetHostExecutor(exec engine.StepExecutor) {
 
 // Execute routes the step to the appropriate executor based on workflow location.
 func (d *DaemonExecutor) Execute(ctx context.Context, step *domain.Step) (domain.StepResult, error) {
+	if err := d.publishRunBaseBranch(ctx); err != nil {
+		d.appendStepLog(step.Name, err.Error())
+		return domain.StepResult{}, err
+	}
+
 	// workflow_name steps are handled at the daemon level regardless of which
 	// workflow they appear in.
 	if step.Type == domain.StepTypeWorkflow {
@@ -596,6 +601,30 @@ func (d *DaemonExecutor) Execute(ctx context.Context, step *domain.Step) (domain
 	}
 
 	return d.executeContainerStep(ctx, step, wf)
+}
+
+// publishRunBaseBranch records a --base run's branch in the host run's context
+// as run_base_branch, which the merge module lands on. It runs before every
+// step, not once beside child_branch, because a resumed run is a new attempt
+// that may start at the merge step. An error must fail the step: without the
+// key the merge lands on whatever is checked out.
+func (d *DaemonExecutor) publishRunBaseBranch(ctx context.Context) error {
+	if d.hostExec == nil {
+		return nil
+	}
+	if d.baseErr != nil {
+		return d.baseErr
+	}
+	if d.baseBranch == "" {
+		return nil
+	}
+	if d.store == nil || d.taskID == "" {
+		return fmt.Errorf("cannot publish run_base_branch %q: the run has no context store", d.baseBranch)
+	}
+	if err := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), "run_base_branch", d.baseBranch); err != nil {
+		return fmt.Errorf("publishing run_base_branch %q: %w", d.baseBranch, err)
+	}
+	return nil
 }
 
 // prepareModuleStep applies module path semantics to a leaf step: file()

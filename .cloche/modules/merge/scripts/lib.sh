@@ -35,6 +35,69 @@ resolve_repos() {
   printf '%s|%s|%s\n' "" "$project_dir" "$branch"
 }
 
+# read_run_base_branch prints the branch the run context names as the landing
+# target (KV run_base_branch, one name for every repo), or nothing when the key
+# is not set. Any other read failure is an error: carrying on would land on
+# whatever is checked out. (base_branch is a different key: the module's own
+# output on a conflict, never an input.)
+read_run_base_branch() {
+  local value err errfile rc=0
+  errfile=$(mktemp) || return 1
+  value=$(cloche get run_base_branch 2>"$errfile") || rc=$?
+  err=$(cat "$errfile")
+  rm -f "$errfile"
+  if [ "$rc" -ne 0 ]; then
+    case "$err" in
+      *"key not found"*) return 0 ;;
+    esac
+    echo "error: could not read run_base_branch: $err" >&2
+    return 1
+  fi
+  [ -n "$value" ] || return 0
+  # check-ref-format accepts refs/heads/-x and refs/heads/HEAD, which
+  # `git branch` refuses.
+  if [[ "$value" == -* || "$value" == HEAD ]] || ! git check-ref-format "refs/heads/$value"; then
+    echo "error: run_base_branch '$value' is not a valid branch name" >&2
+    return 1
+  fi
+  printf '%s\n' "$value"
+}
+
+# target_tip prints the commit the target branch is at: the local branch, else
+# origin/<branch> as last fetched (nothing is fetched here).
+target_tip() {
+  local repo="$1" target="$2"
+  git -C "$repo" rev-parse --verify -q "refs/heads/$target^{commit}" ||
+    git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$target^{commit}" || {
+    echo "error: base branch $target does not exist in $repo: no local branch or origin/$target" >&2
+    return 1
+  }
+}
+
+# checked_out_here succeeds if the repo's own checkout is on the target branch.
+checked_out_here() {
+  [ "$(git -C "$1" symbolic-ref -q HEAD)" = "refs/heads/$2" ]
+}
+
+# refuse_other_worktree fails if a worktree other than the repo's own checkout
+# has the target branch: moving the ref would leave its files behind.
+refuse_other_worktree() {
+  local repo="$1" target="$2" own list line wt=""
+  own=$(git -C "$repo" rev-parse --show-toplevel) || return 1
+  list=$(git -C "$repo" worktree list --porcelain) || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) wt=${line#worktree } ;;
+      "branch refs/heads/$target")
+        if [ "$wt" != "$own" ]; then
+          echo "error: base branch $target is checked out in another worktree ($wt)" >&2
+          return 1
+        fi
+        ;;
+    esac
+  done <<<"$list"
+}
+
 # remove_daemon_worktree removes .gitworktrees/cloche/<suffix> if the daemon
 # created one. The directory is only ever removed, never read: its contents
 # are container-written. A symlink in its place is unlinked, not followed.

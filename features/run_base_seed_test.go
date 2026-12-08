@@ -40,25 +40,32 @@ type runBaseRuntime struct {
 	mu       sync.Mutex
 	dir      string // holds the workspaces and the stand-in docker CLI
 	starts   []ports.ContainerConfig
-	ws       string          // the last container's /workspace
-	seen     map[string]bool // files in it right after seeding
-	savedEnv map[string]string
+	ws       string                   // the last container's /workspace
+	seen     map[string]bool          // files in it right after seeding
+	savedEnv map[string]*string       // nil: was unset
 	exits    map[string]chan struct{} // session containers, closed when stopped
 }
 
 func (r *runBaseRuntime) setenv(k, v string) {
 	if r.savedEnv == nil {
-		r.savedEnv = map[string]string{}
+		r.savedEnv = map[string]*string{}
 	}
 	if _, saved := r.savedEnv[k]; !saved {
-		r.savedEnv[k] = os.Getenv(k)
+		r.savedEnv[k] = nil
+		if old, ok := os.LookupEnv(k); ok {
+			r.savedEnv[k] = &old
+		}
 	}
 	os.Setenv(k, v)
 }
 
 func (r *runBaseRuntime) restoreEnv() {
 	for k, v := range r.savedEnv {
-		os.Setenv(k, v)
+		if v == nil {
+			os.Unsetenv(k)
+		} else {
+			os.Setenv(k, *v)
+		}
 	}
 	r.savedEnv = nil
 }
@@ -249,14 +256,19 @@ func (w *runBaseWorld) run(workflow, args string) error {
 		return fmt.Errorf("no run reported:\n%s", out)
 	}
 	w.runID, _, _ = strings.Cut(rest, "\n")
+	return w.waitForRunEnd(w.runID)
+}
+
+// waitForRunEnd blocks until the run has succeeded or failed.
+func (w *runBaseWorld) waitForRunEnd(runID string) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		run, err := w.store.GetRun(context.Background(), w.runID)
+		run, err := w.store.GetRun(context.Background(), runID)
 		if err == nil && (run.State == domain.RunStateSucceeded || run.State == domain.RunStateFailed) {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("run %s did not end: %v", w.runID, err)
+			return fmt.Errorf("run %s did not end: %v", runID, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
