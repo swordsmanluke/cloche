@@ -24,7 +24,7 @@ Feature: Git transport 4 - push-seeded container workspace
     Then the push-seed container history holds only the base commit
     And objects created by the other run are not readable in the push-seed container
 
-  Scenario: Tracked paths excluded by .clocheignore, ExcludePaths or CopyOnly are absent
+  Scenario: Tracked paths excluded by ExcludePaths or CopyOnly are absent
     Given a push-seed project whose tracked paths "secrets/key.pem" and "vendor/lib.go" are excluded
     When a push-seed run starts its container
     Then the push-seed workspace equals the base commit minus the excluded paths

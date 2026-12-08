@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// ignorePattern represents a single .clocheignore rule.
+// ignorePattern represents a single gitignore-style rule.
 type ignorePattern struct {
 	pattern   string // the glob pattern (cleaned)
 	negated   bool   // starts with !
@@ -19,14 +19,8 @@ type ignorePattern struct {
 	line      int    // 1-based line number in the source file; 0 if synthesized
 }
 
-// parseClocheignore reads a .clocheignore file and returns the parsed patterns.
+// parsePatternFile parses a gitignore-style pattern file (.clocheinclude).
 // Returns nil (no error) if the file does not exist.
-func parseClocheignore(projectDir string) ([]ignorePattern, error) {
-	return parsePatternFile(filepath.Join(projectDir, ".clocheignore"))
-}
-
-// parsePatternFile parses a gitignore-style pattern file (.clocheignore or
-// .clocheinclude). Returns nil (no error) if the file does not exist.
 func parsePatternFile(path string) ([]ignorePattern, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -81,7 +75,7 @@ func parsePatternFile(path string) ([]ignorePattern, error) {
 }
 
 // excludePatterns turns project-relative directories into anchored,
-// directory-only ignore patterns (as "/<dir>/" in .clocheignore).
+// directory-only ignore patterns (as a "/<dir>/" line would).
 func excludePatterns(dirs []string) []ignorePattern {
 	var out []ignorePattern
 	for _, d := range dirs {

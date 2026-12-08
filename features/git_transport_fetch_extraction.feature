@@ -48,11 +48,10 @@ Feature: Fetch-based result extraction without a daemon worktree
     Then the new submodule entry is absent from the result branch and reported as Refused
     And the base submodule entry is unchanged on the result branch
 
-  Scenario: Ignored tracked paths are restored and untouched overrides are reset
-    Given a transport project with a tracked path matched by .clocheignore and an override file the agent did not touch
+  Scenario: Untouched overrides are reset
+    Given a transport project with an override file the agent did not touch
     When the transport results are extracted
-    Then the ignored path has its base content on the result branch
-    And the untouched override file has its base content on the result branch
+    Then the untouched override file has its base content on the result branch
 
   Scenario: A damaged container .git still yields the container's files
     Given a transport run whose container .git directory is damaged or missing

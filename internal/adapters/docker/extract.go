@@ -50,13 +50,6 @@ type ExtractOptions struct {
 	AuthorName  string
 	AuthorEmail string
 
-	// ProjectDir is the host project root whose .clocheignore governed the
-	// container copy. When set, tracked files that .clocheignore excluded from
-	// the container are restored from BaseSHA rather than committed as
-	// deletions (the agent never saw them, so their absence is not a decision).
-	// Empty disables that restoration.
-	ProjectDir string
-
 	TargetDir string
 	NoGit     bool
 

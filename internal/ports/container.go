@@ -74,8 +74,8 @@ type ContainerConfig struct {
 	HostProjectDir string
 	// SeedPush, when set, seeds /workspace by pushing BaseSHA into the started
 	// container; ProjectDir is then the live project root, read only for
-	// .clocheignore, overrides and .clocheinclude files. Tracked paths hidden
-	// by .clocheignore, ExcludePaths or CopyOnly are left out of the pushed
+	// overrides and .clocheinclude files. Tracked paths hidden
+	// by ExcludePaths or CopyOnly are left out of the pushed
 	// tree (a seed commit). Required whenever ProjectDir is set: the runtime
 	// fails such a start without it rather than copy the live tree. Resumed
 	// containers (no ProjectDir) already hold their workspace.
@@ -92,12 +92,12 @@ type ContainerConfig struct {
 	// project root).
 	ExtraDirs []ExtraDir
 	// ExcludePaths are project-relative directories left out of the
-	// workspace copy, on top of .clocheignore: the [[repositories]]
+	// workspace copy: the [[repositories]]
 	// checkouts the run didn't select.
 	ExcludePaths []string
 	// CopyOnly, when set, limits the workspace copy to these project-relative
 	// paths: the run's repos and the project's cloche files, for a run that
-	// doesn't include the root repo. .clocheignore still applies within them.
+	// doesn't include the root repo.
 	CopyOnly []string
 	// RepoPaths are the project-relative nested [[repositories]] checkouts,
 	// where .clocheinclude looks for untracked and ignored files in addition

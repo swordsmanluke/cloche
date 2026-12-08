@@ -46,7 +46,7 @@ type gtWorld struct {
 	deleted                     []string
 	large                       bool
 	baseSub                     bool // the base commit tracks a submodule entry "basesub"
-	ignoredAndOverride          bool // base tracks secrets/ (.clocheignore'd) and CLAUDE.md (an override)
+	override                    bool // base tracks CLAUDE.md, which an override rewrites
 	wsBefore                    []string
 	branchKV                    map[string]string
 	repos                       map[string]*gtRepo // multi-repo: name -> repo
@@ -120,9 +120,7 @@ func (w *gtWorld) project() error {
 			files[fmt.Sprintf("big/f%03d.txt", i)] = strings.Repeat(fmt.Sprintf("line %d of a large repository\n", i), 800)
 		}
 	}
-	if w.ignoredAndOverride {
-		files["secrets/keep.txt"] = "tracked, not shipped\n"
-		files[".clocheignore"] = "secrets/\n"
+	if w.override {
 		files["CLAUDE.md"] = "host rules\n"
 	}
 	for name, content := range files {
@@ -207,7 +205,7 @@ func (w *gtWorld) extract() error {
 		r := w.repos[name]
 		if _, err := docker.ExtractResults(context.Background(), docker.ExtractOptions{
 			ContainerID: "gt-container", RepoDir: r.path, Branch: r.branch, BaseSHA: r.base, ContainerSubPath: r.sub,
-			RunID: "gt-run-" + name, WorkflowName: "develop", Result: "succeeded", ProjectDir: w.root,
+			RunID: "gt-run-" + name, WorkflowName: "develop", Result: "succeeded",
 			ScopedDir: filepath.Join(w.root, ".cloche", "runs", "gt-run", "git", name+".git"),
 		}); err != nil {
 			return fmt.Errorf("extracting %s: %w", name, err)
@@ -219,7 +217,7 @@ func (w *gtWorld) extract() error {
 	var err error
 	w.result, err = docker.ExtractResults(context.Background(), docker.ExtractOptions{
 		ContainerID: "gt-container", RepoDir: w.root, Branch: w.branch, BaseSHA: w.base,
-		RunID: "gt-run", WorkflowName: "develop", Result: "succeeded", ProjectDir: w.root,
+		RunID: "gt-run", WorkflowName: "develop", Result: "succeeded",
 		ScopedDir: filepath.Join(w.root, ".cloche", "runs", "gt-run", "git", "repo.git"),
 	})
 	return err
@@ -499,19 +497,16 @@ func initGitTransportFetchExtractionScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^a transport project with a tracked path matched by \.clocheignore and an override file the agent did not touch$`, func() error {
-		w.ignoredAndOverride = true
+	ctx.Step(`^a transport project with an override file the agent did not touch$`, func() error {
+		w.override = true
 		if err := w.project(); err != nil {
 			return err
 		}
 		if err := w.container(); err != nil {
 			return err
 		}
-		// The container's copy lacks the ignored path; the override rewrote
-		// CLAUDE.md and the manifest outside /workspace records what it wrote.
-		if err := os.RemoveAll(filepath.Join(w.ws, "secrets")); err != nil {
-			return err
-		}
+		// The override rewrote CLAUDE.md and the manifest outside /workspace
+		// records what it wrote.
 		if err := w.write("CLAUDE.md", "container rules\n"); err != nil {
 			return err
 		}
@@ -526,9 +521,6 @@ func initGitTransportFetchExtractionScenarios(ctx *godog.ScenarioContext) {
 		}
 		w.setenv("FAKE_ETC", etc)
 		return w.write("edit.txt", "new\n")
-	})
-	ctx.Step(`^the ignored path has its base content on the result branch$`, func() error {
-		return w.expectContent("secrets/keep.txt", "tracked, not shipped")
 	})
 	ctx.Step(`^the untouched override file has its base content on the result branch$`, func() error {
 		if err := w.expectContent("CLAUDE.md", "host rules"); err != nil {
@@ -771,7 +763,7 @@ func (w *gtWorld) runParallel() error {
 			defer wg.Done()
 			e.result, e.err = docker.ExtractResults(context.Background(), docker.ExtractOptions{
 				ContainerID: e.cid, RepoDir: w.root, Branch: w.branch, BaseSHA: w.base,
-				RunID: e.cid, WorkflowName: "develop", Result: "succeeded", ProjectDir: w.root,
+				RunID: e.cid, WorkflowName: "develop", Result: "succeeded",
 				ScopedDir: filepath.Join(w.root, ".cloche", "runs", e.cid, "git", "repo.git"),
 			})
 		}(e)

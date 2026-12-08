@@ -401,23 +401,19 @@ func TestExtractFetchSubPathWithoutOwnGitDoesNotClimb(t *testing.T) {
 	_ = base
 }
 
-func TestExtractFetchRestoresIgnoredAndResetsOverrides(t *testing.T) {
+func TestExtractFetchResetsOverrides(t *testing.T) {
 	repo, _, ws, opts := fetchExtractFixture(t)
-	writeFile(t, filepath.Join(repo, "secrets", "keep.txt"), "tracked, not shipped\n")
-	writeFile(t, filepath.Join(repo, ".clocheignore"), "secrets/\n")
 	writeFile(t, filepath.Join(repo, "CLAUDE.md"), "host rules\n")
 	writeFile(t, filepath.Join(repo, "EDITED.md"), "host edited\n")
 	gitIn(t, repo, "add", ".")
-	gitIn(t, repo, "commit", "-q", "-m", "ignored, override and edited files")
+	gitIn(t, repo, "commit", "-q", "-m", "override and edited files")
 	base := gitIn(t, repo, "rev-parse", "HEAD")
 	gitIn(t, repo, "branch", "-f", opts.Branch, base)
-	opts.BaseSHA, opts.ProjectDir = base, repo
+	opts.BaseSHA = base
 
-	// The container copy lacks secrets/ (ignored); overrides rewrote two files
-	// and created one; the agent edited one of them and deleted another.
-	os.RemoveAll(filepath.Join(ws, "secrets"))
+	// Overrides rewrote two files and created one; the agent edited one of them
+	// and deleted another.
 	gitIn(t, ws, "pull", "-q")
-	os.RemoveAll(filepath.Join(ws, "secrets"))
 	writeFile(t, filepath.Join(ws, "CLAUDE.md"), "container rules\n")
 	writeFile(t, filepath.Join(ws, "EDITED.md"), "agent edit\n")
 	writeFile(t, filepath.Join(ws, ".claude", "settings.json"), "{}")
@@ -615,30 +611,5 @@ func TestExtractFetchParallelIntoOneRepo(t *testing.T) {
 		if _, ok := onBranch(t, repo, fmt.Sprintf("cloche/par-%d", i), fmt.Sprintf("f%d.txt", i)); !ok {
 			t.Errorf("branch %d lacks its file", i)
 		}
-	}
-}
-
-// With a multi-repo extraction the .clocheignore at the project root is matched
-// against the project-relative path (sub path + repo-relative path).
-func TestExtractFetchIgnoreRestoreScopedBySubPath(t *testing.T) {
-	projectDir := t.TempDir()
-	writeFile(t, filepath.Join(projectDir, ".clocheignore"), "services/api/generated/\n")
-	repo, _, ws, opts := fetchExtractFixture(t)
-	writeFile(t, filepath.Join(repo, "generated", "schema.go"), "schema\n")
-	gitIn(t, repo, "add", ".")
-	gitIn(t, repo, "commit", "-q", "-m", "generated")
-	base := gitIn(t, repo, "rev-parse", "HEAD")
-	gitIn(t, repo, "branch", "-f", opts.Branch, base)
-
-	// The container's services/api is a copy of the repo without generated/.
-	api := filepath.Join(ws, "services", "api")
-	gitIn(t, ws, "clone", "-q", repo, api)
-	os.RemoveAll(filepath.Join(api, "generated"))
-	opts.BaseSHA, opts.ProjectDir, opts.ContainerSubPath = base, projectDir, "services/api"
-	if _, err := ExtractResults(context.Background(), opts); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitIn(t, repo, "diff", "--name-status", base, opts.Branch); got != "" {
-		t.Errorf("diff vs base should be empty (generated/ restored), got:\n%s", got)
 	}
 }

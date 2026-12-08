@@ -143,9 +143,9 @@ func validateProject(projectDir, workflowFilter string) []string {
 func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	if workflowFilter != "" {
 		// Timeout fit is inherently a cross-workflow check.
-		return nil
+		return validateLeftoverIgnoreWarnings(projectDir)
 	}
-	includeWarns := validateIncludeWarnings(projectDir)
+	includeWarns := append(validateLeftoverIgnoreWarnings(projectDir), validateIncludeWarnings(projectDir)...)
 
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
@@ -164,6 +164,15 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
 	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
 	return append(warns, validateQAJudgeWarnings(projectDir)...)
+}
+
+// validateLeftoverIgnoreWarnings warns about a .clocheignore left at the
+// project root from an older cloche. The file has no effect.
+func validateLeftoverIgnoreWarnings(projectDir string) []string {
+	if _, err := os.Lstat(filepath.Join(projectDir, ".clocheignore")); err != nil {
+		return nil
+	}
+	return []string{".clocheignore is no longer read; delete it"}
 }
 
 // validateProjectNotes returns informational lines that are neither errors nor

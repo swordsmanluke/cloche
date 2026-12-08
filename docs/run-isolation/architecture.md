@@ -69,7 +69,7 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   tip) over `ext::docker exec -i -u agent <c> git %s /workspace`, then
   `git checkout -f`. Each selected nested repo gets the same in its own directory.
   The container holds the tip only: no older history, no other run's objects (G8).
-- **Exclusions.** A push cannot filter paths. When `.clocheignore`, `ExcludePaths` or
+- **Exclusions.** A push cannot filter paths. When `ExcludePaths` or
   `CopyOnly` hide tracked paths, the host builds a *seed commit* in the scoped repo
   (the base tree minus those paths, the base commit's own parents, the shallow mark on
   it) and pushes that. The excluded blobs never reach the container; its `HEAD` is the
@@ -113,8 +113,7 @@ as §1, one level down.
   containers reuse those commits.
 - `DaemonExecutor.pushSeedFor` builds the `PushSeed` from that pinned state and the
   attempt's repo selection; `executeContainerStep` sets it on the container config
-  with the live project dir (read only for `.clocheignore`, overrides and
-  `.clocheinclude`).
+  with the live project dir (read only for overrides and `.clocheinclude`).
 - The same pinned seed gives each repo's result branch its parent (`repoBaseSHA`), even
   if `HEAD` has moved since: the result is the container's whole tree, so any other
   parent would revert work. The `current_base_branch` KV key does not change it.

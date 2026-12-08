@@ -351,7 +351,7 @@ func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 // pushSeedFor returns the seed for a container start of wf: the base commit
 // the executor was constructed at, plus each nested [[repositories]] checkout
 // the attempt selected at its own pinned state. Tracked paths hidden by
-// .clocheignore, ExcludePaths or CopyOnly are filtered by the runtime, which
+// ExcludePaths or CopyOnly are filtered by the runtime, which
 // pushes a seed commit without them. Nil when no base was pinned: the runtime
 // fails the start (CLOCHE-A236) instead of copying the live tree.
 func (d *DaemonExecutor) pushSeedFor(_ *domain.Workflow, sel *config.RepoSelection) *ports.PushSeed {
@@ -1084,7 +1084,6 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 					ContainerSubPath: p.Repo.SubPath,
 					AuthorName:       authorName,
 					AuthorEmail:      authorEmail,
-					ProjectDir:       d.projectDir,
 				}); err != nil {
 					log.Printf("daemon executor: failed to extract results for repo %q: %v", p.Repo.Name, err)
 				} else {
@@ -1491,7 +1490,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	cfg.CopyOnly = sel.CopyOnly()
 	cfg.RepoPaths = sel.NestedRepoPaths()
 	// /workspace is seeded by pushing the base commit; the project dir is the
-	// live root, read only for .clocheignore, overrides and .clocheinclude.
+	// live root, read only for overrides and .clocheinclude.
 	cfg.ProjectDir = d.projectDir
 	if err := d.pinBaseSeed(ctx); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)

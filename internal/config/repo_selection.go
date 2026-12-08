@@ -10,7 +10,7 @@ import (
 // rootSubsetPaths are the project-root paths a container gets when the root
 // repo isn't part of its copy: the cloche project files its workflows run from,
 // and the agent instructions that apply to the project.
-var rootSubsetPaths = []string{".claude", ".cloche", ".clocheignore", "AGENTS.md", "CLAUDE.md"}
+var rootSubsetPaths = []string{".claude", ".cloche", "AGENTS.md", "CLAUDE.md"}
 
 // RepoSelection is what a run's containers hold and which repos its results
 // are extracted to, resolved from the run's requested repo names.

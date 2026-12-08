@@ -2423,7 +2423,6 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 				WorkflowName:     workflowName,
 				Result:           resultLabel,
 				ContainerSubPath: n.Repo.SubPath,
-				ProjectDir:       projectDir,
 			}); err != nil {
 				log.Printf("run %s: failed to extract results for repo %q: %v", runID, n.Repo.Name, err)
 			} else {
@@ -2446,7 +2445,6 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 				RunID:        runID,
 				WorkflowName: workflowName,
 				Result:       resultLabel,
-				ProjectDir:   extractRun.ProjectDir,
 			}); err != nil {
 				log.Printf("run %s: failed to extract results to branch: %v", runID, err)
 			} else {
@@ -4020,7 +4018,6 @@ func (s *ClocheServer) ExtractRun(ctx context.Context, req *pb.ExtractRunRequest
 		RunID:        run.ID,
 		WorkflowName: run.WorkflowName,
 		Result:       string(run.State),
-		ProjectDir:   run.ProjectDir,
 		NoGit:        req.NoGit,
 	}
 	if req.NoGit {

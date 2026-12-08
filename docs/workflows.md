@@ -366,8 +366,6 @@ data/*.csv
   always takes a host-side action.
 - **Never list credentials here.** The agent can read every file it names (see
   [SAFETY.md](SAFETY.md)).
-- `.clocheignore` keeps only tracked-path exclusion. Its lines about untracked
-  directories become no-ops; move negations that re-include untracked paths here.
 - `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names a
   tracked path.
 
@@ -400,8 +398,7 @@ decides three things:
   nested repositories only with a [base branch](USAGE.md#task-base-branch).
 - **The project root** — a root repository (`path = "."`) is an ordinary repository: it
   is copied whole and extracted only when it's listed. Otherwise only `.cloche/`,
-  `.clocheignore`, `CLAUDE.md`, `AGENTS.md` and `.claude/` come from the root, with
-  `.clocheignore` still applying. A project that doesn't configure its root as a
+  `CLAUDE.md`, `AGENTS.md` and `.claude/` come from the root. A project that doesn't configure its root as a
   repository never gets all of it, with or without a list.
 
 A run with no list gets every configured repository. A name not in `config.toml` fails

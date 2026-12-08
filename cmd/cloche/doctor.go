@@ -119,6 +119,9 @@ func cmdDoctor(args []string) {
 	if info, err := os.Stat(clocheDir); err == nil && info.IsDir() {
 		results = append(results, dr.checkProjectConfig())
 		results = append(results, dr.checkWorkflows())
+		if r, ok := dr.checkLeftoverIgnore(); ok {
+			results = append(results, r)
+		}
 		if r, ok := dr.checkClocheInclude(); ok {
 			results = append(results, r)
 		}
@@ -859,6 +862,16 @@ func (dr *doctorRunner) checkModules() []checkResult {
 	return results
 }
 
+// checkLeftoverIgnore warns about a .clocheignore that no longer does anything.
+// It reports nothing when there is none.
+func (dr *doctorRunner) checkLeftoverIgnore() (checkResult, bool) {
+	warns := validateLeftoverIgnoreWarnings(dr.projectDir)
+	if len(warns) == 0 {
+		return checkResult{}, false
+	}
+	return warningResult("Checking for a leftover .clocheignore", warns), true
+}
+
 // checkClocheInclude warns about .clocheinclude patterns that match nothing or
 // name a tracked path. ok is false when there is nothing to report on (no
 // .clocheinclude), so a project without one sees no extra line.
@@ -871,10 +884,15 @@ func (dr *doctorRunner) checkClocheInclude() (checkResult, bool) {
 	if len(warns) == 0 {
 		return checkResult{label: label, status: checkOK}, true
 	}
+	return warningResult(label, warns), true
+}
+
+// warningResult reports a check whose warnings double as its remediation.
+func warningResult(label string, warns []string) checkResult {
 	return checkResult{
 		label:       label,
 		status:      checkWarning,
 		detail:      strings.Join(warns, "; "),
 		remediation: strings.Join(warns, "\n"),
-	}, true
+	}
 }

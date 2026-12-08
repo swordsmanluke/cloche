@@ -190,7 +190,6 @@ func excludedRepo(t *testing.T) (repo, tip, parent string) {
 	git(t, repo, "commit", "-q", "-m", "first")
 	put("secrets/key.pem", "PRIVATE v2\n")
 	put("vendor/lib.go", "package lib\n")
-	put(".clocheignore", "secrets/\nvendor/lib.go\n")
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-q", "-m", "second")
 	return repo, git(t, repo, "rev-parse", "HEAD"), git(t, repo, "rev-parse", "HEAD~1")
@@ -198,16 +197,13 @@ func excludedRepo(t *testing.T) (repo, tip, parent string) {
 
 func TestSeedWorkspace_SeedCommitDropsExcludedPaths(t *testing.T) {
 	repo, tip, parent := excludedRepo(t)
-	cfg := ports.ContainerConfig{ProjectDir: repo}
-	filter, err := SeedFilter(cfg)
-	require.NoError(t, err)
+	filter := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"secrets", "vendor"}})
 
 	root := filepath.Join(t.TempDir(), "workspace")
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	require.NoError(t, SeedWorkspace(context.Background(), &fakeExecTransport{root: root}, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
 
 	assert.FileExists(t, filepath.Join(root, "src/main.go"))
-	assert.FileExists(t, filepath.Join(root, ".clocheignore"))
 	assert.NoFileExists(t, filepath.Join(root, "secrets/key.pem"))
 	assert.NoFileExists(t, filepath.Join(root, "vendor/lib.go"))
 
@@ -227,12 +223,8 @@ func TestSeedWorkspace_SeedCommitDropsExcludedPaths(t *testing.T) {
 
 func TestSeedFilter_ExclusionSources(t *testing.T) {
 	repo, _, _ := excludedRepo(t)
-	f, err := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"libs/core"}, CopyOnly: []string{"src", ".clocheignore"}})
-	require.NoError(t, err)
+	f := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"libs/core"}, CopyOnly: []string{"src", "libs"}})
 	assert.False(t, f("src/main.go"))
-	assert.False(t, f(".clocheignore"))
-	assert.True(t, f("vendor/lib.go"), ".clocheignore")
-	assert.True(t, f("secrets/key.pem"), ".clocheignore directory")
 	assert.True(t, f("libs/core/x.go"), "ExcludePaths")
 	assert.True(t, f("README.md"), "outside CopyOnly")
 }
@@ -399,12 +391,12 @@ func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsASeedCommit(t *testing.T) 
 	repo, tip, _ := excludedRepo(t)
 	ws, _, _, err := seededStart(t, repo, tip, func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
 		c.ExcludePaths = []string{"vendor"}
-		c.CopyOnly = []string{"src", "vendor", ".clocheignore", "secrets"}
+		c.CopyOnly = []string{"src", "vendor"}
 	})
 	require.NoError(t, err)
-	// .clocheignore hides secrets/, ExcludePaths hides vendor/: both stay out
-	// although CopyOnly names them; src/ and .clocheignore remain.
-	assert.Equal(t, ".clocheignore\nsrc/main.go", git(t, ws, "ls-files"))
+	// CopyOnly leaves secrets/ out, and ExcludePaths hides vendor/ although
+	// CopyOnly names it; only src/ remains.
+	assert.Equal(t, "src/main.go", git(t, ws, "ls-files"))
 	assert.NotEqual(t, tip, git(t, ws, "rev-parse", "HEAD"))
 }
 

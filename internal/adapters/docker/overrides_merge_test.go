@@ -72,12 +72,8 @@ func stageProject(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-func runStage(t *testing.T, projectDir string) (string, error) {
+func runStage(t *testing.T, projectDir string, patterns ...ignorePattern) (string, error) {
 	t.Helper()
-	patterns, err := parseClocheignore(projectDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	stage := t.TempDir()
 	return stage, stageOverrides(projectDir, patterns, stage)
 }
@@ -178,21 +174,20 @@ func TestStageOverridesTOML(t *testing.T) {
 	}
 }
 
-// A missing target, or one .clocheignore keeps out of the container, merges
+// A missing target, or one the repo selection keeps out of the container, merges
 // into an empty document (CLOCHE-A102): the host file is never read.
 func TestStageOverridesAbsentTargets(t *testing.T) {
 	project := stageProject(t, map[string]string{
-		".clocheignore":                       "secret.json\n",
-		"secret.json":                         `{"token": "do-not-leak"}`,
-		".cloche/overrides/secret.merge.json": `{"mode": "container", "drop": null}`,
-		".cloche/overrides/new.merge.json":    `{"a": {"b": 1, "c": null}}`,
+		"private/secret.json":                         `{"token": "do-not-leak"}`,
+		".cloche/overrides/private/secret.merge.json": `{"mode": "container", "drop": null}`,
+		".cloche/overrides/new.merge.json":            `{"a": {"b": 1, "c": null}}`,
 	})
-	stage, err := runStage(t, project)
+	stage, err := runStage(t, project, excludePatterns([]string{"private"})...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readStaged(t, stage, "secret.json"); strings.Contains(got, "do-not-leak") || !strings.Contains(got, `"mode": "container"`) || strings.Contains(got, "drop") {
-		t.Errorf("ignored target must merge into empty doc, got:\n%s", got)
+	if got := readStaged(t, stage, "private/secret.json"); strings.Contains(got, "do-not-leak") || !strings.Contains(got, `"mode": "container"`) || strings.Contains(got, "drop") {
+		t.Errorf("excluded target must merge into empty doc, got:\n%s", got)
 	}
 	if got := readStaged(t, stage, "new.json"); got != "{\n  \"a\": {\n    \"b\": 1\n  }\n}\n" {
 		t.Errorf("missing target: got\n%s", got)

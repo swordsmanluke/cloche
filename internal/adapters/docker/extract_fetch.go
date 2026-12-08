@@ -55,8 +55,8 @@ func PrepareExtractBranch(ctx context.Context, opts PrepareOptions) (ExtractWork
 //     container's .git is unusable, a throwaway git dir outside /workspace
 //     builds the commit instead
 //  2. host: git fetch from the container into a per-run scoped bare repo
-//  3. validate the tree (drop escaping symlinks and new submodules) and restore
-//     what the agent never saw (.clocheignore'd paths, untouched overrides)
+//  3. validate the tree (drop escaping symlinks and new submodules) and reset
+//     untouched overrides
 //  4. re-author one commit on the branch tip with the cloche identity
 //  5. publish: the live repo fetches that commit and the branch moves by
 //     compare-and-swap
@@ -153,7 +153,7 @@ func extractFetch(ctx context.Context, opts ExtractOptions) (ExtractResult, erro
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	tree, err = restoreUnseenPaths(ctx, opts, scoped, gitEnv, tree)
+	tree, err = resetUntouchedOverrides(ctx, opts, scoped, gitEnv, tree)
 	if err != nil {
 		return ExtractResult{}, err
 	}

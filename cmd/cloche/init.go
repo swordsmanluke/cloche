@@ -181,33 +181,6 @@ image = "%s"
 # ssh_key = ""     # path to private key used for git push
 `
 
-var defaultClocheignore = `# Files excluded from the container workspace.
-# Uses gitignore-style patterns (*, ?, **).
-
-# Cloche runtime state
-.cloche/logs/
-.cloche/runs/
-
-# Extraction worktrees live on the host.
-.gitworktrees/
-
-# Common large/generated directories
-node_modules/
-.venv/
-venv/
-__pycache__/
-dist/
-build/
-.next/
-target/
-
-# IDE / editor
-.idea/
-.vscode/
-*.swp
-*.swo
-`
-
 var versionContent = "1\n"
 
 var hostWorkflowTemplate = `// Host orchestration workflows, run by the daemon on the host machine.
@@ -772,7 +745,6 @@ func runNewProjectInit(clocheDir, workflow, baseImage string, noLLM bool, agentC
 		{filepath.Join(clocheDir, "scripts", "prepare-prompt.py"), preparePromptPyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "close-task.py"), closeTaskPyScript, 0755},
 		{filepath.Join(clocheDir, "scripts", "unclaim.py"), unclaimPyScript, 0755},
-		{".clocheignore", defaultClocheignore, 0644},
 		{filepath.Join("cloche_init_test", "cloche", "test_cloche.py"), testClocheScript, 0644},
 	}
 
@@ -863,7 +835,7 @@ func runScaffoldCommit() {
 		return
 	}
 
-	for _, path := range []string{".cloche", ".clocheignore", ".gitignore", "cloche_init_test", ".beads", "AGENTS.md"} {
+	for _, path := range []string{".cloche", ".gitignore", "cloche_init_test", ".beads", "AGENTS.md"} {
 		if _, err := os.Stat(path); err == nil {
 			git("add", path)
 		}

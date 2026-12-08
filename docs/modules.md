@@ -300,7 +300,7 @@ What a project's scripts need:
 | Removes the daemon's worktree to save space | Delete the step |
 | Relies on untracked or ignored files being in the container (assets, caches) | List them in `.clocheinclude` |
 | Expects untracked files a container generated to appear on the host | Have the container step write them to `.cloche/runs/<run-id>/` and add a host step that copies them into place |
-| Lists `.gitworktrees/` in `.gitignore` or `.clocheignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
+| Lists `.gitworktrees/` in `.gitignore` | Keep it if the project creates its own worktrees there; otherwise harmless |
 
 Extraction also now refuses (and reports as Refused) symlinks that are absolute or escape
 the tree and new submodule entries a container wrote, unless the base commit has the

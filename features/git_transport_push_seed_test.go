@@ -588,19 +588,18 @@ func (c *pushSeedCtx) lookAtTrackedGo() error {
 }
 
 // excludedProject makes a project with two commits whose tracked tree holds
-// secrets/key.pem (hidden by .clocheignore) and vendor/lib.go (a repo the run
-// did not select, so in ExcludePaths).
-func (c *pushSeedCtx) excludedProject(viaIgnore, viaExclude string) error {
+// secrets/key.pem (outside the copy-only paths) and vendor/lib.go (a repo the
+// run did not select, so in ExcludePaths).
+func (c *pushSeedCtx) excludedProject(viaCopyOnly, viaExclude string) error {
 	c.repo = c.tmp()
 	steps := []func() error{
 		func() error { _, err := c.git(c.repo, "init", "-q", "-b", "master"); return err },
 		func() error { return c.write(c.repo, "src/main.go", "package main\n") },
-		func() error { return c.write(c.repo, viaIgnore, "PRIVATE v1\n") },
+		func() error { return c.write(c.repo, viaCopyOnly, "PRIVATE v1\n") },
 		func() error { return c.write(c.repo, viaExclude, "package lib\n") },
 		func() error { _, err := c.git(c.repo, "add", "-A"); return err },
 		func() error { _, err := c.git(c.repo, "commit", "-q", "-m", "first"); return err },
-		func() error { return c.write(c.repo, viaIgnore, "PRIVATE v2\n") },
-		func() error { return c.write(c.repo, ".clocheignore", filepath.Dir(viaIgnore)+"/\n") },
+		func() error { return c.write(c.repo, viaCopyOnly, "PRIVATE v2\n") },
 		func() error { _, err := c.git(c.repo, "add", "-A"); return err },
 		func() error { _, err := c.git(c.repo, "commit", "-q", "-m", "second"); return err },
 	}
@@ -616,14 +615,15 @@ func (c *pushSeedCtx) excludedProject(viaIgnore, viaExclude string) error {
 	if c.parentSHA, err = c.git(c.repo, "rev-parse", "HEAD~1"); err != nil {
 		return err
 	}
-	if c.secretSHA, err = c.git(c.repo, "rev-parse", c.tip+":"+viaIgnore); err != nil {
+	if c.secretSHA, err = c.git(c.repo, "rev-parse", c.tip+":"+viaCopyOnly); err != nil {
 		return err
 	}
-	c.excluded = []string{viaIgnore, viaExclude}
+	c.excluded = []string{viaCopyOnly, viaExclude}
 	if err := c.prepareStart(); err != nil {
 		return err
 	}
 	c.cfg.ExcludePaths = []string{filepath.Dir(viaExclude)}
+	c.cfg.CopyOnly = []string{"src", filepath.Dir(viaExclude)}
 	return nil
 }
 

@@ -43,7 +43,7 @@ func TestSelectRepositories_NarrowsCopyAndExtractAndLimitsRoot(t *testing.T) {
 	assert.Equal(t, []string{"pickup"}, repoNames(sel.Extract))
 	assert.Equal(t, []string{"pickup"}, sel.CopyNames())
 	assert.Equal(t, []string{"repos/anarkana", "repos/mocap", "repos/tool"}, sel.ExcludePaths())
-	assert.Equal(t, []string{".claude", ".cloche", ".clocheignore", "AGENTS.md", "CLAUDE.md", "repos/pickup"}, sel.CopyOnly())
+	assert.Equal(t, []string{".claude", ".cloche", "AGENTS.md", "CLAUDE.md", "repos/pickup"}, sel.CopyOnly())
 }
 
 func TestSelectRepositories_SelectedRootIsCopiedWholeAndExtracted(t *testing.T) {
@@ -65,7 +65,7 @@ func TestSelectRepositories_UnlistedRootIsNeverCopiedWhole(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"a", "b"}, repoNames(sel.Extract))
-	assert.Equal(t, []string{".claude", ".cloche", ".clocheignore", "AGENTS.md", "CLAUDE.md", "repos/a", "repos/b"}, sel.CopyOnly())
+	assert.Equal(t, []string{".claude", ".cloche", "AGENTS.md", "CLAUDE.md", "repos/a", "repos/b"}, sel.CopyOnly())
 }
 
 func TestSelectRepositories_DependenciesAreCopiedTransitivelyButNotExtracted(t *testing.T) {

@@ -236,82 +236,18 @@ func validateTree(ctx context.Context, scoped string, env []string, baseSHA, tre
 	return tree, refused, err
 }
 
-// restoreUnseenPaths undoes, in the result tree, what the container's copy of
-// the project could not carry as an intent:
-//
-//   - tracked paths .clocheignore kept out of the container: the agent never
-//     saw them, so their absence is not a deletion. Restored from BaseSHA.
-//   - files .cloche/overrides/ wrote that the agent left as written: overrides
-//     shape the container's environment and are not part of the result. A file
-//     that existed at BaseSHA is restored from it; one the override created is
-//     removed. Edited files are kept. A container without a manifest (started
-//     by an older cloche) is extracted as before, overrides included.
-func restoreUnseenPaths(ctx context.Context, opts ExtractOptions, scoped string, env []string, tree string) (string, error) {
-	changes := map[string]indexChange{}
-
-	ignored, err := ignoredDeletions(ctx, opts, scoped, env, tree)
+// resetUntouchedOverrides undoes, in the result tree, the files
+// .cloche/overrides/ wrote that the agent left as written: overrides shape the
+// container's environment and are not part of the result. A file that existed at
+// BaseSHA is restored from it; one the override created is removed. Edited files
+// are kept. A container without a manifest (started by an older cloche) is
+// extracted as before, overrides included.
+func resetUntouchedOverrides(ctx context.Context, opts ExtractOptions, scoped string, env []string, tree string) (string, error) {
+	changes, err := untouchedOverrideChanges(ctx, opts, scoped, env, tree)
 	if err != nil {
 		return "", err
 	}
-	for _, c := range ignored {
-		changes[c.Path] = c
-	}
-	if len(ignored) > 0 {
-		var ps []string
-		for _, c := range ignored {
-			ps = append(ps, c.Path)
-		}
-		log.Printf("extract: run %s: restored %d tracked file(s) excluded from the container by .clocheignore (%s)",
-			opts.RunID, len(ps), samplePaths(ps, 3))
-	}
-
-	overrides, err := untouchedOverrideChanges(ctx, opts, scoped, env, tree)
-	if err != nil {
-		return "", err
-	}
-	for _, c := range overrides {
-		changes[c.Path] = c
-	}
-
-	var all []indexChange
-	for _, c := range changes {
-		all = append(all, c)
-	}
-	return rewriteTree(ctx, scoped, env, tree, all)
-}
-
-// ignoredDeletions lists the changes restoring tracked paths that .clocheignore
-// kept out of the container and the result tree therefore lacks.
-func ignoredDeletions(ctx context.Context, opts ExtractOptions, scoped string, env []string, tree string) ([]indexChange, error) {
-	if opts.ProjectDir == "" {
-		return nil, nil
-	}
-	patterns, perr := parseClocheignore(opts.ProjectDir)
-	if perr != nil {
-		log.Printf("extract: parsing .clocheignore for restore: %v", perr)
-	}
-	raw, err := gitRaw(ctx, scoped, env, nil, "diff-tree", "-r", "-z", "--no-renames", "--diff-filter=D", "--name-only", opts.BaseSHA, tree)
-	if err != nil {
-		return nil, fmt.Errorf("listing deletions: %w", err)
-	}
-	var ignored []string
-	for _, p := range splitNUL(raw) {
-		if excludedFromCopy(patterns, path.Join(strings.Trim(opts.ContainerSubPath, "/"), p)) {
-			ignored = append(ignored, p)
-		}
-	}
-	if len(ignored) == 0 {
-		return nil, nil
-	}
-	base, err := listTree(ctx, scoped, env, opts.BaseSHA, ignored)
-	if err != nil {
-		return nil, fmt.Errorf("restoring %d .clocheignore'd tracked files: %w", len(ignored), err)
-	}
-	var out []indexChange
-	for _, e := range base {
-		out = append(out, indexChange{Path: e.Path, Mode: e.Mode, SHA: e.SHA})
-	}
-	return out, nil
+	return rewriteTree(ctx, scoped, env, tree, changes)
 }
 
 // untouchedOverrideChanges lists the changes resetting override files the agent

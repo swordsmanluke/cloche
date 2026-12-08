@@ -41,7 +41,6 @@ func TestCmdInit_DefaultFlags(t *testing.T) {
 		filepath.Join(".cloche", "scripts", "prepare-prompt.py"),
 		filepath.Join(".cloche", "scripts", "close-task.py"),
 		filepath.Join(".cloche", "scripts", "unclaim.py"),
-		".clocheignore",
 		filepath.Join("cloche_init_test", "cloche", "test_cloche.py"),
 	} {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -361,7 +360,6 @@ func TestCmdInit_BareInit_CoreBehavior(t *testing.T) {
 		filepath.Join(".cloche", "Dockerfile"),
 		filepath.Join(".cloche", "host.cloche"),
 		filepath.Join(".cloche", "prompts", "implement.md"),
-		".clocheignore",
 	} {
 		if _, err := os.Stat(path); err == nil {
 			t.Errorf("expected %s to NOT exist without --new", path)
@@ -434,11 +432,23 @@ func TestCmdInit_NewFlag_CreatesWorkflowFiles(t *testing.T) {
 		filepath.Join(".cloche", "Dockerfile"),
 		filepath.Join(".cloche", "host.cloche"),
 		filepath.Join(".cloche", "prompts", "implement.md"),
-		".clocheignore",
 	} {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			t.Errorf("expected %s to exist with --new", path)
 		}
+	}
+}
+
+func TestCmdInit_NewFlag_NoLeftoverIgnoreFile(t *testing.T) {
+	dir := t.TempDir()
+	origDir, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(origDir)
+
+	cmdInit([]string{"--new", "--no-llm"})
+
+	if _, err := os.Stat(".clocheignore"); !os.IsNotExist(err) {
+		t.Errorf("init must not create .clocheignore (stat err = %v)", err)
 	}
 }
 
@@ -491,30 +501,6 @@ func TestCmdInit_NoInstallShellHelpers_NoCompletionScripts(t *testing.T) {
 	completionsDir := filepath.Join(home, ".cloche", "completions")
 	if _, err := os.Stat(completionsDir); err == nil {
 		t.Error("completions directory should not be created without --install-shell-helpers")
-	}
-}
-
-func TestCmdInit_ClocheignoreV2Patterns(t *testing.T) {
-	dir := t.TempDir()
-	origDir, _ := os.Getwd()
-	os.Chdir(dir)
-	defer os.Chdir(origDir)
-
-	cmdInit([]string{"--new", "--no-llm"})
-
-	data, _ := os.ReadFile(".clocheignore")
-	content := string(data)
-	if !strings.Contains(content, ".cloche/logs/") {
-		t.Error(".clocheignore should contain .cloche/logs/")
-	}
-	if !strings.Contains(content, ".cloche/runs/") {
-		t.Error(".clocheignore should contain .cloche/runs/")
-	}
-	// Old v1 patterns should not be present
-	for _, old := range []string{".cloche/*-*-*/", ".cloche/run-*/", ".cloche/attempt_count/"} {
-		if strings.Contains(content, old) {
-			t.Errorf(".clocheignore should not contain old pattern %q", old)
-		}
 	}
 }
 
@@ -793,7 +779,7 @@ func TestCmdInit_ScaffoldCommit(t *testing.T) {
 		t.Fatalf("expected scaffold commit, got log entry %q", got)
 	}
 	tracked := gitOutput(t, "ls-files")
-	for _, want := range []string{".cloche/host.cloche", ".cloche/scripts/get-tasks.py", ".clocheignore"} {
+	for _, want := range []string{".cloche/host.cloche", ".cloche/scripts/get-tasks.py"} {
 		if !strings.Contains(tracked, want) {
 			t.Errorf("scaffold commit should track %s", want)
 		}
@@ -1034,7 +1020,6 @@ func TestCmdInit_CoreOnly_NoWorkflowFiles(t *testing.T) {
 		filepath.Join(".cloche", "develop.cloche"),
 		filepath.Join(".cloche", "Dockerfile"),
 		filepath.Join(".cloche", "host.cloche"),
-		".clocheignore",
 		filepath.Join(".cloche", "version"),
 		filepath.Join("cloche_init_test", "cloche", "test_cloche.py"),
 	} {

@@ -117,7 +117,7 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string) (string, error) {
 
 // includeFilesFor resolves the .clocheinclude files for a run and drops those
 // the run's repo selection keeps out of the workspace (scope: exclude and
-// copy-only patterns; .clocheignore does not hide an explicitly included file).
+// copy-only patterns).
 func includeFilesFor(resolver IncludeResolver, srcDir string, repoPaths []string, scope []ignorePattern) ([]string, error) {
 	files, err := resolver.ResolveIncludes(srcDir, repoPaths)
 	if err != nil {

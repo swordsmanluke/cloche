@@ -21,7 +21,7 @@ import (
 // holds no older history and none of another run's objects (G8). If the push
 // fails, the run fails: there is no fallback to copying the live tree.
 //
-// Tracked paths hidden by .clocheignore, ExcludePaths or CopyOnly cannot be
+// Tracked paths hidden by ExcludePaths or CopyOnly cannot be
 // filtered out of a push, so for a repository that has any, a seed commit is
 // pushed instead of the base: the base tree minus those paths, with the base
 // commit's own parents (cut off by the shallow mark), so the excluded blobs
@@ -76,15 +76,10 @@ func seedPushURL(gitCmd, dir string) string {
 // kept out of the container's workspace.
 type PathFilter func(rel string) bool
 
-// SeedFilter builds the run's tracked-path filter from the project's
-// .clocheignore, the repos the attempt left out (ExcludePaths) and the
-// copy-only limit (CopyOnly). It reads .clocheignore from cfg.ProjectDir.
-func SeedFilter(cfg ports.ContainerConfig) (PathFilter, error) {
-	patterns, err := parseClocheignore(cfg.ProjectDir)
-	if err != nil {
-		return nil, fmt.Errorf("parsing .clocheignore: %w", err)
-	}
-	patterns = append(patterns, excludePatterns(cfg.ExcludePaths)...)
+// SeedFilter builds the run's tracked-path filter from the repos the attempt
+// left out (ExcludePaths) and the copy-only limit (CopyOnly).
+func SeedFilter(cfg ports.ContainerConfig) PathFilter {
+	patterns := excludePatterns(cfg.ExcludePaths)
 	keep := make([]string, 0, len(cfg.CopyOnly))
 	for _, k := range cfg.CopyOnly {
 		if k = strings.Trim(path.Clean(filepath.ToSlash(k)), "/"); k != "" && k != "." {
@@ -105,7 +100,7 @@ func SeedFilter(cfg ports.ContainerConfig) (PathFilter, error) {
 			}
 		}
 		return true
-	}, nil
+	}
 }
 
 // SeedWorkspace seeds /workspace in a started container from seed: init as the

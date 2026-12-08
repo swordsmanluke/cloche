@@ -44,7 +44,6 @@ func TestCopyOnlyPatterns_KeepsOnlyTheNamedPaths(t *testing.T) {
 	writeFiles(t, dir,
 		".cloche/prompts/implement.md",
 		".git/HEAD",
-		".clocheignore",
 		"CLAUDE.md",
 		"balance/report.txt",
 		"notes.md",
@@ -54,11 +53,11 @@ func TestCopyOnlyPatterns_KeepsOnlyTheNamedPaths(t *testing.T) {
 		"repos/README.md",
 	)
 
-	patterns, err := copyOnlyPatterns(dir, []string{".cloche", ".clocheignore", "CLAUDE.md", "AGENTS.md", "repos/pickup"})
+	patterns, err := copyOnlyPatterns(dir, []string{".cloche", "CLAUDE.md", "AGENTS.md", "repos/pickup"})
 	require.NoError(t, err)
 	files := tarFiles(t, dir, patterns)
 
-	for _, kept := range []string{".cloche/prompts/implement.md", ".clocheignore", "CLAUDE.md", "repos/pickup/main.go", "repos/pickup/.git/HEAD"} {
+	for _, kept := range []string{".cloche/prompts/implement.md", "CLAUDE.md", "repos/pickup/main.go", "repos/pickup/.git/HEAD"} {
 		assert.Contains(t, files, kept)
 	}
 	for _, left := range []string{".git/HEAD", "balance/report.txt", "notes.md", "repos/voxline/huge.bin", "repos/README.md"} {
@@ -66,16 +65,13 @@ func TestCopyOnlyPatterns_KeepsOnlyTheNamedPaths(t *testing.T) {
 	}
 }
 
-func TestCopyOnlyPatterns_ClocheignoreStillAppliesInsideKeptPaths(t *testing.T) {
+func TestCopyOnlyPatterns_ExclusionsStillApplyInsideKeptPaths(t *testing.T) {
 	dir := t.TempDir()
-	writeFiles(t, dir, ".clocheignore", ".cloche/logs/run.log", ".cloche/scripts/a.sh", "other.txt")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".clocheignore"), []byte(".cloche/logs/\n"), 0644))
+	writeFiles(t, dir, ".cloche/logs/run.log", ".cloche/scripts/a.sh", "other.txt")
 
-	patterns, err := parseClocheignore(dir)
+	only, err := copyOnlyPatterns(dir, []string{".cloche"})
 	require.NoError(t, err)
-	only, err := copyOnlyPatterns(dir, []string{".cloche", ".clocheignore"})
-	require.NoError(t, err)
-	files := tarFiles(t, dir, append(patterns, only...))
+	files := tarFiles(t, dir, append(excludePatterns([]string{".cloche/logs"}), only...))
 
 	assert.Contains(t, files, ".cloche/scripts/a.sh")
 	assert.NotContains(t, files, ".cloche/logs/run.log")

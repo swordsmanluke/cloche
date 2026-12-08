@@ -176,10 +176,10 @@ nothing it matches is ever copied back.
 - Generated untracked files leave a container only through the run directory,
   `/workspace/.cloche/runs/<run-id>/`, followed by a host-side copy step that you
   write and review. Changing untracked host files always takes a host-side action.
-- `.clocheignore` keeps one job: excluding *tracked* paths from the container. It is
-  not how you bring untracked files in.
-- `cloche validate` and `cloche doctor` warn when a pattern matches nothing or names
-  a tracked path (which does nothing).
+- `cloche validate` and `cloche doctor` warn when a `.clocheinclude` pattern matches
+  nothing or names a tracked path (which does nothing).
+- There is no per-path exclude for tracked files: whatever the base commit holds in
+  the repositories a run copies reaches the container. Never commit secrets.
 
 ## Credential Handling
 

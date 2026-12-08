@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParseClocheignore(t *testing.T) {
+func TestParsePatternFile(t *testing.T) {
 	dir := t.TempDir()
 	content := `# Comment
 
@@ -31,9 +31,9 @@ obj/
 # Beads sockets
 .beads/*.sock
 `
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".clocheignore"), []byte(content), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".clocheinclude"), []byte(content), 0644))
 
-	patterns, err := parseClocheignore(dir)
+	patterns, err := parsePatternFile(filepath.Join(dir, ".clocheinclude"))
 	require.NoError(t, err)
 	assert.NotEmpty(t, patterns)
 
@@ -68,8 +68,8 @@ obj/
 	assert.False(t, sockPattern.dirOnly)
 }
 
-func TestParseClocheignore_Missing(t *testing.T) {
-	patterns, err := parseClocheignore(t.TempDir())
+func TestParsePatternFile_Missing(t *testing.T) {
+	patterns, err := parsePatternFile(filepath.Join(t.TempDir(), ".clocheinclude"))
 	assert.NoError(t, err)
 	assert.Nil(t, patterns)
 }

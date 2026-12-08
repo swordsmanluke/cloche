@@ -46,9 +46,7 @@ func prepareHost(cfg ports.ContainerConfig, seeded bool, label string) (_ *hostP
 		if p.patterns, err = projectPatterns(cfg, label); err != nil {
 			return nil, err
 		}
-		if p.seedFilter, err = SeedFilter(cfg); err != nil {
-			return nil, err
-		}
+		p.seedFilter = SeedFilter(cfg)
 	}
 	if cfg.ProjectDir != "" {
 		// Apply .cloche/overrides/ on top of the workspace: plain files are

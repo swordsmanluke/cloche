@@ -18,7 +18,7 @@ import (
 // host object store, never another run's objects (G8), and then the shallow
 // marker is removed so the container's git follows the new parent links. The
 // working tree, the index and the commits made in the container are untouched.
-// With a seed commit (paths hidden by .clocheignore etc.) the pushed parents
+// With a seed commit (unselected or non-copy-only paths) the pushed parents
 // are the seed commit's own parents, so history attaches to it as well.
 
 // historyRef is the ref the first parent's history is pushed to. Extra parents

@@ -225,7 +225,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// Bind-mount the host run directory (.cloche/runs/<run-id>) into the container
 	// so that files written by host workflow steps (e.g. task_prompt.md written by
 	// prepare-prompt.sh) are accessible to container steps via clo get task_prompt_path.
-	// .cloche/runs/ is excluded from the project copy by .clocheignore, so without
+	// .cloche/runs/ is untracked, so the pushed seed does not carry it and without
 	// this mount those files would be invisible inside the container.
 	// The mount sources from the LIVE project dir (HostProjectDir).
 	// Both dirs are empty for resume containers (committed image has workspace
@@ -415,14 +415,10 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	return containerID, nil
 }
 
-// projectPatterns is the run's copy filter: .clocheignore plus the repo
-// selection (unselected repos left out, copy-only limits).
+// projectPatterns is the run's copy filter: the repo selection (unselected
+// repos left out, copy-only limits).
 func projectPatterns(cfg ports.ContainerConfig, label string) ([]ignorePattern, error) {
-	patterns, err := parseClocheignore(cfg.ProjectDir)
-	if err != nil {
-		return nil, fmt.Errorf("parsing .clocheignore: %w", err)
-	}
-	patterns = append(patterns, excludePatterns(cfg.ExcludePaths)...)
+	patterns := excludePatterns(cfg.ExcludePaths)
 	if len(cfg.ExcludePaths) > 0 {
 		log.Printf("runtime.Start: leaving unselected repos out of %s: %s", label, strings.Join(cfg.ExcludePaths, ", "))
 	}
@@ -555,7 +551,7 @@ func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig,
 		}
 	}
 
-	// 3b. Write prompt into container (.cloche/runs/ is excluded by .clocheignore,
+	// 3b. Write prompt into container (.cloche/runs/ is untracked and not seeded,
 	//      so prompt.txt must be injected separately).
 	if cfg.Prompt != "" && cfg.TaskID != "" {
 		log.Printf("runtime.Start: writing prompt for %s", containerID)
@@ -1158,7 +1154,7 @@ func runsMountRoot(cfg ports.ContainerConfig) string {
 
 // copyIncludes streams the run's .clocheinclude files into the container and
 // returns their digests. Only the run's repo selection (exclude and
-// copy-only paths) scopes them; .clocheignore does not hide an included file.
+// copy-only paths) scopes them.
 func copyIncludes(ctx context.Context, cfg ports.ContainerConfig, containerID string) (map[string]string, error) {
 	srcDir := cfg.HostProjectDir
 	if srcDir == "" {

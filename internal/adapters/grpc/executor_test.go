@@ -1694,40 +1694,7 @@ func TestDaemonExecutor_ExecuteContainerStep_PushesPinnedBase(t *testing.T) {
 	require.NotNil(t, rt.lastConfig.SeedPush)
 	assert.Equal(t, seedSHA, rt.lastConfig.SeedPush.BaseSHA)
 	assert.Equal(t, tmpDir, rt.lastConfig.SeedPush.RepoDir)
-	assert.Equal(t, tmpDir, rt.lastConfig.ProjectDir, "the live root, read for .clocheignore, overrides and .clocheinclude only")
-}
-
-// A run whose .clocheignore hides a tracked path is still pushed: the seed names
-// the base, and the runtime pushes a seed commit without the hidden path.
-func TestDaemonExecutor_ExecuteContainerStep_ExclusionsStillPush(t *testing.T) {
-	tmpDir := t.TempDir()
-	gitCmd(t, tmpDir, "init")
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "develop.cloche"), []byte("old"), 0644))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "secret.pem"), []byte("key"), 0644))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".clocheignore"), []byte("secret.pem\n"), 0644))
-	gitCmd(t, tmpDir, "add", ".")
-	gitCmd(t, tmpDir, "commit", "-m", "commit1")
-	seedSHA := gitCmd(t, tmpDir, "rev-parse", "HEAD")
-
-	rt := &recordingContainerRuntime{}
-	de := NewDaemonExecutor(DaemonExecutorConfig{
-		Pool:          docker.NewContainerPool(rt),
-		ProjectDir:    tmpDir,
-		ContainerSeed: RepoSeed{SHA: seedSHA},
-		TaskID:        "task-1",
-		AttemptID:     "att-1",
-		AllWFs:        map[string]*domain.Workflow{"develop": buildContainerWFForTest("develop")},
-	})
-	step := &domain.Step{Name: "develop", Type: domain.StepTypeWorkflow, Results: []string{"success", "fail"},
-		Config: map[string]string{"workflow_name": "develop"}}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, _ = de.Execute(engine.WithWorkflow(ctx, buildHostWFForTest("main")), step)
-
-	require.True(t, rt.startCalled)
-	require.NotNil(t, rt.lastConfig.SeedPush)
-	assert.Equal(t, seedSHA, rt.lastConfig.SeedPush.BaseSHA)
-	assert.Equal(t, tmpDir, rt.lastConfig.ProjectDir)
+	assert.Equal(t, tmpDir, rt.lastConfig.ProjectDir, "the live root, read for overrides and .clocheinclude only")
 }
 
 // An attempt's selected repos decide which nested [[repositories]] checkouts are

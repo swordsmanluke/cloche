@@ -327,19 +327,15 @@ func encodeTOML(m map[string]any) ([]byte, error) {
 }
 
 // ValidateOverrides runs the same staging as container start against the
-// project's working tree (with .clocheignore applied, but no per-run repo
-// selection) and returns every problem it finds, or nil.
+// project's working tree (with no per-run repo selection) and returns every
+// problem it finds, or nil.
 func ValidateOverrides(projectDir string) []error {
-	patterns, err := parseClocheignore(projectDir)
-	if err != nil {
-		return []error{fmt.Errorf("parsing .clocheignore: %w", err)}
-	}
 	stage, err := os.MkdirTemp("", "cloche-overrides-validate")
 	if err != nil {
 		return []error{err}
 	}
 	defer os.RemoveAll(stage)
-	err = stageOverrides(projectDir, patterns, stage)
+	err = stageOverrides(projectDir, nil, stage)
 	if err == nil {
 		return nil
 	}
