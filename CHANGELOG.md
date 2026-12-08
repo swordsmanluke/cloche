@@ -13,6 +13,26 @@
 - `ask_user` no longer returns a timeout to Claude agents after ~60s, before `park_after` can park the run: blocking `tools/call` requests on `/mcp` now reply as an SSE stream with 15s keepalives when the client accepts `text/event-stream`.
 - `cloche stop` on a DRA wake-up left the DRA refused as "already running" until a daemon restart. A stopped wake-up now starts no fallback session, records `cancelled` (or `parked`) in `dra-sessions.json`, and frees the DRA once its container teardown and `notes.md` copy-back finish, or after 2 minutes if the teardown hangs (its late copy-back is then dropped).
 
+## v3.41.0 — 2026-12-08
+
+### Breaking changes
+
+- Runs were seeded from, and merged into, whatever branch happened to be checked out. A run with no base branch of its own now starts from local `main` and its result lands on local `main`, even when another branch is checked out; a repository with no local `main` still uses HEAD. Migration: pass `cloche run --base <branch>` (or label the task `base:<branch>`) to work on another branch, and replace an existing `.cloche/modules/merge` with the current copy, which `cloche init` will not overwrite.
+- `.clocheignore` had little left to do once containers were seeded through git, and it is no longer read. Tracked files it used to hide now reach containers, and `cloche init` no longer creates it. Migration: delete the file (`cloche validate` and `cloche doctor` warn about it), make sure no committed file holds secrets, and list any untracked files that runs need in `.clocheinclude`.
+
+### Features
+
+- Work often has to target a release branch or build on a change that is not on `main` yet. `cloche run --base <branch>` seeds the run from that branch and the bundled `merge` module lands the result back on it, which also allows stacked branches; the branch must already exist locally or as `origin/<branch>`. ([usage](docs/USAGE.md#stacking-branches))
+- The task loop needs to know which branch each task belongs to. Set it with a `base:<branch>` tracker label or a `base_branch` field in `list-tasks` output; loop runs start from it and merge into it, and `cloche status <task-id>` shows it. A custom `list-tasks` or an older `get-tasks.py` must be updated to pass one of the two through. ([usage](docs/USAGE.md#task-base-branch))
+- The `cloched` systemd service had no place for extra environment variables. New unit files load the optional `~/.config/cloche/env`; existing installs need the `EnvironmentFile=` line added by hand. ([install guide](docs/INSTALL.md))
+
+### Notable fixes
+
+- Merging a run's result could revert work that landed while the run was going. The result branch is now always cut at the commit the container was seeded with; if a host workflow cannot establish that commit, including for a parked container resumed from its committed image, the step now fails and publishes nothing.
+- A dangling symlink in a project could stop a DRA from starting. Symlinks are now locked as links without following their targets, and `notes.md` is copied back only if it is a regular file.
+- Support-service containers were left behind after a daemon restart. `cloched` now removes those of attempts that are no longer running when it starts, except ones kept with `--keep-container`.
+- With the `saga` backend, an answer typed under "Other" was reported as answered but could not be read, so the vertical workflow failed on every re-dispatch. It is now returned as an `Other: <text>` line; update a vendored `.cloche/modules/saga` to get the fix.
+
 ## v3.40.1 — 2026-12-07
 
 ### Breaking changes

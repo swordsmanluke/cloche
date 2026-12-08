@@ -17,6 +17,31 @@
 - `50db20b` Added the BDD test plan and `features/group_binds` scenarios for group binds and bind settings.
 - `fc029023` Added `features/ask_user_park.feature` (steps pending) for the ask_user park-before-timeout fix.
 
+## v3.41.0 — 2026-12-08
+
+### Breaking
+
+- `f8069e9` Runs with no explicit or task base branch now start from and land on local `main` (HEAD where there is none), `cloche run --issue` uses the task's stored base branch, and stacked branches are documented and tested. Migration: use `--base` or a `base:` label for other branches, and update a vendored `.cloche/modules/merge`.
+- `160ab96` `.clocheignore` is no longer read or created, and `cloche validate` and `cloche doctor` warn about a leftover one. Migration: delete it; tracked files can no longer be excluded from containers.
+
+### Features
+
+- `3a2953a` `cloche run --base <branch>` sets the task's base branch and seeds the selected repositories from it.
+- `4c603e6` The `merge` module lands results on the run's base branch instead of the checked-out branch, leaving the checkout alone when they differ.
+- `09e9fd1` Task-loop runs start from and merge into the task's base branch, including the vertical workflow's stack.
+- `1eed88e` Tasks have a base branch, set by a `base:<branch>` label, shown by `cloche status`; a missing or invalid branch fails the dispatch.
+- `26b2686` `list-tasks` output accepts a `base_branch` field, which `beads-tasks` and the generated `get-tasks.py` emit from the `base:` label.
+- `e3856bc` The generated systemd unit loads an optional `~/.config/cloche/env`; the commit also fixes a race in help-channel asks that hung the test suite.
+
+### Fixes
+
+- `7c9dcc7` Restores behaviour reverted by earlier squash commits: result branches cut at the seeded commit, DRA symlink handling, removal of orphaned service containers at startup, cached image freshness checks and faster container start-up.
+- `9ad1cf5` The `saga` module reads free-text "Other" answers instead of failing with "no answer for question".
+
+### Internal
+
+- `b102a47` Design doc for calling module workflows as steps and moving asking into a module (not implemented by this commit).
+
 ## v3.40.1 — 2026-12-07
 
 ### Breaking
