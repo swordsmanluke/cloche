@@ -50,6 +50,13 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   checkout. A declared checkout that can't be seeded clears the base, so the start
   fails instead of silently omitting the repo. `buildPushSeed`
   (`internal/adapters/grpc/repo_seed.go`) turns them into a `ports.PushSeed`.
+- **`cloche run --base`.** The branch is recorded on the attempt (`Attempt.BaseBranch`,
+  inherited by resume attempts), and `applyBaseBranch` (`repo_seed.go`) moves the
+  repositories in the `--repos` selection from HEAD to its tip, resolved by
+  `host.ResolveBaseBranch`: local branch, else `origin/<branch>`, never fetched. Other
+  repositories, `depends_on` dependencies included, keep HEAD. An unresolvable branch
+  fails the run. A standalone `--base` run also gets a result branch in each selected
+  nested repository; without `--base` it gets one in the project root only.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
   scoped repo (alternates to the live object store, a `shallow` file naming the pushed
@@ -94,6 +101,9 @@ as §1, one level down.
   capture happens in `daemonExecutorForResume` (`park.go`) for the park/resume
   path. If a declared nested repo can't be seeded, both are cleared and the
   container start fails.
+- For a `--base` attempt, `DaemonExecutor.pinBaseSeed` moves that pinned state onto the
+  base branch when the first container needs it, not at construction, so a branch gone
+  by then fails the step (no HEAD fallback). Later containers reuse those commits.
 - `DaemonExecutor.pushSeedFor` builds the `PushSeed` from that pinned state and the
   attempt's repo selection; `executeContainerStep` sets it on the container config
   with the live project dir (read only for `.clocheignore`, overrides and

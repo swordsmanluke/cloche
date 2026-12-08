@@ -20,8 +20,8 @@ const (
 // comma-separated. It is set only when the run selected specific repos.
 const ReposEnvVar = "CLOCHE_REPOS"
 
-// RepoErrorKey is the KV key holding why a run's repo list couldn't be resolved,
-// which the host run reports as its error.
+// RepoErrorKey is the KV key holding why a run's repo list or base branch
+// couldn't be resolved, which the host run reports as its error.
 const RepoErrorKey = "repo_error"
 
 // Attempt represents one try at completing a task. Each attempt has a short
@@ -36,6 +36,10 @@ type Attempt struct {
 	// Repos names the [[repositories]] this attempt's containers need. Empty
 	// means every configured repo. Fixed when the attempt is created.
 	Repos []string
+	// BaseBranch is the `cloche run --base` branch this attempt's containers
+	// are seeded from; empty means each repository's HEAD. Fixed when the
+	// attempt is created. Unlike Task.BaseBranch it is never set from labels.
+	BaseBranch string
 }
 
 // NewAttempt creates a new running attempt for the given task with a random ID.

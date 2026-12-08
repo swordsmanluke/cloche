@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
@@ -144,6 +145,14 @@ type DaemonExecutor struct {
 	// repos, so each selected one is pushed on its own.
 	containerSeedChildren []ChildRepoSeed
 
+	// baseBranch is the attempt's --base branch, "" for none. pinBaseSeed
+	// moves the seed onto it the first time a container needs one; baseMu
+	// guards that and basePinned. baseErr is why the branch could not be read.
+	baseBranch string
+	baseErr    error
+	baseMu     sync.Mutex
+	basePinned bool
+
 	// sessionContainers maps each pool key this executor obtained a session
 	// for to that session's container ID, so cleanup can tell which
 	// containers the pool kept (see cleanupPoolKey).
@@ -219,6 +228,13 @@ type DaemonExecutorConfig struct {
 	// into the container (see childRepoSeeds). Ignored when ContainerSeed is
 	// zero.
 	ContainerSeedChildren []ChildRepoSeed
+	// BaseBranch, when set, is the branch the attempt was started with
+	// (cloche run --base): selected repositories are seeded from its tip
+	// instead of ContainerSeed's commits (see pinBaseSeed).
+	BaseBranch string
+	// BaseBranchErr is why BaseBranch could not be read. Container starts
+	// fail with it.
+	BaseBranchErr error
 	// ResumeMode, when true, sets resume=true on all ExecuteStep messages so
 	// that the in-container agent continues its previous LLM conversation.
 	ResumeMode bool
@@ -285,6 +301,8 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		modules:               cfg.Modules,
 		containerSeed:         cfg.ContainerSeed,
 		containerSeedChildren: cfg.ContainerSeedChildren,
+		baseBranch:            cfg.BaseBranch,
+		baseErr:               cfg.BaseBranchErr,
 		resumeMode:            cfg.ResumeMode,
 		onContainerStart:      cfg.OnContainerStart,
 		worktrees:             make(map[string][]repoWorktree),
@@ -297,6 +315,29 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		imageKV:               cfg.ImageKV,
 		keepContainer:         cfg.KeepContainer,
 	}
+}
+
+// pinBaseSeed moves the container seed of a --base run onto the base branch.
+// It runs when the first container needs a seed, not when the executor is
+// built, so a branch that has disappeared by then fails the start; the commits
+// it finds then serve every later container and result branch. Without a base
+// branch it does nothing. Call it before pushSeedFor.
+func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
+	if d.baseErr != nil {
+		return d.baseErr
+	}
+	d.baseMu.Lock()
+	defer d.baseMu.Unlock()
+	// No captured seed means the start fails anyway (CLOCHE-A236).
+	if d.baseBranch == "" || d.basePinned || d.containerSeed.SHA == "" {
+		return nil
+	}
+	root, children, err := applyBaseBranch(d.projectDir, d.baseBranch, attemptRepos(ctx, d.store, d.attemptID), d.containerSeed, d.containerSeedChildren)
+	if err != nil {
+		return err
+	}
+	d.containerSeed, d.containerSeedChildren, d.basePinned = root, children, true
+	return nil
 }
 
 // pushSeedFor returns the seed for a container start of wf: the base commit
@@ -767,13 +808,21 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			}
 		}()
 
-		// A bad repo list fails the step before anything starts, through the
-		// workflow's own fail wiring, so the user can correct the task.
-		if _, err := d.attemptRepoSelection(ctx); err != nil {
+		// A bad repo list, or a --base branch that can no longer be resolved
+		// (no HEAD fallback), fails the step before anything starts, through
+		// the workflow's own fail wiring, so the user can correct the task.
+		_, err := d.attemptRepoSelection(ctx)
+		if err == nil {
+			err = d.pinBaseSeed(ctx)
+		}
+		if err != nil {
 			log.Printf("daemon executor: step %q: %v", step.Name, err)
 			if d.store != nil && d.taskID != "" {
-				_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), domain.RepoErrorKey, err.Error())
+				if kvErr := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), domain.RepoErrorKey, err.Error()); kvErr != nil {
+					log.Printf("daemon executor: step %q: recording the failure reason: %v", step.Name, kvErr)
+				}
 			}
+			d.appendStepLog(step.Name, err.Error())
 			return domain.StepResult{Result: "fail"}, nil
 		}
 
@@ -1338,6 +1387,9 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	// /workspace is seeded by pushing the base commit; the project dir is the
 	// live root, read only for .clocheignore, overrides and .clocheinclude.
 	cfg.ProjectDir = d.projectDir
+	if err := d.pinBaseSeed(ctx); err != nil {
+		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
+	}
 	cfg.SeedPush = d.pushSeedFor(wf, sel)
 	if names := sel.CopyNames(); names != nil {
 		cfg.Env = append(cfg.Env, domain.ReposEnvVar+"="+strings.Join(names, ","))

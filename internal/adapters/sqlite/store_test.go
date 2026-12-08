@@ -2276,3 +2276,21 @@ func TestTaskBaseBranchRoundTrip(t *testing.T) {
 	require.Len(t, byID, 1)
 	assert.Equal(t, "release/1.x", byID[0].BaseBranch)
 }
+
+// BaseBranch is fixed at insert: completing the attempt re-saves it from a
+// value that may not carry the branch.
+func TestStore_AttemptBaseBranchSurvivesResave(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+	attempt := &domain.Attempt{ID: "at01", TaskID: "t1", StartedAt: time.Now(), BaseBranch: "feature/a"}
+	require.NoError(t, store.SaveAttempt(ctx, attempt))
+
+	attempt.BaseBranch = ""
+	require.NoError(t, store.SaveAttempt(ctx, attempt))
+
+	got, err := store.GetAttempt(ctx, "at01")
+	require.NoError(t, err)
+	assert.Equal(t, "feature/a", got.BaseBranch)
+}

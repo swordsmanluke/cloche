@@ -97,6 +97,9 @@ type ClocheServer struct {
 	// runs, keyed by run ID. Populated by launchAndTrack after BaseSHA is
 	// recorded; consumed by the agent-reporting path on run completion.
 	extractWorktrees map[string]docker.ExtractWorktree
+	// nestedWorktrees holds the result branches in the nested repositories of
+	// standalone --base runs, keyed by run ID.
+	nestedWorktrees map[string][]repoWorktree
 
 	// prepareBranchFn creates a run's result branch as a ref only (no worktree).
 	// Defaults to docker.PrepareExtractBranch; may be overridden in tests.
@@ -118,6 +121,7 @@ func NewClocheServer(store ports.RunStore, container ports.ContainerRuntime) *Cl
 		projects:         make(map[string]*domain.Project),
 		extractResultsFn: docker.ExtractResults,
 		extractWorktrees: make(map[string]docker.ExtractWorktree),
+		nestedWorktrees:  make(map[string][]repoWorktree),
 		prepareBranchFn:  docker.PrepareExtractBranch,
 	}
 }
@@ -139,6 +143,7 @@ func NewClocheServerWithCaptures(store ports.RunStore, captures ports.CaptureSto
 		projects:         make(map[string]*domain.Project),
 		extractResultsFn: docker.ExtractResults,
 		extractWorktrees: make(map[string]docker.ExtractWorktree),
+		nestedWorktrees:  make(map[string][]repoWorktree),
 		prepareBranchFn:  docker.PrepareExtractBranch,
 	}
 }
@@ -801,6 +806,16 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 		}
 	}
 
+	// Likewise a bad --base: nothing is created for it.
+	if req.BaseBranch != "" {
+		if err := host.ValidateBaseBranchName(req.BaseBranch); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "--base: %v", err)
+		}
+		if err := host.CheckBaseBranch(req.ProjectDir, req.BaseBranch, req.Repos); err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+	}
+
 	// Parse optional step from workflow_name ("workflow:step" format).
 	workflowName, startStep, _ := strings.Cut(req.WorkflowName, ":")
 
@@ -834,7 +849,11 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 	// a new Task/Attempt record for standalone container runs.
 	attemptID := attemptIDFromContext(ctx)
 	if attemptID == "" {
-		attemptID = s.ensureTaskAndAttempt(ctx, req.IssueId, req.Title, req.ProjectDir, req.Repos)
+		var err error
+		attemptID, err = s.ensureTaskAndAttempt(ctx, req.IssueId, req.Title, req.ProjectDir, req.BaseBranch, req.Repos)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	runID := domain.GenerateRunID(workflowName, attemptID)
@@ -926,7 +945,11 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 
 	// If no parent attempt, create Task and Attempt records for this host run.
 	if attemptID == "" {
-		attemptID = s.ensureTaskAndAttempt(ctx, req.IssueId, req.Title, req.ProjectDir, req.Repos)
+		var err error
+		attemptID, err = s.ensureTaskAndAttempt(ctx, req.IssueId, req.Title, req.ProjectDir, req.BaseBranch, req.Repos)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	taskID := req.IssueId
@@ -1102,11 +1125,17 @@ func attemptIDFromContext(ctx context.Context) string {
 //
 // When issueID is non-empty, the task has external source. When empty, a
 // user-initiated task is created with a generated ID.
-func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title, projectDir string, repos []string) string {
+//
+// A non-empty baseBranch is saved on the task, replacing any stored one, and on
+// the Attempt, which seeding reads. The only error is failing to save it.
+func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title, projectDir, baseBranch string, repos []string) (string, error) {
 	attemptID := ports.AllocateAttemptID(ctx, s.store)
 
 	if s.taskStore == nil {
-		return attemptID
+		if baseBranch != "" {
+			return "", fmt.Errorf("cannot record base branch %q: no task store configured", baseBranch)
+		}
+		return attemptID, nil
 	}
 
 	taskID := issueID
@@ -1118,17 +1147,26 @@ func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title,
 	}
 
 	// Ensure the task record exists.
-	if _, err := s.taskStore.GetTask(ctx, taskID); err != nil {
-		task := &domain.Task{
+	if task, err := s.taskStore.GetTask(ctx, taskID); err != nil {
+		task = &domain.Task{
 			ID:         taskID,
+			BaseBranch: baseBranch,
 			Title:      title,
 			Source:     taskSource,
 			ProjectDir: projectDir,
 			CreatedAt:  time.Now(),
 		}
 		if saveErr := s.taskStore.SaveTask(ctx, task); saveErr != nil {
+			if baseBranch != "" {
+				return "", fmt.Errorf("recording base branch %q on task %s: %w", baseBranch, taskID, saveErr)
+			}
 			log.Printf("server: failed to save task %s: %v", taskID, saveErr)
-			return attemptID
+			return attemptID, nil
+		}
+	} else if baseBranch != "" && task.BaseBranch != baseBranch {
+		task.BaseBranch = baseBranch
+		if err := s.taskStore.SaveTask(ctx, task); err != nil {
+			return "", fmt.Errorf("recording base branch %q on task %s: %w", baseBranch, taskID, err)
 		}
 	}
 
@@ -1139,12 +1177,18 @@ func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title,
 		StartedAt: time.Now(),
 		Result:    domain.AttemptResultRunning,
 		Repos:     repos,
+
+		BaseBranch: baseBranch,
 	}
 	if err := s.store.SaveAttempt(ctx, attempt); err != nil {
+		// Unrecorded, the base branch would not reach seeding.
+		if baseBranch != "" {
+			return "", fmt.Errorf("recording base branch %q on attempt %s: %w", baseBranch, attemptID, err)
+		}
 		log.Printf("server: failed to save attempt %s for task %s: %v", attemptID, taskID, err)
 	}
 
-	return attemptID
+	return attemptID, nil
 }
 
 // archiveHelpThreadsIfSucceeded moves a task's help threads to archived once
@@ -1310,8 +1354,13 @@ func (s *ClocheServer) resumeRun(ctx context.Context, runID, stepName string, mo
 
 // createResumeAttempt creates a new Attempt that records lineage back to the
 // previous attempt. If the attempt store is not configured, the attempt object
-// is returned without being persisted (non-fatal).
-func (s *ClocheServer) createResumeAttempt(ctx context.Context, oldRun *domain.Run) *domain.Attempt {
+// is returned without being persisted (non-fatal), unless the previous attempt
+// had a --base branch: losing that would seed the resumed run from HEAD.
+func (s *ClocheServer) createResumeAttempt(ctx context.Context, oldRun *domain.Run) (*domain.Attempt, error) {
+	baseBranch, err := attemptBaseBranch(ctx, s.store, oldRun.AttemptID)
+	if err != nil {
+		return nil, err
+	}
 	newAttemptID := ports.AllocateAttemptID(ctx, s.store)
 	attempt := &domain.Attempt{
 		ID:                newAttemptID,
@@ -1320,19 +1369,26 @@ func (s *ClocheServer) createResumeAttempt(ctx context.Context, oldRun *domain.R
 		StartedAt:         time.Now(),
 		Result:            domain.AttemptResultRunning,
 		Repos:             attemptRepos(ctx, s.store, oldRun.AttemptID),
+		BaseBranch:        baseBranch,
 	}
 	if oldRun.TaskID != "" {
 		if err := s.store.SaveAttempt(ctx, attempt); err != nil {
+			if baseBranch != "" {
+				return nil, fmt.Errorf("recording base branch %q on resume attempt %s: %w", baseBranch, newAttemptID, err)
+			}
 			log.Printf("server: failed to save resume attempt for task %s: %v", oldRun.TaskID, err)
 		}
 	}
-	return attempt
+	return attempt, nil
 }
 
 // resumeHostRun creates a new attempt and run for resuming a failed host workflow.
 // The old run is left in its failed state for lineage tracing.
 func (s *ClocheServer) resumeHostRun(ctx context.Context, run *domain.Run, stepName string) (*pb.RunWorkflowResponse, error) {
-	newAttempt := s.createResumeAttempt(ctx, run)
+	newAttempt, err := s.createResumeAttempt(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	newRunID := domain.GenerateRunID(run.WorkflowName, newAttempt.ID)
 
 	runner := &host.Runner{
@@ -1423,7 +1479,10 @@ func (s *ClocheServer) resumeContainerRun(ctx context.Context, run *domain.Run, 
 //  6. Cleans up committed images on successful completion.
 func (s *ClocheServer) resumeContainerRunWithPool(ctx context.Context, run *domain.Run, stepName string, mode resumeRebuildMode) (*pb.RunWorkflowResponse, error) {
 	// Create a new attempt first so lineage is recorded even if later steps fail.
-	newAttempt := s.createResumeAttempt(ctx, run)
+	newAttempt, err := s.createResumeAttempt(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	newRunID := domain.GenerateRunID(run.WorkflowName, newAttempt.ID)
 
 	// Load all workflows to run the engine and build preloaded results.
@@ -1860,7 +1919,10 @@ func (s *ClocheServer) resumeContainerRunLegacy(ctx context.Context, run *domain
 	}
 
 	// Create a new attempt with lineage back to the previous one.
-	newAttempt := s.createResumeAttempt(ctx, run)
+	newAttempt, err := s.createResumeAttempt(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	newRunID := domain.GenerateRunID(run.WorkflowName, newAttempt.ID)
 
 	// Create a new run record for the new attempt; the old run stays failed.
@@ -2022,16 +2084,10 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	if loaded, cfgErr := config.Load(req.ProjectDir); cfgErr == nil {
 		repoCfg = loaded
 	}
-	sel, selErr := repoCfg.SelectRepositories(req.ProjectDir, attemptRepos(ctx, s.store, attemptID))
+	repos := attemptRepos(ctx, s.store, attemptID)
+	sel, selErr := repoCfg.SelectRepositories(req.ProjectDir, repos)
 	if selErr != nil {
-		if run, _ := s.store.GetRun(ctx, runID); run != nil {
-			run.Fail(selErr.Error())
-			_ = s.store.UpdateRun(ctx, run)
-		}
-		if s.logBroadcast != nil {
-			s.logBroadcast.Finish(runID)
-		}
-		log.Printf("run %s: %v", runID, selErr)
+		s.failUnstartedRun(ctx, runID, selErr)
 		return
 	}
 	children = filterChildSeeds(children, sel.CopyNames())
@@ -2039,7 +2095,20 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	if names := sel.CopyNames(); names != nil {
 		containerEnv = append(containerEnv, domain.ReposEnvVar+"="+strings.Join(names, ","))
 	}
-	pushSeed := buildPushSeed(req.ProjectDir, RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}, children)
+	root := RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}
+	// A --base run seeds the selected repositories from that branch instead.
+	// An unresolvable branch fails the run: no HEAD fallback.
+	baseBranch, baseErr := attemptBaseBranch(ctx, s.store, attemptID)
+	if baseErr == nil && baseBranch != "" && baseSHA != "" {
+		root, children, baseErr = applyBaseBranch(req.ProjectDir, baseBranch, repos, root, children)
+		baseSHA = root.SHA
+	}
+	if baseErr != nil {
+		s.completeAttemptRecord(attemptID, domain.RunStateFailed)
+		s.failUnstartedRun(ctx, runID, baseErr)
+		return
+	}
+	pushSeed := buildPushSeed(req.ProjectDir, root, children)
 
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:          image,
@@ -2124,7 +2193,48 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		}
 	}
 
+	// The nested repositories of a --base run get a result branch too, cut at
+	// the commit each was seeded with.
+	if baseBranch != "" {
+		var nested []repoWorktree
+		for _, r := range sel.Extract {
+			sha := pushSeed.CommitFor(r.SubPath)
+			if r.SubPath == "" || sha == "" {
+				continue
+			}
+			wt, err := s.prepareBranchFn(ctx, docker.PrepareOptions{
+				ProjectDir: r.Path,
+				BaseSHA:    sha,
+				Branch:     "cloche/" + runID,
+			})
+			if err != nil {
+				log.Printf("run %s: could not create extract branch in repo %q: %v", runID, r.Name, err)
+				continue
+			}
+			nested = append(nested, repoWorktree{Repo: r, Worktree: wt, BaseSHA: sha})
+		}
+		s.mu.Lock()
+		s.nestedWorktrees[runID] = nested
+		s.mu.Unlock()
+	}
+
 	s.trackRun(runID, containerID, req.ProjectDir, workflowName, keepContainer)
+}
+
+// failUnstartedRun fails a run that cannot reach a container start.
+func (s *ClocheServer) failUnstartedRun(ctx context.Context, runID string, cause error) {
+	log.Printf("run %s: %v", runID, cause)
+	run, err := s.store.GetRun(ctx, runID)
+	if err == nil && run != nil {
+		run.Fail(cause.Error())
+		err = s.store.UpdateRun(ctx, run)
+	}
+	if err != nil {
+		log.Printf("run %s: recording the failure: %v", runID, err)
+	}
+	if s.logBroadcast != nil {
+		s.logBroadcast.Finish(runID)
+	}
 }
 
 // runLogDir returns the directory where extracted log files for a run are stored.
@@ -2263,7 +2373,26 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 		extractRun, _ := s.store.GetRun(ctx, runID)
 		s.mu.Lock()
 		wt, hasWorktree := s.extractWorktrees[runID]
+		nested := s.nestedWorktrees[runID]
 		s.mu.Unlock()
+		for _, n := range nested {
+			if _, err := s.extractResultsFn(ctx, docker.ExtractOptions{
+				ContainerID:      containerID,
+				RepoDir:          n.Repo.Path,
+				ScopedDir:        scopedRepoDir(projectDir, runID, n.Repo.Name),
+				Branch:           n.Worktree.Branch,
+				BaseSHA:          n.BaseSHA,
+				RunID:            runID,
+				WorkflowName:     workflowName,
+				Result:           resultLabel,
+				ContainerSubPath: n.Repo.SubPath,
+				ProjectDir:       projectDir,
+			}); err != nil {
+				log.Printf("run %s: failed to extract results for repo %q: %v", runID, n.Repo.Name, err)
+			} else {
+				log.Printf("run %s: branch %s in %s updated", runID, n.Worktree.Branch, n.Repo.Path)
+			}
+		}
 		switch {
 		case extractRun == nil || extractRun.BaseSHA == "":
 			log.Printf("run %s: skipping branch extraction (baseSHA empty or run not found)", runID)
@@ -2354,6 +2483,7 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 		}
 		s.mu.Lock()
 		delete(s.extractWorktrees, runID)
+		delete(s.nestedWorktrees, runID)
 		s.mu.Unlock()
 	}
 
@@ -4025,6 +4155,7 @@ func (s *ClocheServer) daemonExecutorFor(projectDir, taskID, attemptID string) e
 		seed = RepoSeed{}
 		seedChildren = nil
 	}
+	baseBranch, baseErr := attemptBaseBranch(context.Background(), s.store, attemptID)
 	var de *DaemonExecutor
 	de = NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:                  s.pool,
@@ -4035,6 +4166,8 @@ func (s *ClocheServer) daemonExecutorFor(projectDir, taskID, attemptID string) e
 		ProjectDir:            projectDir,
 		ContainerSeed:         seed,
 		ContainerSeedChildren: seedChildren,
+		BaseBranch:            baseBranch,
+		BaseBranchErr:         baseErr,
 		TaskID:                taskID,
 		AttemptID:             attemptID,
 		Image:                 image,

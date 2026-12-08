@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -81,6 +83,32 @@ func childRepoSeeds(projectDir string) ([]ChildRepoSeed, error) {
 		seeds = append(seeds, ChildRepoSeed{Name: r.Name, Path: rel, Seed: seed})
 	}
 	return seeds, nil
+}
+
+// applyBaseBranch moves the repositories a --base run selects (repos by name,
+// all configured when empty) from their captured HEAD to the tip of branch.
+// The others, a project root that is not selected included, keep HEAD. See
+// host.ResolveBaseBranch for how the branch is resolved. children is not
+// modified.
+func applyBaseBranch(projectDir, branch string, repos []string, root RepoSeed, children []ChildRepoSeed) (RepoSeed, []ChildRepoSeed, error) {
+	commits, err := host.ResolveBaseCommits(projectDir, branch, repos)
+	if err != nil {
+		return RepoSeed{}, nil, err
+	}
+	children = slices.Clone(children)
+	for _, c := range commits {
+		seed := RepoSeed{SHA: c.SHA, Branch: branch}
+		if c.Repo.SubPath == "" {
+			root = seed
+			continue
+		}
+		for i := range children {
+			if children[i].Name == c.Repo.Name {
+				children[i].Seed = seed
+			}
+		}
+	}
+	return root, children, nil
 }
 
 // buildPushSeed is the seed for a container of the project at projectDir: the

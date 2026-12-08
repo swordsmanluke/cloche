@@ -5301,7 +5301,7 @@ func (f *fakeRunStore) NextAttemptID(context.Context) (string, error) {
 
 func (f *fakeRunStore) SaveAttempt(_ context.Context, _ *domain.Attempt) error { return nil }
 func (f *fakeRunStore) GetAttempt(_ context.Context, _ string) (*domain.Attempt, error) {
-	return nil, fmt.Errorf("not found")
+	return nil, ports.ErrAttemptNotFound
 }
 func (f *fakeRunStore) ListAttempts(_ context.Context, _ string) ([]*domain.Attempt, error) {
 	return nil, nil

@@ -23,10 +23,12 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	server "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/host"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 func init() { registerScenarios(initTaskBaseBranchScenarios) }
@@ -41,7 +43,8 @@ type baseBranchWorld struct {
 	addr    string
 	stdout  string
 	labels  []string
-	repos   []string // the tracker task's selected repositories
+	repos   []string               // the tracker task's selected repositories
+	runtime ports.ContainerRuntime // nil: the daemon has no containers
 }
 
 func (w *baseBranchWorld) tempDir() error {
@@ -72,8 +75,15 @@ func (w *baseBranchWorld) start() error {
 	if err != nil {
 		return err
 	}
-	cs := server.NewClocheServerWithCaptures(w.store, w.store, nil, "")
+	cs := server.NewClocheServerWithCaptures(w.store, w.store, w.runtime, "")
 	cs.SetTaskStore(w.store)
+	if w.runtime != nil {
+		pool := docker.NewContainerPool(w.runtime)
+		if fake, ok := w.runtime.(*runBaseRuntime); ok {
+			fake.pool = pool
+		}
+		cs.SetContainerPool(pool)
+	}
 	w.srv = grpc.NewServer()
 	pb.RegisterClocheServiceServer(w.srv, cs)
 	w.addr = lis.Addr().String()

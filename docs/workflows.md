@@ -395,7 +395,9 @@ decides three things:
 - **Container copy** — only the listed repositories, plus their `depends_on`, are copied
   in. All containers in an attempt use the same list.
 - **Extraction** — result branches are created only for the listed
-  repositories, not for those that came in through `depends_on`.
+  repositories, not for those that came in through `depends_on`. A container workflow
+  started directly by `cloche run` publishes a branch in the project root, and in listed
+  nested repositories only with [`--base`](USAGE.md#task-base-branch).
 - **The project root** — a root repository (`path = "."`) is an ordinary repository: it
   is copied whole and extracted only when it's listed. Otherwise only `.cloche/`,
   `.clocheignore`, `CLAUDE.md`, `AGENTS.md` and `.claude/` come from the root, with

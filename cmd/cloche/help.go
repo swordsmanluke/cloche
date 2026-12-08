@@ -169,7 +169,7 @@ Starts a new workflow run. Without --issue, a User-Initiated task is created
 automatically and a task ID is printed alongside the run ID.
 
 Usage:
-  cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--repos a,b] [--keep-container]
+  cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--repos a,b] [--base branch] [--keep-container]
 
 Arguments:
   <workflow>           Name of the workflow to run: either a
@@ -185,6 +185,16 @@ Flags:
   --title "..."        Human-readable title for the run (shown in status/list).
   --issue ID, -i ID    Associate an existing task/issue ID with the run.
                        Without this flag, a User-Initiated task is created.
+  --repos a,b          Comma-separated repository names (from [[repositories]])
+                       the run touches.
+  --base <branch>      Set the task's base branch, replacing a stored one. It
+                       must exist locally or as origin/<branch> in every repo
+                       in --repos (all configured repos when omitted; the
+                       project directory when none are configured). Those repos
+                       are seeded, and their result branches cut, from it
+                       instead of HEAD; a local branch wins over origin/<branch>
+                       and nothing is fetched. A bundled merge step still lands
+                       on the checked-out branch, not this one.
   --keep-container     Do not remove the container after the run completes.
                        Useful for debugging.
 
@@ -197,6 +207,7 @@ Examples:
   cloche run develop:review -p "Check the implementation"
   cloche run build --keep-container
   cloche run develop -p "Fix auth bug" -i TASK-123
+  cloche run develop -p "Backport the fix" --base release/1.x
 `,
 
 	"resume": `cloche resume — Resume a failed workflow run

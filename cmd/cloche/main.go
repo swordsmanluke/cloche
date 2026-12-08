@@ -258,7 +258,7 @@ func main() {
 }
 
 func cmdRun(ctx context.Context, client pb.ClocheServiceClient, args []string) {
-	var workflowSpec, prompt, title, issueID string
+	var workflowSpec, prompt, title, issueID, base string
 	var repos []string
 	var keepContainer bool
 
@@ -284,9 +284,22 @@ func cmdRun(ctx context.Context, client pb.ClocheServiceClient, args []string) {
 				i++
 				repos = splitRepoList(args[i])
 			}
+		case "--base":
+			// Never ignored: a dropped --base would start the run from the
+			// wrong branch.
+			if i+1 >= len(args) || args[i+1] == "" {
+				fmt.Fprintf(os.Stderr, "error: --base requires a branch name\n")
+				os.Exit(1)
+			}
+			i++
+			base = args[i]
 		case "--keep-container":
 			keepContainer = true
 		default:
+			if strings.HasPrefix(args[i], "--base=") {
+				fmt.Fprintf(os.Stderr, "error: use --base <branch>, not %s\n", args[i])
+				os.Exit(1)
+			}
 			if workflowSpec == "" && !strings.HasPrefix(args[i], "-") {
 				workflowSpec = args[i]
 			}
@@ -294,7 +307,7 @@ func cmdRun(ctx context.Context, client pb.ClocheServiceClient, args []string) {
 	}
 
 	if workflowSpec == "" {
-		fmt.Fprintf(os.Stderr, "usage: cloche run <workflow>[:<step>] [--prompt \"...\"] [--title \"...\"] [--issue ID] [--repos a,b]\n")
+		fmt.Fprintf(os.Stderr, "usage: cloche run <workflow>[:<step>] [--prompt \"...\"] [--title \"...\"] [--issue ID] [--repos a,b] [--base branch]\n")
 		os.Exit(1)
 	}
 
@@ -326,6 +339,7 @@ func cmdRun(ctx context.Context, client pb.ClocheServiceClient, args []string) {
 		Title:         title,
 		Repos:         repos,
 		IssueId:       issueID,
+		BaseBranch:    base,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

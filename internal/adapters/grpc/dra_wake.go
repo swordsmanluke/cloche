@@ -79,7 +79,7 @@ func (s *ClocheServer) WakeDRA(ctx context.Context, projectDir, name, message st
 		release()
 		return "", err
 	}
-	attemptID := s.ensureTaskAndAttempt(ctx, "", "DRA wake-up: "+name, projectDir, nil)
+	attemptID, _ := s.ensureTaskAndAttempt(ctx, "", "DRA wake-up: "+name, projectDir, "", nil) // errors only with a base branch
 	taskID := "user-" + attemptID
 	runID := domain.GenerateRunID(dra.WorkflowName(name), attemptID)
 	spec := dra.WakeSpec{Name: name, RunID: runID, ResumeID: sessions[name].ID, NewID: dra.NewSessionID()}

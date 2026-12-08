@@ -32,10 +32,21 @@ func BaseBranchFromLabels(labels []string) (string, error) {
 		return "", fmt.Errorf("task has more than one %s label (%s); keep only one", BaseBranchLabelPrefix, strings.Join(found, ", "))
 	}
 	branch := strings.TrimPrefix(found[0], BaseBranchLabelPrefix)
-	if !validBranchName(branch) {
-		return "", fmt.Errorf("label %q: %q is not a valid git branch name", found[0], branch)
+	if err := ValidateBaseBranchName(branch); err != nil {
+		return "", fmt.Errorf("label %q: %w", found[0], err)
 	}
 	return branch, nil
+}
+
+// ValidateBaseBranchName rejects a name git would not accept for a branch.
+func ValidateBaseBranchName(branch string) error {
+	// check-ref-format accepts refs/heads/-x and refs/heads/HEAD, which
+	// `git branch` refuses.
+	if strings.HasPrefix(branch, "-") || branch == "HEAD" ||
+		exec.Command("git", "check-ref-format", "refs/heads/"+branch).Run() != nil {
+		return fmt.Errorf("%q is not a valid git branch name", branch)
+	}
+	return nil
 }
 
 // ResolveBaseBranch returns a task's base branch from its list-tasks
@@ -50,33 +61,39 @@ func ResolveBaseBranch(field string, labels []string) (string, error) {
 	if labelled != "" && labelled != field {
 		return "", fmt.Errorf("task's base_branch field %q and label %q name different branches; make them agree or drop one", field, BaseBranchLabelPrefix+labelled)
 	}
-	if !validBranchName(field) {
-		return "", fmt.Errorf("base_branch field: %q is not a valid git branch name", field)
+	if err := ValidateBaseBranchName(field); err != nil {
+		return "", fmt.Errorf("base_branch field: %w", err)
 	}
 	return field, nil
 }
 
-// validBranchName reports whether git accepts name for a branch.
-func validBranchName(name string) bool {
-	// check-ref-format accepts refs/heads/-x and refs/heads/HEAD, which
-	// `git branch` refuses.
-	return !strings.HasPrefix(name, "-") && name != "HEAD" &&
-		exec.Command("git", "check-ref-format", "refs/heads/"+name).Run() == nil
+// BaseCommit is the commit a base branch names in one repository.
+type BaseCommit struct {
+	Repo config.ResolvedRepo
+	SHA  string
 }
 
-// CheckBaseBranch verifies that branch exists, as a local branch or as
-// origin/<branch>, in every repository the task selects: repos by name, all
-// configured [[repositories]] when empty, or the project directory when none
-// are configured. Nothing is fetched.
+// CheckBaseBranch reports whether ResolveBaseCommits can resolve branch.
 func CheckBaseBranch(projectDir, branch string, repos []string) error {
+	_, err := ResolveBaseCommits(projectDir, branch, repos)
+	return err
+}
+
+// ResolveBaseCommits returns the commit branch names in every repository the
+// task selects: repos by name, all configured [[repositories]] when empty, or
+// the project directory when none are configured. In each, the local branch
+// wins over origin/<branch>; nothing is fetched. A repository with neither is
+// an error.
+func ResolveBaseCommits(projectDir, branch string, repos []string) ([]BaseCommit, error) {
 	cfg, err := config.Load(projectDir)
 	if err != nil {
-		return fmt.Errorf("checking base branch %q: loading config: %w", branch, err)
+		return nil, fmt.Errorf("checking base branch %q: loading config: %w", branch, err)
 	}
 	selection, err := cfg.SelectRepositories(projectDir, repos)
 	if err != nil {
-		return fmt.Errorf("checking base branch %q: %w", branch, err)
+		return nil, fmt.Errorf("checking base branch %q: %w", branch, err)
 	}
+	commits := make([]BaseCommit, 0, len(selection.Extract))
 	for _, repo := range selection.Extract {
 		where := fmt.Sprintf("the project directory %s", repo.Path)
 		if repo.Name != "" {
@@ -85,33 +102,37 @@ func CheckBaseBranch(projectDir, branch string, repos []string) error {
 		// Without its own .git, git would answer from the enclosing repository.
 		if repo.SubPath != "" {
 			if _, err := os.Stat(filepath.Join(repo.Path, ".git")); err != nil {
-				return fmt.Errorf("base branch %q cannot be checked: %s is not a git checkout", branch, where)
+				return nil, fmt.Errorf("base branch %q cannot be checked: %s is not a git checkout", branch, where)
 			}
 		}
-		found, err := refExists(repo.Path, "refs/heads/"+branch)
-		if err == nil && !found {
-			found, err = refExists(repo.Path, "refs/remotes/origin/"+branch)
+		sha, err := refCommit(repo.Path, "refs/heads/"+branch)
+		if err == nil && sha == "" {
+			sha, err = refCommit(repo.Path, "refs/remotes/origin/"+branch)
 		}
 		if err != nil {
-			return fmt.Errorf("checking base branch %q in %s: %w", branch, where, err)
+			return nil, fmt.Errorf("checking base branch %q in %s: %w", branch, where, err)
 		}
-		if !found {
-			return fmt.Errorf("base branch %q does not exist in %s: no local branch or origin/%s", branch, where, branch)
+		if sha == "" {
+			return nil, fmt.Errorf("base branch %q does not exist in %s: no local branch or origin/%s", branch, where, branch)
 		}
+		commits = append(commits, BaseCommit{Repo: repo, SHA: sha})
 	}
-	return nil
+	return commits, nil
 }
 
-// refExists reports whether the full ref name resolves to a commit in dir. A
-// git failure other than a missing ref is returned as an error.
-func refExists(dir, ref string) (bool, error) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}").CombinedOutput()
+// refCommit returns the commit the full ref name resolves to in dir, or "" when
+// there is no such ref. Any other git failure is returned as an error.
+func refCommit(dir, ref string) (string, error) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}").Output()
 	if err == nil {
-		return true, nil
+		return strings.TrimSpace(string(out)), nil
 	}
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return false, nil
+	if !errors.As(err, &exit) {
+		return "", fmt.Errorf("git rev-parse: %w", err)
 	}
-	return false, fmt.Errorf("git rev-parse: %w: %s", err, strings.TrimSpace(string(out)))
+	if exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return "", fmt.Errorf("git rev-parse: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
 }

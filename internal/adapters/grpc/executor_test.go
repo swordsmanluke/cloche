@@ -785,7 +785,7 @@ func (f *fakeRunStore) NextAttemptID(context.Context) (string, error) {
 
 func (f *fakeRunStore) SaveAttempt(_ context.Context, _ *domain.Attempt) error { return nil }
 func (f *fakeRunStore) GetAttempt(_ context.Context, _ string) (*domain.Attempt, error) {
-	return nil, fmt.Errorf("not found")
+	return nil, ports.ErrAttemptNotFound
 }
 func (f *fakeRunStore) ListAttempts(_ context.Context, _ string) ([]*domain.Attempt, error) {
 	return nil, nil
@@ -1970,8 +1970,12 @@ func TestAttemptCreation_UsesStoreAllocatedID(t *testing.T) {
 	srv := &ClocheServer{store: fixedAttemptIDStore{&fakeRunStore{}}}
 	ctx := context.Background()
 
-	assert.Equal(t, "zz01", srv.ensureTaskAndAttempt(ctx, "", "title", "/p", nil))
-	assert.Equal(t, "zz01", srv.createResumeAttempt(ctx, &domain.Run{TaskID: "t", AttemptID: "old1"}).ID)
+	id, err := srv.ensureTaskAndAttempt(ctx, "", "title", "/p", "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "zz01", id)
+	resumed, err := srv.createResumeAttempt(ctx, &domain.Run{TaskID: "t", AttemptID: "old1"})
+	require.NoError(t, err)
+	assert.Equal(t, "zz01", resumed.ID)
 }
 
 func TestEnsureTaskAndAttempt_RecordsRepos(t *testing.T) {
@@ -1981,25 +1985,29 @@ func TestEnsureTaskAndAttempt_RecordsRepos(t *testing.T) {
 	srv := &ClocheServer{store: store, taskStore: store}
 	ctx := context.Background()
 
-	id := srv.ensureTaskAndAttempt(ctx, "t1", "title", "/p", []string{"pickup"})
+	id, err := srv.ensureTaskAndAttempt(ctx, "t1", "title", "/p", "", []string{"pickup"})
+	require.NoError(t, err)
 
 	got, err := store.GetAttempt(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pickup"}, got.Repos)
 }
 
-func TestCreateResumeAttempt_InheritsRepos(t *testing.T) {
-	store := newAttemptStore(&domain.Attempt{ID: "old1", TaskID: "t1", Repos: []string{"pickup", "anarkana"}})
+func TestCreateResumeAttempt_InheritsReposAndBaseBranch(t *testing.T) {
+	store := newAttemptStore(&domain.Attempt{ID: "old1", TaskID: "t1", Repos: []string{"pickup", "anarkana"}, BaseBranch: "feature/a"})
 	srv := &ClocheServer{store: store}
 
-	attempt := srv.createResumeAttempt(context.Background(), &domain.Run{TaskID: "t1", AttemptID: "old1"})
+	attempt, err := srv.createResumeAttempt(context.Background(), &domain.Run{TaskID: "t1", AttemptID: "old1"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "feature/a", store.attempts[attempt.ID].BaseBranch)
 
 	assert.Equal(t, []string{"pickup", "anarkana"}, attempt.Repos)
 	assert.Equal(t, []string{"pickup", "anarkana"}, store.attempts[attempt.ID].Repos)
 }
 
 func (s *recordingRunStore) GetAttempt(_ context.Context, id string) (*domain.Attempt, error) {
-	return nil, fmt.Errorf("attempt %q not found", id)
+	return nil, fmt.Errorf("attempt %q: %w", id, ports.ErrAttemptNotFound)
 }
 
 // bindEnvCall runs the fixture's "check" slot through a step carrying stepBind

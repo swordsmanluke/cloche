@@ -153,11 +153,11 @@ func staticCompletions(subcommand string, index int, words []string, cur string)
 	switch subcommand {
 	case "run":
 		switch prev {
-		case "--prompt", "-p", "--title", "--issue", "-i":
+		case "--prompt", "-p", "--title", "--issue", "-i", "--base":
 			// Free-form values: no static candidates.
 		default:
 			// The workflow name is a positional argument, not a flag value.
-			candidates = append(localWorkflowNames(), "--prompt", "-p", "--title", "--issue", "-i", "--keep-container")
+			candidates = append(localWorkflowNames(), "--prompt", "-p", "--title", "--issue", "-i", "--base", "--keep-container")
 		}
 
 	case "status":

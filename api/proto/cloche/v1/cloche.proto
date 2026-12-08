@@ -130,6 +130,10 @@ message RunWorkflowRequest {
   // the [[repositories]] names this run needs in its containers; empty means
   // every configured repo. Ignored when the run inherits a parent's attempt.
   repeated string repos = 9;
+  // the branch given with `cloche run --base`; saved as the task's base
+  // branch. It must exist in every repo the run selects. Ignored when the run
+  // inherits a parent's attempt.
+  string base_branch = 10;
 }
 
 message RunWorkflowResponse {

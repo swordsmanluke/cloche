@@ -140,6 +140,7 @@ func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, pa
 		seed = RepoSeed{}
 		seedChildren = nil
 	}
+	baseBranch, baseErr := attemptBaseBranch(context.Background(), s.store, attemptID)
 	var de *DaemonExecutor
 	de = NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:                  s.pool,
@@ -150,6 +151,8 @@ func (s *ClocheServer) daemonExecutorForResume(projectDir, taskID, attemptID, pa
 		ProjectDir:            projectDir,
 		ContainerSeed:         seed,
 		ContainerSeedChildren: seedChildren,
+		BaseBranch:            baseBranch,
+		BaseBranchErr:         baseErr,
 		TaskID:                taskID,
 		AttemptID:             attemptID,
 		Image:                 image,
