@@ -80,14 +80,15 @@ func TestSystemProjectTab(t *testing.T) {
 	})
 
 	t.Run("resolveProjectDir does not 404 on the system slug", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/system", nil)
+		req := httptest.NewRequest("GET", "/_system/user-6ve8", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), `data-project-slug="_system"`)
 	})
 
 	t.Run("task stack lists the task", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/projects/system/tasks/stack", nil)
+		req := httptest.NewRequest("GET", "/api/projects/_system/tasks/stack", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code)
@@ -114,7 +115,7 @@ func TestSystemProjectTab(t *testing.T) {
 	})
 
 	t.Run("loop status reports not running, no orchestration loop", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/projects/system/loop/status", nil)
+		req := httptest.NewRequest("GET", "/api/projects/_system/loop/status", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code)

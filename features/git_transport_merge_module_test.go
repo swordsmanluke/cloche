@@ -186,7 +186,7 @@ func (w *gtmWorld) addRunCommit(r *gtmRepo, file, content string) error {
 	if _, err := w.git(tmp, "add", "."); err != nil {
 		return err
 	}
-	if _, err := w.git(tmp, "commit", "-q", "-m", "run: "+file); err != nil {
+	if _, err := w.git(tmp, "commit", "-q", "-m", "run: "+file, "-m", "body of "+file); err != nil {
 		return err
 	}
 	r.runFiles = append(r.runFiles, file)
@@ -482,6 +482,20 @@ func (w *gtmWorld) assertSquashed(r *gtmRepo) error {
 		}
 		if _, err := os.Stat(filepath.Join(r.dir, f)); err != nil {
 			return fmt.Errorf("%s: %s not checked out in the project: %w", r.dir, f, err)
+		}
+	}
+	return nil
+}
+
+func (w *gtmWorld) landedMessageKeepsBodies() error {
+	r := w.single()
+	msg, err := w.git(r.dir, "log", "-1", "--format=%B")
+	if err != nil {
+		return err
+	}
+	for _, f := range r.runFiles {
+		if !strings.Contains(msg, "* run: "+f) || !strings.Contains(msg, "  body of "+f) {
+			return fmt.Errorf("landed message lost commit %s or its body:\n%s", f, msg)
 		}
 	}
 	return nil
@@ -922,6 +936,7 @@ func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the base branch gains exactly one new commit containing all the run's changes$`, w.baseGainsOneCommit)
 	ctx.Step(`^merge-result outputs the landed commit SHA as merged_sha$`, w.outputsMergedSHA)
 	ctx.Step(`^the run branch no longer exists$`, w.runBranchGone)
+	ctx.Step(`^the landed commit message keeps every run commit's subject and body$`, w.landedMessageKeepsBodies)
 	ctx.Step(`^no worktree was created$`, w.noWorktreeCreated)
 	ctx.Step(`^the base branch advances while merge-result is running$`, w.baseAdvances)
 	ctx.Step(`^the base branch contains both the new base commit and one squashed commit for the run$`, w.bothBaseAndSquashed)

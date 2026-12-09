@@ -300,6 +300,14 @@ func TestHelpers(t *testing.T) {
 		assert.Equal(t, "b--bar", slugs["/b/bar"])
 		assert.Equal(t, "unique", slugs["/c/unique"])
 
+		// Reserved: the page names and the System slug get the suffixed form
+		// even when alone, so /trends, /system and /_system stay free.
+		slugs = projectSlugs([]string{"/w/acme/trends", "/w/acme/system", "/w/acme/_system", "/w/acme/rocket"})
+		assert.Equal(t, "acme--trends", slugs["/w/acme/trends"])
+		assert.Equal(t, "acme--system", slugs["/w/acme/system"])
+		assert.Equal(t, "acme--_system", slugs["/w/acme/_system"])
+		assert.Equal(t, "rocket", slugs["/w/acme/rocket"])
+
 		// Empty list
 		slugs = projectSlugs(nil)
 		assert.Empty(t, slugs)
@@ -670,17 +678,6 @@ func TestAPIProjects_LoopRunningAndLatestRunAt(t *testing.T) {
 	assert.True(t, byDir["/home/user/beta"].LoopRunning)
 	assert.NotEmpty(t, byDir["/home/user/alpha"].LatestRunAt)
 	assert.NotEmpty(t, byDir["/home/user/beta"].LatestRunAt)
-}
-
-func TestProjectOverview_Empty(t *testing.T) {
-	h, _ := setupHandler(t)
-
-	req := httptest.NewRequest("GET", "/", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.NotContains(t, w.Body.String(), "project-card")
 }
 
 func TestAPIProjects_HealthData(t *testing.T) {

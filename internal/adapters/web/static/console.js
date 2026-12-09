@@ -51,11 +51,10 @@
     // older than this is flagged stale in the tab bar rather than presented
     // as current.
     var ATTENTION_STALE_MS = 60000;
-    var LAST_PROJECT_STORAGE_KEY = 'cloche:lastProjectSlug';
     // Matches web.SystemProjectSlug — the synthetic tab grouping tasks/runs
     // with no owning project. It has no orchestration loop, so loop controls
     // are disabled rather than wired up to start/stop.
-    var SYSTEM_PROJECT_SLUG = 'system';
+    var SYSTEM_PROJECT_SLUG = '_system';
 
     var state = {
         projects: [],
@@ -407,14 +406,6 @@
 
     // ---------- project selection ----------
 
-    // Persists the last project the user viewed so a bare "/" visit can land
-    // there next time (see resolveLandingSlug/reconcileLandingProject in init()).
-    function rememberLastProject(slug) {
-        try {
-            localStorage.setItem(LAST_PROJECT_STORAGE_KEY, slug);
-        } catch (e) { /* storage unavailable (private mode, disabled, etc.) */ }
-    }
-
     function selectProject(slug, opts) {
         opts = opts || {};
         if (!slug) return;
@@ -429,8 +420,6 @@
         state.rowEls = {};
         state.rowOrder = [];
         state.selectedIndex = -1;
-
-        rememberLastProject(slug);
 
         closeView();
         scanStatus = null;
@@ -4681,36 +4670,6 @@
 
     // ---------- init ----------
 
-    // Landing project for a bare "/" visit (loc.slug === ''): the last
-    // project the user viewed, read synchronously from localStorage so it
-    // doesn't cost a request; falling back to the server's own best-effort
-    // pick (root.dataset.projectSlug — most recent run, else alphabetical;
-    // see handleLegacyRoot) until the project list loads and
-    // reconcileLandingProject() can confirm or correct it.
-    function lastViewedSlug() {
-        try {
-            return localStorage.getItem(LAST_PROJECT_STORAGE_KEY);
-        } catch (e) { /* storage unavailable */ }
-        return null;
-    }
-
-    function resolveLandingSlug() {
-        return ConsoleTabs.pickLandingSlug(lastViewedSlug(), [], root.dataset.projectSlug || '');
-    }
-
-    // Runs once the project list has actually loaded, and only for a bare
-    // "/" visit: upgrades the optimistic landing guess (localStorage or the
-    // server's default) to the true "most recent run, else alphabetical"
-    // project if that guess was empty or no longer valid (e.g. a
-    // localStorage entry for a project that's since been removed).
-    function reconcileLandingProject() {
-        if (!state.projects.length) return;
-        var target = ConsoleTabs.pickLandingSlug(lastViewedSlug(), state.projects, root.dataset.projectSlug || '');
-        if (target && target !== state.activeSlug) {
-            selectProject(target, { pushHistory: false });
-        }
-    }
-
     // reconcileRepoFromURL re-resolves the current URL's rest segments once
     // real project data (with .repositories) is available, upgrading the
     // optimistic legacy guess init() made before that data existed — see
@@ -4795,8 +4754,7 @@
 
     function init() {
         var loc = parseLocation();
-        var explicitSlug = loc.slug || '';
-        var initialSlug = explicitSlug || resolveLandingSlug();
+        var initialSlug = loc.slug || '';
         // Optimistic legacy guess: the project list (and thus its
         // .repositories) hasn't loaded yet, so a single rest segment is
         // assumed to be a task ID until reconcileRepoFromURL can check it
@@ -4818,13 +4776,7 @@
             renderCentrePane(null, null);
         }
 
-        projectsPromise.then(function () {
-            if (!explicitSlug) {
-                reconcileLandingProject();
-                return;
-            }
-            reconcileRepoFromURL();
-        });
+        projectsPromise.then(reconcileRepoFromURL);
     }
 
     init();

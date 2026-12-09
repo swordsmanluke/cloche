@@ -1,0 +1,73 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="page-head">
+            <h1>Trends</h1>
+            {{if .Sample}}<span class="pill p-warn" tabindex="0" title="These numbers are examples, not your runs.">Sample data</span>{{end}}
+        </div>
+
+        {{if .SampleNote}}<p class="trends-empty">{{.SampleNote}} <a class="lnk" href="{{.SampleHref}}">{{.SampleLabel}}</a></p>{{end}}
+
+        <div class="trends-pickers">
+            {{range .Pickers}}
+            <form class="picker" method="get" action="/trends" role="group" aria-label="{{.Label}}">
+                <span class="picker-label">{{.Label}}</span>
+                {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+                {{$name := .Name}}
+                {{range .Options}}<button type="submit" class="btn"{{if .Value}} name="{{$name}}" value="{{.Value}}"{{end}} aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">{{.Label}}</button>{{end}}
+            </form>
+            {{end}}
+        </div>
+        <p class="trends-period">{{.PeriodLabel}}</p>
+
+        <section aria-label="Key numbers" class="kpis">
+            {{range .KPIs}}
+            <article class="kpi" data-kpi="{{.Label}}">
+                <h2 class="kpi-label">{{.Label}}</h2>
+                <p class="kpi-value">{{.Value}}</p>
+                <p class="kpi-compare {{.Class}}">{{if .Arrow}}<span aria-hidden="true">{{.Arrow}}</span> {{end}}<span class="kpi-text">{{.Compare}}</span></p>
+            </article>
+            {{end}}
+        </section>
+
+        <section aria-labelledby="chart-title">
+            <h2 id="chart-title" class="sec-title">Pass rate by day</h2>
+            <div class="panel trends-chart">
+                <svg class="trends-svg" viewBox="0 0 {{.Chart.W}} {{.Chart.H}}" width="{{.Chart.W}}" height="{{.Chart.H}}" role="img" tabindex="0" aria-label="{{.Chart.Label}}">
+                    {{range .Chart.YTicks}}
+                    <line class="grid" x1="{{$.Chart.PlotL}}" x2="{{$.Chart.PlotR}}" y1="{{.GY}}" y2="{{.GY}}"/>
+                    <text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+                    {{end}}
+                    {{range .Chart.XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+                    {{range .Chart.Markers}}
+                    <line class="marker" data-marker="{{.Text}}" x1="{{.X}}" x2="{{.X}}" y1="{{$.Chart.PlotT}}" y2="{{$.Chart.PlotB}}" stroke-dasharray="5 4"/>
+                    <text class="marker-label" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="{{.Anchor}}">{{.Text}}</text>
+                    {{end}}
+                    {{if .Chart.Points}}<polyline class="line" points="{{.Chart.Points}}"/>{{end}}
+                </svg>
+            </div>
+        </section>
+
+        <section aria-labelledby="changes-title">
+            <h2 id="changes-title" class="sec-title">Changes <span class="sec-count">{{len .Changes}}</span></h2>
+            <div class="panel trends-changes" role="table" aria-label="Edits and their effect, seven days before and after">
+                <div class="row trends-row trends-head" role="row">
+                    <span role="columnheader">Change</span><span role="columnheader">Date</span><span role="columnheader">Pass rate, 7 days before and after</span><span role="columnheader" class="num">Attempts per passed task</span><span role="columnheader" class="num">Tasks compared</span>
+                </div>
+                {{range .Changes}}
+                <div class="row trends-row" role="row">
+                    <span role="cell" class="status-task"><span>{{.File}}</span><span class="mono status-sub">{{.Revs}}</span></span>
+                    <span role="cell">{{.Date}}</span>
+                    <span role="cell" class="trends-pass"><span class="mono">{{.Pass}}</span> <span class="pill {{.VerdictClass}}">{{.Verdict}}</span></span>
+                    <span role="cell" class="num">{{.Attempts}}</span>
+                    <span role="cell" class="num">{{.Tasks}}</span>
+                </div>
+                {{else}}
+                <p class="trends-empty" role="row">No prompt, script or workflow was edited in this period.{{if .NextHref}} <a class="lnk" href="{{.NextHref}}">{{.NextLabel}}</a>{{end}}</p>
+                {{end}}
+            </div>
+        </section>
+    </main>
+</div>
+{{end}}

@@ -3,8 +3,8 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -66,49 +66,27 @@ func TestConsoleStatic_ServesConsoleJS(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "console-project-tabs")
 }
 
-func TestLegacyRoot_RendersShellForMostRecentRunProject(t *testing.T) {
+func TestRedesignPages_CurrentNavItem(t *testing.T) {
 	h, store := setupHandler(t)
-	seedRunWithProject(t, store, "lr-1", "develop", domain.RunStateSucceeded, "/home/user/zeta")
-	seedRunWithProject(t, store, "lr-2", "develop", domain.RunStateSucceeded, "/home/user/alpha")
+	// A registered project must not turn "/" back into a console.
+	seedRunWithProject(t, store, "rd-1", "develop", domain.RunStateSucceeded, "/home/user/alpha")
 
-	// zeta's run is older alphabetically-first "alpha" would win a naive sort,
-	// but zeta's run should win because it started more recently.
-	run, err := store.GetRun(t.Context(), "lr-1")
-	assert.NoError(t, err)
-	run.StartedAt = time.Now().Add(time.Hour)
-	assert.NoError(t, store.UpdateRun(t.Context(), run))
+	for path, title := range map[string]string{"/": "Status", "/trends": "Trends", "/system": "System"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		body := w.Body.String()
 
-	req := httptest.NewRequest("GET", "/", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Empty(t, w.Header().Get("Location"), "GET / should render the shell directly so client-side JS can still override the landing project via localStorage")
-	assert.Contains(t, w.Body.String(), `data-project-slug="zeta"`)
-}
-
-func TestLegacyRoot_FallsBackToAlphabeticalWhenNoRunHasStarted(t *testing.T) {
-	h, store := setupHandler(t)
-	seedRunWithProject(t, store, "lr-3", "develop", domain.RunStatePending, "/home/user/zeta")
-	seedRunWithProject(t, store, "lr-4", "develop", domain.RunStatePending, "/home/user/alpha")
-
-	req := httptest.NewRequest("GET", "/", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `data-project-slug="alpha"`)
-}
-
-func TestLegacyRoot_NoProjects_RendersEmptyShell(t *testing.T) {
-	h, _ := setupHandler(t)
-
-	req := httptest.NewRequest("GET", "/", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `id="console-app"`)
+		assert.Equal(t, http.StatusOK, w.Code, path)
+		if title == "Status" || title == "Trends" {
+			// Built in UI refactors 4 and 13; System is still a placeholder.
+			assert.Contains(t, body, "<h1>"+title+"</h1>", path)
+		} else {
+			assert.Contains(t, body, "The "+title+" page is not built yet.", path)
+		}
+		assert.Contains(t, body, `aria-current="page">`+title+`</a>`, path)
+		assert.Equal(t, 1, strings.Count(body, `aria-current=`), path)
+		assert.NotContains(t, body, `id="console-app"`, path)
+	}
 }
 
 func TestLegacyProjectRedirect(t *testing.T) {

@@ -312,6 +312,8 @@ type Handler struct {
 	askHelpFn         AskHelpFunc             // handles ask_user tool calls on /mcp
 	mcpKeepalive      time.Duration           // SSE keepalive interval for blocking /mcp tool calls; 0 = default
 	history           *promptrev.HistoryCache // per-file git history cache for the ledger view
+	statusRuns        StatusRunsProvider      // optional override of the Status page data (tests)
+	trends            TrendsProvider          // Trends page data; nil means sampleTrends
 	pages             map[string]*template.Template
 	mux               *http.ServeMux
 	patterns          []string // every registered mux pattern, for tests
@@ -323,13 +325,13 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"clocheVersion": version.Version,
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console"} {
+	for _, page := range []string{"console", "placeholder", "status", "trends"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -357,7 +359,9 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		return nil, fmt.Errorf("static sub-fs: %w", err)
 	}
 
-	h.route("GET /{$}", h.handleLegacyRoot)
+	h.route("GET /{$}", h.handleStatus)
+	h.route("GET /trends", h.handleTrends)
+	h.route("GET /system", h.mockRedesignPage("System"))
 	h.route("GET /projects/{name}/runs", h.handleLegacyProjectRedirect)
 	h.route("GET /runs", h.handleLegacyRunsRedirect)
 	h.route("GET /runs/{id}", h.handleLegacyRunRedirect)
@@ -1950,7 +1954,10 @@ func parseFullLogLine(text string) logstream.LogLine {
 // with no owning project (ProjectDir "") — e.g. a `cloche run` invoked
 // outside a registered project, or historical rows that predate recording
 // the invoking directory. See resolveProjectDir and handleAPIProjects.
-const SystemProjectSlug = "system"
+//
+// The slug is "_system" because /trends and /system are redesign pages;
+// projectSlugs never hands "_system" (or those page names) to a project.
+const SystemProjectSlug = "_system"
 
 // SystemProjectLabel is the display label for SystemProjectSlug.
 const SystemProjectLabel = "System"
@@ -1976,7 +1983,9 @@ func (h *Handler) resolveProjectDir(w http.ResponseWriter, r *http.Request) (str
 		}
 	}
 	for dir, label := range legacyProjectLabels(projects) {
-		if label == name {
+		// A reserved label is a project whose slug was suffixed; its old
+		// bare URL belongs to a page or the System console now.
+		if label == name && !reservedProjectSlugs[label] {
 			return dir, slugs[dir], true
 		}
 	}
@@ -2002,9 +2011,7 @@ func (h *Handler) handleConsoleShell(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderConsoleShellForSlug renders the console shell frame for a resolved
-// project directory/slug. Shared by handleConsoleShell (explicit
-// /{slug}[/{taskID}] URLs) and handleLegacyRoot (GET / picks a best-effort
-// landing project itself).
+// project directory/slug.
 func (h *Handler) renderConsoleShellForSlug(w http.ResponseWriter, dir, slug, taskID string) {
 	title := filepath.Base(dir)
 	if slug == SystemProjectSlug {
@@ -2021,74 +2028,12 @@ func (h *Handler) renderConsoleShellForSlug(w http.ResponseWriter, dir, slug, ta
 	}
 }
 
-// renderEmptyConsoleShell renders the shell with no project selected, for
-// GET / when no projects are registered yet.
-func (h *Handler) renderEmptyConsoleShell(w http.ResponseWriter) {
-	data := map[string]any{
-		"Title":       "Cloche",
-		"ProjectSlug": "",
-		"TaskID":      "",
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["console"].ExecuteTemplate(w, "layout", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
-}
-
 // --- Legacy URL redirects ---
 //
 // The pre-console dashboard used /, /projects/{name}[/runs], /runs[/{id}],
-// /tasks/{id}, and /failed-tasks. These routes now redirect into the new
-// /{project-slug}[/{task-id}] scheme for one release before being removed
-// entirely.
-
-// handleLegacyRoot renders the console shell for GET / directly (no
-// redirect, so the URL stays "/"), seeding it with a best-effort landing
-// project: the project with the most recently started run, falling back to
-// alphabetical-by-slug when nothing has run yet or run times tie. The shell
-// stays at "/" rather than jumping the address bar straight to a project's
-// URL so the console.js boot can still prefer the last project the user
-// actually viewed (persisted client-side in localStorage) over this
-// server-computed default — see init()/resolveLandingSlug() in console.js.
-// Renders the shell with no project selected when none are registered yet.
-func (h *Handler) handleLegacyRoot(w http.ResponseWriter, r *http.Request) {
-	projects, _ := h.store.ListProjects(r.Context())
-	if len(projects) == 0 {
-		h.renderEmptyConsoleShell(w)
-		return
-	}
-	dir, slug := h.pickLandingProject(r.Context(), projects)
-	h.renderConsoleShellForSlug(w, dir, slug, "")
-}
-
-// pickLandingProject picks a default project for the bare "/" route: the
-// project with the most recently started run, tie-broken (including the
-// all-runs-still-pending case, where every run's StartedAt is zero) by
-// alphabetical slug for determinism.
-func (h *Handler) pickLandingProject(ctx context.Context, projects []string) (dir, slug string) {
-	slugs := projectSlugs(projects)
-	runs, _ := h.store.ListRuns(ctx, time.Time{})
-	latest := make(map[string]time.Time, len(projects))
-	for _, run := range runs {
-		if run.ProjectDir == "" {
-			continue
-		}
-		if run.StartedAt.After(latest[run.ProjectDir]) {
-			latest[run.ProjectDir] = run.StartedAt
-		}
-	}
-
-	var bestDir, bestSlug string
-	var bestTime time.Time
-	for _, d := range projects {
-		s := slugs[d]
-		t := latest[d]
-		if bestDir == "" || t.After(bestTime) || (t.Equal(bestTime) && s < bestSlug) {
-			bestDir, bestSlug, bestTime = d, s, t
-		}
-	}
-	return bestDir, bestSlug
-}
+// /tasks/{id}, and /failed-tasks. Apart from "/", now the Status page, these
+// routes redirect to "/" or into the console's /{project-slug}[/{task-id}]
+// scheme for one release before being removed entirely.
 
 // handleLegacyProjectRedirect redirects GET /projects/{name} and
 // GET /projects/{name}/runs to GET /{slug}.
@@ -3326,12 +3271,20 @@ func legacyProjectLabels(dirs []string) map[string]string {
 	return labels
 }
 
+// reservedProjectSlugs are the top-level paths a project slug must never take:
+// the redesign's Trends and System pages and the System pseudo-project.
+var reservedProjectSlugs = map[string]bool{"trends": true, "system": true, SystemProjectSlug: true}
+
 // projectSlugs builds a mapping from full project directory paths to
 // unique, URL-safe slugs that never contain "/". Each slug is the final
 // directory component; when two projects share a basename, the parent
 // directory name is prepended, joined by "--" (e.g. "workspace--cloche" vs
 // "repos--cloche"). Any further collision (e.g. two parents that already
 // contain "--") is broken with a numeric suffix.
+//
+// A basename that is a reserved slug (see reservedProjectSlugs) is treated
+// like a collision and gets the parent--base form, so /trends, /system and
+// /_system always belong to the redesign pages and the System console.
 func projectSlugs(dirs []string) map[string]string {
 	slugs := make(map[string]string, len(dirs))
 	byBase := map[string][]string{}
@@ -3340,7 +3293,7 @@ func projectSlugs(dirs []string) map[string]string {
 		byBase[base] = append(byBase[base], d)
 	}
 	for base, paths := range byBase {
-		if len(paths) == 1 {
+		if len(paths) == 1 && !reservedProjectSlugs[base] {
 			slugs[paths[0]] = base
 			continue
 		}

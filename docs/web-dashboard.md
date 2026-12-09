@@ -59,7 +59,7 @@ every other project down to a single visible tab. Clicking a tab switches projec
 a page navigation. A staleness hint appears next to the tab bar when the cached attention
 data behind `attention_count` hasn't refreshed recently.
 
-A synthetic **System** tab (slug `system`) groups tasks and runs with no owning project —
+A synthetic **System** tab (slug `_system`) groups tasks and runs with no owning project —
 e.g. a `cloche run` invoked outside a registered project. It only appears once such a row
 actually exists, and has no orchestration loop of its own (the Loop instrument is disabled
 there).
@@ -247,11 +247,25 @@ with no task selected.
 
 The pre-console URLs (`/projects/{name}[/runs]`, `/runs[/{id}]`, `/tasks/{id}`,
 `/failed-tasks`) redirect into the new scheme for one release before being removed.
-`GET /` no longer redirects — it renders the console shell directly at `/`, seeded with a
-best-effort landing project (the project with the most recently started run, falling back
-to alphabetical-by-slug). The client then prefers the last project the user actually
-viewed, if any, persisted client-side in `localStorage`, upgrading to the server's pick
-once the project list loads if that preference is empty or stale.
+`GET /` is the redesign's Status page and no longer serves the console: the console lives
+only at `/{project-slug}`. `/trends` and `/system` are the Trends and System pages. Status
+shows the Running table and queued rows from live daemon state (see
+[`docs/design/ui-pages.md`](design/ui-pages.md)); its other sections and the Trends and System
+pages render a placeholder under the new header (see [Redesign pages](#redesign-pages)). `/runs` and `/failed-tasks` redirect to `/`.
+
+### Redesign pages
+
+`/` (Status), `/trends` (Trends) and `/system` (System) are the pages of the redesign in
+`docs/design/web-redesign.md`. They share one header — the `cloche` wordmark and a nav of
+Status, Trends and System, the current item bold with a 2px accent underline and
+`aria-current="page"` — and the shared classes in `static/style.css` (`.btn`, `.lnk`,
+`.pill`, `.panel`, `.row`, `.mono`, `.num`), all scoped to the `.rd` root so the console's
+own `.btn` and `.mono` keep their sizes. The console has no header and no link to these
+pages; it shares only the colour tokens. The page bodies are placeholders for now.
+The System pseudo-project's console lives at `/_system`. A project in a directory named
+`trends`, `system` or `_system` gets the suffixed slug `parent--base` (for example
+`/acme--trends`), the form used for duplicate names, so those three paths always belong to
+the pages and the System console. Old links to `/system` for either of them change.
 
 ### Keyboard
 
@@ -401,8 +415,8 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/projects` — per-project health, active-run count, attention count
   (`attention_count`/`attention_computed_at`, read from the background attention cache —
   see `internal/attention.Cache` — rather than computed per request), and `loop_running`/
-  `latest_run_at` (used by the tab bar's fold rule and the "/" landing-project fallback).
-  Also includes the synthetic `system` project (see Tab bar above) once any project-less
+  `latest_run_at` (used by the tab bar's fold rule and the choice of project after a removal).
+  Also includes the synthetic `_system` project (see Tab bar above) once any project-less
   task or run exists; omitted otherwise, and always omitted when the request passes
   `?project=`. `repositories: [{name, path}]` lists every `[[repositories]]` entry declared
   for the project (omitted for a legacy project); the console only renders the repo
@@ -447,7 +461,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/attempts/{id}/stream`, `GET /api/attempts/{id}/logs` — SSE streaming and
   paginated log lines across an attempt's host run and any spawned child runs.
 - `GET /api/activity` — the activity ticker/stream (see Foot bar above), filtered by
-  `?project=<slug>` (all projects when omitted; `system` for just the synthetic System
+  `?project=<slug>` (all projects when omitted; `_system` for just the synthetic System
   project) and `?failures_only=1`, paged via `?before=<cursor>&limit=<n>`.
 - `GET /api/projects/{name}/intent/...` — intent requirements, domains, and scan control.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —

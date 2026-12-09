@@ -75,40 +75,6 @@ test('computeTabPlan shows a stopped-loop project with no activity if it is amon
     assert.equal(plan.folded.length, 0);
 });
 
-test('pickLandingSlug prefers a still-valid stored (localStorage) slug over recency', () => {
-    const projects = [
-        project({ slug: 'old', label: 'old', latest_run_at: '2020-01-01T00:00:00Z' }),
-        project({ slug: 'new', label: 'new', latest_run_at: '2026-01-01T00:00:00Z' })
-    ];
-    assert.equal(ConsoleTabs.pickLandingSlug('old', projects, 'new'), 'old');
-});
-
-test('pickLandingSlug falls back to the most recent run when stored slug is missing or stale', () => {
-    const projects = [
-        project({ slug: 'anarkana', label: 'anarkana', latest_run_at: '2020-01-01T00:00:00Z' }),
-        project({ slug: 'active-proj', label: 'active-proj', latest_run_at: '2026-01-01T00:00:00Z' })
-    ];
-    assert.equal(ConsoleTabs.pickLandingSlug(null, projects, ''), 'active-proj');
-    // A localStorage entry for a project that no longer exists is ignored.
-    assert.equal(ConsoleTabs.pickLandingSlug('deleted-project', projects, ''), 'active-proj');
-});
-
-test('pickLandingSlug falls back to alphabetical when no project has ever run', () => {
-    const projects = [
-        project({ slug: 'zeta', label: 'zeta' }),
-        project({ slug: 'anarkana', label: 'anarkana' })
-    ];
-    assert.equal(ConsoleTabs.pickLandingSlug(null, projects, ''), 'anarkana');
-});
-
-test('pickLandingSlug trusts the stored/server-default slug before the project list has loaded', () => {
-    // This is the optimistic first-paint guess: no network round trip has
-    // happened yet, so there is no project list to validate against.
-    assert.equal(ConsoleTabs.pickLandingSlug('last-viewed', [], 'server-default'), 'last-viewed');
-    assert.equal(ConsoleTabs.pickLandingSlug(null, [], 'server-default'), 'server-default');
-    assert.equal(ConsoleTabs.pickLandingSlug(null, [], ''), '');
-});
-
 test('sortedProjects orders by label then slug', () => {
     const projects = [
         project({ slug: 'b', label: 'Bravo' }),

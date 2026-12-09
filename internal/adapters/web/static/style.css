@@ -52,24 +52,36 @@
     src: url("/static/fonts/ibm-plex-sans-600.woff2") format("woff2");
 }
 
+/* Colour tokens: docs/design/web-redesign.md, "Tokens". The console and the
+   redesign pages share them. */
 :root {
     color-scheme: dark;
 
     --bg: #0f1412;
     --pnl: #151b18;
-    --pnl2: #1b2320;
+    --pnl2: #1b2320;          /* raised */
     --pnl3: #222b27;
-    --ln: #26302b;
+    --ln: #26302b;            /* border */
+    --ln-strong: #3a4640;     /* button border */
     --tx: #d8ded9;
     --tx2: #aab5ae;
-    --mu: #5f6b65;
+    --mu: #8a968f;            /* text-3 */
     --ac: #e0a458;
+    --ac-text: #e9b877;
     --acs: #3a2c16;
 
     --run: #5aa9ff;
     --ok: #6fcf97;
     --bad: #ef7c72;
-    --warn: #e0a458;
+    --warn: #e9b877;
+
+    --ok-bg: #12301f;     --ok-fg: #86d9a8;
+    --bad-bg: #3a1a17;    --bad-fg: #f5a39b;
+    --warn-bg: #3a2c16;   --warn-fg: #e9b877;
+    --info-bg: #16293f;   --info-fg: #8cc2ff;
+
+    --chart-a: #338ced;
+    --chart-b: #e76624;
 
     --font: "IBM Plex Mono", ui-monospace, monospace;
     --font-sans: "IBM Plex Sans", system-ui, sans-serif;
@@ -84,22 +96,22 @@
     --fs-md: 14px;
     --fs-lg: 16px;
 
-    --badge-pending-bg: #78350f;
-    --badge-pending-text: #fde68a;
-    --badge-running-bg: #1e3a5f;
-    --badge-running-text: #93c5fd;
-    --badge-succeeded-bg: #064e3b;
-    --badge-succeeded-text: #6ee7b7;
-    --badge-failed-bg: #7f1d1d;
-    --badge-failed-text: #fca5a5;
-    --badge-cancelled-bg: #374151;
-    --badge-cancelled-text: #9ca3af;
-    --badge-stopped-bg: #374151;
-    --badge-stopped-text: #9ca3af;
+    --badge-pending-bg: var(--warn-bg);
+    --badge-pending-text: var(--warn-fg);
+    --badge-running-bg: var(--info-bg);
+    --badge-running-text: var(--info-fg);
+    --badge-succeeded-bg: var(--ok-bg);
+    --badge-succeeded-text: var(--ok-fg);
+    --badge-failed-bg: var(--bad-bg);
+    --badge-failed-text: var(--bad-fg);
+    --badge-cancelled-bg: var(--pnl2);
+    --badge-cancelled-text: var(--tx2);
+    --badge-stopped-bg: var(--pnl2);
+    --badge-stopped-text: var(--tx2);
 
-    --error-bg: #450a0a;
-    --error-border: #7f1d1d;
-    --error-text: #fca5a5;
+    --error-bg: var(--bad-bg);
+    --error-border: var(--bad);
+    --error-text: var(--bad-fg);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -205,11 +217,11 @@ h2 {
     flex-shrink: 0;
 }
 
-.health-green  { background: #22c55e; }
-.health-yellow { background: #eab308; }
-.health-red    { background: #ef4444; }
-.health-grey   { background: #9ca3af; }
-.health-blue   { background: #3b82f6; animation: pulse 2s infinite; }
+.health-green  { background: var(--ok); }
+.health-yellow { background: var(--warn); }
+.health-red    { background: var(--bad); }
+.health-grey   { background: var(--mu); }
+.health-blue   { background: var(--run); animation: pulse 2s infinite; }
 
 /* Mini run history dots */
 .run-dot {
@@ -219,11 +231,11 @@ h2 {
     border-radius: 50%;
 }
 
-.run-dot-succeeded { background: #22c55e; }
-.run-dot-failed    { background: #ef4444; }
-.run-dot-cancelled { background: #9ca3af; }
-.run-dot-running   { background: #3b82f6; animation: pulse 2s infinite; }
-.run-dot-pending   { background: #eab308; }
+.run-dot-succeeded { background: var(--ok); }
+.run-dot-failed    { background: var(--bad); }
+.run-dot-cancelled { background: var(--mu); }
+.run-dot-running   { background: var(--run); animation: pulse 2s infinite; }
+.run-dot-pending   { background: var(--warn); }
 .run-dot-parked    { background: #a78bfa; }
 
 /* Action buttons */
@@ -1843,3 +1855,202 @@ h2 {
 @media (max-width: 768px) {
     .console-view-panel { width: 100vw; height: 100vh; border-radius: 0; }
 }
+
+/* ---------- Redesign pages ----------
+   Shared classes from docs/design/web-redesign.md ("Shared patterns"). Every
+   rule is scoped to .rd, the root of a redesign page, so the console (which
+   has its own .btn and .mono) keeps its sizes. Pages use these classes rather
+   than defining their own. */
+.rd {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    font-size: 14px;
+}
+
+.rd :focus-visible {
+    outline: 2px solid var(--ac);
+    outline-offset: 2px;
+}
+
+.rd-header,
+.rd-main {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding-left: 32px;
+    padding-right: 32px;
+}
+
+.rd-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 32px;
+}
+
+.rd-wordmark {
+    font-family: var(--mono);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--ac);
+}
+
+.rd-nav { display: flex; gap: 16px; }
+
+.rd-nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    border-bottom: 2px solid transparent;
+    color: var(--tx2);
+}
+
+.rd-nav a:hover { color: var(--tx); text-decoration: none; }
+
+.rd-nav a[aria-current="page"] {
+    color: var(--tx);
+    font-weight: 700;
+    border-bottom-color: var(--ac);
+}
+
+.rd-main {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    padding-top: 32px;
+    padding-bottom: 32px;
+}
+
+.rd h1 { margin: 0; font-size: 22px; font-weight: 600; }
+
+.rd .btn,
+.rd .lnk {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.rd .btn {
+    padding: 0 14px;
+    background: var(--pnl2);
+    color: var(--tx);
+    border: 1px solid var(--ln-strong);
+}
+
+.rd .lnk {
+    padding: 0 4px;
+    background: none;
+    border: none;
+    color: var(--ac-text);
+}
+
+.rd .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.rd .p-ok   { background: var(--ok-bg);   color: var(--ok-fg); }
+.rd .p-warn { background: var(--warn-bg); color: var(--warn-fg); }
+.rd .p-bad  { background: var(--bad-bg);  color: var(--bad-fg); }
+.rd .p-info { background: var(--info-bg); color: var(--info-fg); }
+.rd .p-mute { background: var(--pnl2);    color: var(--tx2); }
+
+/* A panel scrolls its own wide content, so a table never widens the page. */
+.rd .panel {
+    min-width: 0;
+    overflow-x: auto;
+    background: var(--pnl);
+    border: 1px solid var(--ln);
+    border-radius: var(--radius);
+}
+
+.rd .panel > p { margin: 0; padding: 16px; }
+
+/* Row grid. A table sets its columns with --cols and the width below which
+   its panel scrolls with --row-min. */
+.rd .row {
+    display: grid;
+    grid-template-columns: var(--cols, repeat(auto-fit, minmax(120px, 1fr)));
+    align-items: center;
+    column-gap: 14px;
+    min-width: var(--row-min, 640px);
+    padding: 11px 16px;
+    border-top: 1px solid var(--ln);
+    font-size: 13px;
+}
+
+.rd .row:first-child { border-top: none; }
+
+.rd .mono { font-family: var(--mono); font-size: 13px; }
+
+.rd .num {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+/* ---------- Status page: Running table ---------- */
+.rd .sec-title { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.rd .sec-count { color: var(--mu); font-weight: 400; }
+
+.rd .status-row {
+    --cols: minmax(220px, 2.2fr) minmax(90px, 1fr) minmax(140px, 1.2fr) minmax(90px, 1fr) 70px 140px 80px 88px;
+    --row-min: 960px;
+}
+.rd .status-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .status-task { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rd .status-sub { color: var(--mu); font-size: 12px; }
+.rd .status-task .status-sub { font-family: var(--mono); }
+
+.rd .status-progress { display: flex; flex-direction: column; gap: 4px; }
+.rd .segs { display: inline-flex; align-items: center; gap: 3px; height: 16px; width: fit-content; }
+.rd .seg { display: inline-block; width: 14px; height: 8px; border-radius: 2px; background: var(--ln-strong); }
+.rd .seg-done { background: var(--ok); }
+.rd .seg-failed { background: var(--bad); height: 14px; }
+.rd .seg-current { background: var(--run); width: 28px; }
+
+.rd .status-queued { --cols: 100px 1fr 88px; --row-min: 960px; }
+.rd .status-empty p + p { padding-top: 0; }
+
+/* ---------- Trends page ---------- */
+.rd .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+.rd .trends-pickers { display: flex; flex-wrap: wrap; gap: 12px 32px; }
+.rd .picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.rd .picker-label { color: var(--mu); font-size: 12px; font-weight: 500; min-width: 56px; }
+.rd .btn[aria-pressed="true"] { border-color: var(--ac); color: var(--ac-text); }
+.rd .trends-period { margin: -16px 0 0; color: var(--tx2); font-size: 13px; }
+
+.rd .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.rd .kpi { min-width: 0; padding: 16px; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
+.rd .kpi p, .rd .kpi h2 { margin: 0; }
+.rd .kpi-label { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .kpi-value { margin-top: 6px; font-family: var(--mono); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rd .kpi-compare { margin-top: 6px; color: var(--tx2); font-size: 13px; }
+.rd .kpi-good [aria-hidden] { color: var(--ok); }
+.rd .kpi-bad [aria-hidden] { color: var(--bad); }
+
+/* The chart keeps a readable width and scrolls inside its panel on a phone. */
+.rd .trends-chart { padding: 8px; }
+.rd .trends-svg { display: block; width: 100%; min-width: 35rem; height: auto; }
+.rd .trends-svg .grid { stroke: var(--ln); stroke-width: 1; }
+.rd .trends-svg .axis { fill: var(--mu); font-family: var(--mono); font-size: 11px; }
+.rd .trends-svg .line { fill: none; stroke: var(--chart-a); stroke-width: 2; stroke-linejoin: round; }
+.rd .trends-svg .marker { stroke: var(--ac); stroke-width: 1.5; }
+.rd .trends-svg .marker-label { fill: var(--ac-text); font-family: var(--font-sans); font-size: 12px; }
+
+.rd .trends-row {
+    --cols: minmax(180px, 2fr) 80px minmax(220px, 2fr) 150px 120px;
+    --row-min: 760px;
+}
+.rd .trends-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .trends-pass { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rd .trends-empty { min-width: 0; }

@@ -194,7 +194,7 @@ land_repo() {
       return
     fi
     if [ "$src" = "refs/heads/$branch" ]; then
-      msg=$(printf 'Merge %s\n\n%s\n' "$branch" "$(git -C "$repo" log --reverse --format='* %s' "$mb..$run_tip")")
+      msg=$(printf 'Merge %s\n\n%s\n' "$branch" "$(commit_messages "$repo" "$mb..$run_tip" '* ')")
     else
       # The agent's resolution: keep its message, name the branch it resolved.
       msg=$(printf 'Merge %s (conflicts resolved)\n\n%s\n' "$branch" "$(git -C "$repo" log -1 --format=%B "$run_tip")")

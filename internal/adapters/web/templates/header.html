@@ -1,0 +1,11 @@
+{{/* Top nav of the redesign pages. The console does not use it (CLOCHE-Q309). */}}
+{{define "header"}}
+<header class="rd-header">
+    <span class="rd-wordmark">cloche</span>
+    <nav class="rd-nav" aria-label="Main">
+        <a href="/"{{if eq .Title "Status"}} aria-current="page"{{end}}>Status</a>
+        <a href="/trends"{{if eq .Title "Trends"}} aria-current="page"{{end}}>Trends</a>
+        <a href="/system"{{if eq .Title "System"}} aria-current="page"{{end}}>System</a>
+    </nav>
+</header>
+{{end}}

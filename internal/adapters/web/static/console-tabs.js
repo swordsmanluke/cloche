@@ -1,10 +1,8 @@
-// Pure decision logic for the console tab bar's fold rule and "/" landing
-// project — split out from console.js so it can run (and be unit tested)
-// without a DOM. Loaded as a plain global (ConsoleTabs) in the browser via
-// <script src="/static/console-tabs.js">, and as a CommonJS module under
-// Node for tests. See docs/plans/... console boot ticket for the behaviour
-// this encodes: the tab fold rule and the "/" landing project fallback
-// chain (localStorage, then most recent run, then alphabetical).
+// Pure decision logic for the console tab bar (tab fold rule, project order)
+// and its repo and workflow tabs — split out from console.js so it can run
+// (and be unit tested) without a DOM. Loaded as a plain global (ConsoleTabs)
+// in the browser via <script src="/static/console-tabs.js">, and as a
+// CommonJS module under Node for tests.
 (function (root, factory) {
     'use strict';
     if (typeof module !== 'undefined' && module.exports) {
@@ -60,22 +58,6 @@
         var ranked = projects.slice().sort(function (a, b) { return projectRecencyMs(b) - projectRecencyMs(a); });
         if (ranked.length && projectRecencyMs(ranked[0]) > 0) return ranked[0].slug;
         return sortedProjects(projects)[0].slug;
-    }
-
-    // Landing project for a bare "/" visit: the last project the user
-    // viewed (storedSlug, from localStorage) if it still exists among the
-    // loaded projects; otherwise the project with the most recent run, else
-    // alphabetical. When projects hasn't loaded yet (empty list — the
-    // optimistic pre-fetch guess made at boot), falls back to storedSlug
-    // verbatim (trusted without validation) and then serverDefaultSlug (the
-    // server's own best-effort pick, rendered server-side into the page).
-    function pickLandingSlug(storedSlug, projects, serverDefaultSlug) {
-        if (!projects || !projects.length) {
-            return storedSlug || serverDefaultSlug || '';
-        }
-        var storedValid = storedSlug && projects.some(function (p) { return p.slug === storedSlug; });
-        if (storedValid) return storedSlug;
-        return mostRecentSlug(projects);
     }
 
     // Orchestration entry points, shown first and in this order (ahead of a
@@ -164,7 +146,6 @@
         projectRecencyMs: projectRecencyMs,
         computeTabPlan: computeTabPlan,
         mostRecentSlug: mostRecentSlug,
-        pickLandingSlug: pickLandingSlug,
         orderWorkflowTabs: orderWorkflowTabs,
         repoNamesForProject: repoNamesForProject,
         normalizeRepo: normalizeRepo,

@@ -58,7 +58,7 @@ func (h *Handler) handleAPIActivity(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	w.Header().Set("Content-Type", "application/json")
 
-	// systemOnly marks an explicit request for the synthetic "system" project
+	// systemOnly marks an explicit request for the synthetic "_system" project
 	// (SystemProjectSlug): activity for project-less runs. It's tracked
 	// separately from projectDir because ReadActivityEntries treats an empty
 	// projectDir as "all projects" — the same value the system project's

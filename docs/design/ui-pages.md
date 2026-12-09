@@ -1,55 +1,113 @@
-# Cloche: Web UI 
+# Cloche: Web UI pages
 
-The Cloche Daemon provides a clean web interface for managing Cloche Projects and following the current status of the tasks being performed.
+The Cloche daemon serves a web interface for following the tasks Cloche is working on. The
+design is in `docs/design/web-redesign.md`; this page lists the URLs and which are built.
 
-## Landing page: /
-The root landing page, displays the current status of the Cloche system and lists all recent / ongoing workflow runs.
+| URL | Page | State |
+|-----|------|-------|
+| `/` | Status: engine strip, Needs attention, Running, Recent | Running table and queued rows built (from real run data, see below); the other sections are not built yet |
+| `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
+| `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
+| `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
 
-[mockup]
+The URLs were settled in CLOCHE-Q308.
 
-## Projects Page: /projects
+## Shared header
 
-The default page in the UI, the Projects page displays a card for each Project known to the Daemon.
+Status, Trends and System share a header: the `cloche` wordmark, then the nav Status, Trends,
+System. The current item is bold with a 2px accent underline and `aria-current="page"`; each
+item is at least 44px tall and shows a focus ring on Tab. The console does not show the
+header and has no link to these pages (CLOCHE-Q309).
 
-The Card contains:
-- Status icon (red, green, yellow) indicating health of the recent task runs
-- Name
-- recent/passed ratio
-- Active runner count
-- Colored Dots for the past 10 run results indicating their success/failure status
-- Action buttons: View, Start/Stop Orchestrator
-  - View: takes the user to the Project Details page
-  - Start/Stop Orchestrator: [Start|Stop] text is determined by whether the Orchestration loop for the project is currently running or not. Clicking the button will disable/enable the Orchestration loop. Changing the loop state only impacts picking up new Tasks and will not e.g. abort work in progress.
+## Shared look
 
-[mockup]
+`static/style.css` holds the colour tokens (from the spec's Tokens table, used by the console
+too) and the shared classes `.btn`, `.lnk`, `.pill` (`p-ok`, `p-warn`, `p-bad`, `p-info`,
+`p-mute`), `.panel`, `.row`, `.mono` and `.num`. Pages use them and do not define their own.
+`.panel` scrolls wide content on its own, so no page scrolls sideways from 375px to 1440px.
+The classes apply under the `.rd` root only, so the console's own `.btn` and `.mono` keep their
+sizes. Fonts (IBM Plex Sans and Mono) are served from `static/fonts`; nothing loads from
+another host.
 
-## Project Details Page: /project/<project slug>/
-This displays information about the project:
-- Tasks (only pending and in-progress)
-- Configured Repositories
-- Configured Agents
-- Workflows
+## Status page: Running section
 
-[mockup]
+`/` shows the section "Running N of M slots" (`handler_status.go`, `templates/status.html`,
+`static/status.js`, the "Status page" block of `static/style.css`). It is one `.panel` of `.row`
+grids; the grid has a 960px `--row-min`, so on a narrow screen the panel scrolls and the page does
+not.
 
-## Project Runs Page: /project/<project slug>/runs
-Runs page shows the Workflow runs, organized by Task and sorted by time (newest at the top). 
+Columns: Task (title, then mono `id · project`), Workflow, Progress, Current step, In step (time in
+the current step), Attempt, Tokens (right-aligned mono) and Cancel.
 
-The Run list item contains:
-- Task ID & Title
-- Status (pending, running, success, failed)
-- Attempt List
-- The Attempt list shows each Attempt at performing the Task.
-- Attempt #; Status; Start Time
-- Workflow Step list
-- Run ID link (goes to the Run Details page)
-- Workflow; Location (host/container); State; Step; Duration & ‘start time ago’; Container ID; Error message
+- **Progress** is a row of segments: done green, failed red and taller, current blue and wider, todo
+  grey. The group is `role="img"` with `aria-label="Step 3 of 6"` (", 1 failed" is added when a step
+  failed) and the same text shows under it, so it reads without colour. Each segment carries
+  `data-state` and a title such as "Step 2: failed". The group is focusable.
+- **Attempt** is a focusable pill: grey "First attempt", or warn "Retry · attempt N".
+- **Cancel** is a `.btn` (44px). It asks "Cancel run for <task id>?" and acts only on OK, then
+  posts to `POST /api/runs/{id}/stop`.
+- **Queued** rows follow the running rows in the same panel: pill "Queued N", then
+  `id · project · waiting 3m for a slot`, then Cancel. Cancel posts to the run's stop endpoint
+  when the queued item is a resuming run, and otherwise to
+  `POST /api/projects/{slug}/tasks/{id}/release` (the manual release path), which returns the task to open.
+- **Empty**: when nothing runs and nothing is queued, the panel says so and links to "Review project
+  loops" (`/system`).
 
-[mockup]
+Data (`handler_status_live.go`) comes from the daemon's loop occupancy per project: each busy slot is a
+running row, `MaxConcurrency` summed over projects is M, and queued items are the queued rows (wait =
+now minus `Since`). Each slot's run supplies the rest: title and attempt number from the task store
+(attempt ordinal), workflow name, step segments from the workflow's steps (ordered breadth-first from
+the entry step) against the run's step captures (current step = active step; a step that ever failed shows
+failed; time in step from the open capture, else the run start), and tokens summed over the run and its
+child container runs. Tests can override the source with `WithStatusRuns`.
 
-## Run Details Page: /project/<project slug>/run/<run id>
-Displays the steps of a workflow (live or completed) and each step's associated log output.
+## Trends page
 
-[mockup]
+`/trends` (`handler_trends.go`, `templates/trends.html`, the "Trends page" block of `static/style.css`).
+It reads a `TrendsProvider`. The default is `liveTrends` (`trends_live.go`), computed from stored runs; it
+answers with `sampleTrends` (`trends_sample.go`, the spec's sample numbers) only when no run finished in the two
+periods it looks at. The "Sample data" pill shows only when the data has `Sample` set, together with a note
+"No finished runs yet" and a link to `/system` as the next action. Tests override the source with `WithTrendsProvider`.
 
+How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 
+- A run counts when it is top-level, ended `succeeded` or `failed`, and matches the Project / Workflow pickers.
+  Cancelled and child runs are left out. The period is the last N calendar days ending today; the previous period
+  is the N days before it. A run belongs to the day it completed.
+- Pass rate = passed runs / finished runs. Attempts per passed task = distinct attempts (by attempt ID) of each task
+  that passed in the period, averaged. Median task duration is over finished runs. Tokens per passed task = tokens
+  of passed runs (from step captures) divided by passed tasks. A task is the run's task ID, or the run itself when
+  it has none. A KPI with no passed task is zero and shown as a dash.
+- Pass rate by day leaves days with no finished run out of the line (`TrendsDay.NoData`).
+- Changes come from git history of the files of the workflows that ran: the `.cloche` file defining the workflow,
+  its `prompt = file(...)` files and the script named by a step's `run`. Each commit that has an older one before it is
+  an edit, dated by its day. Before and after are the 7 days either side of that day. Verdict is "better" when both
+  sides have runs and the pass rate rose by 5 points or more; otherwise "no clear change yet".
+- The Project picker lists project directory slugs, the Workflow picker the workflows seen in the two periods.
+
+- **Pickers** Project, Workflow and Period (7 / 30 / 90 days) are GET forms of `.btn` buttons with
+  `aria-pressed` (44px tall). Query: `project`, `workflow`, `days` (default 30). An unknown value falls back to
+  "all" (or 30). A line under them names the period: "Nov 10 to Dec 9, compared with the 30 days before".
+- **KPI cards**: Pass rate, Attempts per passed task, Median task duration, Tokens per passed task, each with
+  "up from" / "down from" / "same as" the previous period. The pass rate line adds "in the N days before". The
+  arrow is decorative and its colour (good or bad) is secondary to the words. A KPI with no passes shows a dash.
+- **Pass rate by day**: an SVG line chart, 0 to 100%, `role="img"` with an `aria-label` such as "Pass rate by day,
+  Nov 10 to Dec 9: rose from 71% to 79%. Dashed markers show edits: ...". Each edit inside the period is a dashed
+  vertical line labelled "<file> edited". At 375px the chart (35rem minimum) scrolls inside its panel.
+- **Changes table**: Change (file, mono `old -> new`), Date, Pass rate 7 days before and after with a verdict pill
+  (better / no clear change yet), Attempts per passed task, Tasks compared. It scrolls inside its panel. With no
+  edits in the period it says so and links to a longer period.
+- **Not built yet**: step performance, tokens by agent, engine capacity and host charts. The sample source ignores
+  the Project and Workflow pickers.
+
+## Old URLs
+
+`/projects/{name}[/runs]`, `/runs/{id}` and `/tasks/{id}` redirect into the console.
+`/runs` and `/failed-tasks` redirect to `/`.
+
+## Known gaps
+
+- The System pseudo-project's console is at `/_system`. A project in a directory named
+  `trends`, `system` or `_system` opens at `/{parent}--{name}`, so it cannot shadow a page
+  (CLOCHE-Q308).
+- No page links to the console from `/`. Reach a project by its `/{project}` URL.
