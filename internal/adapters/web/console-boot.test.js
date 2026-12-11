@@ -45,10 +45,10 @@ function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Builds a fetch stub: /api/projects (the tab bar's fast projects list,
+// Builds a fetch stub: /api/projects (the project list,
 // standing in for the attention-cache-backed endpoint) resolves only after
 // projectsDelayMs, simulating a slow/cold attention cache; /tasks/stack
-// resolves quickly. Every other endpoint the instruments/ticker pollers hit
+// resolves quickly. Every other endpoint the ticker poller hits
 // resolves immediately with an empty body — those aren't under test here.
 function makeStubFetch({ projectsDelayMs, projects, stack }) {
     const calls = [];
@@ -99,8 +99,7 @@ test('boot paints the stack skeleton synchronously, before any fetch resolves', 
         const stackCalled = fetchStub.calls.some((c) => /\/tasks\/stack/.test(c.url));
         assert.ok(stackCalled, '/tasks/stack must be requested without waiting for /api/projects');
 
-        // Let the other boot-time fetches (instruments, ticker — all
-        // stubbed to resolve immediately) finish their .then chains before
+        // Let the other boot-time fetches (the ticker, stubbed to resolve immediately) finish their .then chains before
         // closing the window, so they don't touch a torn-down `document`.
         await delay(50);
     } finally {

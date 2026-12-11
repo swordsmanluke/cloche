@@ -112,12 +112,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale attempt(s) as failed\n", n)
 	}
 
-	// Backfill historical ledger prompt-revisions once, in the background:
-	// attempts that predate dispatch-time recording (host.Executor.
-	// recordPromptRevisionKV) never get one on the ledger request path (see
-	// internal/adapters/web/handler_ledger.go) — this sweep is what catches
-	// them up, resumable across restarts via internal/adapters/sqlite/
-	// ledger_backfill.go.
+	// Backfill historical prompt revisions once, in the background: attempts
+	// that predate dispatch-time recording (see recordPromptRevisionKV) would
+	// otherwise show no prompt revision on the Run page. Runs off the main
+	// startup path and resumes across restarts; see ledger_backfill.go.
 	ledgerBackfillCtx, ledgerBackfillCancel := context.WithCancel(context.Background())
 	defer ledgerBackfillCancel()
 	go store.RunLedgerPromptRevisionBackfill(ledgerBackfillCtx, 0)
@@ -298,16 +296,6 @@ func main() {
 			web.WithStopRunFunc(func(ctx context.Context, taskID string) error {
 				_, err := srv.StopRun(ctx, &pb.StopRunRequest{TaskId: taskID})
 				return err
-			}),
-			web.WithScanFunc(func(ctx context.Context, projectDir string) (string, error) {
-				resp, err := srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{
-					WorkflowName: "intent-scan",
-					ProjectDir:   projectDir,
-				})
-				if err != nil {
-					return "", err
-				}
-				return resp.RunId, nil
 			}),
 			web.WithGetThreadFunc(func(ctx context.Context, address string) (web.ThreadSummary, []web.ThreadMessage, error) {
 				resp, err := srv.GetThread(ctx, &pb.GetThreadRequest{Address: address})

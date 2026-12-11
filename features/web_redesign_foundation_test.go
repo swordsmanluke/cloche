@@ -516,18 +516,19 @@ func (w *webRedesignWorld) systemConsoleShowsSameTabAndTask() error {
 	return nil
 }
 
-// consoleLinksStartWith checks the address and the slug the console script
-// builds its tab and task links from.
+// consoleLinksStartWith checks the address, the page's own link and the slug
+// the console script takes its links from.
 func (w *webRedesignWorld) consoleLinksStartWith(prefix string) error {
 	if !strings.HasPrefix(w.path, prefix+"/") {
 		return fmt.Errorf("address %q does not start with %s", w.path, prefix)
 	}
-	js, err := w.get("/static/console.js")
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(js, "var SYSTEM_PROJECT_SLUG = '"+strings.TrimPrefix(prefix, "/")+"';") {
-		return fmt.Errorf("console.js does not build System links from %s", prefix)
+	// The page links to itself from its breadcrumb (the System project has no
+	// tab row), and seeds the script with the slug its task links are built from.
+	slug := strings.TrimPrefix(prefix, "/")
+	for _, want := range []string{`<a href="` + prefix + `" aria-current="page">`, `data-project-slug="` + slug + `"`} {
+		if !strings.Contains(w.page, want) {
+			return fmt.Errorf("%s lacks %s", w.path, want)
+		}
 	}
 	projects, err := w.get("/api/projects")
 	if err != nil {

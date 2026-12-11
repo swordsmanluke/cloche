@@ -1,7 +1,6 @@
 // Package promptrev resolves the prompt file a workflow step's `prompt`
-// config references and the git revision of that file, so the ledger view
-// (see internal/adapters/web/handler_ledger.go) can join agent-step attempts
-// to the prompt content they actually ran with.
+// config references and the git revision of that file, so the dashboard can
+// join agent-step attempts to the prompt content they actually ran with.
 package promptrev
 
 import (

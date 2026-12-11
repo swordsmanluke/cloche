@@ -365,8 +365,7 @@ named, with what to do about it, instead of being shown.
 **Results by revision** opens Trends for the project and workflow. Trends lists only workflows
 that have runs, and shows all workflows for one that has none.
 
-Retained containers are managed on the System page. The Requirements and Ledger views are
-no longer in the dashboard; their JSON endpoints remain.
+Retained containers are managed on the System page.
 
 ---
 
@@ -406,10 +405,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `POST /api/projects/{name}/attention/mute` — mutes a "Needs you" item by its `key`
   (see `GET .../tasks/stack`'s `needs_you[].key`); currently only meaningful for
   `builtin-failures` items.
-- `GET /api/projects/{name}/loop/status`, `POST /loop/stop`, `POST /trigger` — loop control.
-- `GET /api/projects/{name}/loop/occupancy`, `GET /api/projects/occupancy` — concurrency
-  slots and queue depth, per-project and all-projects.
-- `GET /api/projects/{name}/usage` — token burn rate and 24h totals.
+- `POST /api/projects/{name}/trigger` — starts the project's orchestration loop.
 - `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` — run detail (steps, child runs,
   container state, per-agent token totals, `container_starts` start-up timings, prompt file/git revision) and live SSE log
   streaming.
@@ -426,16 +422,9 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/activity` — the activity ticker/stream (see Foot bar above), filtered by
   `?project=<slug>` (all projects when omitted; `_system` for just the synthetic System
   project) and `?failures_only=1`, paged via `?before=<cursor>&limit=<n>`.
-- `GET /api/projects/{name}/intent/...` — intent requirements, domains, and scan control.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
   workflow structure and step content.
-- `GET /api/projects/{name}/containers`, `DELETE .../containers`, `DELETE /api/runs/{id}/container` —
-  per-task retained-container listing (with size/age), project-scoped clean-up, and
-  per-container delete.
-- `GET /api/projects/{name}/ledger` — pass rate over time, mean attempts/tokens to
-  success, per-prompt-file revision outcomes, and requirement-injection
-  cross-references; `backfill_pending: true` while the historical
-  prompt-revision backfill hasn't reached this project yet.
+- `DELETE /api/runs/{id}/container` — deletes the retained container of one run.
 
 These are unchanged by the console-shell rework; only the HTML pages that used to render
 around them were replaced.

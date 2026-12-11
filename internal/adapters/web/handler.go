@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -24,11 +23,9 @@ import (
 
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/builtin"
-	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/durationfmt"
-	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/project"
@@ -120,12 +117,6 @@ func WithPurgeProjectFunc(fn func(ctx context.Context, projectDir string) (int64
 // WithStopRunFunc sets the function used to stop all active runs for a task.
 func WithStopRunFunc(fn func(ctx context.Context, taskID string) error) HandlerOption {
 	return func(h *Handler) { h.stopRunFn = fn }
-}
-
-// WithScanFunc sets the function used to dispatch an intent-scan for a project,
-// returning the dispatched run ID.
-func WithScanFunc(fn func(ctx context.Context, projectDir string) (string, error)) HandlerOption {
-	return func(h *Handler) { h.scanFn = fn }
 }
 
 // WithActivityStore sets the store backing the activity ticker/stream API
@@ -233,9 +224,7 @@ type OccupancySlot struct {
 	Index       int    `json:"index"`
 	RunID       string `json:"run_id"`
 	TaskID      string `json:"task_id,omitempty"`
-	AttemptID   string `json:"attempt_id,omitempty"`
 	CurrentStep string `json:"current_step,omitempty"`
-	StartedAt   string `json:"started_at"`
 }
 
 // QueuedItem describes a task or run waiting for a concurrency slot. Reason
@@ -248,34 +237,17 @@ type QueuedItem struct {
 	Since  string `json:"since"`
 }
 
-// PollItem describes a poll step currently being driven asynchronously —
-// parked, not holding a concurrency slot.
-type PollItem struct {
-	RunID      string `json:"run_id"`
-	Step       string `json:"step"`
-	LastPollAt string `json:"last_poll_at"`
-	PollCount  int    `json:"poll_count"`
-}
-
 // LoopOccupancy summarizes a project's orchestration loop concurrency-slot
-// usage for the GET /api/projects/{name}/loop/occupancy endpoint.
+// usage.
 type LoopOccupancy struct {
 	MaxConcurrency int             `json:"max_concurrency"`
 	Slots          []OccupancySlot `json:"slots"`
 	Queued         []QueuedItem    `json:"queued"`
-	Polls          []PollItem      `json:"polls"`
 }
 
-// ProjectOccupancy is a cheap per-project rollup for a dashboard tab bar.
-// AttentionCount is read from the attention cache (see
-// internal/attention.Cache), never computed on this request path.
+// ProjectOccupancy identifies a project known to the daemon.
 type ProjectOccupancy struct {
-	ProjectDir     string `json:"project_dir"`
-	Name           string `json:"name"`
-	Running        int    `json:"running"`
-	Queued         int    `json:"queued"`
-	Health         string `json:"health"`
-	AttentionCount int    `json:"attention_count"`
+	ProjectDir string `json:"project_dir"`
 }
 
 // OccupancyProvider retrieves loop occupancy data across projects, backed by
@@ -286,7 +258,7 @@ type OccupancyProvider interface {
 	// LoopOccupancySnapshot returns the occupancy detail for a single
 	// project's orchestration loop. ok is false when no loop is active.
 	LoopOccupancySnapshot(projectDir string) (occupancy LoopOccupancy, ok bool)
-	// AllLoopOccupancy returns the per-project summary across all projects.
+	// AllLoopOccupancy returns every project, with or without an active loop.
 	AllLoopOccupancy() []ProjectOccupancy
 }
 
@@ -312,7 +284,6 @@ type Handler struct {
 	stopLoopFn        func(ctx context.Context, projectDir string) error
 	purgeProjectFn    func(ctx context.Context, projectDir string) (int64, error)
 	stopRunFn         func(ctx context.Context, taskID string) error
-	scanFn            func(ctx context.Context, projectDir string) (string, error)
 	getThreadFn       GetThreadFunc           // resolves a help thread for the parked-run pane
 	replyThreadFn     ReplyThreadFunc         // posts a reply to a help thread; same path as `cloche threads reply`
 	signalTokens      *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
@@ -322,7 +293,7 @@ type Handler struct {
 	draSecret         []byte                  // enables /api/dra/... when non-empty; see WithDRAAccess
 	askHelpFn         AskHelpFunc             // handles ask_user tool calls on /mcp
 	mcpKeepalive      time.Duration           // SSE keepalive interval for blocking /mcp tool calls; 0 = default
-	history           *promptrev.HistoryCache // per-file git history cache for the ledger view
+	history           *promptrev.HistoryCache // per-file git history cache for the Trends page
 	samples           ports.HistoryStore      // engine and host samples for Trends; nil = none
 	thresholds        TrendsThresholds        // see WithTrendsThresholds
 	statusRuns        StatusRunsProvider      // optional override of the Status page data (tests)
@@ -416,17 +387,11 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/runs/{id}/branch", h.handleAPIRunBranch)
 	h.route("GET /api/runs/{id}/diff", h.handleAPIRunDiff)
 	h.route("GET /api/runs/{id}/console", h.handleAPIRunConsole)
-	h.route("GET /api/projects/{name}/containers", h.handleAPIProjectContainers)
-	h.route("DELETE /api/projects/{name}/containers", h.handleAPIDeleteProjectContainers)
-	h.route("DELETE /api/containers", h.handleAPIDeleteAllContainers)
-	h.route("GET /api/projects/{name}/usage", h.handleAPIProjectUsage)
-	h.route("GET /api/projects/{name}/info/prompt-diff", h.handleAPIPromptDiff)
 	h.route("GET /api/projects/{name}/workflows", h.handleAPIWorkflows)
 	h.route("GET /api/projects/{name}/workflows/{workflow}/steps/{step}/content", h.handleAPIStepContent)
 	h.route("GET /api/projects/{name}/tasks", h.handleAPITasks)
 	h.route("GET /api/projects/{name}/tasks/stack", h.handleAPITaskStack)
 	h.route("GET /api/projects/{name}/tasks/{taskId}/attempts", h.handleAPITaskAttempts)
-	h.route("GET /api/projects/{name}/ledger", h.handleAPILedger)
 	h.route("GET /api/activity", h.handleAPIActivity)
 	h.route("GET /api/recent-runs", h.handleAPIRecentRuns)
 	h.route("POST /api/projects/{name}/tasks/create", h.handleAPITrackerPhase("create-task"))
@@ -442,17 +407,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("POST /api/projects/{name}/questions/read", h.handleAPIQuestionsRead)
 	h.route("GET /api/projects/{name}/questions/guide", h.handleAPIQuestionsGuide)
 	h.route("POST /api/projects/{name}/trigger", h.handleAPITriggerOrchestrator)
-	h.route("GET /api/projects/{name}/loop/status", h.handleAPILoopStatus)
-	h.route("POST /api/projects/{name}/loop/stop", h.handleAPILoopStop)
 	h.route("DELETE /api/projects/{name}", h.handleAPIPurgeProject)
-	h.route("GET /api/projects/{name}/loop/occupancy", h.handleAPILoopOccupancy)
-	h.route("GET /api/projects/occupancy", h.handleAPIProjectsOccupancy)
-	h.route("GET /api/projects/{name}/intent/requirements", h.handleAPIIntentRequirementsList)
-	h.route("PATCH /api/projects/{name}/intent/requirements", h.handleAPIIntentRequirementsPatch)
-	h.route("GET /api/projects/{name}/intent/domains", h.handleAPIIntentDomainsGet)
-	h.route("PUT /api/projects/{name}/intent/domains", h.handleAPIIntentDomainsPut)
-	h.route("POST /api/projects/{name}/intent/scan", h.handleAPIIntentScan)
-	h.route("GET /api/projects/{name}/intent/doc", h.handleAPIIntentDoc)
 	h.route("GET /api/runs/{id}/logs", h.handleAPILogs)
 	h.route("GET /api/runs/{id}/stream", h.handleAPIStream)
 	h.route("GET /api/attempts/{id}/stream", h.handleAPIAttemptStream)
@@ -950,7 +905,7 @@ func (h *Handler) handleAPIProjects(w http.ResponseWriter, r *http.Request) {
 		Total  int    `json:"total"`
 	}
 	// apiRepository is one [[repositories]] entry declared in a project's
-	// .cloche/config.toml, as surfaced to the console tab bar so it can
+	// .cloche/config.toml, as surfaced to the Tasks tab so it can
 	// decide whether to render the repo sub-tab row (see docs/design/
 	// console-repo-grouping-mock.html, option 1) — only projects declaring
 	// more than one repository get one.
@@ -966,10 +921,8 @@ func (h *Handler) handleAPIProjects(w http.ResponseWriter, r *http.Request) {
 		ActiveCount         int       `json:"active_count"`
 		AttentionCount      int       `json:"attention_count"`
 		AttentionComputedAt string    `json:"attention_computed_at"`
-		// LoopRunning and LatestRunAt are cheap fields (derived from data
-		// already fetched for health/active_count) that the console tab bar
-		// uses to decide which idle projects still deserve a visible tab
-		// instead of folding into "More" — see the fold rule in console.js.
+		// LoopRunning and LatestRunAt are cheap: they come from data already
+		// fetched for health and active_count.
 		LoopRunning bool   `json:"loop_running"`
 		LatestRunAt string `json:"latest_run_at"`
 		// Repositories lists every [[repositories]] entry declared for this
@@ -1352,156 +1305,6 @@ func (h *Handler) handleAPIDeleteContainer(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-// handleAPIDeleteProjectContainers mass-deletes all retained/exited containers for a project.
-func (h *Handler) handleAPIDeleteProjectContainers(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-
-	mgr, ok := h.container.(ContainerManager)
-	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "container management not available"})
-		return
-	}
-
-	runs, err := h.store.ListRunsByProject(r.Context(), dir, time.Time{})
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "failed to list runs"})
-		return
-	}
-
-	deleted, errs := h.removeContainers(r.Context(), mgr, runs)
-
-	w.Header().Set("Content-Type", "application/json")
-	resp := map[string]any{"deleted": deleted}
-	if len(errs) > 0 {
-		resp["errors"] = errs
-	}
-	json.NewEncoder(w).Encode(resp)
-}
-
-// apiContainerEntry describes one retained container for the Containers view.
-type apiContainerEntry struct {
-	RunID        string `json:"run_id"`
-	WorkflowName string `json:"workflow_name"`
-	ContainerID  string `json:"container_id"`
-	State        string `json:"state"`
-	SizeBytes    int64  `json:"size_bytes,omitempty"`
-	AgeSeconds   int64  `json:"age_seconds"`
-}
-
-// apiContainerTaskGroup groups a task's retained containers together, since a
-// task can accumulate more than one kept container across attempts or child
-// (host-dispatched) container runs.
-type apiContainerTaskGroup struct {
-	TaskID     string              `json:"task_id"`
-	Title      string              `json:"title,omitempty"`
-	Containers []apiContainerEntry `json:"containers"`
-}
-
-// handleAPIProjectContainers lists all retained containers for a project,
-// grouped by task, with size (when the runtime supports ContainerSizer) and
-// age — backing the dashboard's Containers view.
-func (h *Handler) handleAPIProjectContainers(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-
-	runs, err := h.store.ListRunsByProject(r.Context(), dir, time.Time{})
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to list runs")
-		return
-	}
-
-	sizer, _ := h.container.(ports.ContainerSizer)
-
-	var order []string
-	groups := make(map[string]*apiContainerTaskGroup)
-	now := time.Now()
-	for _, run := range runs {
-		if !run.ContainerKept || run.ContainerID == "" {
-			continue
-		}
-
-		entry := apiContainerEntry{
-			RunID:        run.ID,
-			WorkflowName: run.WorkflowName,
-			ContainerID:  run.ContainerID,
-			State:        h.containerState(r.Context(), run),
-		}
-		age := run.StartedAt
-		if !run.CompletedAt.IsZero() {
-			age = run.CompletedAt
-		}
-		if !age.IsZero() {
-			entry.AgeSeconds = int64(now.Sub(age).Seconds())
-		}
-		if sizer != nil {
-			if size, err := sizer.ContainerSize(r.Context(), run.ContainerID); err == nil {
-				entry.SizeBytes = size
-			}
-		}
-
-		taskID := run.TaskID
-		if taskID == "" {
-			taskID = run.ID
-		}
-		g, seen := groups[taskID]
-		if !seen {
-			title := run.TaskTitle
-			if title == "" {
-				title = run.Title
-			}
-			g = &apiContainerTaskGroup{TaskID: taskID, Title: title}
-			groups[taskID] = g
-			order = append(order, taskID)
-		}
-		g.Containers = append(g.Containers, entry)
-	}
-
-	result := make([]apiContainerTaskGroup, 0, len(order))
-	for _, id := range order {
-		result = append(result, *groups[id])
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
-}
-
-// handleAPIDeleteAllContainers mass-deletes all retained/exited containers across all projects.
-func (h *Handler) handleAPIDeleteAllContainers(w http.ResponseWriter, r *http.Request) {
-	mgr, ok := h.container.(ContainerManager)
-	if !ok {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "container management not available"})
-		return
-	}
-
-	runs, err := h.store.ListRuns(r.Context(), time.Time{})
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "failed to list runs"})
-		return
-	}
-
-	deleted, errs := h.removeContainers(r.Context(), mgr, runs)
-
-	w.Header().Set("Content-Type", "application/json")
-	resp := map[string]any{"deleted": deleted}
-	if len(errs) > 0 {
-		resp["errors"] = errs
-	}
-	json.NewEncoder(w).Encode(resp)
 }
 
 // removeContainers stops and removes retained containers for the given runs,
@@ -2011,7 +1814,7 @@ const SystemProjectLabel = "System"
 // bookmarks keep working), and the synthetic SystemProjectSlug, which always
 // resolves to ProjectDir "" regardless of whether any project-less rows
 // currently exist (so a direct link never 404s out from under a client that
-// raced the tab bar's own visibility check). Returns (dir, slug, ok), where
+// raced the project list). Returns (dir, slug, ok), where
 // slug is always the current canonical slug for dir, suitable for building
 // further links. Writes a JSON error response if not found.
 func (h *Handler) resolveProjectDir(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -2124,142 +1927,6 @@ func (h *Handler) handleLegacyTaskRedirect(w http.ResponseWriter, r *http.Reques
 // handleLegacyFailedTasksRedirect redirects GET /failed-tasks to GET /.
 func (h *Handler) handleLegacyFailedTasksRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
-}
-
-// apiUsageSummary is the JSON representation of a per-agent usage summary.
-type apiUsageSummary struct {
-	AgentName    string  `json:"agent_name"`
-	InputTokens  int64   `json:"input_tokens"`
-	OutputTokens int64   `json:"output_tokens"`
-	TotalTokens  int64   `json:"total_tokens"`
-	BurnRate     float64 `json:"burn_rate"` // tokens/hour
-	// InFlight is true when this summary includes tokens streamed from a
-	// step that is still running; the console shows "~" before the burn
-	// rate when set.
-	InFlight bool `json:"in_flight,omitempty"`
-}
-
-// apiProjectUsage is the JSON response for /api/projects/{name}/usage.
-type apiProjectUsage struct {
-	BurnRate1h []apiUsageSummary `json:"burn_rate_1h"`
-	Totals24h  []apiUsageSummary `json:"totals_24h"`
-}
-
-func (h *Handler) handleAPIProjectUsage(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-
-	now := time.Now()
-
-	summaries1h, err := h.store.QueryUsage(r.Context(), ports.UsageQuery{
-		ProjectDir: dir,
-		Since:      now.Add(-1 * time.Hour),
-		Until:      now,
-	})
-	if err != nil {
-		summaries1h = nil
-	}
-
-	summaries24h, err := h.store.QueryUsage(r.Context(), ports.UsageQuery{
-		ProjectDir: dir,
-		Since:      now.Add(-24 * time.Hour),
-		Until:      now,
-	})
-	if err != nil {
-		summaries24h = nil
-	}
-
-	toAPI := func(ss []domain.UsageSummary) []apiUsageSummary {
-		out := make([]apiUsageSummary, len(ss))
-		for i, s := range ss {
-			out[i] = apiUsageSummary{
-				AgentName:    s.AgentName,
-				InputTokens:  s.InputTokens,
-				OutputTokens: s.OutputTokens,
-				TotalTokens:  s.TotalTokens,
-				BurnRate:     s.BurnRate,
-				InFlight:     s.InFlight,
-			}
-		}
-		return out
-	}
-
-	resp := apiProjectUsage{
-		BurnRate1h: toAPI(summaries1h),
-		Totals24h:  toAPI(summaries24h),
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
-}
-
-func (h *Handler) handleAPIPromptDiff(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	file := r.URL.Query().Get("file")
-	sha := r.URL.Query().Get("sha")
-	repo := r.URL.Query().Get("repo")
-	if sha == "" {
-		http.Error(w, "sha required", http.StatusBadRequest)
-		return
-	}
-
-	// Validate sha is alphanumeric to prevent injection
-	for _, c := range sha {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			http.Error(w, "invalid sha", http.StatusBadRequest)
-			return
-		}
-	}
-
-	gitDir := dir
-	if repo != "" {
-		resolved, ok := resolveRepoDir(dir, repo)
-		if !ok {
-			http.Error(w, "unknown repo", http.StatusNotFound)
-			return
-		}
-		gitDir = resolved
-	}
-
-	// file is optional: omitted (e.g. an intent requirement's commit
-	// provenance, which isn't tied to one file), the whole commit is shown.
-	var cmd *exec.Cmd
-	if file != "" {
-		cmd = exec.Command("git", "diff", sha+"^.."+sha, "--", file)
-	} else {
-		cmd = exec.Command("git", "show", sha)
-	}
-	cmd.Dir = gitDir
-	out, err := cmd.Output()
-	if err != nil {
-		http.Error(w, "diff not available", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write(out)
-}
-
-// resolveRepoDir resolves repoSubPath (a [[repositories]] entry's SubPath,
-// e.g. "repos/anarkana" — see config.ResolvedRepo) to that repository's
-// absolute working-tree directory within the project at projectDir. Returns
-// false if the project has no config.toml, or no configured repository
-// matches — repoSubPath is only ever compared against the known configured
-// set, never used to build a path directly, so it carries no traversal risk.
-func resolveRepoDir(projectDir, repoSubPath string) (string, bool) {
-	cfg, err := config.Load(projectDir)
-	if err != nil {
-		return "", false
-	}
-	for _, r := range cfg.ResolveRepositories(projectDir) {
-		if r.SubPath == repoSubPath {
-			return r.Path, true
-		}
-	}
-	return "", false
 }
 
 func (h *Handler) handleAPIWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -2586,42 +2253,9 @@ func (h *Handler) handleAPITriggerOrchestrator(w http.ResponseWriter, r *http.Re
 	json.NewEncoder(w).Encode(map[string]any{"status": "ok", "project": label, "dispatched": n})
 }
 
-// handleAPILoopStatus returns whether the orchestration loop is running for a project.
-func (h *Handler) handleAPILoopStatus(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	running := h.loopStatusFn != nil && h.loopStatusFn(dir)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"running": running})
-}
-
-// handleAPILoopStop stops the orchestration loop for a project.
-func (h *Handler) handleAPILoopStop(w http.ResponseWriter, r *http.Request) {
-	dir, label, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	if h.stopLoopFn == nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotImplemented)
-		json.NewEncoder(w).Encode(map[string]string{"error": "loop control not configured"})
-		return
-	}
-	if err := h.stopLoopFn(r.Context(), dir); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok", "project": label})
-}
-
 // handleAPIPurgeProject deletes every daemon record for a project so it
-// drops out of the tab strip. The daemon side refuses while the loop or a
-// run is active; the console asks for confirmation before calling this.
+// drops off the dashboard. The daemon side refuses while the loop or a
+// run is active; the project page asks for confirmation before calling this.
 func (h *Handler) handleAPIPurgeProject(w http.ResponseWriter, r *http.Request) {
 	dir, label, ok := h.resolveProjectDir(w, r)
 	if !ok {
@@ -2647,152 +2281,11 @@ func (h *Handler) handleAPIPurgeProject(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(map[string]any{"status": "ok", "project": label, "runs_deleted": deleted})
 }
 
-// handleAPILoopOccupancy returns the orchestration loop's concurrency-slot
-// occupancy for a project: busy slots, queued work, and asynchronously
-// driven polls. Cheap enough to poll every few seconds from a dashboard.
-func (h *Handler) handleAPILoopOccupancy(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	var occupancy LoopOccupancy
-	if h.occupancyProvider != nil {
-		occupancy, _ = h.occupancyProvider.LoopOccupancySnapshot(dir)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(occupancy)
-}
-
-// handleAPIProjectsOccupancy returns the all-projects occupancy summary for
-// a dashboard tab bar: per-project running/queued counts, health, and
-// attention count.
-func (h *Handler) handleAPIProjectsOccupancy(w http.ResponseWriter, r *http.Request) {
-	var summary []ProjectOccupancy
-	if h.occupancyProvider != nil {
-		summary = h.occupancyProvider.AllLoopOccupancy()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(summary)
-}
-
-// --- Intent API ---
-//
-// Backs the Project Detail page's Intent tab: requirements CRUD, the domain
-// map, and scan dispatch. The intent.Store handles dormancy (a project
-// without .cloche/intent/ returns empty results, never an error), so these
-// handlers never need to special-case a project that hasn't scanned yet.
-
+// writeJSONError replies with status and a JSON {"error": msg} body.
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
-}
-
-// apiScope is the JSON representation of an intent.Scope.
-type apiScope struct {
-	Level     string   `json:"level"`
-	Domains   []string `json:"domains,omitempty"`
-	Paths     []string `json:"paths,omitempty"`
-	Languages []string `json:"languages,omitempty"`
-}
-
-// apiProvenance is the JSON representation of an intent.Provenance, plus a
-// dashboard Link resolved to the right existing page for its Kind (run
-// transcripts -> Run Detail, task prompts -> Task Detail, commits -> inline
-// diff, docs -> raw content), empty when the ref can't be resolved to a link.
-type apiProvenance struct {
-	Kind        string `json:"kind"`
-	Ref         string `json:"ref"`
-	ExtractedAt string `json:"extracted_at,omitempty"`
-	ExtractedBy string `json:"extracted_by,omitempty"`
-	Link        string `json:"link,omitempty"`
-}
-
-// apiRequirement is the JSON representation of an intent.Requirement.
-type apiRequirement struct {
-	ID           string        `json:"id"`
-	Status       string        `json:"status"`
-	SupersededBy string        `json:"superseded_by,omitempty"`
-	Scope        apiScope      `json:"scope"`
-	Hints        []string      `json:"hints,omitempty"`
-	Confidence   string        `json:"confidence"`
-	UserEdited   bool          `json:"user_edited"`
-	Provenance   apiProvenance `json:"provenance"`
-	Statement    string        `json:"statement"`
-	Created      string        `json:"created,omitempty"`
-	Updated      string        `json:"updated,omitempty"`
-	NewSinceScan bool          `json:"new_since_scan,omitempty"`
-}
-
-// apiRequirementsResponse is the response body for GET .../intent/requirements.
-type apiRequirementsResponse struct {
-	Requirements  []apiRequirement `json:"requirements"`
-	LastScanAt    string           `json:"last_scan_at,omitempty"`
-	LastScanStats *apiScanStats    `json:"last_scan_stats,omitempty"`
-}
-
-// apiRepoStats is the JSON representation of an intent.RepoStats.
-type apiRepoStats struct {
-	Name        string `json:"name"`
-	DocsNew     int    `json:"docs_new"`
-	DocsChanged int    `json:"docs_changed"`
-	Commits     int    `json:"commits"`
-	CommitRange string `json:"commit_range,omitempty"`
-	Runs        int    `json:"runs"`
-	Bytes       int64  `json:"bytes"`
-}
-
-// apiScanStats is the JSON representation of an intent.ScanStats: the
-// Requirements view's meta line uses it to show how much material the last
-// scan collected, per repo, and to warn about a configured repo that
-// contributed nothing.
-type apiScanStats struct {
-	Repos []apiRepoStats `json:"repos,omitempty"`
-}
-
-func toAPIScanStats(s intent.ScanStats) *apiScanStats {
-	if len(s.Repos) == 0 {
-		return nil
-	}
-	out := &apiScanStats{Repos: make([]apiRepoStats, len(s.Repos))}
-	for i, r := range s.Repos {
-		out.Repos[i] = apiRepoStats{
-			Name:        r.Name,
-			DocsNew:     r.DocsNew,
-			DocsChanged: r.DocsChanged,
-			Commits:     r.Commits,
-			CommitRange: r.CommitRange,
-			Runs:        r.Runs,
-			Bytes:       r.Bytes,
-		}
-	}
-	return out
-}
-
-// apiDomain is the JSON representation of an intent.Domain.
-type apiDomain struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Paths       []string `json:"paths"`
-	UserEdited  bool     `json:"user_edited,omitempty"`
-}
-
-// apiDomainMap is the JSON representation of an intent.DomainMap.
-type apiDomainMap struct {
-	Version int         `json:"version"`
-	Domains []apiDomain `json:"domains"`
-}
-
-// apiRequirementPatch is the request body for PATCH .../intent/requirements.
-// Only present fields are applied; Statement/Scope/Hints edits set
-// user_edited (matching the CLI's `intent edit`), Status changes alone (the
-// table's status toggle) do not.
-type apiRequirementPatch struct {
-	ID        string    `json:"id"`
-	Statement *string   `json:"statement"`
-	Status    *string   `json:"status"`
-	Scope     *apiScope `json:"scope"`
-	Hints     *[]string `json:"hints"`
 }
 
 // apiTimeString formats t as RFC3339 UTC, or "" for the zero value.
@@ -2801,272 +2294,6 @@ func apiTimeString(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-// provenanceLink resolves a Requirement's provenance to a dashboard URL, or
-// "" when the kind has no linkable page (e.g. a manually added requirement).
-func provenanceLink(label string, p intent.Provenance) string {
-	if p.Ref == "" {
-		return ""
-	}
-	switch p.Kind {
-	case intent.ProvenanceTranscript:
-		return "/runs/" + url.PathEscape(p.Ref)
-	case intent.ProvenancePrompt:
-		return "/tasks/" + url.PathEscape(p.Ref)
-	case intent.ProvenanceCommit:
-		repo, sha := splitCommitRef(p.Ref)
-		link := "/api/projects/" + url.PathEscape(label) + "/info/prompt-diff?sha=" + url.QueryEscape(sha)
-		if repo != "" {
-			link += "&repo=" + url.QueryEscape(repo)
-		}
-		return link
-	case intent.ProvenanceDoc:
-		return "/api/projects/" + url.PathEscape(label) + "/intent/doc?path=" + url.QueryEscape(p.Ref)
-	default:
-		return ""
-	}
-}
-
-// splitCommitRef splits a commit provenance ref into its repo qualifier and
-// bare SHA. A ref of the form "<repo-subpath>@<sha>" (see
-// scan.CommitSource.Ref) yields both; a bare SHA (the project root, or any
-// legacy project with no [[repositories]] configured) yields repo == "".
-func splitCommitRef(ref string) (repo, sha string) {
-	if i := strings.LastIndex(ref, "@"); i >= 0 {
-		return ref[:i], ref[i+1:]
-	}
-	return "", ref
-}
-
-func toAPIScope(s intent.Scope) apiScope {
-	return apiScope{Level: string(s.Level), Domains: s.Domains, Paths: s.Paths, Languages: s.Languages}
-}
-
-func toAPIRequirement(req *intent.Requirement, label string, lastScanAt time.Time) apiRequirement {
-	return apiRequirement{
-		ID:           req.ID,
-		Status:       string(req.Status),
-		SupersededBy: req.SupersededBy,
-		Scope:        toAPIScope(req.Scope),
-		Hints:        req.Hints,
-		Confidence:   string(req.Confidence),
-		UserEdited:   req.UserEdited,
-		Provenance: apiProvenance{
-			Kind:        string(req.Provenance.Kind),
-			Ref:         req.Provenance.Ref,
-			ExtractedAt: apiTimeString(req.Provenance.ExtractedAt),
-			ExtractedBy: req.Provenance.ExtractedBy,
-			Link:        provenanceLink(label, req.Provenance),
-		},
-		Statement:    req.Body,
-		Created:      apiTimeString(req.Created),
-		Updated:      apiTimeString(req.Updated),
-		NewSinceScan: !lastScanAt.IsZero() && req.Created.After(lastScanAt),
-	}
-}
-
-func toAPIDomainMap(dm *intent.DomainMap) apiDomainMap {
-	out := apiDomainMap{Version: dm.Version, Domains: make([]apiDomain, len(dm.Domains))}
-	for i, d := range dm.Domains {
-		out.Domains[i] = apiDomain{Name: d.Name, Description: d.Description, Paths: d.Paths, UserEdited: d.UserEdited}
-	}
-	return out
-}
-
-// handleAPIIntentRequirementsList returns every requirement (all statuses;
-// the dashboard filters superseded/disabled client-side), newest-scan-aware.
-func (h *Handler) handleAPIIntentRequirementsList(w http.ResponseWriter, r *http.Request) {
-	dir, label, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	store := intent.NewStore(dir)
-
-	reqs, err := store.ListRequirements()
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	scanState, err := store.LoadScanState()
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	resp := apiRequirementsResponse{
-		Requirements:  make([]apiRequirement, len(reqs)),
-		LastScanAt:    apiTimeString(scanState.LastScanAt),
-		LastScanStats: toAPIScanStats(scanState.LastScanStats),
-	}
-	for i, req := range reqs {
-		resp.Requirements[i] = toAPIRequirement(req, label, scanState.LastScanAt)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
-}
-
-// handleAPIIntentRequirementsPatch updates one requirement (identified by
-// patch.ID in the body) and writes it back through the file store, so the
-// edit is visible in `git diff` like any other change.
-func (h *Handler) handleAPIIntentRequirementsPatch(w http.ResponseWriter, r *http.Request) {
-	dir, label, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-
-	var patch apiRequirementPatch
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if patch.ID == "" {
-		writeJSONError(w, http.StatusBadRequest, "id is required")
-		return
-	}
-
-	store := intent.NewStore(dir)
-	req, err := store.GetRequirement(patch.ID)
-	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	if patch.Statement != nil {
-		req.Body = *patch.Statement
-		req.UserEdited = true
-	}
-	if patch.Scope != nil {
-		req.Scope = intent.Scope{
-			Level:     intent.ScopeLevel(patch.Scope.Level),
-			Domains:   patch.Scope.Domains,
-			Paths:     patch.Scope.Paths,
-			Languages: patch.Scope.Languages,
-		}
-		req.UserEdited = true
-	}
-	if patch.Hints != nil {
-		req.Hints = *patch.Hints
-		req.UserEdited = true
-	}
-	if patch.Status != nil {
-		req.Status = intent.Status(*patch.Status)
-	}
-	req.Updated = time.Now().UTC()
-
-	if err := store.SaveRequirement(req); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	scanState, _ := store.LoadScanState()
-	var lastScanAt time.Time
-	if scanState != nil {
-		lastScanAt = scanState.LastScanAt
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(toAPIRequirement(req, label, lastScanAt))
-}
-
-// handleAPIIntentDomainsGet returns the project's domain map.
-func (h *Handler) handleAPIIntentDomainsGet(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	dm, err := intent.NewStore(dir).LoadDomains()
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(toAPIDomainMap(dm))
-}
-
-// handleAPIIntentDomainsPut replaces the project's domain map wholesale (the
-// domain map editor sends the full edited list back).
-func (h *Handler) handleAPIIntentDomainsPut(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-
-	var body apiDomainMap
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if body.Version == 0 {
-		body.Version = 1
-	}
-
-	dm := &intent.DomainMap{Version: body.Version, Domains: make([]intent.Domain, len(body.Domains))}
-	for i, d := range body.Domains {
-		dm.Domains[i] = intent.Domain{Name: d.Name, Description: d.Description, Paths: d.Paths, UserEdited: d.UserEdited}
-	}
-
-	store := intent.NewStore(dir)
-	if err := store.SaveDomains(dm); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(toAPIDomainMap(dm))
-}
-
-// handleAPIIntentScan dispatches an intent-scan run for the project (the
-// dashboard's "Scan now" button). Requires WithScanFunc to be configured;
-// the intent-scan workflow itself is defined at the project level (built-in
-// or overridden), same as `changelog`/`release`.
-func (h *Handler) handleAPIIntentScan(w http.ResponseWriter, r *http.Request) {
-	dir, label, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	if h.scanFn == nil {
-		writeJSONError(w, http.StatusNotImplemented, "intent scan not configured")
-		return
-	}
-	runID, err := h.scanFn(r.Context(), dir)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"status": "ok", "project": label, "run_id": runID})
-}
-
-// handleAPIIntentDoc serves the raw content of a doc-provenance file within
-// the project, for the requirements table's doc provenance link. path is
-// project-relative; traversal outside the project root is rejected.
-func (h *Handler) handleAPIIntentDoc(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	rel := r.URL.Query().Get("path")
-	if rel == "" {
-		http.Error(w, "path required", http.StatusBadRequest)
-		return
-	}
-
-	cleanDir := filepath.Clean(dir)
-	full := filepath.Join(cleanDir, filepath.Clean("/"+rel))
-	if full != cleanDir && !strings.HasPrefix(full, cleanDir+string(filepath.Separator)) {
-		http.Error(w, "invalid path", http.StatusBadRequest)
-		return
-	}
-
-	data, err := os.ReadFile(full)
-	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write(data)
 }
 
 // --- Template helpers ---

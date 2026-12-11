@@ -30,8 +30,8 @@ type RepoScanState struct {
 // were created by the most recent scan. Zero means no scan has run yet.
 //
 // LastScanStats records the per-repo collection counts from the most recent
-// collect-sources pass (root plus every configured repo), so the
-// Requirements view and `cloche intent scan` can show a thin scan is thin
+// collect-sources pass (root plus every configured repo), so
+// `cloche intent scan` can show a thin scan is thin
 // instead of looking identical to a rich one.
 type ScanState struct {
 	Repos         map[string]*RepoScanState `yaml:"repos,omitempty"`

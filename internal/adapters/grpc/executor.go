@@ -1383,8 +1383,7 @@ func taskTextForIntent(ctx context.Context, store ports.RunStore, projectDir, ta
 // host.Executor.recordPromptRevisionKV: it records which prompt file (if
 // any) this step's `prompt` config resolves to, and the git commit that
 // last touched it in the host project dir as of dispatch time, so the
-// ledger view can join container-step attempts to the prompt revision they
-// ran with. Best-effort: failures are silently skipped.
+// Run page can show the prompt revision a container step ran with. Best-effort: failures are silently skipped.
 func (d *DaemonExecutor) recordPromptRevisionKV(ctx context.Context, step *domain.Step, workflowName, hostRunID string) {
 	if d.store == nil || d.taskID == "" {
 		return

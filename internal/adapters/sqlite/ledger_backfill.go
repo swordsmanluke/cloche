@@ -19,8 +19,7 @@ const ledgerBackfillMigrationPrefix = "ledger-prompt-rev-backfill:"
 
 // LedgerBackfillPending reports whether the one-time historical
 // prompt-revision backfill (RunLedgerPromptRevisionBackfill) has not yet
-// finished sweeping projectDir, so the ledger handler can surface a
-// backfill_pending flag instead of blocking a request on it.
+// finished sweeping projectDir.
 func (s *Store) LedgerBackfillPending(ctx context.Context, projectDir string) (bool, error) {
 	var count int
 	err := s.write.QueryRowContext(ctx, `SELECT COUNT(*) FROM _migrations WHERE id = ?`,
@@ -36,11 +35,10 @@ func (s *Store) LedgerBackfillPending(ctx context.Context, projectDir string) (b
 // host.Executor.recordPromptRevisionKV and its DaemonExecutor counterpart)
 // to the prompt file/git-revision it ran with, writing the same
 // "<workflow>:<step>:prompt_file" / "prompt_rev" context_kv rows the live
-// path writes so the ledger handler's aggregation needs no special-casing.
+// path writes so readers need no special-casing.
 //
 // Intended to run once as a background goroutine at daemon start — never on
-// a request path (see internal/adapters/web/handler_ledger.go), with up to
-// parallel concurrent git subprocesses. Idempotent and resumable: an
+// a request path — with up to parallel concurrent git subprocesses. Idempotent and resumable: an
 // attempt that already has a recorded "*:prompt_rev" key (whether from the
 // live path or an earlier, interrupted sweep) is never reprocessed, and a
 // project is marked done in _migrations only once every attempt it had at

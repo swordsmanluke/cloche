@@ -1,0 +1,103 @@
+.container
+.badge-pending
+.badge-running
+.badge-succeeded
+.badge-cancelled
+.badge-stopped
+.runs-table
+.runs-table th
+.runs-table td
+.runs-table tr:hover
+.empty
+.health-dot
+.health-green
+.health-yellow
+.health-red
+.health-grey
+.health-blue
+.run-dot-cancelled
+.run-dot-pending
+.tab-bar
+.tab-bar:empty
+.tab-bar::-webkit-scrollbar
+.tab-bar::-webkit-scrollbar-track
+.tab-bar::-webkit-scrollbar-thumb
+.tab-btn
+.tab-btn:hover
+.tab-btn.tab-active
+.tab-sep
+#workflow-dag
+.drawer
+.drawer.drawer-open
+.drawer-header
+.drawer-close
+.drawer-close:hover
+.drawer-body
+.drawer-body pre
+.console-tabbar
+.console-brand
+.console-project-tabs
+.console-tab
+.console-tab:hover
+.console-tab-active
+.console-tab:focus-visible
+.console-more-btn:focus-visible
+.console-more-btn
+.console-more-btn:hover
+.console-menu-wrap
+.console-idle-menu
+.console-tools-menu
+.console-idle-menu .console-tab
+.console-idle-menu .console-tab:last-child
+.console-stale-hint
+.console-tools-btn
+.console-tools-btn:hover
+.console-tools-btn[aria-expanded="true"]
+.console-action-btn.console-action-danger
+.console-action-btn
+.console-action-btn:last-child
+.console-action-btn:hover
+.console-action-btn:disabled
+.console-instruments
+.console-instrument
+.console-instrument b
+.console-instrument b.ac
+.console-instrument b.on
+.console-instrument-toggle
+.console-instrument-toggle.on
+.console-instrument-toggle:hover
+.console-instrument-toggle:disabled
+.console-slots-pips
+.console-slots-pips i
+.console-slots-pips i.busy
+.console-slots-pips i:last-child
+.console-tab-skeleton
+.console-ledger-overlay
+.console-ledger-panel
+.console-ledger-header
+.console-ledger-header h2
+.console-ledger-body
+.console-ledger-section
+.console-ledger-section h3
+.console-ledger-stats
+.console-ledger-stat
+.console-ledger-stat-value
+.console-ledger-stat-label
+.console-ledger-table
+.console-ledger-table th
+.console-ledger-table td
+.console-ledger-file
+.console-ledger-file-path
+.console-ledger-comparison
+.console-ledger-mono
+.console-ledger-requirement-text
+.console-ledger-empty
+.console-view-overlay
+.console-view-panel
+.console-view-topbar
+.console-view-topbar h2
+.console-view-body
+.container-task-group
+.container-task-group-title
+.container-scan-status
+.rd .sec

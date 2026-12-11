@@ -76,7 +76,7 @@ func (s ScanStats) TotalBytes() int64 {
 }
 
 // EmptyRepoNames returns the names of every configured (non-root) repo that
-// contributed nothing to the scan, for the Requirements view's warning.
+// contributed nothing to the scan, for the summary's warning.
 func (s ScanStats) EmptyRepoNames() []string {
 	var names []string
 	for _, r := range s.Repos {

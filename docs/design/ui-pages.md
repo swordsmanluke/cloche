@@ -32,9 +32,7 @@ polling), Workflows is the System table's count, Modules counts the installed mo
 or task named `workflows` or `modules` cannot be opened as `/{project}/{name}`. The System
 pseudo-project (`/_system`) has the header and console only.
 
-**Tasks** (`templates/console.html`) is the console as before, without its project switcher,
-Tools menu, Workflows / Requirements / Containers / Ledger views (and their `w` `i` `c` `l`
-keys), loop/slots/queue/burn readouts, and the `Tab` project-switching key (CLOCHE-Q362, Q363).
+**Tasks** (`templates/console.html`) is the console's task stack, task detail and logs.
 
 **Workflows** (`templates/project_workflows.html`, `static/project-workflows.js`, graph layout
 from `static/console-dag.js`, always left to right) has the Container / Host / Modules toggle,
@@ -353,8 +351,7 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 - The System pseudo-project's console is at `/_system`. A project in a directory named
   `trends`, `system` or `_system` opens at `/{parent}--{name}`, so it cannot shadow a page
   (CLOCHE-Q308).
-- With the console's project switcher gone, `/_system` is reached only by its URL or a project
-  name on Status.
+- `/_system` is reached only by its URL or a project name on Status.
 
 ## Status page: Needs attention
 

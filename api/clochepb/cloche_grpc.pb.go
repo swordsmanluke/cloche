@@ -99,7 +99,7 @@ type ClocheServiceClient interface {
 	GetLoopOccupancy(ctx context.Context, in *GetLoopOccupancyRequest, opts ...grpc.CallOption) (*GetLoopOccupancyResponse, error)
 	// ListLoopOccupancy returns a cheap per-project summary (running count,
 	// queued count, health, attention count) across all known projects, for a
-	// dashboard tab bar polled every few seconds.
+	// dashboard to poll every few seconds.
 	ListLoopOccupancy(ctx context.Context, in *ListLoopOccupancyRequest, opts ...grpc.CallOption) (*ListLoopOccupancyResponse, error)
 	GetVersion(ctx context.Context, in *GetVersionRequest, opts ...grpc.CallOption) (*GetVersionResponse, error)
 	// Complete returns shell completion candidates for the given partial command line.
@@ -549,7 +549,7 @@ type ClocheServiceServer interface {
 	GetLoopOccupancy(context.Context, *GetLoopOccupancyRequest) (*GetLoopOccupancyResponse, error)
 	// ListLoopOccupancy returns a cheap per-project summary (running count,
 	// queued count, health, attention count) across all known projects, for a
-	// dashboard tab bar polled every few seconds.
+	// dashboard to poll every few seconds.
 	ListLoopOccupancy(context.Context, *ListLoopOccupancyRequest) (*ListLoopOccupancyResponse, error)
 	GetVersion(context.Context, *GetVersionRequest) (*GetVersionResponse, error)
 	// Complete returns shell completion candidates for the given partial command line.

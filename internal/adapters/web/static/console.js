@@ -39,9 +39,6 @@
     var TICKER_ENTRY_LIMIT = 8;
     // How often the project list is refreshed in the background.
     var PROJECTS_POLL_MS = 15000;
-    // Matches web.SystemProjectSlug, whose page lives at /_system. Unread here;
-    // kept because the /_system scenario in features/ checks for it.
-    var SYSTEM_PROJECT_SLUG = '_system';
 
     var state = {
         projects: [],

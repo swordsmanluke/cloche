@@ -1,7 +1,5 @@
-/* Dark-first single theme — the console shell is the only surface left, so
-   there's no light variant to preserve (see docs/plans for the console-shell
-   ticket). Palette and type match the reference mock
-   (docs/design/console-restructured-mock.html, selector .m5). */
+/* Dark single theme: there is no light variant. The Tasks tab's palette and
+   type match docs/design/console-restructured-mock.html (selector .m5). */
 @font-face {
     font-family: "IBM Plex Mono";
     font-style: normal;
@@ -95,28 +93,16 @@
     --fs-sm: 13px;
     --fs-md: 14px;
     --fs-lg: 16px;
-
-    --badge-pending-bg: var(--warn-bg);
-    --badge-pending-text: var(--warn-fg);
     --badge-running-bg: var(--info-bg);
     --badge-running-text: var(--info-fg);
-    --badge-succeeded-bg: var(--ok-bg);
-    --badge-succeeded-text: var(--ok-fg);
     --badge-failed-bg: var(--bad-bg);
     --badge-failed-text: var(--bad-fg);
-    --badge-cancelled-bg: var(--pnl2);
-    --badge-cancelled-text: var(--tx2);
-    --badge-stopped-bg: var(--pnl2);
-    --badge-stopped-text: var(--tx2);
-
-    --error-bg: var(--bad-bg);
     --error-border: var(--bad);
-    --error-text: var(--bad-fg);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 
-/* The overlays (help, activity, ledger, secondary view) are hidden with the
+/* The help and activity overlays are hidden with the
    HTML `hidden` attribute and shown by clearing it. Their class rules set
    `display: flex`, which would otherwise beat the browser's default
    `[hidden] { display: none }` and render every overlay at once. */
@@ -131,12 +117,6 @@ body {
     background: var(--bg);
     color: var(--tx);
     line-height: 1.45;
-}
-
-.container {
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: 0 1rem;
 }
 
 a { color: var(--ac); text-decoration: none; }
@@ -168,60 +148,16 @@ h2 {
     white-space: nowrap;
 }
 
-.badge-pending  { background: var(--badge-pending-bg);  color: var(--badge-pending-text); }
-.badge-running  { background: var(--badge-running-bg);  color: var(--badge-running-text); animation: pulse 2s infinite; }
-.badge-succeeded { background: var(--badge-succeeded-bg); color: var(--badge-succeeded-text); }
 .badge-failed   { background: var(--badge-failed-bg);   color: var(--badge-failed-text); }
-.badge-cancelled { background: var(--badge-cancelled-bg); color: var(--badge-cancelled-text); }
-.badge-stopped  { background: var(--badge-stopped-bg);  color: var(--badge-stopped-text); }
 
 @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.6; }
 }
 
-/* Tables */
-.runs-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--fs-md);
-}
-
-.runs-table th,
-.runs-table td {
-    padding: 0.5rem 0.75rem;
-    text-align: left;
-    border-bottom: 1px solid var(--ln);
-}
-
-.runs-table th {
-    background: var(--pnl);
-    font-weight: 600;
-    font-size: var(--fs-sm);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--mu);
-}
-
-.runs-table tr:hover { background: var(--pnl2); }
+/* Text */
 
 .mono { font-family: var(--mono); font-size: var(--fs-sm); }
-.empty { color: var(--tx2); text-align: center; padding: 2rem 0; }
-
-/* Health indicator dots */
-.health-dot {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    flex-shrink: 0;
-}
-
-.health-green  { background: var(--ok); }
-.health-yellow { background: var(--warn); }
-.health-red    { background: var(--bad); }
-.health-grey   { background: var(--mu); }
-.health-blue   { background: var(--run); animation: pulse 2s infinite; }
 
 /* Mini run history dots */
 .run-dot {
@@ -233,9 +169,7 @@ h2 {
 
 .run-dot-succeeded { background: var(--ok); }
 .run-dot-failed    { background: var(--bad); }
-.run-dot-cancelled { background: var(--mu); }
 .run-dot-running   { background: var(--run); animation: pulse 2s infinite; }
-.run-dot-pending   { background: var(--warn); }
 .run-dot-parked    { background: #a78bfa; }
 
 /* Action buttons */
@@ -385,61 +319,11 @@ h2 {
     border-top: 1px solid var(--ln);
 }
 
-/* Tabs */
-.tab-bar {
-    display: flex;
-    gap: 0;
-    border-bottom: 1px solid var(--ln);
-    margin-bottom: 1rem;
-    overflow-x: auto;
-    overflow-y: hidden;
-    flex-wrap: nowrap;
-    scrollbar-width: thin;
-}
-.tab-bar:empty {
-    display: none;
-}
-.tab-bar::-webkit-scrollbar { height: 6px; }
-.tab-bar::-webkit-scrollbar-track { background: transparent; }
-.tab-bar::-webkit-scrollbar-thumb { background: var(--ln); border-radius: 3px; }
-
-.tab-btn {
-    padding: 0.4rem 1rem;
-    font-family: var(--font);
-    font-size: var(--fs-md);
-    font-weight: 600;
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
-    color: var(--tx2);
-    cursor: pointer;
-    flex-shrink: 0;
-    white-space: nowrap;
-}
-
-.tab-btn:hover { color: var(--tx); }
-.tab-btn.tab-active { color: var(--ac); border-bottom-color: var(--ac); }
-
-.tab-sep {
-    align-self: center;
-    width: 1px;
-    height: 1rem;
-    margin: 0 0.25rem;
-    background: var(--ln);
-}
-
-/* DAG — palette follows the website mockup: purple agent, green script,
-   amber poll; muted edges. Layout lives in console-dag.js. */
+/* DAG: layout lives in console-dag.js. The Workflows tab's colours are under
+   .rd .pw-graph below.
+   TODO: the --dag-* colours used here and by .pw-poll/.pw-workflow are not
+   defined, so poll and workflow nodes and their swatches get no colour. */
 .dag-svg { display: block; }
-#workflow-dag {
-    overflow: auto;
-    --dag-edge: #9aa3b0;
-    --dag-agent-bg: #2d2757;   --dag-agent-ln: #8e7cf0;
-    --dag-script-bg: #123b30;  --dag-script-ln: #2fd0a0;
-    --dag-poll-bg: #4a350f;    --dag-poll-ln: #e0a020;
-    --dag-workflow-bg: #1f3347; --dag-workflow-ln: #5aa9ff;
-    --dag-pill-bg: #263040;    --dag-pill-ln: #8b95a5;
-}
 
 .dag-node-rect { fill: var(--dag-pill-bg); stroke: var(--dag-pill-ln); stroke-width: 1.5; }
 .dag-type-agent { fill: var(--dag-agent-bg); stroke: var(--dag-agent-ln); }
@@ -469,71 +353,9 @@ h2 {
 .dag-dest .dag-node-rect { stroke-dasharray: 5 3; }
 .dag-edge-label { font-family: var(--font); font-size: var(--fs-xs); fill: var(--dag-edge); }
 
-/* Drawer */
-.drawer {
-    position: fixed;
-    top: 0;
-    right: -420px;
-    width: 400px;
-    height: 100vh;
-    background: var(--pnl);
-    border-left: 1px solid var(--ln);
-    box-shadow: -4px 0 12px rgba(0,0,0,0.1);
-    transition: right 0.25s ease;
-    z-index: 100;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-}
-
-.drawer.drawer-open { right: 0; }
-
-.drawer-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--ln);
-    font-weight: 700;
-    font-size: var(--fs-lg);
-}
-
-.drawer-close {
-    background: none;
-    border: none;
-    font-size: var(--fs-lg);
-    cursor: pointer;
-    color: var(--tx2);
-    padding: 0 0.25rem;
-}
-
-.drawer-close:hover { color: var(--tx); }
-
-.drawer-body {
-    padding: 1rem;
-    overflow-y: auto;
-    flex: 1;
-}
-
-.drawer-body pre {
-    background: var(--bg);
-    border: 1px solid var(--ln);
-    border-radius: var(--radius);
-    padding: 0.75rem;
-    font-family: var(--mono);
-    font-size: var(--fs-sm);
-    max-height: 400px;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
 /* Responsive */
 @media (max-width: 768px) {
-    .runs-table { font-size: var(--fs-sm); }
-    .runs-table th, .runs-table td { padding: 0.4rem 0.5rem; }
     .log-viewer { max-height: 400px; }
-    .drawer { width: 100%; right: -100%; }
 }
 
 /* ===== Console shell ===== */
@@ -562,66 +384,6 @@ h2 {
     --d-row-gap: 0;
 }
 
-.console-tabbar {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    padding: 0;
-    background: var(--pnl);
-    border-bottom: 1px solid var(--ln);
-    position: relative;
-}
-
-.console-brand {
-    font-family: var(--font-sans);
-    font-weight: 800;
-    font-size: var(--fs-lg);
-    color: var(--tx);
-    padding: 0.5rem 0.9rem;
-    border-right: 1px solid var(--ln);
-    display: flex;
-    align-items: center;
-    white-space: nowrap;
-    flex: 0 0 auto;
-}
-
-.console-project-tabs {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    overflow-x: auto;
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.console-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.5rem 0.8rem;
-    border: 0;
-    border-right: 1px solid var(--ln);
-    border-radius: 0;
-    background: transparent;
-    color: var(--tx2);
-    font: inherit;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-    white-space: nowrap;
-    flex: 0 0 auto;
-}
-
-.console-tab:hover { color: var(--tx); background: var(--pnl2); }
-
-.console-tab-active {
-    color: var(--tx);
-    font-weight: 600;
-    background: var(--bg);
-    box-shadow: inset 0 2px 0 var(--ac);
-}
-
-.console-tab:focus-visible,
-.console-more-btn:focus-visible,
 .console-stack-row:focus-visible,
 .btn:focus-visible {
     outline: 2px solid var(--ac);
@@ -646,174 +408,11 @@ h2 {
     font-variant-numeric: tabular-nums;
 }
 
-.console-more-btn {
-    display: inline-flex;
-    align-items: center;
-    background: transparent;
-    border: 0;
-    border-right: 1px solid var(--ln);
-    border-radius: 0;
-    color: var(--tx2);
-    padding: 0.5rem 0.8rem;
-    font: inherit;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-    white-space: nowrap;
-    flex: 0 0 auto;
-}
-
-.console-more-btn:hover { color: var(--tx); background: var(--pnl2); }
-
-.console-menu-wrap {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-}
-
-.console-idle-menu,
-.console-tools-menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: auto;
-    margin-top: 0.25rem;
-    background: var(--pnl2);
-    border: 1px solid var(--ln);
-    border-radius: var(--radius);
-    display: flex;
-    flex-direction: column;
-    padding: 0.25rem;
-    z-index: 20;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-
-.console-idle-menu {
-    min-width: 180px;
-}
-
-.console-idle-menu .console-tab {
-    justify-content: flex-start;
-    border-right: 0;
-    border-bottom: 1px solid var(--ln);
-}
-
-.console-idle-menu .console-tab:last-child { border-bottom: 0; }
-
-.console-stale-hint {
-    padding: 0 0.6rem;
-}
-
-.console-tools-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    background: transparent;
-    border: 0;
-    border-left: 1px solid var(--ln);
-    border-radius: 0;
-    color: var(--tx2);
-    padding: 0.3rem 0.8rem;
-    font: inherit;
-    font-size: var(--fs-sm);
-    cursor: pointer;
-    white-space: nowrap;
-    flex: 0 0 auto;
-}
-
-.console-tools-btn:hover,
-.console-tools-btn[aria-expanded="true"] { color: var(--tx); background: var(--pnl2); }
-
-.console-tools-menu {
-    min-width: 160px;
-}
-
-.console-action-btn.console-action-danger {
-    color: var(--error-text);
-    border-top: 1px solid var(--ln);
-    margin-top: 0.25rem;
-}
-
-.console-action-btn {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    width: 100%;
-    padding: 0.4rem 0.6rem;
-    border: 0;
-    border-bottom: 1px solid var(--ln);
-    border-radius: 0;
-    background: transparent;
-    color: var(--tx2);
-    font: inherit;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-    white-space: nowrap;
-    text-align: left;
-}
-
-.console-action-btn:last-child { border-bottom: 0; }
-.console-action-btn:hover { color: var(--tx); background: var(--pnl3); }
-.console-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/* Quiet right-hand cluster for the daemon instruments (loop / slots / queue
-   / burn) — the only text in the tab bar that sits on --pnl2, set off from
-   the rest of the strip by a hairline. */
-.console-instruments {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 1.1rem;
-    padding: 0 0.9rem;
-    font-size: var(--fs-xs);
-    color: var(--mu);
-    background: var(--pnl2);
-    border-left: 1px solid var(--ln);
-    flex: 0 0 auto;
-}
-
-.console-instrument { white-space: nowrap; }
-.console-instrument b { color: var(--tx); font-weight: 500; font-variant-numeric: tabular-nums; }
-.console-instrument b.ac { color: var(--ac); }
-.console-instrument b.on { color: var(--ok); }
-
-.console-instrument-toggle {
-    background: transparent;
-    border: 0;
-    padding: 0;
-    font: inherit;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-    color: var(--tx);
-    cursor: pointer;
-}
-
-.console-instrument-toggle.on { color: var(--ok); }
-.console-instrument-toggle:hover { text-decoration: underline; }
-.console-instrument-toggle:disabled { opacity: 0.6; cursor: not-allowed; text-decoration: none; }
-
-.console-slots-pips {
-    display: inline-flex;
-    align-items: center;
-    vertical-align: -1px;
-}
-
-.console-slots-pips i {
-    display: inline-block;
-    width: 8px;
-    height: 12px;
-    margin-right: 2px;
-    background: var(--ln);
-    font-style: normal;
-}
-
-.console-slots-pips i.busy { background: var(--ac); }
-.console-slots-pips i:last-child { margin-right: 0; }
-
 /* Repo sub-tab row — see docs/design/console-repo-grouping-mock.html,
    option 1. Rendered only for a project with more than one configured
    repository; a legacy/single-repo project's console.js leaves this
-   `hidden`, so the body grid drops straight from .console-tabbar to
-   .console-body exactly as it did before this row existed. */
+   `hidden`, so .console-body
+   sits directly under the project header. */
 .console-subtabs {
     display: flex;
     align-items: stretch;
@@ -1003,28 +602,6 @@ h2 {
 
 .console-stack-loading { font-style: italic; }
 
-.console-tab-skeleton {
-    width: 5.5rem;
-    height: 2rem;
-    background: var(--pnl2);
-    opacity: 0.5;
-    border: 0;
-    border-right: 1px solid var(--ln);
-    border-radius: 0;
-    animation: console-skeleton-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes console-skeleton-pulse {
-    0%, 100% { opacity: 0.4; }
-    50% { opacity: 0.8; }
-}
-
-.console-stale-hint {
-    font-size: var(--fs-xs);
-    color: var(--tx2);
-    white-space: nowrap;
-}
-
 .console-load-earlier {
     width: 100%;
     margin-top: 0.5rem;
@@ -1093,8 +670,7 @@ h2 {
     white-space: nowrap;
 }
 
-/* Also used by the workflow step drawer (openStepDrawer) — a plain
-   two-column key/value list, keys in --mu, values in the block's inherited
+/* A plain two-column key/value list, keys in --mu, values in the block's inherited
    --tx text color. #console-facts-block (the merged facts+retry/timing
    block in the task-detail header) layers padding/border on top of this;
    see below. */
@@ -1669,73 +1245,6 @@ h2 {
 
 .console-activity-empty { color: var(--tx2); padding: 0.5rem 0.1rem; }
 
-.console-ledger-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 50;
-}
-
-.console-ledger-panel {
-    background: var(--pnl);
-    border: 1px solid var(--ln);
-    border-radius: var(--radius);
-    padding: 1.25rem;
-    width: calc(100vw - 2.5rem);
-    height: calc(100vh - 2.5rem);
-    display: flex;
-    flex-direction: column;
-}
-
-.console-ledger-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 0.75rem;
-}
-.console-ledger-header h2 { margin: 0; font-size: var(--fs-lg); }
-
-.console-ledger-body {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    border-top: 1px solid var(--ln);
-    padding-top: 0.75rem;
-}
-
-.console-ledger-section { margin-bottom: 1.5rem; }
-.console-ledger-section h3 { margin: 0 0 0.5rem; font-size: var(--fs-lg); }
-
-.console-ledger-stats { display: flex; gap: 1rem; margin-bottom: 0.75rem; }
-.console-ledger-stat {
-    background: var(--bg-inset, rgba(255, 255, 255, 0.03));
-    border: 1px solid var(--ln);
-    border-radius: var(--radius);
-    padding: 0.5rem 0.85rem;
-    flex: 1 1 0;
-}
-.console-ledger-stat-value { font-size: var(--fs-lg); font-weight: 600; }
-.console-ledger-stat-label { color: var(--mu); font-size: var(--fs-xs); }
-
-.console-ledger-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); margin-bottom: 0.5rem; }
-.console-ledger-table th, .console-ledger-table td {
-    text-align: left;
-    padding: 0.3rem 0.5rem;
-    border-bottom: 1px solid var(--ln);
-}
-.console-ledger-table th { color: var(--mu); font-weight: 500; }
-
-.console-ledger-file { margin-bottom: 1rem; }
-.console-ledger-file-path { font-family: var(--mono); font-size: var(--fs-md); margin-bottom: 0.25rem; }
-.console-ledger-comparison { color: var(--tx2); font-size: var(--fs-sm); margin-bottom: 0.35rem; }
-.console-ledger-mono { font-family: var(--mono); }
-.console-ledger-requirement-text { color: var(--tx2); font-size: var(--fs-sm); margin-top: 0.15rem; }
-
-.console-ledger-empty { color: var(--tx2); padding: 0.5rem 0.1rem; }
-
 .console-help-overlay {
     position: fixed;
     inset: 0;
@@ -1781,71 +1290,8 @@ h2 {
     .console-keys span:nth-child(n+3) { display: none; }
 }
 
-/* ===== Secondary views (Workflows / Intent / Containers) ===== */
-
-.console-view-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 40;
-}
-
-.console-view-panel {
-    background: var(--bg);
-    border: 1px solid var(--ln);
-    border-radius: var(--radius);
-    width: calc(100vw - 2.5rem);
-    height: calc(100vh - 2.5rem);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-}
-
 @media (min-width: 1024px) {
-    .console-activity-panel,
-    .console-ledger-panel,
-    .console-view-panel { width: calc(100vw - 4rem); height: calc(100vh - 4rem); }
-}
-
-.console-view-topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--ln);
-    background: var(--pnl);
-}
-
-.console-view-topbar h2 { margin: 0; font-size: var(--fs-lg); }
-
-.console-view-body {
-    padding: 1.25rem;
-    overflow: auto;
-    flex: 1 1 auto;
-}
-
-/* Containers view */
-
-.container-task-group { margin-bottom: 1.25rem; }
-
-.container-task-group-title {
-    font-size: var(--fs-md);
-    font-weight: 700;
-    color: var(--mu);
-    margin: 0 0 0.4rem;
-}
-
-.container-scan-status {
-    margin-top: 0.5rem;
-    font-size: var(--fs-md);
-    color: var(--tx2);
-}
-
-@media (max-width: 768px) {
-    .console-view-panel { width: 100vw; height: 100vh; border-radius: 0; }
+    .console-activity-panel { width: calc(100vw - 4rem); height: calc(100vh - 4rem); }
 }
 
 /* ---------- Redesign pages ----------
@@ -2173,7 +1619,6 @@ h2 {
 /* Status page: Needs attention panel (docs/design/web-redesign.md, Status 2).
    Pill column 132px | title and reason | age | actions. Below 720px the row
    stacks, so the panel never needs to scroll sideways. */
-.rd .sec { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
 .rd .sec-count { margin-left: 6px; color: var(--mu); font-weight: 400; }
 
 .rd .attn-row {

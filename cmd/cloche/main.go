@@ -1188,7 +1188,7 @@ func cmdListRuns(ctx context.Context, client pb.ClocheServiceClient, all bool, p
 			runType = "host"
 		}
 		// ORIGIN distinguishes an explicit dispatch (cloche run/resume, cloche
-		// intent scan, dashboard "Scan now") from the orchestration loop or an
+		// intent scan) from the orchestration loop or an
 		// automated trigger (e.g. the post-task intent-scan trigger), and flags
 		// built-in workflow runs (e.g. intent-scan) so they aren't mistaken for
 		// project-defined workflows.

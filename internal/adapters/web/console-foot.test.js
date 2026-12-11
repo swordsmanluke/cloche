@@ -55,7 +55,7 @@ function installFakeEventSource(window) {
 
 // installTestShims patches things jsdom doesn't implement (scrollIntoView,
 // called whenever a stack row is selected) and makes window.close() clear
-// every setInterval the app registered (stack/instruments/ticker polling) —
+// every setInterval the app registered (stack/ticker polling) —
 // otherwise a timer can fire after the test's window/document is gone,
 // which the test runner blames on whatever test happens to be running then.
 function installTestShims(window) {

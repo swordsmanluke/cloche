@@ -26,9 +26,8 @@ import (
 
 // mockContainerManager implements ContainerManager for testing.
 type mockContainerManager struct {
-	containers map[string]bool  // containerID -> exists
-	running    map[string]bool  // containerID -> running
-	sizes      map[string]int64 // containerID -> size in bytes
+	containers map[string]bool // containerID -> exists
+	running    map[string]bool // containerID -> running
 	removed    []string
 	stopped    []string
 }
@@ -37,17 +36,7 @@ func newMockContainerManager() *mockContainerManager {
 	return &mockContainerManager{
 		containers: map[string]bool{},
 		running:    map[string]bool{},
-		sizes:      map[string]int64{},
 	}
-}
-
-// ContainerSize satisfies ports.ContainerSizer so tests can exercise the
-// Containers view's size column without a real Docker daemon.
-func (m *mockContainerManager) ContainerSize(_ context.Context, containerID string) (int64, error) {
-	if !m.containers[containerID] {
-		return 0, fmt.Errorf("container %s: %w", containerID, ports.ErrContainerNotFound)
-	}
-	return m.sizes[containerID], nil
 }
 
 func (m *mockContainerManager) Logs(_ context.Context, containerID string) (string, error) {
@@ -624,7 +613,7 @@ func TestAPIProjects_ActiveCountIncludesWaitingRun(t *testing.T) {
 	h, store := setupHandler(t)
 
 	// A project whose only run is "waiting" (parked at a poll step) must
-	// still count as active — it must not fold into "More" on the tab bar.
+	// still count as active.
 	run := domain.NewRun("waiting-only", "develop")
 	run.ProjectDir = "/home/user/gamma"
 	run.Start()
@@ -1096,94 +1085,34 @@ func TestAPIStopRun_NoManager(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestAPIDeleteProjectContainers_Success(t *testing.T) {
+func TestSystemDeleteProjectContainers_OnlyKeptContainersOfThatProject(t *testing.T) {
 	h, store, mgr := setupHandlerWithContainerManager(t)
 	seedRunWithContainer(t, store, mgr, "run-pd1", "develop", "/home/user/alpha", "cid-pd1", true)
-	seedRunWithContainer(t, store, mgr, "run-pd2", "develop", "/home/user/alpha", "cid-pd2", true)
+	seedRunWithContainer(t, store, mgr, "run-pd2", "develop", "/home/user/alpha", "cid-pd2", false) // not kept
 	seedRunWithContainer(t, store, mgr, "run-pd3", "deploy", "/home/user/beta", "cid-pd3", true)
 
-	req := httptest.NewRequest("DELETE", "/api/projects/alpha/containers", nil)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
+	h.ServeHTTP(w, httptest.NewRequest("DELETE", "/system/projects/alpha/containers", nil))
 
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(2), resp["deleted"])
-
-	// Verify containers were removed
-	assert.Contains(t, mgr.removed, "cid-pd1")
-	assert.Contains(t, mgr.removed, "cid-pd2")
-	assert.NotContains(t, mgr.removed, "cid-pd3")
-
-	// Verify runs updated
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"cid-pd1"}, mgr.removed)
 	run1, _ := store.GetRun(context.Background(), "run-pd1")
 	assert.False(t, run1.ContainerKept)
-	run2, _ := store.GetRun(context.Background(), "run-pd2")
-	assert.False(t, run2.ContainerKept)
-	// beta run unchanged
 	run3, _ := store.GetRun(context.Background(), "run-pd3")
 	assert.True(t, run3.ContainerKept)
 }
 
-func TestAPIDeleteProjectContainers_StopsRunning(t *testing.T) {
+func TestSystemDeleteContainer_StopsRunningFirst(t *testing.T) {
 	h, store, mgr := setupHandlerWithContainerManager(t)
 	seedRunWithContainer(t, store, mgr, "run-pdr1", "develop", "/home/user/alpha", "cid-pdr1", true)
-	mgr.running["cid-pdr1"] = true // mark as running
+	mgr.running["cid-pdr1"] = true
 
-	seedRunWithContainer(t, store, mgr, "run-pdr2", "develop", "/home/user/alpha", "cid-pdr2", true)
-
-	req := httptest.NewRequest("DELETE", "/api/projects/alpha/containers", nil)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
+	h.ServeHTTP(w, httptest.NewRequest("DELETE", "/system/containers/cid-pdr1", nil))
 
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(2), resp["deleted"])
-
-	// Running container was stopped then removed
-	assert.Contains(t, mgr.stopped, "cid-pdr1")
-	assert.Contains(t, mgr.removed, "cid-pdr1")
-	assert.Contains(t, mgr.removed, "cid-pdr2")
-}
-
-func TestAPIDeleteProjectContainers_SkipsNonKept(t *testing.T) {
-	h, store, mgr := setupHandlerWithContainerManager(t)
-	seedRunWithContainer(t, store, mgr, "run-pdk1", "develop", "/home/user/alpha", "cid-pdk1", false) // not kept
-
-	req := httptest.NewRequest("DELETE", "/api/projects/alpha/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(0), resp["deleted"])
-}
-
-func TestAPIDeleteProjectContainers_NoManager(t *testing.T) {
-	h, store := setupHandler(t)
-	seedRunWithProject(t, store, "run-pdnm", "develop", domain.RunStateSucceeded, "/home/user/alpha")
-
-	req := httptest.NewRequest("DELETE", "/api/projects/alpha/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestAPIDeleteProjectContainers_ProjectNotFound(t *testing.T) {
-	h, _, _ := setupHandlerWithContainerManager(t)
-
-	req := httptest.NewRequest("DELETE", "/api/projects/nonexistent/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"cid-pdr1"}, mgr.stopped)
+	assert.Equal(t, []string{"cid-pdr1"}, mgr.removed)
 }
 
 func TestAPIProjects_HealthNoRuns(t *testing.T) {
@@ -1973,84 +1902,6 @@ func TestAPIMuteAttention_NoProvider(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestAPIDeleteAllContainers_Success(t *testing.T) {
-	h, store, mgr := setupHandlerWithContainerManager(t)
-	seedRunWithContainer(t, store, mgr, "run-ac1", "develop", "/home/user/alpha", "cid-ac1", true)
-	seedRunWithContainer(t, store, mgr, "run-ac2", "develop", "/home/user/alpha", "cid-ac2", true)
-	seedRunWithContainer(t, store, mgr, "run-ac3", "deploy", "/home/user/beta", "cid-ac3", true)
-
-	req := httptest.NewRequest("DELETE", "/api/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(3), resp["deleted"])
-
-	// Verify all containers were removed
-	assert.Contains(t, mgr.removed, "cid-ac1")
-	assert.Contains(t, mgr.removed, "cid-ac2")
-	assert.Contains(t, mgr.removed, "cid-ac3")
-
-	// Verify runs updated
-	for _, id := range []string{"run-ac1", "run-ac2", "run-ac3"} {
-		run, err := store.GetRun(context.Background(), id)
-		require.NoError(t, err)
-		assert.False(t, run.ContainerKept)
-	}
-}
-
-func TestAPIDeleteAllContainers_StopsRunning(t *testing.T) {
-	h, store, mgr := setupHandlerWithContainerManager(t)
-	seedRunWithContainer(t, store, mgr, "run-acr1", "develop", "/home/user/alpha", "cid-acr1", true)
-	mgr.running["cid-acr1"] = true // mark as running
-
-	seedRunWithContainer(t, store, mgr, "run-acr2", "develop", "/home/user/beta", "cid-acr2", true)
-
-	req := httptest.NewRequest("DELETE", "/api/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(2), resp["deleted"])
-
-	// Running container was stopped then removed
-	assert.Contains(t, mgr.stopped, "cid-acr1")
-	assert.Contains(t, mgr.removed, "cid-acr1")
-	assert.Contains(t, mgr.removed, "cid-acr2")
-}
-
-func TestAPIDeleteAllContainers_SkipsNonKept(t *testing.T) {
-	h, store, mgr := setupHandlerWithContainerManager(t)
-	seedRunWithContainer(t, store, mgr, "run-ack1", "develop", "/home/user/alpha", "cid-ack1", false) // not kept
-
-	req := httptest.NewRequest("DELETE", "/api/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, float64(0), resp["deleted"])
-}
-
-func TestAPIDeleteAllContainers_NoManager(t *testing.T) {
-	h, store := setupHandler(t)
-	seedRunWithProject(t, store, "run-acnm", "develop", domain.RunStateSucceeded, "/home/user/alpha")
-
-	req := httptest.NewRequest("DELETE", "/api/containers", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
 func TestTaskAggregateStatus(t *testing.T) {
 	now := time.Now()
 	tests := []struct {
@@ -2135,84 +1986,6 @@ func TestTaskID_DefaultEmpty(t *testing.T) {
 	got, err := store.GetRun(ctx, "no-task-1")
 	require.NoError(t, err)
 	assert.Equal(t, "", got.TaskID)
-}
-
-func TestAPIProjectUsage_Empty(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("usage-run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	req := httptest.NewRequest("GET", "/api/projects/myapp/usage", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Header().Get("Content-Type"), "application/json")
-
-	var resp map[string]interface{}
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	// Both slices should be present (possibly empty/nil)
-	_, hasBR := resp["burn_rate_1h"]
-	_, has24 := resp["totals_24h"]
-	assert.True(t, hasBR || has24 || true) // endpoint returns valid JSON
-}
-
-func TestAPIProjectUsage_WithData(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("usage-run-2", "develop")
-	run.ProjectDir = "/home/user/projects/tokenapp"
-	run.Start()
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	now := time.Now()
-	require.NoError(t, store.SaveCapture(ctx, "usage-run-2", &domain.StepExecution{
-		StepName:    "implement",
-		Result:      "success",
-		StartedAt:   now.Add(-10 * time.Minute),
-		CompletedAt: now.Add(-5 * time.Minute),
-		Usage: &domain.TokenUsage{
-			InputTokens:  1000,
-			OutputTokens: 500,
-			AgentName:    "claude",
-		},
-	}))
-
-	req := httptest.NewRequest("GET", "/api/projects/tokenapp/usage", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp map[string]interface{}
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-
-	// Should have data in the 1h and 24h buckets
-	br, _ := resp["burn_rate_1h"].([]interface{})
-	t24, _ := resp["totals_24h"].([]interface{})
-	assert.Len(t, br, 1, "expected one agent in 1h burn rate")
-	assert.Len(t, t24, 1, "expected one agent in 24h totals")
-
-	if len(br) > 0 {
-		entry := br[0].(map[string]interface{})
-		assert.Equal(t, "claude", entry["agent_name"])
-		assert.Equal(t, float64(1500), entry["total_tokens"])
-		assert.Greater(t, entry["burn_rate"].(float64), 0.0)
-	}
-}
-
-func TestAPIProjectUsage_NotFound(t *testing.T) {
-	h, _ := setupHandler(t)
-
-	req := httptest.NewRequest("GET", "/api/projects/nonexistent/usage", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestAPIRunDetail_WithUsage(t *testing.T) {
@@ -2562,87 +2335,9 @@ func TestAPITriggerOrchestrator_Error(t *testing.T) {
 	assert.Contains(t, resp["error"], "loop failed to start")
 }
 
-// --- Loop status and stop tests ---
-
-func TestAPILoopStatus_Running(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	h.loopStatusFn = func(projectDir string) bool {
-		return projectDir == "/home/user/projects/myapp"
-	}
-
-	req := httptest.NewRequest("GET", "/api/projects/myapp/loop/status", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
-	var resp map[string]bool
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp["running"])
-}
-
-func TestAPILoopStatus_Stopped(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	h.loopStatusFn = func(_ string) bool { return false }
-
-	req := httptest.NewRequest("GET", "/api/projects/myapp/loop/status", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	var resp map[string]bool
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp["running"])
-}
-
-func TestAPILoopStatus_NoStatusFunc(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	// loopStatusFn is nil — should return running=false.
-	req := httptest.NewRequest("GET", "/api/projects/myapp/loop/status", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	var resp map[string]bool
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp["running"])
-}
-
-func TestAPILoopStatus_ProjectNotFound(t *testing.T) {
-	h, _ := setupHandler(t)
-	h.loopStatusFn = func(_ string) bool { return true }
-
-	req := httptest.NewRequest("GET", "/api/projects/nonexistent/loop/status", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
-// --- Loop occupancy tests ---
-
 // fakeOccupancyProvider implements OccupancyProvider for testing.
 type fakeOccupancyProvider struct {
 	snapshots map[string]LoopOccupancy
-	summary   []ProjectOccupancy
 }
 
 func (f *fakeOccupancyProvider) LoopOccupancySnapshot(projectDir string) (LoopOccupancy, bool) {
@@ -2651,174 +2346,7 @@ func (f *fakeOccupancyProvider) LoopOccupancySnapshot(projectDir string) (LoopOc
 }
 
 func (f *fakeOccupancyProvider) AllLoopOccupancy() []ProjectOccupancy {
-	return f.summary
-}
-
-func TestAPILoopOccupancy_ActiveLoop(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	h.occupancyProvider = &fakeOccupancyProvider{
-		snapshots: map[string]LoopOccupancy{
-			"/home/user/projects/myapp": {
-				MaxConcurrency: 5,
-				Slots: []OccupancySlot{
-					{Index: 0, RunID: "run-1", TaskID: "task-1", CurrentStep: "build", StartedAt: "2026-01-01T00:00:00Z"},
-				},
-				Queued: []QueuedItem{{TaskID: "task-2", Reason: "capacity", Since: "2026-01-01T00:00:00Z"}},
-				Polls:  []PollItem{},
-			},
-		},
-	}
-
-	req := httptest.NewRequest("GET", "/api/projects/myapp/loop/occupancy", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
-	var resp LoopOccupancy
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, 5, resp.MaxConcurrency)
-	require.Len(t, resp.Slots, 1)
-	assert.Equal(t, "run-1", resp.Slots[0].RunID)
-	require.Len(t, resp.Queued, 1)
-	assert.Equal(t, "capacity", resp.Queued[0].Reason)
-}
-
-func TestAPILoopOccupancy_NoProvider(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	req := httptest.NewRequest("GET", "/api/projects/myapp/loop/occupancy", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	var resp LoopOccupancy
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Zero(t, resp.MaxConcurrency)
-	assert.Empty(t, resp.Slots)
-}
-
-func TestAPIProjectsOccupancy(t *testing.T) {
-	h, _ := setupHandler(t)
-
-	h.occupancyProvider = &fakeOccupancyProvider{
-		summary: []ProjectOccupancy{
-			{ProjectDir: "/proj/a", Name: "a", Running: 2, Queued: 1, Health: "green", AttentionCount: 0},
-			{ProjectDir: "/proj/b", Name: "b", Running: 0, Queued: 0, Health: "red", AttentionCount: 0},
-		},
-	}
-
-	req := httptest.NewRequest("GET", "/api/projects/occupancy", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
-	var resp []ProjectOccupancy
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t, resp, 2)
-	assert.Equal(t, "a", resp[0].Name)
-	assert.Equal(t, 2, resp[0].Running)
-	assert.Equal(t, "red", resp[1].Health)
-}
-
-func TestAPILoopOccupancy_ProjectNotFound(t *testing.T) {
-	h, _ := setupHandler(t)
-	h.occupancyProvider = &fakeOccupancyProvider{}
-
-	req := httptest.NewRequest("GET", "/api/projects/nonexistent/loop/occupancy", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestAPILoopStop_Success(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	var stoppedDir string
-	h.stopLoopFn = func(_ context.Context, projectDir string) error {
-		stoppedDir = projectDir
-		return nil
-	}
-
-	req := httptest.NewRequest("POST", "/api/projects/myapp/loop/stop", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "/home/user/projects/myapp", stoppedDir)
-	var resp map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, "ok", resp["status"])
-	assert.Equal(t, "myapp", resp["project"])
-}
-
-func TestAPILoopStop_NoStopFunc(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	req := httptest.NewRequest("POST", "/api/projects/myapp/loop/stop", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotImplemented, w.Code)
-	var resp map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Contains(t, resp["error"], "not configured")
-}
-
-func TestAPILoopStop_Error(t *testing.T) {
-	h, store := setupHandler(t)
-	ctx := context.Background()
-
-	run := domain.NewRun("run-1", "develop")
-	run.ProjectDir = "/home/user/projects/myapp"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	h.stopLoopFn = func(_ context.Context, _ string) error {
-		return fmt.Errorf("stop failed")
-	}
-
-	req := httptest.NewRequest("POST", "/api/projects/myapp/loop/stop", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	var resp map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Contains(t, resp["error"], "stop failed")
-}
-
-func TestAPILoopStop_ProjectNotFound(t *testing.T) {
-	h, _ := setupHandler(t)
-	h.stopLoopFn = func(_ context.Context, _ string) error { return nil }
-
-	req := httptest.NewRequest("POST", "/api/projects/nonexistent/loop/stop", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	return nil
 }
 
 func TestAPIRunDetail_FlattenRunRecursive(t *testing.T) {

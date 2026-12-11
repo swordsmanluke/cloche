@@ -124,7 +124,7 @@ async function mockBackend(page, stackByProject) {
                 done: (full.done || []).filter((r) => r.repository === repo)
             }));
         }
-        // Everything else (instruments, ticker, ledger, workflows, thread,
+        // Everything else (ticker, workflows, thread,
         // etc.) is irrelevant to this test — answer with an inert empty
         // body so those pollers don't error.
         return jsonRoute(route, {});

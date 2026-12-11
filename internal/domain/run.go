@@ -144,8 +144,7 @@ type Run struct {
 	// overrides it, in which case this stays false for that run.
 	IsBuiltin bool
 	// UserInitiated is true when this run was dispatched by an explicit request
-	// (cloche run/resume, cloche intent scan, or the dashboard "Scan now"
-	// button) rather than by the orchestration loop or an automated trigger
+	// (cloche run/resume or cloche intent scan) rather than by the orchestration loop or an automated trigger
 	// (e.g. the post-task intent-scan trigger).
 	UserInitiated bool
 

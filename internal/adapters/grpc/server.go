@@ -5104,7 +5104,7 @@ func formatOccupancyTime(t time.Time) string {
 
 // ListLoopOccupancy returns a cheap per-project summary (running count,
 // queued count, health, attention count) across all known projects, for a
-// dashboard tab bar polled every few seconds.
+// dashboard to poll every few seconds.
 func (s *ClocheServer) ListLoopOccupancy(ctx context.Context, req *pb.ListLoopOccupancyRequest) (*pb.ListLoopOccupancyResponse, error) {
 	dirs, err := s.store.ListProjects(ctx)
 	if err != nil {
@@ -5157,9 +5157,7 @@ func (s *ClocheServer) LoopOccupancySnapshot(projectDir string) (web.LoopOccupan
 			Index:       sl.Index,
 			RunID:       sl.RunID,
 			TaskID:      sl.TaskID,
-			AttemptID:   sl.AttemptID,
 			CurrentStep: sl.CurrentStep,
-			StartedAt:   formatOccupancyTime(sl.StartedAt),
 		})
 	}
 	for _, q := range occ.Queued {
@@ -5170,19 +5168,11 @@ func (s *ClocheServer) LoopOccupancySnapshot(projectDir string) (web.LoopOccupan
 			Since:  formatOccupancyTime(q.Since),
 		})
 	}
-	for _, p := range occ.Polls {
-		out.Polls = append(out.Polls, web.PollItem{
-			RunID:      p.RunID,
-			Step:       p.Step,
-			LastPollAt: formatOccupancyTime(p.LastPollAt),
-			PollCount:  p.PollCount,
-		})
-	}
 	return out, true
 }
 
-// AllLoopOccupancy implements web.OccupancyProvider, returning the
-// per-project occupancy summary across all projects.
+// AllLoopOccupancy implements web.OccupancyProvider, listing every project
+// ListLoopOccupancy reports.
 func (s *ClocheServer) AllLoopOccupancy() []web.ProjectOccupancy {
 	resp, err := s.ListLoopOccupancy(context.Background(), &pb.ListLoopOccupancyRequest{})
 	if err != nil {
@@ -5190,14 +5180,7 @@ func (s *ClocheServer) AllLoopOccupancy() []web.ProjectOccupancy {
 	}
 	out := make([]web.ProjectOccupancy, len(resp.Projects))
 	for i, p := range resp.Projects {
-		out[i] = web.ProjectOccupancy{
-			ProjectDir:     p.ProjectDir,
-			Name:           p.Name,
-			Running:        int(p.Running),
-			Queued:         int(p.Queued),
-			Health:         p.Health,
-			AttentionCount: int(p.AttentionCount),
-		}
+		out[i] = web.ProjectOccupancy{ProjectDir: p.ProjectDir}
 	}
 	return out
 }
