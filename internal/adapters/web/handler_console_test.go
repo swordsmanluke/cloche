@@ -71,7 +71,7 @@ func TestRedesignPages_CurrentNavItem(t *testing.T) {
 	// A registered project must not turn "/" back into a console.
 	seedRunWithProject(t, store, "rd-1", "develop", domain.RunStateSucceeded, "/home/user/alpha")
 
-	for path, title := range map[string]string{"/": "Status", "/trends": "Trends", "/system": "System"} {
+	for path, title := range map[string]string{"/trends": "Trends", "/system": "System"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()

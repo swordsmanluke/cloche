@@ -2150,3 +2150,43 @@ h2 {
 
 /* Group-by heading rows in the Running table */
 .rd .status-group { padding: 6px 12px; color: var(--mu); font-size: 12px; background: var(--bg2, transparent); }
+
+/* Status page: Needs attention panel (docs/design/web-redesign.md, Status 2).
+   Pill column 132px | title and reason | age | actions. Below 720px the row
+   stacks, so the panel never needs to scroll sideways. */
+.rd .sec { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.rd .sec-count { margin-left: 6px; color: var(--mu); font-weight: 400; }
+
+.rd .attn-row {
+    --cols: 132px minmax(0, 1fr) auto auto;
+    --row-min: 0;
+    align-items: start;
+    padding-top: 10px;
+    padding-bottom: 10px;
+}
+.rd .attn-pill { padding-top: 12px; }
+.rd .attn-main { min-width: 0; padding-top: 8px; }
+.rd .attn-title { color: var(--tx); font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.rd a.attn-title { display: inline-block; min-height: 24px; }
+.rd a.attn-title:hover { text-decoration: underline; }
+.rd .attn-reason { margin-top: 2px; color: var(--tx2); overflow-wrap: anywhere; }
+.rd .attn-age { padding-top: 12px; color: var(--mu); font-family: var(--mono); white-space: nowrap; }
+.rd .attn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+@media (max-width: 720px) {
+    .rd .attn-row { --cols: minmax(0, 1fr) auto; row-gap: 2px; }
+    .rd .attn-pill { grid-column: 1; padding-top: 0; }
+    .rd .attn-age { grid-column: 2; padding-top: 0; }
+    .rd .attn-main { grid-column: 1 / -1; padding-top: 0; }
+    .rd .attn-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+
+/* Needs attention: inline reply / run-once form and per-row message */
+.rd .attn-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 8px; }
+.rd .attn-form[hidden], .rd .attn-msg[hidden] { display: none; }
+.rd .attn-form label { display: flex; flex: 1 1 240px; flex-direction: column; gap: 4px; color: var(--tx2); font-size: 12px; }
+.rd .attn-input { min-height: 44px; padding: 8px; font: inherit; color: var(--tx); background: var(--bg); border: 1px solid var(--ln-strong); border-radius: var(--radius); }
+.rd textarea.attn-input { min-height: 88px; resize: vertical; }
+.rd .attn-msg { margin-top: 6px; color: var(--tx2); overflow-wrap: anywhere; }
+.rd .attn-msg-bad { color: var(--bad); }
+.rd .attn-actions button:disabled { cursor: not-allowed; opacity: 0.55; }

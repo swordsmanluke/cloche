@@ -5,7 +5,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 
 | URL | Page | State |
 |-----|------|-------|
-| `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention and Recent not built yet |
+| `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent not built yet |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
@@ -147,3 +147,57 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
   `trends`, `system` or `_system` opens at `/{parent}--{name}`, so it cannot shadow a page
   (CLOCHE-Q308).
 - No page links to the console from `/`. Reach a project by its `/{project}` URL.
+
+## Status page: Needs attention
+
+`templates/status.html` and `handler_status.go`. The panel header reads "Needs attention" with
+the item count. Each row (`.panel` > `.row.attn-row`) has a 132px kind pill, a title with a
+one-line reason, an age, and the actions that fit the kind:
+
+Rows come from the attention cache (`AttentionProvider`, the same data as the console's "Needs
+you"), read for every project the store lists, never computed on the request. The Project
+picker limits the panel to one project. Rows are ordered longest-waiting first; the age is
+"22m ago", "5h ago", "3 days" from the item's `Since`. The title is the task's title (else a
+name for the item), and the reason line is prefixed `task · project ·` when there is a task.
+
+Attention kinds map onto the design's four row kinds (CLOCHE-Q312: kinds with no design row
+reuse the nearest pill):
+
+| Attention kind | Row | Pill | Controls |
+|----------------|-----|------|----------|
+| `repeat-failure` | Failed repeatedly | Failed N times (bad) | Compare attempts, then the item's Run once, Release claim, Close in tracker |
+| `stale-claim` | Repeat failure | Repeat failure (warn) | the item's Run once, Release claim, Close in tracker |
+| `builtin-failures` | Repeat failure | Repeat failure (warn) | Open latest, Mute |
+| `parked` | Waiting | Waiting for you (info) | Reply, Cancel run |
+| `long-poll` | Waiting | Waiting for you (info) | Cancel run |
+| `budget` | System | System (warn) | Review containers |
+
+Controls are drawn from the item's own `Actions`, so an item never offers what it cannot do;
+`resume`, `retry` and `logs` have no control yet. There are no System rows for disk or
+containers (CLOCHE-Q313): only a `budget` item produces one.
+
+How each control works (`static/status.js`; the buttons carry `data-act`, `data-url`):
+
+| Control | Request |
+|---------|---------|
+| Run once | Opens a Workflow text box on the row; `POST /api/projects/{p}/tasks/{t}/run-once` `{workflow}` |
+| Release claim | Confirms; `POST /api/projects/{p}/tasks/{t}/release` |
+| Close in tracker | Confirms; `POST /api/projects/{p}/tasks/{t}/close` |
+| Reply | Opens a text box on the row (CLOCHE-Q315); `POST /api/runs/{id}/thread/reply` `{body}` |
+| Cancel run | Confirms; `POST /api/runs/{id}/stop` |
+| Mute | `POST /api/projects/{p}/attention/mute` `{key}` |
+
+On success the page reloads, so the panel and the Running table show the new state. On failure
+the row shows a message under its reason (`.attn-msg`, a polite live region) and its buttons
+come back; a 501 reads "Not available: ..." and any other failure "Failed (status): ...".
+
+The title links to the Task page (`/{project}/{task}`, the console) or the Run page
+(`/runs/{id}`, which redirects to the console until the Run page is built); items with neither
+show plain text. Actions that change something are `.btn`, those that only navigate are `.lnk`;
+both are at least 44px tall with a focus ring. Below 720px the row stacks (pill and age, then
+title and reason, then actions) so nothing scrolls sideways. An empty list shows "Nothing needs
+attention." and no buttons.
+
+**Disabled until their pages exist (CLOCHE-Q314):** Compare attempts, Open latest and Review
+containers are `disabled` with a `title` and `data-note` saying why. They become links when the
+Task comparison, Run and System pages are built.

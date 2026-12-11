@@ -38,6 +38,8 @@ function pageHTML(title, extraMain) {
         (_, t, attr) => (t === title ? attr : ''));
     const content = body(title === 'Status' ? STATUS : PLACEHOLDER, 'content')
         .replace(/\{\{\/\*.*?\*\/\}\}/g, '')
+        // The Needs attention section is a template loop; the fixture rows (ATTN_ROWS) stand in for it.
+        .replace(/<section aria-labelledby="attn-title">.*?<\/section>/s, '')
         .replace('{{template "header" .}}', header)
         .replace(/\{\{template "engine-strip" \.Strip\}\}/, title === 'Status' ? STRIP : '')
         .replace(/\{\{\.Title\}\}/g, title)
@@ -169,6 +171,35 @@ test('.btn and .lnk are at least 44px tall on the redesign pages', async () => {
     }
     await page.close();
 });
+
+// Markup of one Needs attention row, as templates/status.html renders it.
+const ATTN_ROWS = '<section><div class="panel" id="attn">' + [
+    ['System', 'p-warn', 'Disk 91% full on /var/lib/docker', 'since 08:52', ['lnk']],
+    ['Failed 3 times', 'p-bad', 'Intent A/B: bonsai executor wrapper (agent_command CLI)', '22m ago', ['lnk', 'btn', 'btn']],
+    ['Waiting for you', 'p-info', 'Agent is waiting for your reply', '18 days', ['btn', 'btn']],
+].map(([pill, cls, title, age, actions]) => '<div class="row attn-row"><span class="attn-pill"><span class="pill ' + cls + '">' + pill + '</span></span>' +
+    '<div class="attn-main"><a class="attn-title" href="/x">' + title + '</a><div class="attn-reason">cloche-usjb · cloche · Failed at develop > test on every attempt, with the same error.</div></div>' +
+    '<span class="attn-age">' + age + '</span><div class="attn-actions">' + actions.map((c) => '<button type="button" class="' + c + '">Action</button>').join('') + '</div></div>').join('') + '</div></section>';
+
+for (const width of [375, 1440]) {
+    test(`the Needs attention panel fits ${width}px with 44px actions and a 132px pill column`, async () => {
+        const page = await open('/', width, ATTN_ROWS);
+        const m = await page.evaluate(() => ({
+            doc: document.documentElement.scrollWidth, win: window.innerWidth,
+            panel: document.getElementById('attn').scrollWidth, panelBox: document.getElementById('attn').clientWidth,
+            heights: [...document.querySelectorAll('.attn-actions button')].map((b) => b.getBoundingClientRect().height),
+            pill: document.querySelector('.attn-pill').getBoundingClientRect().width,
+        }));
+        assert.equal(m.doc, m.win, 'the page overflows');
+        assert.equal(m.panel, m.panelBox, 'the panel scrolls sideways');
+        assert.ok(m.heights.length > 0 && m.heights.every((h) => h >= 44), 'actions are 44px tall: ' + m.heights);
+        if (width >= 900) assert.equal(m.pill, 132);
+        await page.keyboard.press('Tab');
+        await page.focus('.attn-actions button');
+        assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid');
+        await page.close();
+    });
+}
 
 test('the console has no redesign header and keeps its control sizes', async () => {
     const page = await open('/rocket', 1280);

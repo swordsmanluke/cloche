@@ -259,7 +259,8 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Project       string
 		GroupBy       string
 		GroupOpts     []struct{ Value, Label string }
-	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions}
+		Attention     []attentionRow
+	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions, h.liveAttentionRows(r.Context(), project)}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.pages["status"].ExecuteTemplate(w, "layout", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

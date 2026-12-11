@@ -280,6 +280,11 @@ func (w *trendsWorld) verdictShown(verdict string) error {
 }
 
 func (w *trendsWorld) noPageScroll() error {
+	// "the page does not scroll horizontally" is shared with needs_attention_panel.feature,
+	// whose world holds the page when this one has none.
+	if w.rd.page == "" && activeNeedsAttention != nil && activeNeedsAttention.page != "" {
+		return activeNeedsAttention.noHorizontalScroll()
+	}
 	if !strings.Contains(w.rd.page, `content="width=device-width, initial-scale=1"`) {
 		return fmt.Errorf("no device-width viewport")
 	}
