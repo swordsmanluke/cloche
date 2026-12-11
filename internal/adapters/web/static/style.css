@@ -2224,3 +2224,40 @@ h2 {
 .rd .btn[hidden], .rd .rd-recent-note-line[hidden], .rd #recent-start[hidden] { display: none; }
 .rd .rd-recent-foot:has(> [hidden]) { display: none; }
 .rd .rd-recent-foot .btn { min-height: 44px; }
+
+/* ---------- Task page ---------- */
+.rd .task-page { display: flex; flex-direction: column; gap: 20px; }
+.rd .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--mu); font-size: 13px; }
+.rd .crumbs a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ac-text); }
+.rd .page-head { justify-content: space-between; }
+.rd .page-head h1 { min-width: 0; overflow-wrap: anywhere; }
+.rd .task-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rd .task-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
+.rd .task-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; margin: 0; }
+.rd .task-facts > div { min-width: 0; }
+.rd .task-facts dt { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .task-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.rd .task-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.rd .task-left { flex: 2 1 560px; }
+.rd .task-right { flex: 1 1 320px; }
+.rd .task-left, .rd .task-right { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.rd .task-desc p { margin: 0; padding: 12px 16px 0; }
+.rd .task-desc p:last-child { padding-bottom: 12px; }
+.rd .task-sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.rd .task-sec-head .sec-title { margin: 0; }
+.rd .task-att { --cols: 90px 100px 130px 1fr 90px 80px; --row-min: 640px; }
+.rd .task-att-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .task-att .lnk { justify-content: flex-start; }
+.rd .task-note { color: var(--tx2); }
+.rd .task-rel-group { padding: 8px 16px 0; color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .task-rel { --cols: minmax(0, 1fr) auto; --row-min: 0; border-top: none; }
+.rd .task-rel-link { justify-content: flex-start; gap: 8px; min-width: 0; padding: 0; text-align: left; }
+.rd .task-empty { margin: 0; padding: 12px 16px; color: var(--mu); }
+.rd .task-action-status { border-color: var(--bad); color: var(--bad-fg); }
+.rd .task-action-status[hidden] { display: none; }
+.rd .task-history { margin: 0; padding: 0; list-style: none; }
+.rd .task-history li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 10px 16px; border-top: 1px solid var(--ln); font-size: 13px; }
+.rd .task-history li:first-child { border-top: none; }
+.rd .task-history li > .mono { color: var(--mu); }
+.rd .task-history li.bad { color: var(--bad); }
+.rd .task-history li.bad > .mono { color: var(--bad-fg); }

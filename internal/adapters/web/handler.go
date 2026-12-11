@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/host"
 	"html/template"
 	"io/fs"
 	"log"
@@ -292,6 +293,7 @@ type Handler struct {
 	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
 	judgeLauncher     JudgeLauncher
 	taskStore         ports.TaskStore
+	historySource     taskHistorySource // nil means the persisted task event log
 	activityStore     ports.ActivityStore
 	attentionProvider AttentionProvider
 	attentionMuter    AttentionMuter
@@ -334,7 +336,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console", "placeholder", "status", "trends"} {
+	for _, page := range []string{"console", "placeholder", "status", "task", "trends"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -376,7 +378,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /runs/{id}", h.handleLegacyRunRedirect)
 	h.route("GET /projects/{name}", h.handleLegacyProjectRedirect)
 	h.route("GET /{name}", h.handleConsoleShell)
-	h.route("GET /{name}/{taskID...}", h.handleConsoleShell)
+	h.route("GET /{name}/{taskID...}", h.handleProjectSubpath)
 	h.route("GET /api/projects", h.handleAPIProjects)
 	h.route("GET /api/runs/{id}", h.handleAPIRunDetail)
 	h.route("GET /api/runs/{id}/thread", h.handleAPIRunThread)
@@ -1984,8 +1986,19 @@ const SystemProjectLabel = "System"
 // slug is always the current canonical slug for dir, suitable for building
 // further links. Writes a JSON error response if not found.
 func (h *Handler) resolveProjectDir(w http.ResponseWriter, r *http.Request) (string, string, bool) {
-	name := r.PathValue("name")
-	projects, _ := h.store.ListProjects(r.Context())
+	if dir, slug, ok := h.findProjectDir(r.Context(), r.PathValue("name")); ok {
+		return dir, slug, true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	json.NewEncoder(w).Encode(map[string]string{"error": "project not found"})
+	return "", "", false
+}
+
+// findProjectDir maps a project slug (or directory, or legacy label) to its
+// directory and canonical slug, without writing a response.
+func (h *Handler) findProjectDir(ctx context.Context, name string) (string, string, bool) {
+	projects, _ := h.store.ListProjects(ctx)
 	slugs := projectSlugs(projects)
 	for dir, slug := range slugs {
 		if slug == name || dir == name {
@@ -2002,9 +2015,6 @@ func (h *Handler) resolveProjectDir(w http.ResponseWriter, r *http.Request) (str
 	if name == SystemProjectSlug {
 		return "", SystemProjectSlug, true
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusNotFound)
-	json.NewEncoder(w).Encode(map[string]string{"error": "project not found"})
 	return "", "", false
 }
 
@@ -2534,6 +2544,7 @@ func (h *Handler) handleAPIReleaseTask(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to release task: %v", err)})
 		return
 	}
+	h.recordTaskEvent(dir, taskID, host.TaskEventReleased)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})

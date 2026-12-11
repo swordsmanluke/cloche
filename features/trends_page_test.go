@@ -285,6 +285,9 @@ func (w *trendsWorld) noPageScroll() error {
 	if w.rd.page == "" && activeNeedsAttention != nil && activeNeedsAttention.page != "" {
 		return activeNeedsAttention.noHorizontalScroll()
 	}
+	if w.rd.page == "" && activeTaskPage != nil && activeTaskPage.rd.page != "" {
+		return activeTaskPage.noHorizontalScroll()
+	}
 	if !strings.Contains(w.rd.page, `content="width=device-width, initial-scale=1"`) {
 		return fmt.Errorf("no device-width viewport")
 	}

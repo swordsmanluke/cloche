@@ -1,0 +1,93 @@
+{{define "content"}}
+{{if .NotFound}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main task-page">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="{{.StatusURL}}">Status</a> <span aria-hidden="true">/</span> <span aria-current="page" class="mono">{{.TaskID}}</span></nav>
+        <div class="page-head"><h1>Task not found</h1></div>
+        <div class="panel task-desc"><p>Cloche has no task <span class="mono">{{.TaskID}}</span> in project <span class="mono">{{.Project}}</span>. It may have been mistyped, or it was never picked up and has left the tracker's active list.</p>
+        <p><a class="lnk" href="{{.StatusURL}}">Back to Status</a> to find the task from the list of tasks that need you or are running.</p></div>
+    </main>
+</div>
+{{else}}<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main task-page">
+        <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="{{.StatusURL}}">Status</a> <span aria-hidden="true">/</span>
+            <a href="{{.StatusURL}}?project={{.Project}}">{{.Project}}</a> <span aria-hidden="true">/</span>
+            <span aria-current="page" class="mono">{{.TaskID}}</span>
+        </nav>
+        <div class="page-head">
+            <h1>{{.TaskTitle}}</h1>
+            <div class="task-actions">
+                {{range .Actions}}<button type="button" class="btn" data-action="{{.Key}}"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}{{if .Workflow}} data-workflow="{{.Workflow}}"{{end}}{{if .Note}} disabled aria-disabled="true" title="{{.Note}}" data-note="{{.Note}}"{{end}}>{{.Label}}</button>
+                {{end}}
+            </div>
+        </div>
+        <div id="task-action-status" class="task-banner task-action-status" role="alert" hidden></div>
+        <div class="task-banner" role="status"><span class="pill {{.BannerCls}}">{{.BannerPill}}</span> <span>{{.BannerText}}</span></div>
+        <dl class="task-facts">
+            {{range .Facts}}<div><dt>{{.Label}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}{{if .Href}}<a class="lnk" href="{{.Href}}">{{.Link}}</a>{{end}}</dd></div>
+            {{end}}
+        </dl>
+        <div class="task-cols">
+            <div class="task-left">
+                <section aria-labelledby="desc-title">
+                    <h2 id="desc-title" class="sec-title">Description</h2>
+                    <div class="panel task-desc">{{range .Description}}<p>{{.}}</p>{{else}}<p class="task-empty">The tracker has no description for this task.</p>{{end}}</div>
+                </section>
+                <section aria-labelledby="att-title">
+                    <div class="task-sec-head">
+                        <h2 id="att-title" class="sec-title">Attempts <span class="sec-count">{{len .Attempts}}</span></h2>
+                        {{if .CompareURL}}<a class="btn" href="{{.CompareURL}}">Compare attempts</a>{{else}}<button type="button" class="btn" disabled aria-disabled="true" title="{{.CompareNote}}" data-note="{{.CompareNote}}">Compare attempts</button>{{end}}
+                    </div>
+                    <div class="panel">
+                        <div class="row task-att task-att-head" role="presentation"><span>Attempt</span><span>Run</span><span>Started</span><span>Outcome</span><span>Duration</span><span class="num">Tokens</span></div>
+                        {{range .Attempts}}
+                        <div class="row task-att" data-attempt="{{.Num}}">
+                            <span>Attempt {{.Num}}</span>
+                            <a class="lnk mono" href="{{.RunURL}}" aria-label="Open run {{.RunID}}, attempt {{.Num}}">{{.RunID}}</a>
+                            <span>{{.Started}}</span>
+                            <span><span class="pill {{.PillCls}}">{{.Pill}}</span> <span class="task-note mono">{{.Note}}</span></span>
+                            <span class="mono">{{.Duration}}</span>
+                            <span class="num">{{.Tokens}}</span>
+                        </div>
+                        {{else}}
+                        <p class="task-empty">{{.AttemptsEmpty}}</p>
+                        {{end}}
+                    </div>
+                </section>
+            </div>
+            <div class="task-right">
+                <section aria-labelledby="rel-title">
+                    <h2 id="rel-title" class="sec-title">Related tasks</h2>
+                    <div class="panel">
+                        {{range .Related}}
+                        <div class="task-rel-group" role="presentation">{{.Name}}</div>
+                        {{range .Tasks}}
+                        <div class="row task-rel">
+                            <a class="lnk task-rel-link" href="{{.URL}}"><span class="mono">{{.ID}}</span> <span>{{.Title}}</span></a>
+                            <span class="pill {{.PillCls}}">{{.Pill}}</span>
+                        </div>
+                        {{end}}
+                        {{else}}
+                        <p class="task-empty">{{.RelatedEmpty}}</p>
+                        {{end}}
+                    </div>
+                </section>
+                <section aria-labelledby="hist-title">
+                    <h2 id="hist-title" class="sec-title">History</h2>
+                    <ol class="panel task-history">
+                        {{range .History}}<li{{if .Bad}} class="bad" data-kind="failure"{{end}}><span class="mono">{{.Time}}</span> <span>{{.Text}}</span></li>
+                        {{else}}<li class="task-empty">{{.HistoryEmpty}}</li>
+                        {{end}}
+                    </ol>
+                </section>
+            </div>
+        </div>
+    </main>
+</div>
+{{end}}
+{{end}}
+
+{{define "scripts"}}{{if not .NotFound}}<script src="/static/task-page.js" data-project="{{.Project}}" data-task="{{.TaskID}}"></script>{{end}}{{end}}

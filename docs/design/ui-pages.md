@@ -241,3 +241,55 @@ attention." and no buttons.
 **Disabled until their pages exist (CLOCHE-Q314):** Compare attempts, Open latest and Review
 containers are `disabled` with a `title` and `data-note` saying why. They become links when the
 Task comparison, Run and System pages are built.
+
+## Task page
+
+`/{project}/tasks/{task}` (CLOCHE-Q322; `handleProjectSubpath` in `handler_task_detail.go`,
+`templates/task.html`, "Task page" in `static/style.css`). It is routed from the
+`/{name}/{taskID...}` catch-all because a `/{name}/tasks/{task}` pattern is ambiguous with
+`/projects/{name}/runs`. It uses the shared header and the shared classes only.
+
+Top to bottom: breadcrumb (Status / project / task id); title and actions (Run once, Release
+claim, Close in tracker); a banner (pill plus one sentence); a facts row (Task ID, Project,
+Tracker with link, Workflow, First picked up, Total so far); then two columns that wrap to one
+when narrower than about 970px. Left: Description (tracker text in a panel) and Attempts (Attempt, Run,
+Started, Outcome pill plus failed step, Duration, Tokens; the Run id links to
+`/{project}/tasks/{task}/runs/{runId}`, CLOCHE-Q323, and the Compare attempts button). Right:
+Related tasks grouped Parent / Blocks / Same parent with a state pill, and History, a
+timestamped list in which failures are in the bad colour.
+
+Touch targets are 44px and everything has a focus ring; the attempts table scrolls inside its
+panel, so the page does not scroll sideways from 375px to 1440px.
+
+**Data (`buildTaskPage`, `task_page_data.go`):** the page is built per request from the run
+store, the tracker snapshot (`TaskProvider.GetLoopTasks`) and the attention cache.
+
+- *Unknown task:* no runs and not in the tracker snapshot, or an unknown project, gives a 404
+  page ("Task not found") with a link back to Status.
+- *Banner:* the attention item for the task if there is one (pill "Needs you", its reason, plus
+  whether cloche holds the claim). Otherwise the latest attempt decides: running is "Running",
+  waiting/parked/no attempt yet is "Waiting", passed is "Done", cancelled is "Cancelled". A failed
+  latest attempt is "Failed", and "Needs you" once the last 3 attempts all failed.
+- *Facts:* tracker state is the snapshot's status; the link is the task's `url` metadata ("open
+  in tracker"), else the console view ("open in console"). Workflow is the latest top-level run's.
+  Totals sum top-level runs and the tokens of every step in their trees.
+- *Description:* the tracker description, split on blank lines; an empty-state line if none.
+- *Attempts:* one row per top-level run, with the failed step as "workflow > step".
+- *Related tasks:* from the task's `parent` and `blocks` (comma-separated) metadata in the
+  snapshot; siblings share the `parent`. Pills: Done (closed), Running (claimed or in progress),
+  Waiting (open); the parent shows "N of M done". Empty-state line if none.
+- *History:* attempt start/pass/fail/cancel events from the run store, the needs-you flag, the
+  loop's current claim, and the persisted claim/release/close log (`.cloche/task-events.jsonl`,
+  written by the loop on claim and by the run-once/release/close API handlers; read through
+  `taskHistorySource`, `logHistorySource` in `task_page_history.go`). Shows "Claimed by the cloche
+  loop", "Claim released" and "Closed in tracker" with timestamps, newest first, merged with the
+  attempt events. Empty-state line if none.
+
+**Actions** are buttons that `static/task-page.js` wires to the existing endpoints, then reloads
+the page. Run once asks for the workflow (default: the latest run's) and posts `run-once`.
+Release claim and Close in tracker ask `confirm()` first and post `release` / `close`. A failure
+appears in a `role="alert"` banner that says what did not happen and what to do next, with the
+daemon's error as detail. A button is `disabled` with a `title` and `data-note` when it cannot
+work: no task provider; Release claim without a claim; Close in tracker for a task the tracker no
+longer lists. Compare attempts links to the console view `/{project}/{task}` (which opens needs-you
+tasks in compare mode) and is disabled with a note while there is only one attempt.

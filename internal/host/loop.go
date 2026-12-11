@@ -545,6 +545,9 @@ func (l *Loop) runPhased() {
 				if claim != nil && claim.Title != "" {
 					taskTitle = claim.Title
 				}
+				if err := RecordTaskEvent(l.config.ProjectDir, TaskEvent{TaskID: taskID, Kind: TaskEventClaimed, Source: TaskEventSourceLoop}); err != nil {
+					log.Printf("orchestration loop: recording claim of task %s: %v", taskID, err)
+				}
 			}
 
 			// Create an Attempt record for this loop iteration.

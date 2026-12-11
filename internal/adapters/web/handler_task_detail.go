@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os/exec"
 	"sort"
@@ -56,6 +57,28 @@ func (h *Handler) handleAPITaskAttempts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	attempts, _ := h.attemptsFromRuns(r.Context(), runs)
+
+	taskTitles := h.taskTitlesFromRuns(runs)
+	status := ""
+	if len(attempts) > 0 {
+		status = attempts[len(attempts)-1].Outcome
+	}
+
+	resp := apiTaskAttempts{
+		TaskID:   taskID,
+		Title:    taskTitles[taskID],
+		Status:   status,
+		Attempts: attempts,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+// attemptsFromRuns turns a task's runs into its ordered (oldest-first)
+// attempts, one per top-level run, and returns those top-level runs in the
+// same order.
+func (h *Handler) attemptsFromRuns(ctx context.Context, runs []*domain.Run) ([]apiAttempt, []*domain.Run) {
 	byID := map[string]*domain.Run{}
 	for _, rr := range runs {
 		byID[rr.ID] = rr
@@ -78,7 +101,7 @@ func (h *Handler) handleAPITaskAttempts(w http.ResponseWriter, r *http.Request) 
 	for i, tr := range topLevel {
 		allInAttempt := append([]*domain.Run{tr}, parentMap[tr.ID]...)
 		status := taskAggregateStatus(allInAttempt)
-		failedStep := h.firstFailedStepLabel(r.Context(), tr.ID)
+		failedStep := h.firstFailedStepLabel(ctx, tr.ID)
 
 		attempts = append(attempts, apiAttempt{
 			AttemptNum:  i + 1,
@@ -94,20 +117,7 @@ func (h *Handler) handleAPITaskAttempts(w http.ResponseWriter, r *http.Request) 
 		prevFailedStep = failedStep
 	}
 
-	taskTitles := h.taskTitlesFromRuns(runs)
-	status := ""
-	if len(attempts) > 0 {
-		status = attempts[len(attempts)-1].Outcome
-	}
-
-	resp := apiTaskAttempts{
-		TaskID:   taskID,
-		Title:    taskTitles[taskID],
-		Status:   status,
-		Attempts: attempts,
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	return attempts, topLevel
 }
 
 // firstFailedStepLabel finds the first failed step in runID's flattened step
@@ -229,4 +239,34 @@ func (h *Handler) handleAPIRunConsole(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write([]byte(logs))
+}
+
+// handleProjectSubpath serves GET /{name}/{taskID...}: the Task page for
+// /{name}/tasks/{task} (CLOCHE-Q322), the console shell for everything else.
+// It dispatches here because a /{name}/tasks/{task} pattern is ambiguous with
+// /projects/{name}/runs, which the mux refuses to register.
+func (h *Handler) handleProjectSubpath(w http.ResponseWriter, r *http.Request) {
+	if id, ok := strings.CutPrefix(r.PathValue("taskID"), "tasks/"); ok && id != "" && !strings.Contains(id, "/") {
+		h.handleTaskPage(w, r, id)
+		return
+	}
+	h.handleConsoleShell(w, r)
+}
+
+// handleTaskPage serves the Task page, or a 404 page for an unknown project or task.
+func (h *Handler) handleTaskPage(w http.ResponseWriter, r *http.Request, taskID string) {
+	name := r.PathValue("name")
+	dir, slug, ok := h.findProjectDir(r.Context(), name)
+	var data taskPageData
+	if ok {
+		data, ok = h.buildTaskPage(r.Context(), dir, slug, taskID)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		data = taskPageData{Title: "Task not found", Project: name, TaskID: taskID, StatusURL: "/", NotFound: true}
+	}
+	if err := h.pages["task"].ExecuteTemplate(w, "layout", data); err != nil {
+		fmt.Fprintf(w, "<!-- template error: %v -->", err)
+	}
 }
