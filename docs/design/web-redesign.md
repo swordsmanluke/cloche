@@ -1,6 +1,6 @@
 # Web UI redesign: design spec
 
-Source: the "Cloche web UI redesign" mockup (five pages: Status, Run, Trends, System, Task), exported to this file so cloche runs can read it. The tickets labelled `base:ui-refactor` implement it. Where this file and the existing UI disagree, this file wins; where it is silent, ask rather than guess.
+Source: the "Cloche web UI redesign" mockup (five pages: Status, Run, Trends, System, Task), exported to this file so cloche runs can read it. The tickets labelled `base:ui-refactor` implement it. Where this file and the existing UI disagree, this file wins; where it is silent, ask rather than guess. The mockup put Workflows and Modules on the System page; they are on the project's own pages instead (see Ownership).
 
 ## Tokens
 
@@ -34,7 +34,8 @@ Graph nodes: prompt step bg `#2d2757` border `#8e7cf0`; script step bg `#123b30`
 - Pills: 12px, 4px radius, one of ok / warn / bad / info / mute. Meaning is in the words, never colour alone.
 - Section titles are 16px 600 with a muted count after them. Page titles are 22px 600.
 - Row grids: 12 to 16px column gap, 10 to 12px vertical padding, `border-top: 1px solid border`. Numeric columns right-aligned mono. Column headers 12px 500 text-3.
-- Breadcrumbs on detail pages: `Status / project / Task id / Attempt N`, 13px text-3 with text-2 links.
+- Breadcrumbs on detail pages: `Status / project / Task id / Attempt N`, 13px text-3 with text-2 links. The project crumb opens the project's page.
+- Ownership: a project owns its workflows, its modules, its tasks and their runs. They are shown on the project's own pages, under `/{project}`. No page above a project shows one project's workflows or modules behind a project picker: "I don't want to load `/workflows` and select a Project. I want to select a Project, then view its workflows - or modules - etc." (Lucas, 2026-12-10; CLOCHE-A359). Status, Trends and System cover every project; Status and Trends keep their Project filter.
 - Every graphic carries a text alternative (`role="img"` plus `aria-label`) that states the fact, for example "Disk 91% used, above the alert threshold".
 - Errors and empty states offer a next action. Destructive actions (Delete container, Cancel run) confirm and name the target.
 
@@ -65,11 +66,19 @@ Breadcrumb ends "Attempt 3". Title, actions, banner (pill Failed plus "Stopped a
 ## System page
 
 - Header: title, pill "Daemon running", `v3.21.0 · up 6d 4h · dashboard on localhost:8080`.
-- **Projects 16**: hint "Stopping a loop only stops new tasks being picked up. Work in progress continues." Columns Project (name, mono dir), Loop pill (Running ok / Stopped warn), Right now ("5 running · 1 queued", "idle", "1 parked", "not picking up tasks"), Concurrency ("5 of 5"), Task tracker (beads / GitHub Issues), Workflows (count), button Stop loop / Start loop. Link "Show 11 idle projects".
-- **Workflows**: Project picker; toggles Container / Host / Modules; tabs per workflow (develop, vertical, document, check-main-suite); right of tabs: mono `.cloche/develop.cloche @ 4b1c9aa` and [View source]. Graph on a 1256x300 canvas: start, implement (agent), verify-changes (script), test (script), review (agent), update-docs (agent), done, plus fix (agent) and abort; wires labelled success / fail / give-up / env-error; fail loops go to fix and back. Legend: prompt step, script step, "Select a step to see what it runs." Selected step panel (left 300px): name and type pill, Results ("success -> verify-changes, fail -> abort"), Timeout (90m), Prompt path and revision ("last edited Nov 19"), link "Results by revision" (to Trends); right: source viewer with line numbers and "10 more lines".
-- **Modules 3**: columns Module (name, description), Provides these workflows (chips, each opens its graph), Bound in cloche (pill "All 6 bound" or "Not bound"), Requires (mono: `bd · jq`, `gh · jq · GH_TOKEN`, `saga · jq`). Samples: beads-tasks (list-tasks, claim-task, close-task, release-task, create-task, update-task), github-tasks (same six), saga (ask, await-answer, read-answer).
-- **Retained containers 14 · 38 GB**: [Delete all for cloche...]; columns Task, Run, Kept because (failed / parked), Size, Age, [Delete...]; "Show 10 more".
+- **Projects 16**: hint "Stopping a loop only stops new tasks being picked up. Work in progress continues." Columns Project (name, mono dir), Loop pill (Running ok / Stopped warn), Right now ("5 running · 1 queued", "idle", "1 parked", "not picking up tasks"), Concurrency ("5 of 5"), Task tracker (beads / GitHub Issues), Workflows (count), button Stop loop / Start loop. The project name opens its page. Link "Show 11 idle projects".
+- **Retained containers 14 · 38 GB**: all projects, one [Delete all for &lt;project&gt;...] per project with containers; columns Task, Run, Kept because (failed / cancelled / --keep-container; parked runs are left out), Size (writable layer), Age, [Delete...]; largest first, then "Show 10 more". This is where containers are managed, so the user can reclaim disk (CLOCHE-Q362).
 - **Host**: link "30-day history". Disk row with pill "above 90% alert", "466 of 512 GB · 91%", meter, breakdown "Docker images 61 GB · retained containers 38 GB · run logs 9.2 GB · cloche.db 2.0 GB"; CPU 34%; Memory "19.5 of 32 GB · 61%"; Load average "2.4 · 2.1 · 1.9".
+
+## Project pages (`/{project}`)
+
+What one project owns (see Ownership). Reached from the Projects table on System, from a project name on Status, or from a breadcrumb. There is no project picker here: the URL names the project.
+
+- Header: breadcrumb `System / project`; the project name as title with its Loop pill and Stop loop / Start loop; the mono dir under it. [Remove project...] sits alone at the far right of the header, away from Stop loop and anything else that is clicked, and opens a confirm dialog that names the project (CLOCHE-Q362). The old console's slots, queue and burn readouts are not shown (CLOCHE-Q363).
+- Layout (CLOCHE-A364): the header stays put and a tab row under it switches between Tasks, Workflows and Modules, each tab with its count. Each tab has its own URL: `/{project}` (Tasks), `/{project}/workflows`, `/{project}/modules`. The current tab is bold with the 2px accent underline, like the nav. Tasks is what `/{project}` showed before the tabs; its content is not redesigned here.
+- Not carried over from the old console (CLOCHE-Q362): the Requirements view (intent scanning is being deprecated, wrapped_cloche-1re) and the Ledger view are dropped. Containers are managed under Retained containers on System.
+- **Workflows**: toggles Container / Host / Modules; tabs per workflow (develop, vertical, document, check-main-suite); right of tabs: mono `.cloche/develop.cloche @ 4b1c9aa` and [View source]. Graph on a 1256x300 canvas: start, implement (agent), verify-changes (script), test (script), review (agent), update-docs (agent), done, plus fix (agent) and abort; wires labelled success / fail / give-up / env-error; fail loops go to fix and back. Legend: prompt step, script step, "Select a step to see what it runs." Selected step panel (left 300px): name and type pill, Results ("success -> verify-changes, fail -> abort"), Timeout (90m), Prompt path and revision ("last edited Nov 19"), link "Results by revision" (to Trends); right: source viewer with line numbers and "10 more lines".
+- **Modules 3**: columns Module (name, description), Provides these workflows (chips, each opens its graph in the project's Workflows), Bound (pill "All 6 bound" or "Not bound"), Requires (mono: `bd · jq`, `gh · jq · GH_TOKEN`, `saga · jq`). Samples: beads-tasks (list-tasks, claim-task, close-task, release-task, create-task, update-task), github-tasks (same six), saga (ask, await-answer, read-answer).
 
 ## Trends page
 
