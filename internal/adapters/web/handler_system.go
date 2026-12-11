@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 )
 
 // systemRowView is a row as the template and the toggle's JSON reply see it.
@@ -72,7 +73,8 @@ func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status in
 }
 
 // handleSystemLoop starts or stops a project's loop (form field
-// action=start|stop) with the same daemon calls as `cloche loop` and
+// action=start|stop; return=project and tab send a plain form post back to the
+// project page it came from) with the same daemon calls as `cloche loop` and
 // `cloche loop stop`. Stopping only halts new pickups. Scripted callers asking
 // for JSON get the updated row or {"error": ...}; plain form posts are
 // redirected back to the page, or get it with the error shown.
@@ -83,8 +85,18 @@ func (h *Handler) handleSystemLoop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wantJSON := r.Header.Get("Accept") == "application/json"
+	fromProject := r.FormValue("return") == "project"
+	tab := r.FormValue("tab")
+	if tab != projectTabWorkflows && tab != projectTabModules {
+		tab = projectTabTasks
+	}
+	slug := r.PathValue("slug")
 	fail := func(status int, msg string) {
 		if !wantJSON {
+			if dir, canonical, ok := h.findProjectDir(r.Context(), slug); fromProject && ok && dir != "" {
+				h.renderProjectPage(w, r, status, dir, canonical, tab, "", msg)
+				return
+			}
 			h.renderSystem(w, r, status, msg)
 			return
 		}
@@ -93,7 +105,6 @@ func (h *Handler) handleSystemLoop(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": msg})
 	}
 
-	slug := r.PathValue("slug")
 	dirs, slugs, err := h.systemProjectDirs(r.Context())
 	if err != nil {
 		fail(http.StatusInternalServerError, fmt.Sprintf("Could not %s the loop for %s: %v. Reload the page and try again.", action, slug, err))
@@ -144,6 +155,12 @@ func (h *Handler) handleSystemLoop(w http.ResponseWriter, r *http.Request) {
 	dest := "/system"
 	if r.FormValue("idle") == "1" {
 		dest += "?idle=1"
+	}
+	if fromProject {
+		dest = "/" + url.PathEscape(slug)
+		if tab != projectTabTasks {
+			dest += "/" + tab
+		}
 	}
 	http.Redirect(w, r, dest, http.StatusSeeOther)
 }

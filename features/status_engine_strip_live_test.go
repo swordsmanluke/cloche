@@ -248,7 +248,7 @@ func (w *stripWorld) pickGroupBy() error {
 
 func (w *stripWorld) pageGroupedByOption() error {
 	// Narrowed to weave, the Running table has one group heading, for weave only.
-	if !strings.Contains(w.page, `<span class="mono">weave</span>`) {
+	if !strings.Contains(w.page, `<span class="mono"><a class="proj-link" href="/weave">weave</a></span>`) {
 		return fmt.Errorf("no group heading for weave")
 	}
 	if strings.Contains(w.page, `<span class="mono">cloche</span>`) {

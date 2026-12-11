@@ -24,7 +24,7 @@ func TestConsoleShell_RendersWithProjectSlugAndTaskID(t *testing.T) {
 	assert.Contains(t, body, `data-project-slug="myproj"`)
 	assert.Contains(t, body, `data-task-id="task-abc"`)
 	assert.Contains(t, body, `id="console-app"`)
-	assert.Contains(t, body, `id="console-tabbar"`)
+	assert.Contains(t, body, `class="pp-tabs"`)
 	assert.Contains(t, body, `id="console-stack"`)
 	assert.Contains(t, body, `id="console-centre"`)
 	assert.Contains(t, body, `id="console-footbar"`)
@@ -63,7 +63,7 @@ func TestConsoleStatic_ServesConsoleJS(t *testing.T) {
 	h.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "console-project-tabs")
+	assert.Contains(t, w.Body.String(), "console-stack")
 }
 
 func TestRedesignPages_CurrentNavItem(t *testing.T) {

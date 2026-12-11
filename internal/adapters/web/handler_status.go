@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -83,13 +82,15 @@ type statusRunRow struct {
 }
 
 type statusQueuedRow struct {
-	Pill, Detail, Target, CancelURL string
+	Pill, Target, Project, CancelURL string
+	Detail                           string // follows the task id and project link
 }
 
 // statusGroup is a run of rows under one Group-by heading; Name is empty
 // when the table is not grouped.
 type statusGroup struct {
 	Name    string
+	Href    string // the project page, when grouped by project
 	Running []statusRunRow
 }
 
@@ -144,7 +145,11 @@ func groupRunning(rows []statusRunRow, groupBy string) []statusGroup {
 		if !ok {
 			i = len(groups)
 			idx[name] = i
-			groups = append(groups, statusGroup{Name: name})
+			g := statusGroup{Name: name}
+			if groupBy == "project" && name != "" {
+				g.Href = "/" + url.PathEscape(name)
+			}
+			groups = append(groups, g)
 		}
 		groups[i].Running = append(groups[i].Running, r)
 	}
@@ -192,11 +197,10 @@ func buildStatusView(s StatusSnapshot) statusView {
 		v.Running = append(v.Running, row)
 	}
 	for i, q := range s.Queued {
-		parts := []string{q.TaskID, q.Project}
+		detail := " · waiting " + formatWait(q.Waiting) + " for a slot"
 		if q.Qualifier != "" {
-			parts[1] += " (" + q.Qualifier + ")"
+			detail = " (" + q.Qualifier + ")" + detail
 		}
-		parts = append(parts, "waiting "+formatWait(q.Waiting)+" for a slot")
 		cancel := ""
 		switch {
 		case q.RunID != "":
@@ -206,7 +210,8 @@ func buildStatusView(s StatusSnapshot) statusView {
 		}
 		v.Queued = append(v.Queued, statusQueuedRow{
 			Pill:      fmt.Sprintf("Queued %d", i+1),
-			Detail:    strings.Join(parts, " · "),
+			Project:   q.Project,
+			Detail:    detail,
 			Target:    q.TaskID,
 			CancelURL: cancel,
 		})

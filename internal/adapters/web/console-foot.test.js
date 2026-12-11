@@ -246,13 +246,13 @@ test('[ and ] scope the log to the previous/next step in strip order, crossing i
 test('no task selected: short baseline hints, no task-specific keys', async () => {
     const window = await bootConsole({ stack: { needs_you: [], running: [], queued: [], done: [] } });
     try {
-        assert.deepEqual(footHints(window), ['j/k task', 'enter open', 'tab project', 'a activity']);
+        assert.deepEqual(footHints(window), ['j/k task', 'enter open', 'a activity']);
     } finally {
         window.close();
     }
 });
 
-test('running task: j/k, attempt, project, follow, activity — no g/G or filter', async () => {
+test('running task: j/k, attempt, follow, activity — no g/G or filter', async () => {
     const window = await bootConsole({
         stack: {
             needs_you: [], queued: [], done: [],
@@ -265,7 +265,7 @@ test('running task: j/k, attempt, project, follow, activity — no g/G or filter
     });
     try {
         await selectFirstRow(window);
-        assert.deepEqual(footHints(window), ['j/k task', '[/] step', '⇧[/⇧] attempt', 'tab project', 'f follow', 'a activity']);
+        assert.deepEqual(footHints(window), ['j/k task', '[/] step', '⇧[/⇧] attempt', 'f follow', 'a activity']);
     } finally {
         window.close();
     }
@@ -326,94 +326,72 @@ test('footer shows the daemon version to the right of the key hints', async () =
     }
 });
 
-test('Workflows/Requirements/Containers/Ledger are folded behind a single Tools menu button', async () => {
+test('the retired switcher, Tools menu, views and readouts are gone, and so are their keys', async () => {
     const window = await bootConsole({ stack: { needs_you: [], running: [], queued: [], done: [] } });
     try {
-        const toolsBtn = window.document.getElementById('console-tools-btn');
-        const menu = window.document.getElementById('console-tools-menu');
-        assert.ok(toolsBtn, 'a single Tools button must exist in the tab bar');
-        assert.equal(menu.hidden, true, 'the menu starts closed');
-
-        ['console-view-workflows-btn', 'console-view-intent-btn', 'console-view-containers-btn', 'console-ledger-btn']
-            .forEach((id) => {
-                const btn = window.document.getElementById(id);
-                assert.ok(btn, id + ' must still exist (inside the Tools menu)');
-                assert.ok(menu.contains(btn), id + ' must be nested inside #console-tools-menu');
-            });
-
-        toolsBtn.dispatchEvent(new window.Event('click', { bubbles: true }));
-        assert.equal(menu.hidden, false, 'clicking the Tools button opens the menu');
-        assert.equal(toolsBtn.getAttribute('aria-expanded'), 'true');
-
-        // Clicking a menu item closes the menu (same pattern as the
-        // idle-projects menu closing after a tab is picked).
-        window.document.getElementById('console-view-workflows-btn')
-            .dispatchEvent(new window.Event('click', { bubbles: true }));
-        assert.equal(menu.hidden, true, 'picking a menu item closes the menu');
-        assert.equal(window.document.getElementById('console-view-overlay').hidden, false, 'and opens the Workflows view');
-
-        // Let openWorkflowsView's loadWorkflows() fetch/.then chain drain
-        // before the window is torn down (see bootConsole's own comment on
-        // the same pattern above).
-        await delay(50);
+        ['console-project-tabs', 'console-tools-btn', 'console-view-overlay', 'console-ledger-overlay', 'console-instruments']
+            .forEach((id) => assert.equal(window.document.getElementById(id), null, id));
+        for (const key of ['w', 'i', 'c', 'l', 'Tab']) {
+            assert.equal(dispatchKey(window, key).defaultPrevented, false, key + ' is left to the browser');
+        }
+        const help = window.document.getElementById('console-help-overlay').textContent;
+        assert.doesNotMatch(help, /Workflows|Requirements|Containers|ledger|Switch project/);
+        assert.match(help, /compare view/, 'c keeps its other use');
     } finally {
         window.close();
     }
 });
 
-test('w/i/c/l keyboard shortcuts keep opening their views directly, independent of the Tools menu', async () => {
-    const window = await bootConsole({ stack: { needs_you: [], running: [], queued: [], done: [] } });
+test('the Tasks tab count follows the tasks the stack lists', async () => {
+    const window = await bootConsole({
+        beforeScripts: (w) => {
+            const count = w.document.createElement('span');
+            count.id = 'pp-count-tasks';
+            w.document.body.appendChild(count);
+        },
+        stack: {
+            needs_you: [{ kind: 'parked', task_id: 'n1', title: 'one' }], queued: [{ task_id: 'q1', title: 'two' }],
+            running: [], done: [{ task_id: 'd1', title: 'three' }]
+        }
+    });
     try {
-        const viewOverlay = window.document.getElementById('console-view-overlay');
-        const viewTitle = window.document.getElementById('console-view-title');
-        const ledgerOverlay = window.document.getElementById('console-ledger-overlay');
-
-        dispatchKey(window, 'w');
-        assert.equal(viewOverlay.hidden, false);
-        assert.equal(viewTitle.textContent, 'Workflows');
-        // Let the view's own fetch/.then chain (loadWorkflows) land before
-        // closing it — closing tears down the elements it writes into.
-        await delay(50);
-        window.document.getElementById('console-view-close').dispatchEvent(new window.Event('click', { bubbles: true }));
-
-        dispatchKey(window, 'i');
-        assert.equal(viewOverlay.hidden, false);
-        assert.equal(viewTitle.textContent, 'Requirements');
-        await delay(50);
-        window.document.getElementById('console-view-close').dispatchEvent(new window.Event('click', { bubbles: true }));
-
-        dispatchKey(window, 'c');
-        assert.equal(viewOverlay.hidden, false);
-        assert.equal(viewTitle.textContent, 'Containers');
-        await delay(50);
-        window.document.getElementById('console-view-close').dispatchEvent(new window.Event('click', { bubbles: true }));
-
-        dispatchKey(window, 'l');
-        assert.equal(ledgerOverlay.hidden, false);
-        await delay(50);
+        assert.ok(await waitFor(() => window.document.getElementById('pp-count-tasks').textContent === '3'));
     } finally {
         window.close();
     }
 });
+
+test('Enter on a project header control, and any key under an open dialog, are not taken by the console', async () => {
+    const window = await bootConsole({ stack: { needs_you: [], running: [], queued: [], done: [] } });
+    try {
+        const doc = window.document;
+        doc.body.insertAdjacentHTML('afterbegin', '<div class="pp-top"><a href="#x" id="hdr">Workflows</a></div>');
+        const enter = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        doc.getElementById('hdr').dispatchEvent(enter);
+        assert.equal(enter.defaultPrevented, false);
+
+        doc.body.insertAdjacentHTML('afterbegin', '<dialog open></dialog>');
+        assert.equal(dispatchKey(window, 'a').defaultPrevented, false);
+        assert.equal(doc.getElementById('console-activity-overlay').hidden, true);
+    } finally {
+        window.close();
+    }
+});
+
 
 test('Cmd/Ctrl chords are left to the browser instead of triggering single-letter shortcuts', async () => {
     const window = await bootConsole({ stack: { needs_you: [], running: [], queued: [], done: [] } });
     try {
-        const viewOverlay = window.document.getElementById('console-view-overlay');
+        const activity = window.document.getElementById('console-activity-overlay');
 
-        var metaEvent = dispatchKey(window, 'c', { metaKey: true });
-        assert.equal(viewOverlay.hidden, true, 'Cmd+C must not open the Containers view');
-        assert.equal(metaEvent.defaultPrevented, false, 'Cmd+C must not be preventDefault-ed, so the browser can copy');
+        for (const modifier of ['metaKey', 'ctrlKey']) {
+            const event = dispatchKey(window, 'a', { [modifier]: true });
+            assert.equal(activity.hidden, true, modifier + '+A must not open the activity stream');
+            assert.equal(event.defaultPrevented, false, 'so the browser can handle it');
+        }
 
-        var ctrlEvent = dispatchKey(window, 'c', { ctrlKey: true });
-        assert.equal(viewOverlay.hidden, true, 'Ctrl+C must not open the Containers view');
-        assert.equal(ctrlEvent.defaultPrevented, false, 'Ctrl+C must not be preventDefault-ed, so the browser can copy');
-
-        // Plain 'c' (no modifier) still opens the Containers view.
-        dispatchKey(window, 'c');
-        assert.equal(viewOverlay.hidden, false, 'plain c still opens the Containers view');
-        // Let openContainersView's own fetch/.then chain land before closing
-        // (see bootConsole's comment on the same pattern above).
+        dispatchKey(window, 'a');
+        assert.equal(activity.hidden, false, 'plain a still opens it');
         await delay(50);
     } finally {
         window.close();

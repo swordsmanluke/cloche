@@ -1,0 +1,13 @@
+{{define "content"}}
+{{template "project-head" .Head}}
+<div class="rd">
+    <main class="rd-main pw-main">
+        <section class="panel pp-placeholder" aria-labelledby="pm-title">
+            <h2 id="pm-title">Modules</h2>
+            {{/* TODO(wrapped_cloche-m9p): the Modules table. */}}
+            <p>The module table is not built yet. To see this project's modules, run <code>cloche module list</code> in its directory, or <a href="/{{.Head.Slug}}/workflows">open Workflows</a>.</p>
+        </section>
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/project.js"></script>{{end}}

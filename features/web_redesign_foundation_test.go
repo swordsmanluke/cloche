@@ -45,7 +45,7 @@ func initWebRedesignFoundationScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the user follows the "([^"]*)" nav item$`, w.followNavItem)
 	ctx.Step(`^the browser is at "([^"]*)"$`, w.browserIsAt)
 	ctx.Step(`^the project console for "([^"]*)" is shown$`, w.projectConsoleShown)
-	ctx.Step(`^the console has no redesign header and no link to the Status, Trends or System pages$`, w.consoleHasNoRedesignHeader)
+	ctx.Step(`^the console sits under the shared header on its project page$`, w.consoleUnderHeader)
 	ctx.Step(`^the console is drawn in the redesign colours$`, w.consoleUsesRedesignColours)
 	ctx.Step(`^the console controls keep the sizes they had before the redesign$`, w.consoleControlsKeepSizes)
 	ctx.Step(`^the pages "([^"]*)", "([^"]*)" and "([^"]*)" have no page-level horizontal scroll at (\d+) pixels wide$`, w.noHorizontalScroll)
@@ -292,11 +292,10 @@ func (w *webRedesignWorld) projectConsoleShown(slug string) error {
 	return nil
 }
 
-func (w *webRedesignWorld) consoleHasNoRedesignHeader() error {
-	for _, unwanted := range []string{`class="rd`, `href="/"`, `href="/trends"`, `href="/system"`} {
-		if strings.Contains(w.page, unwanted) {
-			return fmt.Errorf("console page contains %s", unwanted)
-		}
+func (w *webRedesignWorld) consoleUnderHeader() error {
+	header, console := strings.Index(w.page, `class="rd-header"`), strings.Index(w.page, `id="console-app"`)
+	if header < 0 || console < header {
+		return fmt.Errorf("the console page has no shared header above it")
 	}
 	return nil
 }

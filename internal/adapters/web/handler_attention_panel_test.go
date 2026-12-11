@@ -87,7 +87,7 @@ func TestStatusPage_RealAttentionFromAllProjects(t *testing.T) {
 	failed := rowFor(t, body, `data-kind="failed-repeat"`)
 	assert.Contains(t, failed, ">Failed 3 times</span>")
 	assert.Contains(t, failed, `<a class="attn-title" href="/alpha/alpha-1">Fix the flaky test</a>`)
-	assert.Contains(t, failed, "alpha-1 · alpha · 3 consecutive failed attempts")
+	assert.Contains(t, failed, `alpha-1 · <a class="proj-link" href="/alpha">alpha</a> · 3 consecutive failed attempts`)
 	assert.Contains(t, failed, `<span class="attn-age">22m ago</span>`)
 	assert.Equal(t, []string{"Compare attempts", "Run once", "Release claim", "Close in tracker"}, actionLabels(failed))
 	assert.Contains(t, failed, `data-url="/api/projects/alpha/tasks/alpha-1/release"`)

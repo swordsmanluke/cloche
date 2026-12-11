@@ -469,14 +469,6 @@ h2 {
 .dag-dest .dag-node-rect { stroke-dasharray: 5 3; }
 .dag-edge-label { font-family: var(--font); font-size: var(--fs-xs); fill: var(--dag-edge); }
 
-.dag-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; padding: 1rem 24px; font-size: var(--fs-xs); color: var(--tx2); }
-.dag-legend-item { display: inline-flex; align-items: center; gap: 0.5rem; }
-.dag-swatch { width: 14px; height: 14px; border-radius: 3px; stroke-width: 1.5; border: 1.5px solid; }
-.dag-swatch.dag-type-agent { background: var(--dag-agent-bg); border-color: var(--dag-agent-ln); }
-.dag-swatch.dag-type-script { background: var(--dag-script-bg); border-color: var(--dag-script-ln); }
-.dag-swatch.dag-type-poll { background: var(--dag-poll-bg); border-color: var(--dag-poll-ln); }
-.dag-swatch.dag-type-workflow { background: var(--dag-workflow-bg); border-color: var(--dag-workflow-ln); }
-
 /* Drawer */
 .drawer {
     position: fixed;
@@ -2361,3 +2353,98 @@ h2 {
 .rd .host-meter i { display: block; height: 100%; background: var(--tx2); }
 .rd .host-meter.warn i { background: var(--warn); }
 .rd .host-breakdown { color: var(--tx2); }
+
+/* ---------- project pages ---------- */
+
+/* The header sits over the console on the Tasks tab, which takes the rest of
+   the window (and scrolls the page rather than shrink below 480px). */
+.pp-console { display: flex; flex-direction: column; height: 100vh; }
+.pp-console > .pp-top { flex: 0 0 auto; min-height: 0; }
+.pp-console > .console-app { flex: 1 0 480px; height: auto; min-height: 0; }
+
+.rd.pp-top { min-height: 0; }
+.rd .pp-head { max-width: 1440px; margin: 0 auto; padding: 16px 32px 0; border-bottom: 1px solid var(--ln); }
+.rd .pp-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rd .pp-title h1 { min-width: 0; overflow-wrap: anywhere; }
+/* Alone at the far right, away from the loop button. */
+.rd .pp-title .pp-remove { margin-left: auto; color: var(--bad-fg); }
+.rd .pp-dir { margin: 2px 0 0; color: var(--mu); font-size: 12px; overflow-wrap: anywhere; }
+.rd .pp-error { margin: 8px 0 0; color: var(--bad-fg); overflow-wrap: anywhere; }
+.rd .pp-error[hidden] { display: none; }
+.rd .pp-tabs { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 8px; }
+.rd .pp-tabs a {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+    color: var(--tx2); border-bottom: 2px solid transparent;
+}
+.rd .pp-tabs a:hover { color: var(--tx); text-decoration: none; }
+.rd .pp-tabs a[aria-current="page"] { color: var(--tx); font-weight: 700; border-bottom-color: var(--ac); }
+.rd .pp-count { color: var(--mu); font-family: var(--mono); font-weight: 400; }
+
+.rd .pp-dialog {
+    max-width: min(480px, calc(100vw - 32px)); padding: 24px;
+    color: var(--tx); background: var(--pnl); border: 1px solid var(--ln-strong); border-radius: 8px;
+}
+.rd .pp-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.rd .pp-dialog h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+.rd .pp-dialog p { overflow-wrap: anywhere; }
+.rd .pp-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.rd .pp-danger { color: var(--bad-fg); border-color: var(--bad); }
+
+.rd .pp-placeholder { padding: 16px; }
+.rd .pp-placeholder h2 { margin: 0 0 8px; font-size: 16px; }
+
+.rd .pw-main { gap: 16px; padding-top: 24px; }
+.rd .pw-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.rd .pw-toggle, .rd .pw-tabs { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.rd .pw-main .btn[aria-pressed="true"] { color: var(--ac-text); border-color: var(--ac); }
+.rd .pw-tab-module { margin-left: 6px; color: var(--mu); font-size: 12px; }
+.rd .pw-file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; margin-left: auto; }
+.rd .pw-file .mono { overflow-wrap: anywhere; color: var(--tx2); }
+
+.rd .pw-graph { overflow-x: auto; background: var(--bg); }
+.rd .pw-graph .dag-svg { display: block; }
+.rd .pw-graph .dag-edge { fill: none; stroke: #9aa3b0; }
+.rd .pw-graph .dag-edge.dag-hot { stroke: var(--ac); }
+.rd .pw-graph .dag-edge-label { fill: var(--tx2); }
+.rd .pw-graph .dag-edge-label.dag-hot { fill: var(--ac); }
+.rd .proj-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rd .proj-link:hover { color: var(--ac-text); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rd .pw-graph .dag-node { cursor: pointer; }
+.rd .pw-graph .dag-type-agent { fill: #2d2757; stroke: #8e7cf0; }
+.rd .pw-graph .dag-type-script { fill: #123b30; stroke: #2fd0a0; }
+.rd .pw-graph .dag-pill .dag-node-rect { fill: #263040; stroke: #8b95a5; }
+.rd .pw-graph .pw-selected .dag-node-rect { stroke: var(--ac); stroke-width: 2.5px; }
+.rd .pw-graph .dag-node:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+.rd .pw-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 16px; color: var(--mu); font-size: 12px; border-top: 1px solid var(--ln); }
+.rd .pw-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 1px solid; border-radius: 3px; vertical-align: -2px; }
+.rd .pw-agent { background: #2d2757; border-color: #8e7cf0; }
+.rd .pw-script { background: #123b30; border-color: #2fd0a0; }
+.rd .pw-poll { background: var(--dag-poll-bg); border-color: var(--dag-poll-ln); }
+.rd .pw-workflow { background: var(--dag-workflow-bg); border-color: var(--dag-workflow-ln); }
+.rd .pw-problem { margin: 0; padding: 12px 16px; color: var(--tx); overflow-wrap: anywhere; }
+.rd .pw-problem p { margin: 0 0 8px; }
+.rd p.pw-problem { border-left: 2px solid var(--warn, #e0a020); }
+.rd .pw-legend > [hidden], .rd .pw-main [hidden] { display: none; }
+
+.rd .pw-panel { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.rd .pw-details { padding: 16px; min-width: 0; }
+.rd .pw-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rd .pw-details h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.rd .pill.pw-type { color: var(--tx); border: 1px solid; }
+.rd .pw-details dt { margin-top: 12px; color: var(--mu); font-size: 12px; }
+.rd .pw-details dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.rd .pw-edited { display: block; color: var(--mu); font-family: var(--font-sans); font-size: 12px; }
+.rd .pw-source { min-width: 0; padding: 12px 16px; background: var(--bg); border-left: 1px solid var(--ln); }
+.rd .pw-source-title { margin: 0 0 8px; color: var(--mu); font-size: 12px; overflow-wrap: anywhere; }
+.rd .pw-code { margin: 0; padding: 0; list-style: none; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+.rd .pw-code li { display: flex; width: max-content; min-width: 100%; }
+.rd .pw-code li[hidden] { display: none; }
+.rd .pw-ln { flex: 0 0 36px; padding-right: 12px; text-align: right; color: var(--mu); user-select: none; }
+.rd .pw-lt { white-space: pre; }
+
+@media (max-width: 720px) {
+    .rd .pp-head { padding-left: 16px; padding-right: 16px; }
+    .rd .pw-panel { grid-template-columns: minmax(0, 1fr); }
+    .rd .pw-source { border-left: 0; border-top: 1px solid var(--ln); }
+}

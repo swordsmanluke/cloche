@@ -5,7 +5,8 @@ Feature: Web UI redesign foundation
 
   # Design: docs/design/web-redesign.md (Tokens, Shared patterns).
   # Rulings: CLOCHE-Q308 (URLs /, /trends, /system) and CLOCHE-Q309
-  # (header on the new pages only; the console only changes colours).
+  # (header on the new pages only; the console only changes colours). The
+  # project pages (wrapped_cloche-bjx) later put the header over the console.
 
   # ─── L1: tokens, shared look and top nav ─────────────────────────────────
 
@@ -36,7 +37,7 @@ Feature: Web UI redesign foundation
     Given the web dashboard is serving a project in directory "/work/acme/rocket"
     When the user opens the dashboard address "/rocket"
     Then the project console for "rocket" is shown
-    And the console has no redesign header and no link to the Status, Trends or System pages
+    And the console sits under the shared header on its project page
     And the console is drawn in the redesign colours
     And the console controls keep the sizes they had before the redesign
 

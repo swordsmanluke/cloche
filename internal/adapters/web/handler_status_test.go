@@ -166,7 +166,7 @@ func TestStatusPage_LiveRunningRun(t *testing.T) {
 
 	assert.Contains(t, body, `Running <span class="sec-count">1 of 4 slots</span>`)
 	assert.Contains(t, body, "Fix the bug")
-	assert.Contains(t, body, "task-1 · myapp")
+	assert.Contains(t, body, `task-1 · <a class="proj-link" href="/myapp">myapp</a>`)
 	assert.Contains(t, body, `<span>develop</span>`)
 	assert.Contains(t, body, `aria-label="Step 2 of 3"`)
 	assert.Regexp(t, `data-state="done"[^>]*></span><span class="seg seg-current"[^>]*></span><span class="seg seg-todo"`, body)
@@ -198,7 +198,7 @@ func TestStatusPage_LiveQueued(t *testing.T) {
 
 	assert.Contains(t, body, `0 of 4 slots`)
 	assert.Contains(t, body, "Queued 1")
-	assert.Contains(t, body, "task-q · myapp · waiting 3m for a slot")
+	assert.Contains(t, body, `task-q · <a class="proj-link" href="/myapp">myapp</a> · waiting 3m for a slot`)
 	assert.Contains(t, body, "Queued 2")
 	// Capacity-queued work has no run: Cancel releases the task; a resuming run stops.
 	assert.Contains(t, body, `data-stop-url="/api/projects/myapp/tasks/task-q/release"`)

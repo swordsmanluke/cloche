@@ -459,8 +459,7 @@ subcommand reference.
 
 ## Web dashboard
 
-The console has an intent view, opened with `i` (the Requirements view — see
-[`docs/web-dashboard.md`](web-dashboard.md)). The backing HTTP API is also available for
+The dashboard has no intent view. The HTTP API is available for
 scripting: requirements CRUD
 (`GET`/`PATCH /api/projects/{name}/intent/requirements`), the domain map
 (`GET`/`PUT /api/projects/{name}/intent/domains`), scan dispatch

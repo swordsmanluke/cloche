@@ -37,7 +37,7 @@
                 </div>
                 {{range .Rows}}
                 <div class="row sys-cols sys-project" role="row" data-slug="{{.Slug}}" data-idle="{{.Idle}}"{{if and .Idle (not $.ShowIdle)}} hidden{{end}}>
-                    <span role="cell"><b>{{.Name}}</b><br><span class="mono sys-dir">{{.Dir}}</span></span>
+                    <span role="cell"><a class="proj-link" href="/{{.Slug}}"><b>{{.Name}}</b></a><br><span class="mono sys-dir">{{.Dir}}</span></span>
                     <span role="cell"><span class="pill {{if .Running}}p-ok{{else}}p-warn{{end}}" data-loop-pill>{{if .Running}}Running{{else}}Stopped{{end}}</span></span>
                     <span role="cell" data-right-now>{{.RightNow}}</span>
                     <span role="cell" class="mono" data-concurrency>{{.Concurrency}}</span>

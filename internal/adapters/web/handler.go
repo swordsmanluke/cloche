@@ -343,13 +343,13 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"clocheVersion": version.Version,
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html", "templates/project_head.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console", "status", "system", "task", "trends", "run"} {
+	for _, page := range []string{"console", "project_workflows", "project_modules", "status", "system", "task", "trends", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -2048,33 +2048,15 @@ func (h *Handler) findProjectDir(ctx context.Context, name string) (string, stri
 }
 
 // handleConsoleShell renders the console shell frame for GET /{slug} and
-// GET /{slug}/{taskID}. The shell is a single-page app: project switching and
-// task selection happen client-side against the JSON APIs, so this handler
-// only needs to seed the initial project slug and task ID.
+// GET /{slug}/{taskID}: the project page's Tasks tab. The console is a
+// single-page app: task selection happens client-side against the JSON APIs,
+// so this handler only needs to seed the project slug and task ID.
 func (h *Handler) handleConsoleShell(w http.ResponseWriter, r *http.Request) {
 	dir, slug, ok := h.resolveProjectDir(w, r)
 	if !ok {
 		return
 	}
-	h.renderConsoleShellForSlug(w, dir, slug, r.PathValue("taskID"))
-}
-
-// renderConsoleShellForSlug renders the console shell frame for a resolved
-// project directory/slug.
-func (h *Handler) renderConsoleShellForSlug(w http.ResponseWriter, dir, slug, taskID string) {
-	title := filepath.Base(dir)
-	if slug == SystemProjectSlug {
-		title = SystemProjectLabel
-	}
-	data := map[string]any{
-		"Title":       title,
-		"ProjectSlug": slug,
-		"TaskID":      taskID,
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["console"].ExecuteTemplate(w, "layout", data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	h.renderProjectPage(w, r, http.StatusOK, dir, slug, projectTabTasks, r.PathValue("taskID"), "")
 }
 
 // --- Legacy URL redirects ---
@@ -2484,6 +2466,8 @@ func (h *Handler) handleAPIStepContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A command or poll file that is missing or refused is served as empty; the
+	// Workflows tab says why.
 	if cmd := step.Config["command"]; cmd != "" {
 		content, _ := resolveFileRef(cmd, dir)
 		w.Write([]byte(content))
@@ -2502,7 +2486,7 @@ func (h *Handler) handleAPIStepContent(w http.ResponseWriter, r *http.Request) {
 			scriptsPrefix := filepath.Join(".cloche", "scripts") + string(filepath.Separator)
 			if strings.HasPrefix(cleanRef, scriptsPrefix) {
 				content, err := resolveFileRef(run, dir)
-				if err == nil && isTextContent([]byte(content)) {
+				if err == nil {
 					w.Write([]byte(content))
 					return
 				}
@@ -3093,7 +3077,7 @@ func (h *Handler) handleAPIIntentDoc(w http.ResponseWriter, r *http.Request) {
 func resolveFileRef(value, baseDir string) (string, error) {
 	if strings.HasPrefix(value, `file("`) && strings.HasSuffix(value, `")`) {
 		path := value[6 : len(value)-2]
-		data, err := os.ReadFile(filepath.Join(baseDir, path))
+		data, _, _, err := readWithin(baseDir, path)
 		if err != nil {
 			return "", err
 		}
@@ -3102,36 +3086,19 @@ func resolveFileRef(value, baseDir string) (string, error) {
 	return value, nil
 }
 
-// readScriptFromCommand tries to find a script file referenced in a run command.
-// For commands like "bash .cloche/scripts/setup.sh arg1", it extracts the file
-// path and reads its contents. Returns empty string if no script file is found.
+// readScriptFromCommand returns the contents of the script under
+// .cloche/scripts/ that a command such as "bash .cloche/scripts/setup.sh arg1"
+// runs, or "" when it names none that can be shown.
 func readScriptFromCommand(command, baseDir string) string {
-	scriptsPrefix := filepath.Join(".cloche", "scripts") + string(filepath.Separator)
-	fields := strings.Fields(command)
-	for _, field := range fields {
-		// Skip flags (e.g. -x, --verbose)
-		if strings.HasPrefix(field, "-") {
-			continue
-		}
-		// Skip shell redirections and pipes
-		if field == "2>&1" || field == ">" || field == ">>" || field == "|" {
-			continue
-		}
-		// Only read files under .cloche/scripts/
-		cleanField := filepath.Clean(field)
-		if !strings.HasPrefix(cleanField, scriptsPrefix) {
-			continue
-		}
-		absPath := filepath.Join(baseDir, field)
-		info, err := os.Stat(absPath)
-		if err == nil && !info.IsDir() {
-			data, err := os.ReadFile(absPath)
-			if err == nil && isTextContent(data) {
-				return string(data)
-			}
-		}
+	root, path := scriptOf(command, baseDir, nil)
+	if path == "" {
+		return ""
 	}
-	return ""
+	data, _, _, err := readWithin(root, path)
+	if err != nil {
+		return "" // missing or refused; the Workflows tab says why
+	}
+	return string(data)
 }
 
 // isTextContent checks if data appears to be text (no null bytes in first 8KB).

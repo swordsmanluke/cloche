@@ -62,6 +62,13 @@ func New(info web.DaemonInfo) (*Daemon, error) {
 		}),
 		web.WithLoopStatusFunc(srv.LoopRunning),
 		web.WithStopLoopFunc(srv.StopLoop),
+		web.WithPurgeProjectFunc(func(ctx context.Context, dir string) (int64, error) {
+			resp, err := srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: dir})
+			if err != nil {
+				return 0, err
+			}
+			return resp.RunsDeleted, nil
+		}),
 		web.WithDaemonInfo(info),
 	)
 	if err != nil {

@@ -1,6 +1,6 @@
 // Smoke test for console.js's boot sequence: first paint must not gate on
-// /api/projects, and both the tab bar and the task stack must populate
-// within 2s even when /api/projects is slow (e.g. a cold attention cache).
+// /api/projects, and the task stack must populate within 2s even when
+// /api/projects is slow (e.g. a cold attention cache).
 // Runs the actual static/console-tabs.js + static/console.js in a jsdom
 // window against a stubbed fetch — no real network, no Go server.
 //
@@ -79,7 +79,7 @@ function bootConsole(dom, fetchStub) {
     return window;
 }
 
-test('boot paints tab bar and stack skeletons synchronously, before any fetch resolves', async () => {
+test('boot paints the stack skeleton synchronously, before any fetch resolves', async () => {
     const dom = new JSDOM(
         '<!DOCTYPE html><html><body>' + consoleContentMarkup('myproj') + '</body></html>',
         { url: 'http://localhost/myproj', runScripts: 'outside-only' }
@@ -91,9 +91,6 @@ test('boot paints tab bar and stack skeletons synchronously, before any fetch re
     });
     const window = bootConsole(dom, fetchStub);
     try {
-        const tabs = window.document.getElementById('console-project-tabs');
-        assert.ok(tabs.querySelector('.console-tab-skeleton'), 'tab bar should show a skeleton immediately, not a blank frame');
-
         const stack = window.document.getElementById('console-stack');
         assert.match(stack.textContent, /Loading/, 'stack pane should show a loading placeholder immediately, not a blank frame');
 
@@ -114,7 +111,7 @@ test('boot paints tab bar and stack skeletons synchronously, before any fetch re
     }
 });
 
-test('stack and tab bar populate within 2s even when /api/projects (the attention-backed list) is slow', async () => {
+test('the stack populates within 2s even when /api/projects (the attention-backed list) is slow', async () => {
     const dom = new JSDOM(
         '<!DOCTYPE html><html><body>' + consoleContentMarkup('myproj') + '</body></html>',
         { url: 'http://localhost/myproj', runScripts: 'outside-only' }
@@ -134,23 +131,13 @@ test('stack and tab bar populate within 2s even when /api/projects (the attentio
     });
     const window = bootConsole(dom, fetchStub);
     try {
-        const deadline = Date.now() + 2000;
-        while (Date.now() < deadline) {
-            const stackText = window.document.getElementById('console-stack').textContent;
-            const tabsText = window.document.getElementById('console-project-tabs').textContent;
-            if (stackText.indexOf('Needs a decision') !== -1 && tabsText.indexOf('myproj') !== -1) break;
-            await delay(20);
-        }
-
+        const deadline = Date.now() + 1000; // well before /api/projects answers
         const stackEl = window.document.getElementById('console-stack');
+        while (Date.now() < deadline && stackEl.textContent.indexOf('Needs a decision') === -1) await delay(20);
         assert.match(stackEl.textContent, /Needs a decision/, 'needs-you row should populate once the (fast) stack request resolves');
 
-        const tabsEl = window.document.getElementById('console-project-tabs');
-        assert.match(tabsEl.textContent, /myproj/, 'tab bar should populate once /api/projects resolves, even though it was slow');
-
-        // Attention count patches into the tab (rendered once /api/projects
-        // resolves) rather than blocking anything else.
-        assert.ok(tabsEl.querySelector('.console-tab-flag'), 'attention flag should render once the slow attention-backed list arrives');
+        // Let the slow project list land before the window is torn down.
+        await delay(1600);
     } finally {
         window.close();
     }

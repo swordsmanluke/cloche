@@ -159,7 +159,7 @@ func TestAPIRecentRuns_RowFields(t *testing.T) {
 	_, resp := getRecent(t, h, "")
 	require.Len(t, resp.Runs, 2)
 	p, f := resp.Runs[0], resp.Runs[1]
-	assert.Equal(t, recentRun{ID: "task-1", RunID: "r2", Title: "Fix the bug", Project: "cloche", Workflow: "develop",
+	assert.Equal(t, recentRun{ID: "task-1", RunID: "r2", Title: "Fix the bug", Project: "cloche", ProjectSlug: "cloche", Workflow: "develop",
 		Outcome: "passed", Note: "on the retry", Attempts: 2, DurationS: 600, FinishedAt: "2026-12-09T11:00:00Z"}, p)
 	assert.Equal(t, "failed", f.Outcome)
 	assert.Equal(t, "at develop > test", f.Note)

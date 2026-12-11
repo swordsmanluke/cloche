@@ -1,5 +1,4 @@
-// Unit tests for the pure tab-bar/landing-project logic in
-// static/console-tabs.js. Kept outside static/ so it isn't picked up by the
+// Unit tests for the pure repo-tab logic in static/console-tabs.js. Kept outside static/ so it isn't picked up by the
 // //go:embed static/* directive and served over HTTP.
 // Run with: node --test internal/adapters/web/console-tabs.test.js
 // No DOM/browser is involved — these functions never touch document/fetch.
@@ -22,105 +21,6 @@ function project(overrides) {
         latest_run_at: ''
     }, overrides);
 }
-
-test('computeTabPlan always keeps the current project visible', () => {
-    const projects = [project({ slug: 'a', label: 'a' }), project({ slug: 'b', label: 'b' })];
-    const plan = ConsoleTabs.computeTabPlan(projects, 'b', 1);
-    const visibleSlugs = plan.visible.map((p) => p.slug);
-    assert.ok(visibleSlugs.includes('b'), 'active project must stay visible even under a tight budget');
-});
-
-test('computeTabPlan keeps every project with live activity visible regardless of budget', () => {
-    const projects = [
-        project({ slug: 'current', label: 'current' }),
-        project({ slug: 'running', label: 'running', active_count: 2 }),
-        project({ slug: 'loopy', label: 'loopy', loop_running: true }),
-        project({ slug: 'flagged', label: 'flagged', attention_count: 3 }),
-        project({ slug: 'quiet1', label: 'quiet1' }),
-        project({ slug: 'quiet2', label: 'quiet2' })
-    ];
-    const plan = ConsoleTabs.computeTabPlan(projects, 'current', 1);
-    const visibleSlugs = plan.visible.map((p) => p.slug).sort();
-    assert.deepEqual(visibleSlugs, ['current', 'flagged', 'loopy', 'running']);
-});
-
-test('computeTabPlan never folds every idle project to a single tab: it fills the budget with the most recent', () => {
-    // Reproduces the reported bug: loop stopped, no active runs or
-    // attention anywhere, 16 other idle projects besides the current one.
-    const projects = [project({ slug: 'current', label: 'current', latest_run_at: '2026-01-01T00:00:00Z' })];
-    for (let i = 0; i < 16; i++) {
-        projects.push(project({
-            slug: 'p' + i,
-            label: 'p' + i,
-            latest_run_at: new Date(Date.UTC(2026, 0, 2 + i)).toISOString()
-        }));
-    }
-    const plan = ConsoleTabs.computeTabPlan(projects, 'current', 8);
-    assert.equal(plan.visible.length, 8, 'budget of 8 should show 8 tabs, not collapse to 1');
-    assert.equal(plan.folded.length, 9);
-    // The 7 most recently active idle projects (p15..p9) fill out the
-    // budget alongside "current"; older ones (p8..p0) fold into "More".
-    const visibleSlugs = plan.visible.map((p) => p.slug);
-    assert.ok(visibleSlugs.includes('p15'), 'most recently active idle project should stay visible');
-    assert.ok(!visibleSlugs.includes('p0'), 'oldest idle project beyond the budget should fold');
-});
-
-test('computeTabPlan shows a stopped-loop project with no activity if it is among the most recent', () => {
-    const projects = [
-        project({ slug: 'current', label: 'current' }),
-        project({ slug: 'recent-idle', label: 'recent-idle', latest_run_at: '2026-05-01T00:00:00Z' })
-    ];
-    const plan = ConsoleTabs.computeTabPlan(projects, 'current', 8);
-    assert.ok(plan.visible.some((p) => p.slug === 'recent-idle'));
-    assert.equal(plan.folded.length, 0);
-});
-
-test('sortedProjects orders by label then slug', () => {
-    const projects = [
-        project({ slug: 'b', label: 'Bravo' }),
-        project({ slug: 'a', label: 'Alpha' })
-    ];
-    assert.deepEqual(ConsoleTabs.sortedProjects(projects).map((p) => p.slug), ['a', 'b']);
-});
-
-function workflow(name, location) {
-    return { name: name, location: location || 'container' };
-}
-
-test('orderWorkflowTabs pins list-tasks then main ahead of the rest, sorted case-insensitively (container location)', () => {
-    const workflows = [
-        workflow('Zebra', 'container'),
-        workflow('main', 'container'),
-        workflow('apple', 'container'),
-        workflow('list-tasks', 'container'),
-        workflow('Banana', 'container')
-    ];
-    const result = ConsoleTabs.orderWorkflowTabs(workflows);
-    assert.deepEqual(result.ordered.map((w) => w.name), ['list-tasks', 'main', 'apple', 'Banana', 'Zebra']);
-    assert.equal(result.specialCount, 2);
-});
-
-test('orderWorkflowTabs pins list-tasks then main ahead of the rest, sorted case-insensitively (host location)', () => {
-    const workflows = [
-        workflow('release', 'host'),
-        workflow('Changelog', 'host'),
-        workflow('main', 'host'),
-        workflow('list-tasks', 'host')
-    ];
-    const result = ConsoleTabs.orderWorkflowTabs(workflows);
-    assert.deepEqual(result.ordered.map((w) => w.name), ['list-tasks', 'main', 'Changelog', 'release']);
-    assert.equal(result.specialCount, 2);
-});
-
-test('orderWorkflowTabs only includes whichever of list-tasks/main are actually present, in that order', () => {
-    const withMainOnly = ConsoleTabs.orderWorkflowTabs([workflow('zeta'), workflow('main'), workflow('alpha')]);
-    assert.deepEqual(withMainOnly.ordered.map((w) => w.name), ['main', 'alpha', 'zeta']);
-    assert.equal(withMainOnly.specialCount, 1);
-
-    const withNeither = ConsoleTabs.orderWorkflowTabs([workflow('zeta'), workflow('alpha')]);
-    assert.deepEqual(withNeither.ordered.map((w) => w.name), ['alpha', 'zeta']);
-    assert.equal(withNeither.specialCount, 0);
-});
 
 // ---------- repo grouping (docs/design/console-repo-grouping-mock.html, option 1) ----------
 

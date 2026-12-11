@@ -49,6 +49,8 @@ type attentionRow struct {
 	Title   string
 	Href    string // Task or Run page; empty for items with neither
 	Reason  string
+	TaskID  string // with Project, shown before the reason
+	Project string // project slug
 	Age     string
 	Actions []attentionAction
 
@@ -130,7 +132,7 @@ func buildAttentionRow(it attention.Item, slug, taskTitle string, now time.Time)
 		row.Title = it.Reason
 	}
 	if it.TaskID != "" {
-		row.Reason = it.TaskID + " · " + slug + " · " + it.Reason
+		row.TaskID, row.Project = it.TaskID, slug
 	}
 
 	switch {

@@ -9,9 +9,61 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none); step performance and tokens by agent built from run history; engine capacity and host built from the samples the daemon records |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
-| `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
+| `/{project}[/{task}]` | Project page, Tasks tab: the console (task stack, task detail and logs) | Built |
+| `/{project}/workflows` | Project page, Workflows tab: graph and step panel | Built on the project's files, modules and git history |
+| `/{project}/modules` | Project page, Modules tab | Placeholder |
 
 The URLs were settled in CLOCHE-Q308.
+
+## Project pages
+
+`handler_project.go`, `templates/project_head.html` (the shared header) and `static/project.js`.
+Every project page has the site header (no nav item current), the breadcrumb **System /
+project**, the name as title with its Loop pill and "Stop loop" / "Start loop", the mono
+directory, and **Remove project** alone at the far right of that row. The loop button is the
+System page's form (`POST /system/projects/{slug}/loop`) with `return=project&tab=…`, so that
+without the script it comes back to the same tab. Removal needs the script: a modal names the
+project, then `DELETE /api/projects/{name}` and on success `/system`; a refusal (loop or run
+active) is shown in the modal.
+
+The tab row is Tasks | Workflows | Modules, each with a count; the current one is bold with the
+accent underline. Tasks counts the tasks the console's stack lists (it follows the stack's
+polling), Workflows is the System table's count, Modules counts the installed modules. A repository
+or task named `workflows` or `modules` cannot be opened as `/{project}/{name}`. The System
+pseudo-project (`/_system`) has the header and console only.
+
+**Tasks** (`templates/console.html`) is the console as before, without its project switcher,
+Tools menu, Workflows / Requirements / Containers / Ledger views (and their `w` `i` `c` `l`
+keys), loop/slots/queue/burn readouts, and the `Tab` project-switching key (CLOCHE-Q362, Q363).
+
+**Workflows** (`templates/project_workflows.html`, `static/project-workflows.js`, graph layout
+from `static/console-dag.js`, always left to right) has the Container / Host / Modules toggle,
+workflow tabs, file path and revision, View source (shows the `.cloche` file in the step panel's
+source viewer; press again to return), the graph with a legend and a screen-reader list of every
+wire, and the selected step's results, timeout, prompt or script, "Results by revision" link and
+numbered source (folded after 14 lines). The entry step is selected at first.
+
+The data (`project_workflows.go`) is read per request and embedded in the page as JSON:
+
+| Shown | Source |
+|-------|--------|
+| Container, Host | Workflows of `.cloche/*.cloche`, ordered by when each file entered git history (uncommitted last, by name), then by position in the file |
+| Modules | Every export of every installed module (`module.Load`) |
+| Path @ revision | Last commit that changed the file (`Handler.fileRevision`), plus "uncommitted changes"; "not committed" without one |
+| Wires, results | The declared wires and `collect`s; implicit timeout wires are left out |
+| Timeout | The step's own, else the engine's default for its type |
+| Prompt / script | `file("...")`, or for a command the first script it names under `.cloche/scripts/` or `$CLOCHE_MODULE_DIR`; otherwise the inline text |
+| Results by revision | `/trends?project=…&workflow=…` |
+
+Every file is read through `readWithin` (`project_files.go`): a regular text file of at most
+256 KiB that is really inside the project directory, or the module's, after following symlinks.
+A vendored module's directory must itself be inside the project. The step content API
+(`/api/projects/{name}/workflows/{workflow}/steps/{step}/content`) reads files the same way.
+
+Problems are said in place with a next action: no `.cloche` directory or no workflows (the tab is
+replaced by the message), an unparsable file (a tab named after the file, marked "unreadable",
+with its source; it is not counted), a missing or refused prompt or script (in the step panel),
+and duplicate workflow names or modules that fail to load (a line above the graph).
 
 ## System page
 
@@ -30,12 +82,12 @@ The data is read per request (`handler_system_source.go`):
 | Cell | Source |
 |------|--------|
 | header | Version, uptime and listen address the daemon passes with `WithDaemonInfo` |
-| Project | Every project the run store has runs for, named by its console slug; the directory is shown under `~` when it is in the daemon user's home |
+| Project | Every project the run store has runs for, named by its slug and linking to its project page; the directory is shown under `~` when it is in the daemon user's home |
 | Loop | The daemon's loop status |
 | Right now | "N running" (top-level pending or running runs, not counting `list-tasks`), "N queued" (loop occupancy, while the loop runs), "N parked" (top-level runs that are, or have a child that is, waiting or parked); else "idle", or "not picking up tasks" when the loop is stopped |
 | Concurrency | Top-level host runs pending or running, of the running loop's cap, else of `[orchestration] concurrency` (default 1) |
 | Task tracker | The module bound to `list-tasks`: "beads", "GitHub Issues", another module's name, "custom" (a project workflow) or "none" |
-| Workflows | Workflows defined in the project's own `.cloche/*.cloche` files (no built-ins or module workflows) |
+| Workflows | Workflows defined in the project's own `.cloche/*.cloche` files (no built-ins or module workflows); the project page's tab counts the same way |
 
 Projects with work running sort first, then by name. The buttons use the daemon calls behind
 `cloche loop` and `cloche loop stop`, without a confirmation: stopping halts new pickups only, and
@@ -83,8 +135,8 @@ Each of the three sections reports its own read failure, with `cloche doctor` an
 
 Status, Trends and System share a header: the `cloche` wordmark, then the nav Status, Trends,
 System. The current item is bold with a 2px accent underline and `aria-current="page"`; each
-item is at least 44px tall and shows a focus ring on Tab. The console does not show the
-header and has no link to these pages (CLOCHE-Q309).
+item is at least 44px tall and shows a focus ring on Tab. The project pages show it too, with
+no item current (this supersedes CLOCHE-Q309, which kept it off the console).
 
 ## Status page engine strip
 
@@ -284,7 +336,8 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 - The System pseudo-project's console is at `/_system`. A project in a directory named
   `trends`, `system` or `_system` opens at `/{parent}--{name}`, so it cannot shadow a page
   (CLOCHE-Q308).
-- No page links to the console from `/`. Reach a project by its `/{project}` URL.
+- With the console's project switcher gone, `/_system` is reached only by its URL or a project
+  name on Status.
 
 ## Status page: Needs attention
 
@@ -347,7 +400,7 @@ Task comparison, Run and System pages are built.
 `/{name}/{taskID...}` catch-all because a `/{name}/tasks/{task}` pattern is ambiguous with
 `/projects/{name}/runs`. It uses the shared header and the shared classes only.
 
-Top to bottom: breadcrumb (Status / project / task id); title and actions (Run once, Release
+Top to bottom: breadcrumb (Status / project / task id; the project opens its page); title and actions (Run once, Release
 claim, Close in tracker); a banner (pill plus one sentence); a facts row (Task ID, Project,
 Tracker with link, Workflow, First picked up, Total so far); then two columns that wrap to one
 when narrower than about 970px. Left: Description (tracker text in a panel) and Attempts (Attempt, Run,

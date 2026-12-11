@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,17 +21,18 @@ const (
 // recentRun is one finished run in the Status page's Recent panel. The JSON
 // shape is what static/status-recent.js renders.
 type recentRun struct {
-	ID         string `json:"id"` // task ID, or the run ID for a run with no task
-	RunID      string `json:"runId"`
-	Title      string `json:"title"`
-	Project    string `json:"project"`
-	Workflow   string `json:"workflow"`
-	Outcome    string `json:"outcome"` // passed | failed | cancelled
-	Note       string `json:"note"`
-	Attempts   int    `json:"attempts"`
-	DurationS  int    `json:"durationSec"`
-	Tokens     int64  `json:"tokens"`
-	FinishedAt string `json:"finishedAt"`
+	ID          string `json:"id"` // task ID, or the run ID for a run with no task
+	RunID       string `json:"runId"`
+	Title       string `json:"title"`
+	Project     string `json:"project"`
+	ProjectSlug string `json:"projectSlug,omitempty"` // names the project page
+	Workflow    string `json:"workflow"`
+	Outcome     string `json:"outcome"` // passed | failed | cancelled
+	Note        string `json:"note"`
+	Attempts    int    `json:"attempts"`
+	DurationS   int    `json:"durationSec"`
+	Tokens      int64  `json:"tokens"`
+	FinishedAt  string `json:"finishedAt"`
 }
 
 // recentRunsSince holds the header counts for ?since=.
@@ -136,12 +138,18 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	_, slugs, err := h.systemProjectDirs(ctx)
+	if err != nil {
+		log.Printf("web: recent runs: %v", err) // rows lose their project links
+	}
 	for _, run := range runs {
 		var steps []*domain.StepExecution
 		if h.captures != nil {
 			steps, _ = h.captures.GetCaptures(ctx, run.ID)
 		}
-		resp.Runs = append(resp.Runs, buildRecentRun(run, tasks[run.TaskID], steps))
+		row := buildRecentRun(run, tasks[run.TaskID], steps)
+		row.ProjectSlug = slugs[run.ProjectDir]
+		resp.Runs = append(resp.Runs, row)
 	}
 	json.NewEncoder(w).Encode(resp)
 }

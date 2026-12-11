@@ -420,7 +420,7 @@ func (w *needsAttentionWorld) rowsFromBothProjects() error {
 			return fmt.Errorf("%s row lacks age %q", kind, age)
 		}
 	}
-	if !strings.Contains(rows["failed-repeat"], "cloche-usjb · cloche ·") {
+	if !strings.Contains(rows["failed-repeat"], `cloche-usjb · <a class="proj-link" href="/cloche">cloche</a> ·`) {
 		return fmt.Errorf("task row does not name its project")
 	}
 	return nil

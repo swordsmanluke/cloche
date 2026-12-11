@@ -254,7 +254,7 @@ func TestStatusPage_PickersFilterAndGroup(t *testing.T) {
 
 	// Grouped by project: a heading per project, sorted.
 	_, body = statusStrip(t, h2, "/?group=project")
-	ci, wi := strings.Index(body, `<span class="mono">cloche</span>`), strings.Index(body, `<span class="mono">weave</span>`)
+	ci, wi := strings.Index(body, `href="/cloche">cloche</a></span></div>`), strings.Index(body, `href="/weave">weave</a></span></div>`)
 	require.True(t, ci >= 0 && wi > ci, "group headings in order")
 	// Default: no group headings.
 	_, body = statusStrip(t, h2, "/")

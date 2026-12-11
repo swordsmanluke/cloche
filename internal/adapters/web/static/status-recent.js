@@ -88,7 +88,15 @@
 
         var task = cell(doc, 'rd-recent-task' + (isEarlier ? ' rd-recent-earlier' : ''));
         task.appendChild(el(doc, 'span', 'rd-recent-title', run.title));
-        task.appendChild(el(doc, 'span', 'mono rd-recent-sub', run.id + ' · ' + run.project));
+        var sub = el(doc, 'span', 'mono rd-recent-sub', run.id + ' · ');
+        if (run.projectSlug) {
+            var link = el(doc, 'a', 'proj-link', run.project);
+            link.href = '/' + encodeURIComponent(run.projectSlug);
+            sub.appendChild(link);
+        } else {
+            sub.appendChild(doc.createTextNode(run.project));
+        }
+        task.appendChild(sub);
         row.appendChild(task);
 
         row.appendChild(cell(doc, '', run.workflow));

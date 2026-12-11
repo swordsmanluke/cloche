@@ -254,6 +254,10 @@ func (h *Handler) handleProjectSubpath(w http.ResponseWriter, r *http.Request) {
 		h.handleRunPage(w, r, taskID, runID)
 		return
 	}
+	if tab := r.PathValue("taskID"); (tab == projectTabWorkflows || tab == projectTabModules) && r.PathValue("name") != SystemProjectSlug {
+		h.handleProjectTab(w, r, tab)
+		return
+	}
 	h.handleConsoleShell(w, r)
 }
 

@@ -227,10 +227,8 @@ for (const width of [375, 1440]) {
     });
 }
 
-test('the console has no redesign header and keeps its control sizes', async () => {
+test('the console keeps its control sizes under the project header', async () => {
     const page = await open('/rocket', 1280);
-    assert.equal(await page.$('.rd-header'), null);
-    assert.equal(await page.$('a[href="/trends"]'), null);
     const box = await page.$eval('.btn', (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return { h: r.height, font: s.fontFamily, bg: s.backgroundColor }; }).catch(() => null);
     if (box) {
         assert.ok(box.h < 44, 'console .btn is ' + box.h + 'px');

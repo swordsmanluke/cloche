@@ -13,7 +13,7 @@
                     <span class="attn-pill"><span class="pill {{.PillCls}}">{{.Pill}}</span></span>
                     <div class="attn-main">
                         {{if .Href}}<a class="attn-title" href="{{.Href}}">{{.Title}}</a>{{else}}<span class="attn-title">{{.Title}}</span>{{end}}
-                        <div class="attn-reason">{{.Reason}}</div>
+                        <div class="attn-reason">{{if .TaskID}}{{.TaskID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a> · {{end}}{{.Reason}}</div>
                         <div class="attn-form" hidden></div>
                         <div class="attn-msg" role="status" aria-live="polite" hidden></div>
                     </div>
@@ -40,10 +40,10 @@
                     <span>Task</span><span>Workflow</span><span>Progress</span><span>Current step</span><span>In step</span><span>Attempt</span><span class="num">Tokens</span><span></span>
                 </div>
                 {{range .Groups}}
-                {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{.Name}}</span></div>{{end}}
+                {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{if .Href}}<a class="proj-link" href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span></div>{{end}}
                 {{range .Running}}
                 <div class="row status-row">
-                    <span class="status-task"><span class="status-title">{{.Title}}</span><span class="mono status-sub">{{.ID}} · {{.Project}}</span></span>
+                    <span class="status-task"><span class="status-title">{{.Title}}</span><span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span></span>
                     <span>{{.Workflow}}</span>
                     <span class="status-progress">
                         <span class="segs" role="img" tabindex="0" aria-label="{{.ProgressLabel}}">{{range .Segments}}<span class="seg seg-{{.State}}" data-state="{{.State}}" title="{{.Title}}"></span>{{end}}</span>
@@ -61,7 +61,7 @@
                 {{range .Queued}}
                 <div class="row status-queued">
                     <span><span class="pill p-info" tabindex="0">{{.Pill}}</span></span>
-                    <span class="mono">{{.Detail}}</span>
+                    <span class="mono">{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{.Detail}}</span>
                     <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-queued="true" data-stop-url="{{.CancelURL}}" aria-label="Cancel queued run {{.Target}}">Cancel</button></span>
                 </div>
                 {{end}}

@@ -1049,10 +1049,8 @@ This line is omitted if no usage data exists for the task.
 
 ### Token Usage in the Web Dashboard
 
-The console shell's tab bar shows a **Burn** instrument for the active project — the
-combined tokens/hour across agents over the last hour, from
-`GET /api/projects/{name}/usage`, which also returns per-agent burn rate and 24h
-totals for scripting or a future detail pane.
+The Status page's engine strip shows the burn rate. `GET /api/projects/{name}/usage`
+returns a project's per-agent burn rate and 24h totals for scripting.
 
 ### `GetUsage` gRPC Endpoint
 

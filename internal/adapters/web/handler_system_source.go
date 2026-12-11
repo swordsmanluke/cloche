@@ -193,23 +193,6 @@ func trackerKind(dir string) string {
 	return wf.Module
 }
 
-// projectWorkflowCount counts the workflows the project's own .cloche files
-// define (not built-ins or module workflows).
-func projectWorkflowCount(dir string) int {
-	all, err := host.FindAllWorkflows(dir)
-	if err != nil {
-		log.Printf("web: system page: reading workflows of %s: %v", dir, err)
-		return 0
-	}
-	n := 0
-	for _, wf := range all {
-		if wf.SourceFile != "" {
-			n++
-		}
-	}
-	return n
-}
-
 // homeRelative shortens a path under the daemon user's home to "~/...".
 func homeRelative(dir string) string {
 	home, err := os.UserHomeDir()
