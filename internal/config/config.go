@@ -18,6 +18,10 @@ type DaemonConfig struct {
 	Runtime    string `toml:"runtime"`
 	AgentPath  string `toml:"agent_path"`
 	LLMCommand string `toml:"llm_command"`
+	// DiskAlertPercent is the Status page's Disk warning threshold: the Disk
+	// widget turns to warn when the data directory's filesystem is more than
+	// this percent used. Default 90.
+	DiskAlertPercent int `toml:"disk_alert_percent"`
 }
 
 type OrchestrationConfig struct {
@@ -210,6 +214,7 @@ type QuestionsConfig struct {
 
 func defaults() Config {
 	return Config{
+		Daemon: DaemonConfig{DiskAlertPercent: 90},
 		Agent: AgentConfig{
 			Mode: "prompt",
 		},

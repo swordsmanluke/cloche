@@ -314,6 +314,9 @@ type Handler struct {
 	history           *promptrev.HistoryCache // per-file git history cache for the ledger view
 	statusRuns        StatusRunsProvider      // optional override of the Status page data (tests)
 	trends            TrendsProvider          // Trends page data; nil means sampleTrends
+	engineStatus      EngineStatusSource
+	engineCfg         EngineStatusConfig
+	hostProbe         HostProbe
 	pages             map[string]*template.Template
 	mux               *http.ServeMux
 	patterns          []string // every registered mux pattern, for tests
@@ -325,7 +328,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"clocheVersion": version.Version,
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}
@@ -352,6 +355,12 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 	for _, opt := range opts {
 		opt(h)
+	}
+	if h.hostProbe == nil {
+		h.hostProbe = &procHostProbe{}
+	}
+	if h.engineStatus == nil {
+		h.engineStatus = liveEngineStatus{h: h}
 	}
 
 	staticFS, err := fs.Sub(content, "static")

@@ -2054,3 +2054,99 @@ h2 {
 .rd .trends-head { color: var(--mu); font-size: 12px; font-weight: 500; }
 .rd .trends-pass { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rd .trends-empty { min-width: 0; }
+/* ---------- Status page: pickers and engine strip ---------- */
+.rd-pickers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+    font-size: 13px;
+    color: var(--tx2);
+}
+
+.rd-pickers label { display: inline-flex; align-items: center; gap: 6px; }
+
+.rd-pickers select {
+    min-height: 44px;
+    max-width: 100%;
+    padding: 0 8px;
+    background: var(--pnl2);
+    color: var(--tx);
+    border: 1px solid var(--ln-strong);
+    border-radius: var(--radius);
+    font: inherit;
+}
+
+/* One bordered bar of link widgets. It wraps below the desktop width, so the
+   page never scrolls sideways. */
+.rd .strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 4px;
+    min-width: 0;
+    background: var(--pnl);
+    border: 1px solid var(--ln);
+    border-radius: var(--radius);
+}
+
+.rd .strip-w {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 10px;
+    color: var(--tx2);
+    white-space: nowrap;
+}
+
+.rd .strip-w:hover { color: var(--tx); text-decoration: none; }
+.rd .strip-w.warn { color: var(--warn); }
+.rd .strip-version { margin-left: auto; color: var(--mu); }
+.rd .strip-text { font-size: 12px; }
+
+.rd .strip-dots,
+.rd .strip-bars { display: inline-flex; align-items: center; gap: 3px; }
+
+.rd .strip .dot {
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid var(--mu);
+    border-radius: 50%;
+}
+
+.rd .strip .dot.on { background: var(--ok); border-color: var(--ok); }
+
+.rd .strip .bar {
+    width: 6px;
+    height: 12px;
+    background: var(--pnl3);
+    border-radius: 1px;
+}
+
+.rd .strip-slots .bar.on { background: var(--run); }
+.rd .strip-today .bar.on { background: var(--ok); }
+.rd .strip-today .bar.fail { background: var(--bad); }
+
+.rd .strip-spark { color: var(--chart-a); }
+
+.rd .strip-meter {
+    display: inline-block;
+    width: 40px;
+    height: 6px;
+    background: var(--pnl3);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.rd .strip-meter i { display: block; height: 100%; background: var(--tx2); }
+.rd .strip-w.warn .strip-meter i { background: var(--warn); }
+
+@media (max-width: 640px) {
+    .rd-pickers { margin-left: 0; width: 100%; }
+}
+
+/* Group-by heading rows in the Running table */
+.rd .status-group { padding: 6px 12px; color: var(--mu); font-size: 12px; background: var(--bg2, transparent); }

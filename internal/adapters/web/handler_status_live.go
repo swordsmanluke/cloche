@@ -39,6 +39,10 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 			continue
 		}
 		snap.Slots += occ.MaxConcurrency
+		if snap.ProjectSlots == nil {
+			snap.ProjectSlots = map[string]int{}
+		}
+		snap.ProjectSlots[slugs[dir]] = occ.MaxConcurrency
 		for _, sl := range occ.Slots {
 			if row, ok := h.liveRunningRow(ctx, sl, slugs[dir], now); ok {
 				snap.Running = append(snap.Running, row)

@@ -121,15 +121,16 @@ type trendsChartView struct {
 }
 
 type trendsView struct {
-	Title       string
-	Sample      bool
-	PeriodLabel string
-	Pickers     []trendsPicker
-	KPIs        []trendsKPIView
-	Chart       trendsChartView
-	Changes     []trendsChangeView
-	NextHref    string // empty-table next action; empty when there is none
-	NextLabel   string
+	Title         string
+	Sample        bool
+	PeriodLabel   string
+	Pickers       []trendsPicker
+	HeaderPickers bool // the Status header's Project and Group-by pickers; never set here
+	KPIs          []trendsKPIView
+	Chart         trendsChartView
+	Changes       []trendsChangeView
+	NextHref      string // empty-table next action; empty when there is none
+	NextLabel     string
 	// SampleNote and its link are the empty-history next action, shown with the pill.
 	SampleNote, SampleHref, SampleLabel string
 }

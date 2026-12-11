@@ -24,6 +24,10 @@ func init() { registerScenarios(initStatusRunningTableScenarios) }
 // the real handler, and check the served markup and stylesheet (no browser
 // here; web-redesign-layout.test.js measures rendering). Only the daemon's
 // loop occupancy and its stop/release actions are stood in for.
+// activeRunningTable is the running-table scenarios' world, for the step
+// bindings the two Status features share.
+var activeRunningTable *statusWorld
+
 func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 	w := &statusWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -38,7 +42,10 @@ func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^(\d+) runs are running and (\d+) run is queued, one of the running runs on a retry$`, w.sampleData)
 	ctx.Step(`^(\d+) runs are running and (\d+) run is queued$`, w.sampleData)
 	ctx.Step(`^(\d+) runs are running$`, func(n int) error { return w.sampleData(n, 1) })
-	ctx.Step(`^the user opens the Status page$`, w.open)
+	// "the user opens the Status page" and "the user tabs through the Status page"
+	// are shared with status_engine_strip.feature; its binding calls w.open here
+	// when this world is set up (see stripWorld.openStatusPage).
+	activeRunningTable = w
 	ctx.Step(`^the heading reads "([^"]*)"$`, w.headingReads)
 	ctx.Step(`^each running row shows the task title, "([^"]*)", workflow, current step, time in step and tokens$`, w.rowsShowDetails)
 	ctx.Step(`^each running row has a Cancel button$`, w.rowsHaveCancel)
@@ -69,7 +76,6 @@ func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the user views the Status page at widths from 375px to 1440px$`, w.open)
 	ctx.Step(`^the page itself never scrolls horizontally$`, w.noPageScroll)
 	ctx.Step(`^the Running table scrolls inside its panel when it is too wide$`, w.tableScrollsInPanel)
-	ctx.Step(`^the user tabs through the Status page$`, w.open)
 	ctx.Step(`^the progress segments, attempt pills and Cancel buttons each take focus with a visible focus indicator$`, w.focusable)
 }
 

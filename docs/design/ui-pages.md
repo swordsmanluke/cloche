@@ -5,7 +5,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 
 | URL | Page | State |
 |-----|------|-------|
-| `/` | Status: engine strip, Needs attention, Running, Recent | Running table and queued rows built (from real run data, see below); the other sections are not built yet |
+| `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention and Recent not built yet |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
@@ -18,6 +18,42 @@ Status, Trends and System share a header: the `cloche` wordmark, then the nav St
 System. The current item is bold with a 2px accent underline and `aria-current="page"`; each
 item is at least 44px tall and shows a focus ring on Tab. The console does not show the
 header and has no link to these pages (CLOCHE-Q309).
+
+## Status page engine strip
+
+One bordered line of link widgets under the title (`templates/engine_strip.html`, styles
+`.strip*` in `static/style.css`): engine warnings, Loops (dot per loop, `N/M`), Slots (bar per
+slot, `busy/total`, `+N queued`), Burn (sparkline, `k/h`, links to Trends), Today (bar per
+finished run, `passed/finished`, links to Trends), Disk, CPU and Mem (40px meter and %), and
+the daemon version at the far right. Every widget is an `<a>` with an `aria-label` stating the
+whole fact ("4 of 5 loops running", "Disk 91% used, above the alert threshold"); the graphics
+inside carry `role="img"` and the same label. Disk takes the warn colour when its percent is
+above its alert threshold. The strip wraps below the desktop width, so the page never scrolls
+sideways at 375px.
+
+The Project and Group-by pickers sit at the right of the Status header. They are a GET form
+(`?project=` and `?group=`); the values are kept in the URL and reflected in the selects.
+
+Data comes from `EngineStatusSource` (`engine_status.go`); the daemon's source is
+`liveEngineStatus` (`handler_engine_status.go`). Each figure and where it comes from:
+
+| Widget | Figure |
+|--------|--------|
+| warnings | Sum of the attention items (the "Needs you" cache) of the picked projects |
+| Loops | Picked projects (those with runs or an active loop); running = the loop is enabled |
+| Slots | Sum of each picked loop's `MaxConcurrency`; busy = occupied slots; queued = its queue |
+| Burn | Input + output tokens of agent steps that finished in the window, per hourly bucket: 24 buckets ending now, oldest first (the sparkline); the headline is the last bucket, i.e. the last 60 minutes. Runs are listed by start time, so a run that started over 24h ago is not counted |
+| Today | Top-level runs that finished passed or failed since local midnight (cancelled runs are not counted); one bar per run, oldest first |
+| Disk | Percent used of the filesystem holding the data directory (the directory of the daemon's database), as `df` reports it. Warn when above `[daemon] disk_alert_percent` in the global config (default 90) |
+| CPU | Busy share of the aggregate `/proc/stat` line since the previous page load (the first load samples 200ms apart) |
+| Mem | (MemTotal - MemAvailable) / MemTotal from `/proc/meminfo` |
+| version | The daemon's version |
+
+The Project picker (project slugs, as in the console URLs) narrows warnings, Loops, Slots,
+Today and Burn, and the Running and queued rows below. The Group-by picker groups the Running
+rows: "Status" is one flat list, "Project" and "Workflow" give one headed group per value,
+sorted by name. An unknown project shows an empty strip. CPU and Mem are for the host, so the
+picker does not change them.
 
 ## Shared look
 

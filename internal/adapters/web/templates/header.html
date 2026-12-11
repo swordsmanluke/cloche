@@ -7,5 +7,21 @@
         <a href="/trends"{{if eq .Title "Trends"}} aria-current="page"{{end}}>Trends</a>
         <a href="/system"{{if eq .Title "System"}} aria-current="page"{{end}}>System</a>
     </nav>
+    {{if .HeaderPickers}}
+    <form class="rd-pickers" method="get" action="/">
+        <label>Project
+            <select name="project">
+                <option value=""{{if not .Project}} selected{{end}}>All projects</option>
+                {{$sel := .Project}}{{range .Projects}}<option value="{{.}}"{{if eq . $sel}} selected{{end}}>{{.}}</option>{{end}}
+            </select>
+        </label>
+        <label>Group by
+            <select name="group">
+                {{$g := .GroupBy}}{{range .GroupOpts}}<option value="{{.Value}}"{{if eq .Value $g}} selected{{end}}>{{.Label}}</option>{{end}}
+            </select>
+        </label>
+        <button class="btn" type="submit">Apply</button>
+    </form>
+    {{end}}
 </header>
 {{end}}

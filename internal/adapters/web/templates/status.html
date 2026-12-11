@@ -3,7 +3,8 @@
     {{template "header" .}}
     <main class="rd-main">
         <h1>Status</h1>
-        {{/* TODO(redesign): engine strip, Needs attention and Recent sections are not built yet. */}}
+        {{template "engine-strip" .Strip}}
+        {{/* TODO(redesign): Needs attention and Recent sections are not built yet. */}}
         <section aria-labelledby="running-title">
             <h2 id="running-title" class="sec-title">Running <span class="sec-count">{{.Heading}}</span></h2>
             {{if or .Running .Queued}}
@@ -12,6 +13,8 @@
                 <div class="row status-row status-head" role="presentation">
                     <span>Task</span><span>Workflow</span><span>Progress</span><span>Current step</span><span>In step</span><span>Attempt</span><span class="num">Tokens</span><span></span>
                 </div>
+                {{range .Groups}}
+                {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{.Name}}</span></div>{{end}}
                 {{range .Running}}
                 <div class="row status-row">
                     <span class="status-task"><span class="status-title">{{.Title}}</span><span class="mono status-sub">{{.ID}} · {{.Project}}</span></span>
@@ -26,6 +29,7 @@
                     <span class="num">{{.Tokens}}</span>
                     <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-stop-url="{{.StopURL}}" aria-label="Cancel run {{.Target}}">Cancel</button></span>
                 </div>
+                {{end}}
                 {{end}}
                 {{end}}
                 {{range .Queued}}

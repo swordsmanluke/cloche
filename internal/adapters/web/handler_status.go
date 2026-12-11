@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -45,9 +46,12 @@ type StatusQueuedRun struct {
 
 // StatusSnapshot is what the Status page needs to draw "Running N of M slots".
 type StatusSnapshot struct {
-	Slots   int
-	Running []StatusRunningRun
-	Queued  []StatusQueuedRun
+	Slots int
+	// ProjectSlots is Slots per project slug, for the Project picker. When
+	// nil, a picked project's slot count is not known and Slots is shown.
+	ProjectSlots map[string]int
+	Running      []StatusRunningRun
+	Queued       []StatusQueuedRun
 }
 
 // StatusRunsProvider supplies the Running and queued sections of the Status
@@ -82,12 +86,70 @@ type statusQueuedRow struct {
 	Pill, Detail, Target, CancelURL string
 }
 
+// statusGroup is a run of rows under one Group-by heading; Name is empty
+// when the table is not grouped.
+type statusGroup struct {
+	Name    string
+	Running []statusRunRow
+}
+
 type statusView struct {
 	Title    string
 	Heading  string // "5 of 5 slots"
 	Running  []statusRunRow
+	Groups   []statusGroup
 	Queued   []statusQueuedRow
 	NextHref string
+}
+
+// filterStatusSnapshot narrows the snapshot to one project slug ("" keeps all).
+func filterStatusSnapshot(s StatusSnapshot, project string) StatusSnapshot {
+	if project == "" {
+		return s
+	}
+	out := StatusSnapshot{Slots: s.Slots}
+	if n, ok := s.ProjectSlots[project]; ok {
+		out.Slots = n
+	}
+	for _, r := range s.Running {
+		if r.Project == project {
+			out.Running = append(out.Running, r)
+		}
+	}
+	for _, q := range s.Queued {
+		if q.Project == project {
+			out.Queued = append(out.Queued, q)
+		}
+	}
+	return out
+}
+
+// groupRunning splits rows by the Group-by picker: "project" or "workflow"
+// give one group per value, sorted by name; anything else is one unnamed group.
+func groupRunning(rows []statusRunRow, groupBy string) []statusGroup {
+	if len(rows) == 0 {
+		return nil
+	}
+	if groupBy != "project" && groupBy != "workflow" {
+		return []statusGroup{{Running: rows}}
+	}
+	idx := map[string]int{}
+	var groups []statusGroup
+	for _, r := range rows {
+		name := r.Project
+		if groupBy == "workflow" {
+			name = r.Workflow
+		}
+		i, ok := idx[name]
+		if !ok {
+			i = len(groups)
+			idx[name] = i
+			groups = append(groups, statusGroup{Name: name})
+		}
+		groups[i].Running = append(groups[i].Running, r)
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	return groups
 }
 
 func buildStatusView(s StatusSnapshot) statusView {
@@ -173,14 +235,47 @@ func formatTokens(n int) string {
 }
 
 func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
+	project := r.URL.Query().Get("project")
+	groupBy := r.URL.Query().Get("group")
+	if !validGroupBy(groupBy) {
+		groupBy = ""
+	}
 	var snap StatusSnapshot
 	if h.statusRuns != nil {
 		snap = h.statusRuns.StatusRuns(r.Context())
 	} else {
 		snap = h.liveStatusRuns(r.Context())
 	}
+	snap = filterStatusSnapshot(snap, project)
+	st := h.engineStatus.EngineStatus(r.Context(), project)
+
+	view := buildStatusView(snap)
+	view.Groups = groupRunning(view.Running, groupBy)
+	data := struct {
+		statusView
+		Strip         stripView
+		HeaderPickers bool
+		Projects      []string
+		Project       string
+		GroupBy       string
+		GroupOpts     []struct{ Value, Label string }
+	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["status"].ExecuteTemplate(w, "layout", buildStatusView(snap)); err != nil {
+	if err := h.pages["status"].ExecuteTemplate(w, "layout", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// groupByOptions are the Group-by picker's values; "" is the default (flat).
+var groupByOptions = []struct{ Value, Label string }{
+	{"", "Status"}, {"project", "Project"}, {"workflow", "Workflow"},
+}
+
+func validGroupBy(v string) bool {
+	for _, o := range groupByOptions {
+		if o.Value == v {
+			return true
+		}
+	}
+	return false
 }

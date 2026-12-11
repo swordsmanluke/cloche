@@ -22,17 +22,24 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p));
 const LAYOUT = read('templates/layout.html').toString();
 const HEADER = read('templates/header.html').toString();
 const PLACEHOLDER = read('templates/placeholder.html').toString();
+const STATUS = read('templates/status.html').toString();
 const CONSOLE = read('templates/console.html').toString();
 
 const body = (src, name) => src.slice(src.indexOf('{{define "' + name + '"}}') + name.length + 12, src.lastIndexOf('{{end}}'));
 
 // Expands the few template actions these templates use, for page `title`.
 function pageHTML(title, extraMain) {
-    const header = body(HEADER, 'header').replace(/\{\{if eq \.Title "(\w+)"\}\}(.*?)\{\{end\}\}/g,
+    // Pickers only show on Status; their option lists are template loops, so
+    // the fixture keeps one option each.
+    const header = body(HEADER, 'header')
+        .replace(/\{\{if \.Pickers\}\}(.*?)\{\{end\}\}\s*<\/header>/s,
+            (_, inner) => (title === 'Status' ? inner.replace(/^.*\{\{\$(sel|g) :=.*$/gm, '<option value="">All</option>').replace(/\{\{if not \.Project\}\} selected\{\{end\}\}/, '') : '') + '</header>')
+        .replace(/\{\{if eq \.Title "(\w+)"\}\}(.*?)\{\{end\}\}/g,
         (_, t, attr) => (t === title ? attr : ''));
-    const content = body(PLACEHOLDER, 'content')
+    const content = body(title === 'Status' ? STATUS : PLACEHOLDER, 'content')
         .replace(/\{\{\/\*.*?\*\/\}\}/g, '')
         .replace('{{template "header" .}}', header)
+        .replace(/\{\{template "engine-strip" \.Strip\}\}/, title === 'Status' ? STRIP : '')
         .replace(/\{\{\.Title\}\}/g, title)
         .replace('</main>', (extraMain || '') + '</main>');
     return layout(title, content, '');
@@ -51,6 +58,19 @@ function layout(title, content, scripts) {
         .replace('{{block "content" .}}{{end}}', content)
         .replace('{{block "scripts" .}}{{end}}', scripts);
 }
+
+// The strip as templates/engine_strip.html renders it for the sample data.
+const STRIP = '<nav class="strip" aria-label="Engine status">' + [
+    ['warnings', ' warn', '/system', '1 engine warning', '<span class="strip-icon" aria-hidden="true">&#9650;</span>', '1 warning'],
+    ['loops', '', '/system', '4 of 5 loops running', '<span class="strip-dots" role="img" aria-label="x"><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot on"></i><i class="dot"></i></span>', '4/5'],
+    ['slots', '', '/#running', '5 of 5 slots busy, 1 queued', '<span class="strip-bars" role="img" aria-label="x"><i class="bar on"></i><i class="bar on"></i><i class="bar on"></i><i class="bar on"></i><i class="bar on"></i></span>', '5/5 +1 queued'],
+    ['burn', '', '/trends', 'Token burn 118.8k tokens an hour', '<svg class="strip-spark" role="img" aria-label="x" viewBox="0 0 48 14" width="48" height="14"><polyline fill="none" stroke="currentColor" points="0,5 24,3 48,2"/></svg>', '118.8k/h'],
+    ['today', '', '/trends', '6 of 8 runs passed', '<span class="strip-bars" role="img" aria-label="x"><i class="bar on"></i><i class="bar fail"></i></span>', '6/8'],
+    ['disk', ' warn', '/system#host', 'Disk 91% used, above the alert threshold', '<span class="strip-meter" role="img" aria-label="x"><i style="width:91%"></i></span>', 'Disk 91%'],
+    ['cpu', '', '/system#host', 'CPU 34% used', '<span class="strip-meter" role="img" aria-label="x"><i style="width:34%"></i></span>', 'CPU 34%'],
+    ['mem', '', '/system#host', 'Memory 61% used', '<span class="strip-meter" role="img" aria-label="x"><i style="width:61%"></i></span>', 'Mem 61%'],
+    ['version', '', '/system', 'Daemon version v3.21.0', '', 'v3.21.0'],
+].map(([k, w, href, label, gfx, text]) => `<a class="strip-w strip-${k}${w}" data-widget="${k}" href="${href}" aria-label="${label}">${gfx}<span class="strip-text mono">${text}</span></a>`).join('') + '</nav>';
 
 const PAGES = { '/': 'Status', '/trends': 'Trends', '/system': 'System' };
 const requested = new Set();
@@ -165,4 +185,37 @@ test('the console has no redesign header and keeps its control sizes', async () 
 
 test('pages load nothing from another host', async () => {
     assert.deepEqual([...requested], ['localhost']);
+});
+
+test('Status engine strip: 9 focusable link widgets, a focus ring, Disk warn, no overflow at 375 and 1440', async () => {
+    for (const width of [375, 1440]) {
+        const page = await open('/', width);
+        const m = await page.evaluate(() => {
+            const ws = [...document.querySelectorAll('.strip a')];
+            const disk = document.querySelector('[data-widget="disk"]');
+            const cpu = document.querySelector('[data-widget="cpu"]');
+            return {
+                n: ws.length, labels: ws.every((a) => a.getAttribute('aria-label')),
+                disk: getComputedStyle(disk).color, cpu: getComputedStyle(cpu).color,
+                doc: document.documentElement.scrollWidth, win: window.innerWidth,
+                pickers: document.querySelectorAll('.rd-pickers select').length,
+                tall: ws.every((a) => a.getBoundingClientRect().height >= 44),
+            };
+        });
+        assert.equal(m.n, 9);
+        assert.ok(m.labels && m.tall);
+        assert.equal(m.disk, 'rgb(233, 184, 119)', 'Disk is warn coloured');
+        assert.notEqual(m.cpu, m.disk);
+        assert.equal(m.doc, m.win, 'page overflows at ' + width);
+        assert.equal(m.pickers, 2);
+        // Tab past the nav and the pickers to the first widget.
+        const seen = [];
+        for (let i = 0; i < 12; i++) {
+            await page.keyboard.press('Tab');
+            const f = await page.evaluate(() => ({ w: document.activeElement.dataset.widget, o: getComputedStyle(document.activeElement).outlineStyle }));
+            if (f.w) { assert.equal(f.o, 'solid'); seen.push(f.w); }
+        }
+        assert.equal(seen.length, 9, 'every widget takes focus: ' + seen);
+        await page.close();
+    }
 });

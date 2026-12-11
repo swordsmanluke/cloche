@@ -343,7 +343,11 @@ func main() {
 			webOpts = append(webOpts, web.WithHelpMCP(mcpSecret, srv.AskHelpForRun))
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
-		webOpts = append(webOpts, web.WithStartTimingsSource(store))
+		webOpts = append(webOpts, web.WithStartTimingsSource(store),
+			web.WithEngineStatusConfig(web.EngineStatusConfig{
+				DataDir:          filepath.Dir(dbPath),
+				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
+			}))
 		webHandler, err := web.NewHandler(store, store, webOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create web handler: %v\n", err)
