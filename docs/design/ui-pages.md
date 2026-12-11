@@ -5,7 +5,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 
 | URL | Page | State |
 |-----|------|-------|
-| `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent not built yet |
+| `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
@@ -96,6 +96,46 @@ now minus `Since`). Each slot's run supplies the rest: title and attempt number 
 the entry step) against the run's step captures (current step = active step; a step that ever failed shows
 failed; time in step from the open capture, else the run start), and tokens summed over the run and its
 child container runs. Tests can override the source with `WithStatusRuns`.
+
+## Status: Recent panel
+
+`templates/status.html` and `static/status-recent.js` build the Recent panel from the spec
+(Status item 4). Columns: Task (title, then mono `id · project`), Workflow, Outcome (pill and
+note such as "on the retry" or "at develop > test"), Attempts, Duration, Tokens, Finished; the
+last four are right-aligned mono. The table scrolls inside its `.panel` (its `--recent-min`
+is 900px), so the page never overflows from 375px to 1440px.
+
+- The header line reads "N finished since your last visit at HH:MM · M failed". The server
+  counts every finished run after the last visit (the page sends it as `since`), so the count
+  does not depend on how many rows are loaded, and the All / Failed only toggle does not
+  change it. On a first visit there is no last visit, so the line is empty.
+- A "Before your last visit" row (muted text on the page background) sits between new and
+  earlier runs and is left out when either side is empty. Earlier titles use text-2.
+- All / Failed only are buttons with `aria-pressed`; each press asks the server again
+  (`failed=1`). "Load earlier" is a 44px button below the table that sends the last response's
+  `cursor` as `before=`, appends the page and hides itself when the server sends no cursor.
+- Empty: "No runs have finished yet" with a "Open a project to start a run" link to the first
+  project's console (under Failed only: "No failed runs", pointing back to All). Error: "Recent
+  runs could not be loaded" with a "Try again" button that repeats the failed request; a failed
+  view is not stored as a visit.
+- The last-visit time is kept per browser in `localStorage` under `cloche.status.lastVisit`.
+  It is read on load and written after the first successful render, so the next visit splits
+  at this one. The server never stores it.
+
+**API.** `GET /api/recent-runs` (`handler_recent_runs.go`) lists finished runs across all
+projects, newest first: top-level succeeded/failed/cancelled runs, the set the task stack's Done
+group uses, read by `FinishedRunStore` (`sqlite/finished_runs.go`). Query: `limit` (default 25, max
+100), `failed=1`, `before=<cursor>`, `since=<RFC3339>`. Response: `runs`, `cursor` (present when
+older runs remain) and, when `since` is given, `since: {finished, failed}` over all runs. A run
+carries `id` (task ID), `runId`, `title`, `project`, `workflow`, `outcome` (passed, failed,
+cancelled), `note`, `attempts`, `durationSec`, `tokens` (input plus output over its steps) and
+`finishedAt`. The note is "on the retry" for a pass on attempt 2 or later, "at `workflow > step`"
+for a failure, and "attempt N · retrying now" for a failure whose task has a newer attempt
+running. Paging is keyed on (completed time in ms, run ID), so runs that finish together are not
+skipped or repeated at a page boundary. A malformed `before` or `since` gets 400.
+
+Tests: `console-status-recent.test.js` (`npm test`), `web-status-recent-layout.test.js`
+(`npm run test:e2e`, needs Chromium), `handler_recent_runs_test.go`, `features/status_recent_runs.feature`.
 
 ## Trends page
 

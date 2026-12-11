@@ -31,7 +31,6 @@
             {{end}}
             </div>
         </section>
-        {{/* TODO(redesign): the Recent section is not built yet. */}}
         <section aria-labelledby="running-title">
             <h2 id="running-title" class="sec-title">Running <span class="sec-count">{{.Heading}}</span></h2>
             {{if or .Running .Queued}}
@@ -74,7 +73,47 @@
             </div>
             {{end}}
         </section>
+        <section class="rd-recent" aria-labelledby="recent-title">
+            <div class="rd-recent-head">
+                <h2 id="recent-title">Recent <span class="rd-count" id="recent-count"></span></h2>
+                <p class="rd-recent-summary" id="recent-summary" aria-live="polite"></p>
+                <div class="rd-recent-toggle" role="group" aria-label="Filter recent runs">
+                    <button type="button" class="btn" id="recent-filter-all" aria-pressed="true">All</button>
+                    <button type="button" class="btn" id="recent-filter-failed" aria-pressed="false">Failed only</button>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="rd-recent-table" role="table" aria-label="Recent runs">
+                    <div class="row rd-recent-row rd-recent-colhead" role="row">
+                        <span role="columnheader">Task</span>
+                        <span role="columnheader">Workflow</span>
+                        <span role="columnheader">Outcome</span>
+                        <span role="columnheader" class="num">Attempts</span>
+                        <span role="columnheader" class="num">Duration</span>
+                        <span role="columnheader" class="num">Tokens</span>
+                        <span role="columnheader" class="num">Finished</span>
+                    </div>
+                    <div id="recent-rows" role="rowgroup"></div>
+                </div>
+                <p id="recent-loading" class="rd-recent-note-line">Loading recent runs…</p>
+                <div id="recent-empty" class="rd-recent-note-line" hidden>
+                    <span id="recent-empty-text">No runs have finished yet. Start a run to see it here.</span>
+                    <a id="recent-start" href="/system">Open a project to start a run</a>
+                </div>
+                <div id="recent-error" class="rd-recent-note-line" role="alert" hidden>
+                    <span>Recent runs could not be loaded.</span>
+                    <button type="button" class="btn" id="recent-retry">Try again</button>
+                </div>
+                <div class="rd-recent-foot">
+                    <button type="button" class="btn" id="recent-load-earlier">Load earlier</button>
+                </div>
+            </div>
+        </section>
     </main>
 </div>
 {{end}}
-{{define "scripts"}}<script src="/static/status.js"></script>{{end}}
+{{define "scripts"}}
+<script src="/static/status.js"></script>
+<script src="/static/status-recent.js"></script>
+<script src="/static/status-recent-boot.js"></script>
+{{end}}

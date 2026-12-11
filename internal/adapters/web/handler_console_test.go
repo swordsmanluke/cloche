@@ -89,6 +89,40 @@ func TestRedesignPages_CurrentNavItem(t *testing.T) {
 	}
 }
 
+func TestStatusPage_RecentPanelMarkup(t *testing.T) {
+	h, _ := setupHandler(t)
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := w.Body.String()
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, body, "The Status page is not built yet.")
+	assert.Contains(t, body, `id="recent-title"`)
+	for _, col := range []string{"Task", "Workflow", "Outcome", "Attempts", "Duration", "Tokens", "Finished"} {
+		assert.Contains(t, body, `role="columnheader"`+classAttr(col)+`>`+col+`</span>`, col)
+	}
+	assert.Contains(t, body, `id="recent-filter-all" aria-pressed="true"`)
+	assert.Contains(t, body, `id="recent-filter-failed" aria-pressed="false"`)
+	assert.Contains(t, body, `id="recent-load-earlier"`)
+	for _, js := range []string{"status-recent.js", "status-recent-boot.js"} {
+		assert.Contains(t, body, `/static/`+js)
+		sw := httptest.NewRecorder()
+		h.ServeHTTP(sw, httptest.NewRequest("GET", "/static/"+js, nil))
+		assert.Equal(t, http.StatusOK, sw.Code, js)
+	}
+}
+
+// classAttr is the class attribute the template puts on a column header:
+// numeric columns are right-aligned.
+func classAttr(col string) string {
+	switch col {
+	case "Attempts", "Duration", "Tokens", "Finished":
+		return ` class="num"`
+	}
+	return ""
+}
+
 func TestLegacyProjectRedirect(t *testing.T) {
 	h, store := setupHandler(t)
 	seedRunWithProject(t, store, "lp-1", "develop", domain.RunStateSucceeded, "/home/user/myproj")

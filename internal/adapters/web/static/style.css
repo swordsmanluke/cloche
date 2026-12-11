@@ -2190,3 +2190,37 @@ h2 {
 .rd .attn-msg { margin-top: 6px; color: var(--tx2); overflow-wrap: anywhere; }
 .rd .attn-msg-bad { color: var(--bad); }
 .rd .attn-actions button:disabled { cursor: not-allowed; opacity: 0.55; }
+
+/* ---------- Status: Recent panel ---------- */
+.rd .rd-recent { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rd .rd-recent-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.rd .rd-recent-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.rd .rd-count { color: var(--mu); font-weight: 400; }
+.rd .rd-recent-summary { margin: 0; flex: 1 1 240px; color: var(--tx2); font-size: 13px; }
+.rd .rd-recent-toggle { display: flex; }
+.rd .rd-recent-toggle .btn + .btn { border-left: none; }
+.rd .rd-recent-toggle .btn[aria-pressed="true"] { background: var(--acs); color: var(--ac-text); border-color: var(--ac); }
+.rd .rd-recent-table { --recent-min: 900px; min-width: var(--recent-min); }
+.rd .rd-recent-row {
+    --cols: minmax(220px, 2.4fr) 110px minmax(180px, 1.8fr) 70px 80px 70px 110px;
+    --row-min: 0;
+}
+.rd .rd-recent-colhead { font-size: 12px; font-weight: 500; color: var(--mu); }
+.rd .rd-recent-task { display: flex; flex-direction: column; min-width: 0; }
+.rd .rd-recent-title { color: var(--tx); overflow-wrap: anywhere; }
+.rd .rd-recent-earlier .rd-recent-title { color: var(--tx2); }
+.rd .rd-recent-sub { color: var(--mu); font-size: 12px; }
+.rd .rd-recent-outcome { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rd .rd-recent-note { color: var(--tx2); }
+.rd .rd-recent-divider {
+    padding: 8px 16px;
+    border-top: 1px solid var(--ln);
+    background: var(--bg);
+    color: var(--mu);
+    font-size: 12px;
+}
+.rd .rd-recent-foot { display: flex; padding: 8px 16px; border-top: 1px solid var(--ln); }
+.rd .rd-recent-note-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; padding: 16px; color: var(--tx2); }
+.rd .btn[hidden], .rd .rd-recent-note-line[hidden], .rd #recent-start[hidden] { display: none; }
+.rd .rd-recent-foot:has(> [hidden]) { display: none; }
+.rd .rd-recent-foot .btn { min-height: 44px; }

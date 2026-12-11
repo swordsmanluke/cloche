@@ -570,7 +570,15 @@ func (w *statusWorld) focusable() error {
 	if !strings.Contains(page, `class="pill p-info" tabindex="0">Queued 1`) {
 		return fmt.Errorf("queued pill is not focusable")
 	}
-	if strings.Count(page, "<button type=\"button\" class=\"btn\"") != 6 {
+	// Only the Running section: the Recent panel has its own buttons.
+	running := page
+	if i := strings.Index(running, `aria-labelledby="running-title"`); i >= 0 {
+		running = running[i:]
+		if j := strings.Index(running, "</section>"); j >= 0 {
+			running = running[:j]
+		}
+	}
+	if strings.Count(running, "<button type=\"button\" class=\"btn\"") != 6 {
 		return fmt.Errorf("want 6 Cancel buttons")
 	}
 	if err := w.rd.wantDeclared(".rd :focus-visible", "outline", "2px solid var(--ac)"); err != nil {

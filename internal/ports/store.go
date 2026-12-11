@@ -278,3 +278,27 @@ type HelpStore interface {
 type ProjectPurger interface {
 	PurgeProject(ctx context.Context, projectDir string) (int64, error)
 }
+
+// FinishedRunQuery selects finished runs across every project for the Status
+// page's Recent panel.
+type FinishedRunQuery struct {
+	// FailedOnly restricts the list to runs in the failed state.
+	FailedOnly bool
+	// BeforeMs and BeforeID, when BeforeMs is non-zero, resume strictly after
+	// the (completed-at unix ms, run ID) cursor in newest-first order.
+	BeforeMs int64
+	BeforeID string
+	Limit    int
+}
+
+// FinishedRunStore is an optional interface a RunStore may implement to back
+// the Recent runs API (web handler_recent_runs.go).
+type FinishedRunStore interface {
+	// ListFinishedRuns returns top-level terminal runs (the same set as
+	// ListDoneRunsByProject, across all projects), newest completed first,
+	// ties broken by run ID descending.
+	ListFinishedRuns(ctx context.Context, q FinishedRunQuery) ([]*domain.Run, error)
+	// CountFinishedSince counts finished runs completed strictly after
+	// sinceMs (unix ms) and how many of them failed.
+	CountFinishedSince(ctx context.Context, sinceMs int64) (finished, failed int, err error)
+}
