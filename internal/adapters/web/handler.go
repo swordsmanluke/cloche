@@ -322,6 +322,8 @@ type Handler struct {
 	askHelpFn         AskHelpFunc             // handles ask_user tool calls on /mcp
 	mcpKeepalive      time.Duration           // SSE keepalive interval for blocking /mcp tool calls; 0 = default
 	history           *promptrev.HistoryCache // per-file git history cache for the ledger view
+	samples           ports.HistoryStore      // engine and host samples for Trends; nil = none
+	thresholds        TrendsThresholds        // see WithTrendsThresholds
 	statusRuns        StatusRunsProvider      // optional override of the Status page data (tests)
 	trends            TrendsProvider          // Trends page data; nil means sampleTrends
 	engineStatus      EngineStatusSource

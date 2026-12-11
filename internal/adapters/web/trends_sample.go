@@ -11,7 +11,10 @@ import (
 // liveTrends answers with it when no run finished in the periods it looks at.
 // The page shows its "Sample data" pill whenever the data has Sample set.
 type sampleTrends struct {
-	now func() time.Time // injectable clock; nil means time.Now
+	now       func() time.Time // injectable clock; nil means time.Now
+	diskAlert int              // [daemon] disk_alert_percent; <= 0 means 90
+	cores     int              // CPU cores, the load threshold; <= 0 means this machine's
+	limits    TrendsThresholds // the other [daemon] alert thresholds
 }
 
 var (
@@ -71,5 +74,88 @@ func (s sampleTrends) Trends(_ context.Context, q TrendsQuery) TrendsData {
 			d.Changes = append(d.Changes, c)
 		}
 	}
+	d.Steps = sampleSteps(q)
+	d.Agents = []TrendsAgent{
+		{Name: "claude", Tokens: sampleSeries(q.Days, 99000, 86000, 5000)},
+		{Name: "codex", Tokens: sampleSeries(q.Days, 88000, 73000, 4000)},
+	}
+	d.Capacity = sampleCapacity(q.Days)
+	s.limits.capacity(d.Capacity)
+	d.Host = s.sampleHost(q.Days)
 	return d
+}
+
+// sampleSeries is a line from about "from" to exactly "to" with a little wobble.
+func sampleSeries(days int, from, to, wobble float64) []TrendsPoint {
+	out := make([]TrendsPoint, days)
+	for i := range out {
+		t := 1.0
+		if days > 1 {
+			t = float64(i) / float64(days-1)
+		}
+		v := from + (to-from)*t + wobble*math.Sin(float64(i)*1.7)
+		if i == days-1 {
+			v = to
+		}
+		out[i] = TrendsPoint{Value: math.Max(0, v)}
+	}
+	return out
+}
+
+// sampleSteps lists the spec's five steps. The spec fixes only their names and
+// the "+38% slower" example; the other figures are made up for the sample. The
+// rows belong to the picked workflow, or to "develop" for all workflows.
+func sampleSteps(q TrendsQuery) []TrendsStep {
+	wf := q.Workflow
+	if wf == "" {
+		wf = "develop"
+	}
+	var out []TrendsStep
+	for _, r := range []struct {
+		name         string
+		median, prev int // seconds
+		failure      float64
+		tokens       int
+	}{
+		{"implement", 400, 390, 0.04, 52000},
+		{"test", 112, 81, 0.18, 0},
+		{"fix", 185, 220, 0.09, 21000},
+		{"review", 130, 128, 0.02, 11000},
+		{"finalize", 28, 29, 0.01, 0},
+	} {
+		out = append(out, TrendsStep{
+			Workflow: wf, Name: r.name,
+			Median: time.Duration(r.median) * time.Second, MedianPrev: time.Duration(r.prev) * time.Second,
+			Trend:       sampleSeries(q.Days, float64(r.prev), float64(r.median), float64(r.median)*0.06),
+			FailureRate: r.failure, Tokens: r.tokens,
+		})
+	}
+	return out
+}
+
+const sampleSlotLimit = 5
+
+func sampleCapacity(days int) *TrendsCapacity {
+	queue := sampleSeries(days, 1, 3, 1)
+	for i := range queue {
+		queue[i].Value = math.Min(3, math.Round(queue[i].Value))
+	}
+	return &TrendsCapacity{
+		SlotLimit: sampleSlotLimit,
+		SlotsBusy: sampleSeries(days, 3.6, 4.4, 0.4), SlotsAverage: 4.2, SlotsAtLimit: 0.61,
+		QueuePeaks: queue, QueuePeak: 3, QueueAverage: 0.8,
+		Waits: sampleSeries(days, 95, 150, 40), WaitMedian: 2*time.Minute + 10*time.Second,
+		WaitLongest: 14 * time.Minute,
+	}
+}
+
+func (s sampleTrends) sampleHost(days int) *TrendsHost {
+	t := s.limits.host(s.diskAlert, s.cores)
+	return &TrendsHost{
+		Disk: sampleSeries(days, 78, 91, 1), DiskNow: 91,
+		CPU: sampleSeries(days, 30, 37, 9), CPUAverage: 34, CPUPeak: 96,
+		Memory: sampleSeries(days, 57, 61, 4), MemoryNow: 61,
+		Load: sampleSeries(days, 2.1, 2.6, 0.7), LoadAverage: 2.4, LoadMax: 7.8,
+		DiskAlert: t.Disk, CPUAlert: t.CPU, MemoryAlert: t.Memory, LoadAlert: t.Load,
+	}
 }

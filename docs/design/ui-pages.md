@@ -6,7 +6,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | URL | Page | State |
 |-----|------|-------|
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
-| `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
+| `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none); step performance and tokens by agent built from run history; engine capacity and host built from the samples the daemon records |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop (see below); the rest not yet shown |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
@@ -192,6 +192,23 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
   an edit, dated by its day. Before and after are the 7 days either side of that day. Verdict is "better" when both
   sides have runs and the pass rate rose by 5 points or more; otherwise "no clear change yet".
 - The Project picker lists project directory slugs, the Workflow picker the workflows seen in the two periods.
+- Step performance reads the same runs' step captures. A step belongs to its run's workflow, so the steps of a
+  sub-workflow are listed under the workflow that dispatched it, and equally named steps of one run share a row.
+  Skipped steps are left out. Median time and the sparkline are per execution; failure rate is the share ending
+  `fail`, `error` or `timeout`; Tokens is the step's total in the period. Only steps that ran in the period are
+  listed, in the order they first ran.
+- Tokens by agent, per day: the agent's tokens in the runs that passed that day, divided by the passed tasks among
+  them that used it. Tokens with no recorded agent (or `unattributed`) form the line `unknown`.
+- Engine capacity and Host come from `ports.HistoryStore` (samples in a time range, `trends_history.go`;
+  `WithHistoryStore`). The daemon records them every minute (`internal/history`, tables `history_*` in `cloche.db`)
+  and keeps 180 days. Disk and memory "now" are the latest sample's.
+  - Concurrency is limited per orchestration loop, so a sample holds one entry per project with a running loop (or
+    a run holding a slot). All projects adds up slots, limits and queues; "at the limit" is the share of samples
+    with no free slot in any of them.
+  - Slots busy counts pending and running host runs, as the Status page does. Queued is open tasks not yet
+    assigned plus runs resuming after a poll step, from the latest task list the loop or the attention refresh read.
+  - A wait runs from the first list that showed the task open (or from the end of its poll step) to its launch, so
+    it is exact only to the attention refresh interval (60s).
 
 - **Pickers** Project, Workflow and Period (7 / 30 / 90 days) are GET forms of `.btn` buttons with
   `aria-pressed` (44px tall). Query: `project`, `workflow`, `days` (default 30). An unknown value falls back to
@@ -205,8 +222,22 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 - **Changes table**: Change (file, mono `old -> new`), Date, Pass rate 7 days before and after with a verdict pill
   (better / no clear change yet), Attempts per passed task, Tasks compared. It scrolls inside its panel. With no
   edits in the period it says so and links to a longer period.
-- **Not built yet**: step performance, tokens by agent, engine capacity and host charts. The sample source ignores
-  the Project and Workflow pickers.
+- **Lower sections** (`handler_trends_sections.go`) follow the picked period, titles included. Their data is
+  `TrendsData.Steps`, `Agents`, `Capacity` and `Host`; an empty one shows that section's own "history is still
+  being collected" state with a next action, so real numbers never sit beside example ones (Engine capacity and
+  Host add "since <date and time collection started>"). Step performance and
+  tokens by agent follow the Project and Workflow pickers, Engine capacity only Project, Host neither.
+- **Step performance**: Step, Median time, sparkline, Change, Failure rate, Tokens; scrolls inside its panel.
+  Rows are grouped by workflow for All workflows. Change is "+N% slower" (warn) at 10% or more slower,
+  "N% faster" (ok) at 10% or more faster, else "no clear change" (also with no earlier time).
+- **Tokens per passed task, by agent**: one line per agent, legend "claude · 86k now" (the last day with data).
+  claude and codex are solid `#338ced` and `#e76624`; others also get their own colour and dash pattern.
+- **Engine capacity** (Slots busy, Queue depth, Wait for a slot, each with a fixed note) and **Host** (Disk used,
+  CPU, Memory used, Load): cards with a 90px chart and a dotted threshold line. Thresholds come with the data;
+  the sample uses the 5-slot limit, a 5m wait, CPU 90%, memory 90%, `disk_alert_percent` (default 90) for disk
+  and the machine's CPU core count for load. Real data uses the same defaults. `[daemon]` keys override each one
+  (see [the dashboard guide](../web-dashboard.md#trends-history-and-alert-thresholds)).
+- The sample source gives the same numbers for every Project and Workflow choice.
 
 ## Old URLs
 

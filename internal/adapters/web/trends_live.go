@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,10 +25,17 @@ const (
 // liveTrends computes the Trends page from stored runs. When the store has no
 // finished run in the two periods it looks at, it answers with fallback (the
 // sample data), so a fresh install still shows what the page will look like.
+//
+// Step performance and tokens by agent come from the same runs' step captures.
+// Engine capacity and Host come from the samples the daemon records (see
+// trends_history.go and internal/history).
 type liveTrends struct {
 	store    ports.RunStore
 	captures ports.CaptureStore
 	history  *promptrev.HistoryCache
+	samples  ports.HistoryStore
+	hosts    hostThresholds
+	limits   TrendsThresholds // of the Engine capacity cards
 	fallback TrendsProvider
 	now      func() time.Time // nil means time.Now
 }
@@ -96,33 +104,36 @@ func (l liveTrends) Trends(ctx context.Context, q TrendsQuery) TrendsData {
 			sel = append(sel, r)
 		}
 	}
-	l.loadTokens(ctx, sel)
+	l.loadSteps(ctx, sel)
 
 	d := computeTrends(trendsInput{Runs: sel, Edits: l.edits(sel, t), Now: t, Days: q.Days})
 	d.Projects, d.Workflows = projects, workflows
+	// Engine capacity follows the Project picker and Host only the period;
+	// neither follows the Workflow picker.
+	samples := l.loadSamples(ctx, t, q.Days)
+	d.Capacity = computeCapacity(samples, dir, t, q.Days)
+	d.Host = computeHost(samples, l.hosts, t, q.Days)
+	l.limits.capacity(d.Capacity)
+	if d.Capacity == nil || d.Host == nil {
+		d.CollectingSince = l.collectingSince(ctx)
+	}
 	return d
 }
 
-// loadTokens fills Tokens for passed runs from their step captures.
-func (l liveTrends) loadTokens(ctx context.Context, runs []trendRun) {
+// loadSteps fills each run's step executions and token counts from its step
+// captures.
+func (l liveTrends) loadSteps(ctx context.Context, runs []trendRun) {
 	if l.captures == nil {
 		return
 	}
 	for i := range runs {
-		if !runs[i].Passed {
-			continue
-		}
-		steps, err := l.captures.GetCaptures(ctx, runs[i].ID)
+		captures, err := l.captures.GetCaptures(ctx, runs[i].ID)
 		if err != nil {
-			// Tokens are one KPI of several; leave this run's at zero.
+			// The rest of the page does not depend on this run's steps.
 			log.Printf("web: trends: loading captures for run %s: %v", runs[i].ID, err)
 			continue
 		}
-		for _, s := range steps {
-			if s.Usage != nil {
-				runs[i].Tokens += s.Usage.InputTokens + s.Usage.OutputTokens
-			}
-		}
+		runs[i].addCaptures(captures)
 	}
 }
 
@@ -223,6 +234,48 @@ type trendRun struct {
 	Duration                 time.Duration
 	Passed                   bool
 	Tokens                   int64 // tokens of a passed run
+	Steps                    []trendStepExec
+	AgentTokens              map[string]int64 // a passed run's tokens by agent
+}
+
+// trendStepExec is one finished execution of a step.
+type trendStepExec struct {
+	Name     string
+	Duration time.Duration
+	Failed   bool
+	Tokens   int64
+}
+
+// unknownAgent names the line of tokens whose agent was not recorded.
+const unknownAgent = "unknown"
+
+// addCaptures reduces a run's captures. A step is stored as a start row and a
+// completion row; the completion row carries the result, the usage and (copied
+// from the start row) the start time. A completion with no start time is a
+// skipped step, which did not run.
+func (r *trendRun) addCaptures(captures []*domain.StepExecution) {
+	for _, c := range captures {
+		var tokens int64
+		if c.Usage != nil {
+			tokens = c.Usage.InputTokens + c.Usage.OutputTokens
+		}
+		if r.Passed && tokens > 0 {
+			agent := c.Usage.AgentName
+			if agent == "" || agent == domain.UnattributedAgent {
+				agent = unknownAgent
+			}
+			if r.AgentTokens == nil {
+				r.AgentTokens = map[string]int64{}
+			}
+			r.AgentTokens[agent] += tokens
+			r.Tokens += tokens
+		}
+		if c.CompletedAt.IsZero() || c.StartedAt.IsZero() {
+			continue
+		}
+		r.Steps = append(r.Steps, trendStepExec{Name: c.StepName, Duration: c.CompletedAt.Sub(c.StartedAt),
+			Failed: c.Result == "fail" || c.Result == "error" || c.Result == "timeout", Tokens: tokens})
+	}
 }
 
 // trendEdit is one edit of a workflow, prompt or script file.
@@ -373,5 +426,127 @@ func computeTrends(in trendsInput) TrendsData {
 		}
 		d.Changes = append(d.Changes, c)
 	}
+	d.Steps = computeSteps(in.Runs, in.Now, in.Days)
+	d.Agents = computeAgents(in.Runs, in.Now, in.Days)
 	return d
+}
+
+// periodDay returns which day of the period ending today t falls on (0 is the
+// oldest). Days of the period before are negative: -days to -1. ok is false
+// for a time outside both periods.
+func periodDay(t, now time.Time, days int) (int, bool) {
+	t = t.In(now.Location())
+	first := startOfDay(now).AddDate(0, 0, -(days - 1))
+	// Rounded, because a day next to a clock change is not 24 hours long.
+	i := int(math.Round(startOfDay(t).Sub(first).Hours() / 24))
+	return i, i >= -days && i < days
+}
+
+// medianPoints is each day's median duration in seconds.
+func medianPoints(days []stats) []TrendsPoint {
+	out := make([]TrendsPoint, len(days))
+	for i, d := range days {
+		out[i] = TrendsPoint{Value: d.median().Seconds(), NoData: len(d.durations) == 0}
+	}
+	return out
+}
+
+// computeSteps summarizes each step that ran in the period, with its median
+// time in the period before. Workflows are listed by name and their steps in
+// the order they first ran.
+func computeSteps(runs []trendRun, now time.Time, days int) []TrendsStep {
+	type key struct{ workflow, name string }
+	type acc struct {
+		cur, prev stats
+		daily     []stats
+		failed    int
+		tokens    int64
+	}
+	ordered := append([]trendRun(nil), runs...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Done.Before(ordered[j].Done) })
+
+	steps := map[key]*acc{}
+	var keys []key
+	for _, r := range ordered {
+		day, ok := periodDay(r.Done, now, days)
+		if !ok {
+			continue
+		}
+		for _, e := range r.Steps {
+			k := key{r.Workflow, e.Name}
+			a := steps[k]
+			if a == nil {
+				a = &acc{daily: make([]stats, days)}
+				steps[k] = a
+				keys = append(keys, k)
+			}
+			if day < 0 {
+				a.prev.durations = append(a.prev.durations, e.Duration)
+				continue
+			}
+			a.cur.durations = append(a.cur.durations, e.Duration)
+			a.daily[day].durations = append(a.daily[day].durations, e.Duration)
+			a.tokens += e.Tokens
+			if e.Failed {
+				a.failed++
+			}
+		}
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].workflow < keys[j].workflow })
+
+	var out []TrendsStep
+	for _, k := range keys {
+		a := steps[k]
+		n := len(a.cur.durations)
+		if n == 0 {
+			continue // it only ran in the period before
+		}
+		s := TrendsStep{Workflow: k.workflow, Name: k.name, Median: a.cur.median(), MedianPrev: a.prev.median(),
+			FailureRate: float64(a.failed) / float64(n), Tokens: int(a.tokens), Trend: medianPoints(a.daily)}
+		out = append(out, s)
+	}
+	return out
+}
+
+// computeAgents returns, for each agent and each day of the period, the tokens
+// the agent used on the runs that passed that day divided by the tasks among
+// them that it worked on.
+func computeAgents(runs []trendRun, now time.Time, days int) []TrendsAgent {
+	type acc struct {
+		tokens []int64
+		tasks  []map[string]bool
+	}
+	agents := map[string]*acc{}
+	for _, r := range runs {
+		day, ok := periodDay(r.Done, now, days)
+		if !ok || day < 0 {
+			continue
+		}
+		for name, tokens := range r.AgentTokens {
+			a := agents[name]
+			if a == nil {
+				a = &acc{tokens: make([]int64, days), tasks: make([]map[string]bool, days)}
+				agents[name] = a
+			}
+			if a.tasks[day] == nil {
+				a.tasks[day] = map[string]bool{}
+			}
+			a.tasks[day][r.Task] = true
+			a.tokens[day] += tokens
+		}
+	}
+	var out []TrendsAgent
+	for name, a := range agents {
+		line := TrendsAgent{Name: name, Tokens: make([]TrendsPoint, days)}
+		for i := range line.Tokens {
+			if n := len(a.tasks[i]); n > 0 {
+				line.Tokens[i] = TrendsPoint{Value: float64(a.tokens[i]) / float64(n)}
+			} else {
+				line.Tokens[i] = TrendsPoint{NoData: true}
+			}
+		}
+		out = append(out, line)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

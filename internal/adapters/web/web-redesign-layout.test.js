@@ -204,6 +204,29 @@ for (const width of [375, 1440]) {
     });
 }
 
+// The Trends lower sections' markup, as templates/trends.html renders it: the
+// step table and one of each kind of card.
+const TRENDS_LOWER = '<section><div class="panel trends-steps" id="steps">' +
+    '<div class="row step-row"><span class="mono">implement</span><span class="num">6m 40s</span><span><svg class="spark" width="110" height="24"></svg></span><span><span class="pill p-mute">no clear change</span></span><span class="num">4%</span><span class="num">52k</span></div></div></section>' +
+    '<section><div class="metrics">' + ['4.2 of 5, at the limit 61% of the time', '91%', '2.4'].map((r) =>
+        '<article class="metric"><p class="metric-reading">' + r + '</p><svg class="metric-chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg></article>').join('') + '</div></section>';
+
+for (const width of [375, 1440]) {
+    test(`the Trends lower sections fit ${width}px: the step table scrolls in its panel, charts are 90px`, async () => {
+        const page = await open('/trends', width, TRENDS_LOWER);
+        const m = await page.evaluate(() => ({
+            doc: document.documentElement.scrollWidth, win: window.innerWidth,
+            table: document.getElementById('steps').scrollWidth, box: document.getElementById('steps').clientWidth,
+            charts: [...document.querySelectorAll('.metric-chart')].map((c) => c.getBoundingClientRect().height),
+        }));
+        assert.equal(m.doc, m.win, 'the page overflows');
+        if (width < 760) assert.ok(m.table > m.box, 'the step table scrolls inside its panel');
+        else assert.equal(m.table, m.box);
+        assert.deepEqual(m.charts, [90, 90, 90]);
+        await page.close();
+    });
+}
+
 test('the console has no redesign header and keeps its control sizes', async () => {
     const page = await open('/rocket', 1280);
     assert.equal(await page.$('.rd-header'), null);

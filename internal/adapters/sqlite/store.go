@@ -364,6 +364,9 @@ func migrate(db *sql.DB) error {
 	if err := migrateStartTimings(db); err != nil {
 		return err
 	}
+	if err := migrateHistory(db); err != nil {
+		return err
+	}
 
 	// Step inputs: the exact input each execution of a step ran with (see
 	// domain.StepInput). One row per (run, step, attempt); deleted with the run.

@@ -70,6 +70,9 @@ type ClocheServer struct {
 	// degrades to a zero Snapshot in that case rather than panicking.
 	attentionCache *attention.Cache
 
+	slotWaitsMu sync.Mutex
+	slotWaits   map[string]slotWaits // project_dir -> waits since the last history sample
+
 	budget       *budget.Monitor // optional; daemon-wide daily usage cap
 	budgetParked map[string]bool // attempt_id -> parked by the budget cap (guarded by mu)
 
@@ -4300,6 +4303,7 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	}
 
 	loop := host.NewPhaseLoop(loopCfg, s.store, listTasksFn, mainFn)
+	loop.SetOnSlotWait(func(limit int, wait time.Duration) { s.recordSlotWait(projectDir, limit, wait) })
 	loop.SetLaunchGate(s.budgetBlocked)
 	loop.SetEmergencyOverflow(s.budget != nil && s.budget.Config().EmergencyOverflow)
 	// claim-task phase: runs before main for each picked task. Skipped when
@@ -4579,6 +4583,9 @@ func (s *ClocheServer) AttentionItems(ctx context.Context, projectDir string) ([
 					runner := &host.Runner{Store: s.store}
 					s.useModuleExecutor(runner, projDir, host.SlotListTasks)
 					tasks, _, err := host.RunListTasksWorkflow(ctx, runner, projDir)
+					if loop, ok := s.loopForProject(projDir); ok && err == nil {
+						loop.ObserveTasks(tasks)
+					}
 					return tasks, err
 				}
 			}

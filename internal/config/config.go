@@ -22,6 +22,14 @@ type DaemonConfig struct {
 	// widget turns to warn when the data directory's filesystem is more than
 	// this percent used. Default 90.
 	DiskAlertPercent int `toml:"disk_alert_percent"`
+	// The dotted alert thresholds of the Trends page's Engine capacity and
+	// Host cards, besides disk_alert_percent. Zero means the default.
+	SlotsAlert         int     `toml:"slots_alert"`          // busy slots; default the slot limit
+	QueueAlert         int     `toml:"queue_alert"`          // queued runs; default the slot limit
+	WaitAlert          string  `toml:"wait_alert"`           // wait for a slot, e.g. "5m" (default)
+	CPUAlertPercent    int     `toml:"cpu_alert_percent"`    // default 90
+	MemoryAlertPercent int     `toml:"memory_alert_percent"` // default 90
+	LoadAlert          float64 `toml:"load_alert"`           // load average; default the CPU core count
 }
 
 type OrchestrationConfig struct {
@@ -214,7 +222,7 @@ type QuestionsConfig struct {
 
 func defaults() Config {
 	return Config{
-		Daemon: DaemonConfig{DiskAlertPercent: 90},
+		Daemon: DaemonConfig{DiskAlertPercent: 90, WaitAlert: "5m", CPUAlertPercent: 90, MemoryAlertPercent: 90},
 		Agent: AgentConfig{
 			Mode: "prompt",
 		},
@@ -402,6 +410,16 @@ http = "localhost:8080"
 
 # SQLite database path
 # db = "~/.config/cloche/cloche.db"
+
+# Alert thresholds of the web dashboard (disk_alert_percent also warns on the
+# Status page; the others are the dotted lines on the Trends page).
+# disk_alert_percent = 90
+# cpu_alert_percent = 90
+# memory_alert_percent = 90
+# wait_alert = "5m"      # wait for a slot
+# slots_alert = 0        # busy slots; 0 = the slot limit
+# queue_alert = 0        # queued runs; 0 = the slot limit
+# load_alert = 0         # load average; 0 = CPU core count
 
 # Git identity used for cloche-authored commits (container extraction and
 # scaffolded merge scripts). When unset, commits attribute to "cloche

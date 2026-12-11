@@ -27,6 +27,7 @@ func init() { registerScenarios(initTrendsPageScenarios) }
 
 func initTrendsPageScenarios(ctx *godog.ScenarioContext) {
 	w := &trendsWorld{}
+	activeTrends = w
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
 		*w = trendsWorld{}
 		return c, nil
@@ -75,6 +76,9 @@ func initTrendsPageScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no KPI card shows "NaN" or "Infinity"$`, w.noNaN)
 	ctx.Step(`^the page offers a next action for getting real data$`, w.offersNextAction)
 }
+
+// activeTrends is the Trends world, for the steps of trends_lower_sections_test.go.
+var activeTrends *trendsWorld
 
 // trendsWorld is one scenario's dashboard and the Trends page it last opened.
 type trendsWorld struct {

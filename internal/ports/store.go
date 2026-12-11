@@ -302,3 +302,20 @@ type FinishedRunStore interface {
 	// sinceMs (unix ms) and how many of them failed.
 	CountFinishedSince(ctx context.Context, sinceMs int64) (finished, failed int, err error)
 }
+
+// HistoryStore reads the recorded engine and host samples.
+type HistoryStore interface {
+	// Samples returns the samples taken in [from, to), oldest first.
+	Samples(ctx context.Context, from, to time.Time) ([]domain.HistorySample, error)
+	// CollectingSince is when collection started; zero when it never did.
+	CollectingSince(ctx context.Context) (time.Time, error)
+}
+
+// HistoryRecorder writes the engine and host samples (see internal/history).
+type HistoryRecorder interface {
+	// StartCollecting records when collection started; later calls keep the first.
+	StartCollecting(ctx context.Context, at time.Time) error
+	SaveSample(ctx context.Context, sample domain.HistorySample) error
+	// DeleteSamplesBefore drops the samples taken before t.
+	DeleteSamplesBefore(ctx context.Context, t time.Time) error
+}

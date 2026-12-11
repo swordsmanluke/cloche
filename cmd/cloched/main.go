@@ -31,6 +31,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/help"
+	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -346,6 +347,8 @@ func main() {
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
 		webOpts = append(webOpts, web.WithStartTimingsSource(store),
+			web.WithHistoryStore(store),
+			web.WithTrendsThresholds(web.ThresholdsFromConfig(globalCfg.Daemon)),
 			web.WithEngineStatusConfig(web.EngineStatusConfig{
 				DataDir:          filepath.Dir(dbPath),
 				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
@@ -386,6 +389,12 @@ func main() {
 	scanCtx, scanCancel := context.WithCancel(context.Background())
 	defer scanCancel()
 	srv.StartStuckWorkflowScanner(scanCtx)
+
+	// Record the engine and host history behind the Trends page.
+	historyCtx, historyCancel := context.WithCancel(context.Background())
+	defer historyCancel()
+	go history.Recorder{Store: store, Engine: srv.EngineSample,
+		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
 
 	// Start the daily sweep that deletes archived help threads past retention.
 	helpSweepCtx, helpSweepCancel := context.WithCancel(context.Background())

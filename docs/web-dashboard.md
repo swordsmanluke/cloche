@@ -33,6 +33,25 @@ The Status page's Disk widget turns to the warning colour when the filesystem ho
 daemon's data directory is more than 90% used. Change the threshold with `disk_alert_percent`
 under `[daemon]` in `~/.config/cloche/config`.
 
+### Trends history and alert thresholds
+
+While it runs, the daemon samples its slots and the machine every minute into `cloche.db` and
+keeps 180 days. The Trends page draws its Engine capacity and Host charts from these samples;
+a section with none says since when they have been collected. The dotted threshold lines are
+set under `[daemon]` in `~/.config/cloche/config` and read when the daemon starts:
+
+| Key | Card | Default |
+|---|---|---|
+| `slots_alert` | Slots busy | the slot limit |
+| `queue_alert` | Queue depth | the slot limit |
+| `wait_alert` | Wait for a slot (duration, e.g. `"10m"`) | `"5m"` |
+| `disk_alert_percent` | Disk used (also the Status page warning) | `90` |
+| `cpu_alert_percent` | CPU | `90` |
+| `memory_alert_percent` | Memory used | `90` |
+| `load_alert` | Load | the CPU core count |
+
+A zero, or a `wait_alert` that is not a positive duration, means the default.
+
 The CLI command `cloche health` needs the daemon's HTTP address, since it talks
 to the daemon's HTTP API. It uses `CLOCHE_HTTP`, falling back to `[daemon] http` in
 `~/.config/cloche/config`, and errors only if neither is set. `cloche tasks` falls back to `localhost:8080` when `CLOCHE_HTTP`

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // Verdicts of a change's before/after comparison.
@@ -62,6 +64,69 @@ type TrendsData struct {
 	KPIs      TrendsKPIs
 	Days      []TrendsDay // oldest first, one per day of the period
 	Changes   []TrendsChange
+
+	// The lower sections. An empty slice or nil pointer means there is no
+	// history for that section, and the page shows its empty state.
+	Steps    []TrendsStep
+	Agents   []TrendsAgent
+	Capacity *TrendsCapacity
+	Host     *TrendsHost
+	// CollectingSince is when the engine and host history started; zero when
+	// unknown. The empty states of those two sections name it.
+	CollectingSince time.Time
+}
+
+// TrendsPoint is one day of a series.
+type TrendsPoint struct {
+	Value  float64
+	NoData bool // nothing recorded that day; the chart leaves it out of the line
+}
+
+// TrendsStep is how one step of one workflow did in the period.
+type TrendsStep struct {
+	Workflow, Name     string
+	Median, MedianPrev time.Duration // MedianPrev is 0 when it did not run before
+	Trend              []TrendsPoint // median seconds per day, oldest first
+	FailureRate        float64       // 0..1
+	Tokens             int           // 0 when the step used none
+}
+
+// TrendsAgent is one agent's tokens per passed task, one point per day of
+// TrendsData.Days.
+type TrendsAgent struct {
+	Name   string
+	Tokens []TrendsPoint
+}
+
+// TrendsCapacity is the engine's load over the period. The series are daily,
+// oldest first.
+type TrendsCapacity struct {
+	SlotLimit    int
+	SlotsAlert   int           // threshold of the slots chart; 0 means SlotLimit
+	QueueAlert   int           // threshold of the queue chart; 0 means SlotLimit
+	SlotsBusy    []TrendsPoint // daily average
+	SlotsAverage float64
+	SlotsAtLimit float64       // share of the time every slot was busy, 0..1
+	QueuePeaks   []TrendsPoint // daily peak
+	QueuePeak    int
+	QueueAverage float64
+	Waits        []TrendsPoint // daily median wait, seconds
+	WaitMedian   time.Duration
+	WaitLongest  time.Duration
+	WaitAlert    time.Duration
+}
+
+// TrendsHost is the machine's health over the period. The series are daily,
+// oldest first; disk, CPU and memory are percentages.
+type TrendsHost struct {
+	Disk, CPU, Memory, Load []TrendsPoint
+
+	DiskNow, MemoryNow   int     // percent used now
+	CPUAverage, CPUPeak  int     // percent
+	LoadAverage, LoadMax float64 // load average
+
+	DiskAlert, CPUAlert, MemoryAlert int     // percent
+	LoadAlert                        float64 // default: the CPU core count
 }
 
 // TrendsProvider supplies the Trends page data. Without WithTrendsProvider the
@@ -73,6 +138,11 @@ type TrendsProvider interface {
 // WithTrendsProvider overrides the Trends page data source.
 func WithTrendsProvider(p TrendsProvider) HandlerOption {
 	return func(h *Handler) { h.trends = p }
+}
+
+// WithHistoryStore overrides where the engine and host samples are read from.
+func WithHistoryStore(s ports.HistoryStore) HandlerOption {
+	return func(h *Handler) { h.samples = s }
 }
 
 // ---- view model ----
@@ -131,6 +201,7 @@ type trendsView struct {
 	Changes       []trendsChangeView
 	NextHref      string // empty-table next action; empty when there is none
 	NextLabel     string
+	Lower         trendsLowerView
 	// SampleNote and its link are the empty-history next action, shown with the pill.
 	SampleNote, SampleHref, SampleLabel string
 }
@@ -138,7 +209,9 @@ type trendsView struct {
 func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
 	p := h.trends
 	if p == nil {
-		p = liveTrends{store: h.store, captures: h.captures, history: h.history, fallback: sampleTrends{}}
+		p = liveTrends{store: h.store, captures: h.captures, history: h.history,
+			samples: h.samples, hosts: h.thresholds.host(h.engineCfg.DiskAlertPercent, 0), limits: h.thresholds,
+			fallback: sampleTrends{diskAlert: h.engineCfg.DiskAlertPercent, limits: h.thresholds}}
 	}
 	q := parseTrendsQuery(r.URL.Query())
 	data := p.Trends(r.Context(), q)
@@ -239,6 +312,7 @@ func buildTrendsView(q TrendsQuery, d TrendsData) trendsView {
 	}
 
 	v.Chart = buildTrendsChart(q.Days, d)
+	v.Lower = buildTrendsLower(q, d)
 
 	for _, c := range d.Changes {
 		cls := "p-mute"
@@ -377,10 +451,9 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 		}
 		return chartL + i*float64(chartR-chartL)/float64(n-1)
 	}
-	f := func(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }
 
 	for _, p := range []int{0, 25, 50, 75, 100} {
-		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(chartL - 8), Y: f(y(float64(p)/100) + 4), GY: f(y(float64(p) / 100)), Label: fmt.Sprintf("%d%%", p), Anchor: "end"})
+		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(chartL - 8), Y: coord(y(float64(p)/100) + 4), GY: coord(y(float64(p) / 100)), Label: fmt.Sprintf("%d%%", p), Anchor: "end"})
 	}
 	hasData := false
 	for _, day := range d.Days {
@@ -395,7 +468,7 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 		if day.NoData {
 			continue
 		}
-		px, py := f(x(float64(i))), f(y(day.PassRate))
+		px, py := coord(x(float64(i))), coord(y(day.PassRate))
 		pts = append(pts, px+","+py)
 		c.Dots = append(c.Dots, chartPoint{X: px, Y: py})
 	}
@@ -410,7 +483,7 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 		if n == 1 {
 			anchor = "middle"
 		}
-		c.XTicks = append(c.XTicks, chartTick{X: f(x(float64(i))), Y: strconv.Itoa(chartH - 10), Label: shortDate(d.Days[i].Date), Anchor: anchor})
+		c.XTicks = append(c.XTicks, chartTick{X: coord(x(float64(i))), Y: strconv.Itoa(chartH - 10), Label: shortDate(d.Days[i].Date), Anchor: anchor})
 		if n <= 2 {
 			break
 		}
@@ -427,9 +500,9 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 			continue
 		}
 		mx := x(off)
-		m := chartMarker{X: f(mx), Text: ch.File + " edited", Anchor: "start", LabelX: f(mx + 4), LabelY: strconv.Itoa(chartT - 8 - 14*(i%2))}
+		m := chartMarker{X: coord(mx), Text: ch.File + " edited", Anchor: "start", LabelX: coord(mx + 4), LabelY: strconv.Itoa(chartT - 8 - 14*(i%2))}
 		if mx > float64(chartW-190) {
-			m.Anchor, m.LabelX = "end", f(mx-4)
+			m.Anchor, m.LabelX = "end", coord(mx-4)
 		}
 		c.Markers = append(c.Markers, m)
 		edits = append(edits, fmt.Sprintf("%s edited %s", ch.File, shortDate(ch.At)))

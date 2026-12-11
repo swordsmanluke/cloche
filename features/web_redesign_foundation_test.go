@@ -71,6 +71,7 @@ type webRedesignWorld struct {
 	path   string
 	page   string
 	css    string
+	opts   []web.HandlerOption // extra options of the handler under test
 }
 
 func (w *webRedesignWorld) close() {
@@ -110,7 +111,7 @@ func (w *webRedesignWorld) startServer() error {
 	if w.server != nil {
 		return nil
 	}
-	h, err := web.NewHandler(w.store, w.store)
+	h, err := web.NewHandler(w.store, w.store, w.opts...)
 	if err != nil {
 		return err
 	}
