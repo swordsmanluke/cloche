@@ -1,0 +1,152 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="sys-title">
+            <h1>System</h1>
+            <span class="pill p-ok">Daemon running</span>
+            <span class="mono sys-sub" id="system-header-line">{{.Header}}</span>
+        </div>
+        <p class="panel sys-error" id="sys-error"{{if not .LoopError}} hidden{{end}} role="alert">{{.LoopError}}</p>
+        {{if .LoadError}}
+        <section class="panel sys-head" role="alert">
+            <p>Could not read the projects: {{.LoadError}}</p>
+            <p class="sys-hint">Check the daemon with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>
+        </section>
+        {{else}}
+        <section class="panel" aria-labelledby="sys-projects-h">
+            <div class="sys-head">
+                <h2 id="sys-projects-h">Projects <span class="mono" id="sys-count">{{.Count}}</span></h2>
+                <p class="sys-hint">Stopping a loop only stops new tasks being picked up. Work in progress continues.</p>
+            </div>
+            {{if not .Rows}}
+            <div class="sys-head sys-empty">
+                <p>No projects yet.</p>
+                <p class="sys-hint">Add a project: in your repository run <code>cloche init</code>, then <code>cloche loop</code>. It appears here after its first run; reload to check.</p>
+            </div>
+            {{else}}
+            <div role="table" aria-labelledby="sys-projects-h" class="sys-table" id="sys-table">
+                <div class="row sys-cols sys-th" role="row">
+                    <span role="columnheader">Project</span>
+                    <span role="columnheader">Loop</span>
+                    <span role="columnheader">Right now</span>
+                    <span role="columnheader">Concurrency</span>
+                    <span role="columnheader">Task tracker</span>
+                    <span role="columnheader" class="num">Workflows</span>
+                    <span role="columnheader" aria-label="Action"></span>
+                </div>
+                {{range .Rows}}
+                <div class="row sys-cols sys-project" role="row" data-slug="{{.Slug}}" data-idle="{{.Idle}}"{{if and .Idle (not $.ShowIdle)}} hidden{{end}}>
+                    <span role="cell"><a class="proj-link" href="/{{.Slug}}"><b>{{.Name}}</b></a><br><span class="mono sys-dir">{{.Dir}}</span></span>
+                    <span role="cell"><span class="pill {{if .Running}}p-ok{{else}}p-warn{{end}}" data-loop-pill>{{if .Running}}Running{{else}}Stopped{{end}}</span></span>
+                    <span role="cell" data-right-now>{{.RightNow}}</span>
+                    <span role="cell" class="mono" data-concurrency>{{.Concurrency}}</span>
+                    <span role="cell">{{.Tracker}}</span>
+                    <span role="cell" class="num">{{.Workflows}}</span>
+                    <span role="cell">
+                        <form method="post" action="/system/projects/{{.Slug}}/loop" data-loop-form>
+                            <input type="hidden" name="action" value="{{if .Running}}stop{{else}}start{{end}}">
+                            {{if $.ShowIdle}}<input type="hidden" name="idle" value="1">{{end}}
+                            <button type="submit" class="btn" data-loop-button aria-label="{{if .Running}}Stop{{else}}Start{{end}} loop for {{.Name}}"><span data-loop-label>{{if .Running}}Stop loop{{else}}Start loop{{end}}</span></button>
+                        </form>
+                    </span>
+                </div>
+                {{end}}
+            </div>
+            {{end}}
+            {{if gt .IdleCount 0}}
+            <form method="get" action="/system" class="sys-foot">
+                <input type="hidden" name="idle" value="{{if .ShowIdle}}0{{else}}1{{end}}">
+                {{if .Retained.ShowMore}}<input type="hidden" name="more" value="1">{{end}}
+                <button type="submit" class="btn lnk" id="sys-idle-toggle" aria-expanded="{{if .ShowIdle}}true{{else}}false{{end}}" aria-controls="sys-table" data-idle-count="{{.IdleCount}}">{{if .ShowIdle}}Hide {{.IdleCount}} idle projects{{else}}Show {{.IdleCount}} idle projects{{end}}</button>
+            </form>
+            {{end}}
+        </section>
+        {{end}}
+        {{template "retained" .Retained}}
+        {{template "host" .Host}}
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/system.js"></script>{{end}}
+{{define "retained"}}
+<section class="panel" id="retained" aria-labelledby="retained-h">
+    <div class="sys-head sys-bar">
+        <h2 id="retained-h" tabindex="-1">Retained containers{{if not .Error}} <span class="mono sys-figure">{{.Count}}{{if .Count}} · {{.Total}}{{end}}</span>{{end}}</h2>
+        {{if .Projects}}
+        <div class="sys-actions">
+            {{range .Projects}}<button type="button" class="btn" data-delete-all="{{.Name}}" data-url="/system/projects/{{.Name}}/containers" data-confirm="{{.Confirm}}">Delete all for {{.Name}}…</button>{{end}}
+        </div>
+        {{end}}
+    </div>
+    <p class="sys-error sys-inline-error" id="retained-error" role="alert" hidden></p>
+    {{if .Error}}
+    <div class="sys-head sys-empty" role="alert">
+        <p>Could not read the retained containers: {{.Error}}</p>
+        <p class="sys-hint">Check the daemon with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>
+    </div>
+    {{else if not .Rows}}
+    <div class="sys-head sys-empty">
+        <p>No containers are retained.</p>
+        <p class="sys-hint">Cloche keeps a container when a run fails, is cancelled or uses <code>--keep-container</code>. <a href="/">Check recent runs on Status</a>.</p>
+    </div>
+    {{else}}
+    <div role="table" aria-labelledby="retained-h" id="retained-table">
+        <div class="row ret-cols sys-th" role="row">
+            <span role="columnheader">Task</span>
+            <span role="columnheader">Run</span>
+            <span role="columnheader">Kept because</span>
+            <span role="columnheader" class="num">Size</span>
+            <span role="columnheader" class="num">Age</span>
+            <span role="columnheader" aria-label="Action"></span>
+        </div>
+        {{range .Rows}}
+        <div class="row ret-cols ret-row" role="row" data-container="{{.ContainerID}}"{{if .Hidden}} hidden{{end}}>
+            <span role="cell"><span class="mono">{{.TaskID}}</span><br><span class="sys-dir">{{.Project}}</span></span>
+            <span role="cell" class="mono">{{.RunID}}</span>
+            <span role="cell">{{.KeptBecause}}</span>
+            <span role="cell" class="num">{{.Size}}</span>
+            <span role="cell" class="num">{{.Age}}</span>
+            <span role="cell"><button type="button" class="btn" data-delete="{{.ContainerID}}" data-url="/system/containers/{{.ContainerID}}" data-confirm="Delete container {{.Name}}? This cannot be undone." aria-label="Delete container {{.Name}}">Delete…</button></span>
+        </div>
+        {{end}}
+    </div>
+    {{if .Unsized}}<p class="sys-foot sys-hint">Docker could not report every size. Check it with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>{{end}}
+    {{if .More}}
+    <form method="get" action="/system" class="sys-foot">
+        <input type="hidden" name="more" value="{{if .ShowMore}}0{{else}}1{{end}}">
+        {{if .ShowIdle}}<input type="hidden" name="idle" value="1">{{end}}
+        <button type="submit" class="btn lnk" id="retained-toggle" aria-expanded="{{if .ShowMore}}true{{else}}false{{end}}" aria-controls="retained-table" data-more="{{.More}}">{{if .ShowMore}}Show fewer{{else}}Show {{.More}} more{{end}}</button>
+    </form>
+    {{end}}
+    {{end}}
+</section>
+{{end}}
+{{define "host"}}
+<section class="panel" id="host" aria-labelledby="host-h">
+    <div class="sys-head sys-bar">
+        <h2 id="host-h">Host</h2>
+        <a class="lnk" href="/trends#host">30-day history</a>
+    </div>
+    {{if .Error}}
+    <div class="sys-head sys-empty" role="alert">
+        <p>Could not read the host figures: {{.Error}}</p>
+        <p class="sys-hint">Check the daemon with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>
+    </div>
+    {{else}}
+    <dl class="host-list">
+        <div class="host-row">
+            <dt>Disk</dt>
+            <dd>
+                <div class="host-line"><span class="mono">{{.Disk}}</span>{{if .DiskWarn}} <span class="pill p-warn">above {{.DiskAlert}}% alert</span>{{end}}</div>
+                <div class="host-meter{{if .DiskWarn}} warn{{end}}" role="img" aria-label="{{.DiskLabel}}"><i style="width:{{.DiskPct}}%"></i></div>
+                <div class="host-breakdown">{{.Breakdown}}</div>
+            </dd>
+        </div>
+        <div class="host-row"><dt>CPU</dt><dd class="mono">{{.CPU}}</dd></div>
+        <div class="host-row"><dt>Memory</dt><dd class="mono">{{.Memory}}</dd></div>
+        <div class="host-row"><dt>Load average</dt><dd><span class="mono">{{.Load}}</span> <span class="sys-dir">1, 5, 15 min</span></dd></div>
+    </dl>
+    {{end}}
+</section>
+{{end}}

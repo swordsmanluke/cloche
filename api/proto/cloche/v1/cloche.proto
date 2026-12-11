@@ -54,7 +54,7 @@ service ClocheService {
 
   // ListLoopOccupancy returns a cheap per-project summary (running count,
   // queued count, health, attention count) across all known projects, for a
-  // dashboard tab bar polled every few seconds.
+  // dashboard to poll every few seconds.
   rpc ListLoopOccupancy(ListLoopOccupancyRequest) returns (ListLoopOccupancyResponse);
 
   rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
@@ -269,7 +269,7 @@ message RunSummary {
   // rather than one parsed from the project's .cloche files.
   bool is_builtin = 18;
   // True when this run was dispatched by an explicit request (cloche run/resume,
-  // cloche intent scan, dashboard "Scan now") rather than the orchestration loop
+  // cloche intent scan) rather than the orchestration loop
   // or an automated trigger (e.g. the post-task intent-scan trigger).
   bool user_initiated = 19;
 }

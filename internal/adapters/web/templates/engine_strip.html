@@ -1,0 +1,14 @@
+{{define "engine-strip"}}
+<nav class="strip" aria-label="Engine status">
+    {{range .Widgets}}
+    <a class="strip-w strip-{{.Key}}{{if .Warn}} warn{{end}}" data-widget="{{.Key}}" href="{{.Href}}" aria-label="{{.Label}}">
+        {{if eq .Key "warnings"}}<span class="strip-icon" aria-hidden="true">{{if .Warn}}&#9650;{{else}}&#10003;{{end}}</span>{{end}}
+        {{if .Dots}}<span class="strip-dots" role="img" aria-label="{{.Label}}">{{range .Dots}}<i class="dot{{if .}} on{{end}}"></i>{{end}}</span>{{end}}
+        {{if .Bars}}<span class="strip-bars" role="img" aria-label="{{.Label}}">{{range .Bars}}<i class="bar{{if .On}} on{{end}}{{if .Fail}} fail{{end}}"></i>{{end}}</span>{{end}}
+        {{if .Spark}}<svg class="strip-spark" role="img" aria-label="{{.Label}}" viewBox="0 0 48 14" width="48" height="14"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="{{.Spark}}"/></svg>{{end}}
+        {{if or (eq .Key "disk") (eq .Key "cpu") (eq .Key "mem")}}<span class="strip-meter" role="img" aria-label="{{.Label}}"><i style="width:{{.Meter}}%"></i></span>{{end}}
+        <span class="strip-text mono">{{.Text}}</span>
+    </a>
+    {{end}}
+</nav>
+{{end}}

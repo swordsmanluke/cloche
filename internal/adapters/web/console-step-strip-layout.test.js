@@ -165,7 +165,7 @@ async function mockBackend(page, opts) {
         if (p === '/api/attempts/' + encodeURIComponent('a1') + '/stream' || p === '/api/runs/' + opts.runId + '/stream') {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sseLogBody() });
         }
-        // Everything else (instruments, ticker, ledger, workflows, thread,
+        // Everything else (ticker, workflows, thread,
         // etc.) is irrelevant to this layout assertion — answer with an
         // inert empty body so those pollers don't error.
         return jsonRoute(route, {});

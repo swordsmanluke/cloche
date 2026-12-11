@@ -1,0 +1,119 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <h1>Status</h1>
+        {{template "engine-strip" .Strip}}
+        <section aria-labelledby="attn-title">
+            <h2 id="attn-title" class="sec-title">Needs attention <span class="sec-count">{{len .Attention}}</span></h2>
+            <div class="panel" id="attention">
+            {{if .Attention}}
+                {{range .Attention}}
+                <div class="row attn-row" data-kind="{{.Kind}}">
+                    <span class="attn-pill"><span class="pill {{.PillCls}}">{{.Pill}}</span></span>
+                    <div class="attn-main">
+                        {{if .Href}}<a class="attn-title" href="{{.Href}}">{{.Title}}</a>{{else}}<span class="attn-title">{{.Title}}</span>{{end}}
+                        <div class="attn-reason">{{if .TaskID}}{{.TaskID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a> · {{end}}{{.Reason}}</div>
+                        <div class="attn-form" hidden></div>
+                        <div class="attn-msg" role="status" aria-live="polite" hidden></div>
+                    </div>
+                    <span class="attn-age">{{.Age}}</span>
+                    <div class="attn-actions">
+                        {{$title := .Title}}
+                        {{range .Actions}}
+                        <button type="button" class="{{.Style}}" data-do="{{.Label}}" aria-label="{{.Label}}: {{$title}}"{{if .Note}} disabled aria-disabled="true" title="{{.Note}}" data-note="{{.Note}}"{{else}} data-act="{{.Act}}" data-url="{{.URL}}"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}{{if .Key}} data-key="{{.Key}}"{{end}}{{end}}>{{.Label}}</button>
+                        {{end}}
+                    </div>
+                </div>
+                {{end}}
+            {{else}}
+                <p>Nothing needs attention.</p>
+            {{end}}
+            </div>
+        </section>
+        <section aria-labelledby="running-title">
+            <h2 id="running-title" class="sec-title">Running <span class="sec-count">{{.Heading}}</span></h2>
+            {{if or .Running .Queued}}
+            <div class="panel status-running">
+                {{if .Running}}
+                <div class="row status-row status-head" role="presentation">
+                    <span>Task</span><span>Workflow</span><span>Progress</span><span>Current step</span><span>In step</span><span>Attempt</span><span class="num">Tokens</span><span></span>
+                </div>
+                {{range .Groups}}
+                {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{if .Href}}<a class="proj-link" href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span></div>{{end}}
+                {{range .Running}}
+                <div class="row status-row">
+                    <span class="status-task"><span class="status-title">{{.Title}}</span><span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span></span>
+                    <span>{{.Workflow}}</span>
+                    <span class="status-progress">
+                        <span class="segs" role="img" tabindex="0" aria-label="{{.ProgressLabel}}">{{range .Segments}}<span class="seg seg-{{.State}}" data-state="{{.State}}" title="{{.Title}}"></span>{{end}}</span>
+                        <span class="status-sub">{{.ProgressText}}</span>
+                    </span>
+                    <span class="mono">{{.CurrentStep}}</span>
+                    <span class="mono">{{.InStep}}</span>
+                    <span><span class="pill {{.AttemptClass}}" tabindex="0">{{.AttemptLabel}}</span></span>
+                    <span class="num">{{.Tokens}}</span>
+                    <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-stop-url="{{.StopURL}}" aria-label="Cancel run {{.Target}}">Cancel</button></span>
+                </div>
+                {{end}}
+                {{end}}
+                {{end}}
+                {{range .Queued}}
+                <div class="row status-queued">
+                    <span><span class="pill p-info" tabindex="0">{{.Pill}}</span></span>
+                    <span class="mono">{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{.Detail}}</span>
+                    <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-queued="true" data-stop-url="{{.CancelURL}}" aria-label="Cancel queued run {{.Target}}">Cancel</button></span>
+                </div>
+                {{end}}
+            </div>
+            {{else}}
+            <div class="panel status-empty">
+                <p>Nothing is running or queued. Runs start when a project's loop picks up a task.</p>
+                <p><a class="btn" href="{{.NextHref}}">Review project loops</a></p>
+            </div>
+            {{end}}
+        </section>
+        <section class="rd-recent" aria-labelledby="recent-title">
+            <div class="rd-recent-head">
+                <h2 id="recent-title">Recent <span class="rd-count" id="recent-count"></span></h2>
+                <p class="rd-recent-summary" id="recent-summary" aria-live="polite"></p>
+                <div class="rd-recent-toggle" role="group" aria-label="Filter recent runs">
+                    <button type="button" class="btn" id="recent-filter-all" aria-pressed="true">All</button>
+                    <button type="button" class="btn" id="recent-filter-failed" aria-pressed="false">Failed only</button>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="rd-recent-table" role="table" aria-label="Recent runs">
+                    <div class="row rd-recent-row rd-recent-colhead" role="row">
+                        <span role="columnheader">Task</span>
+                        <span role="columnheader">Workflow</span>
+                        <span role="columnheader">Outcome</span>
+                        <span role="columnheader" class="num">Attempts</span>
+                        <span role="columnheader" class="num">Duration</span>
+                        <span role="columnheader" class="num">Tokens</span>
+                        <span role="columnheader" class="num">Finished</span>
+                    </div>
+                    <div id="recent-rows" role="rowgroup"></div>
+                </div>
+                <p id="recent-loading" class="rd-recent-note-line">Loading recent runs…</p>
+                <div id="recent-empty" class="rd-recent-note-line" hidden>
+                    <span id="recent-empty-text">No runs have finished yet. Start a run to see it here.</span>
+                    <a id="recent-start" href="/system">Open a project to start a run</a>
+                </div>
+                <div id="recent-error" class="rd-recent-note-line" role="alert" hidden>
+                    <span>Recent runs could not be loaded.</span>
+                    <button type="button" class="btn" id="recent-retry">Try again</button>
+                </div>
+                <div class="rd-recent-foot">
+                    <button type="button" class="btn" id="recent-load-earlier">Load earlier</button>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}
+<script src="/static/status.js"></script>
+<script src="/static/status-recent.js"></script>
+<script src="/static/status-recent-boot.js"></script>
+{{end}}

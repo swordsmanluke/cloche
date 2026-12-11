@@ -29,6 +29,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/dra"
+	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -38,6 +39,7 @@ import (
 )
 
 func main() {
+	daemonStarted := time.Now()
 	if len(os.Args) >= 2 && (os.Args[1] == "-v" || os.Args[1] == "--version" || os.Args[1] == "version") {
 		fmt.Printf("cloched %s\n", version.Version())
 		return
@@ -118,12 +120,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale attempt(s) as failed\n", n)
 	}
 
-	// Backfill historical ledger prompt-revisions once, in the background:
-	// attempts that predate dispatch-time recording (host.Executor.
-	// recordPromptRevisionKV) never get one on the ledger request path (see
-	// internal/adapters/web/handler_ledger.go) — this sweep is what catches
-	// them up, resumable across restarts via internal/adapters/sqlite/
-	// ledger_backfill.go.
+	// Backfill historical prompt revisions once, in the background: attempts
+	// that predate dispatch-time recording (see recordPromptRevisionKV) would
+	// otherwise show no prompt revision on the Run page. Runs off the main
+	// startup path and resumes across restarts; see ledger_backfill.go.
 	ledgerBackfillCtx, ledgerBackfillCancel := context.WithCancel(context.Background())
 	defer ledgerBackfillCancel()
 	go store.RunLedgerPromptRevisionBackfill(ledgerBackfillCtx, 0)
@@ -267,6 +267,7 @@ func main() {
 			}),
 			web.WithLoopStatusFunc(srv.LoopRunning),
 			web.WithStopLoopFunc(srv.StopLoop),
+			web.WithDaemonInfo(web.DaemonInfo{StartedAt: daemonStarted, Addr: httpAddr}),
 			web.WithPurgeProjectFunc(func(ctx context.Context, projectDir string) (int64, error) {
 				resp, err := srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: projectDir})
 				if err != nil {
@@ -278,21 +279,17 @@ func main() {
 				_, err := srv.StopRun(ctx, &pb.StopRunRequest{TaskId: taskID})
 				return err
 			}),
-			web.WithScanFunc(func(ctx context.Context, projectDir string) (string, error) {
-				resp, err := srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{
-					WorkflowName: "intent-scan",
-					ProjectDir:   projectDir,
-				})
-				if err != nil {
-					return "", err
-				}
-				return resp.RunId, nil
-			}),
 		}
 		if mcpSecret != nil {
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
-		webOpts = append(webOpts, web.WithStartTimingsSource(store))
+		webOpts = append(webOpts, web.WithStartTimingsSource(store),
+			web.WithHistoryStore(store),
+			web.WithTrendsThresholds(web.ThresholdsFromConfig(globalCfg.Daemon)),
+			web.WithEngineStatusConfig(web.EngineStatusConfig{
+				DataDir:          filepath.Dir(dbPath),
+				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
+			}))
 		webHandler, err := web.NewHandler(store, store, webOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create web handler: %v\n", err)
@@ -329,6 +326,12 @@ func main() {
 	scanCtx, scanCancel := context.WithCancel(context.Background())
 	defer scanCancel()
 	srv.StartStuckWorkflowScanner(scanCtx)
+
+	// Record the engine and host history behind the Trends page.
+	historyCtx, historyCancel := context.WithCancel(context.Background())
+	defer historyCancel()
+	go history.Recorder{Store: store, Engine: srv.EngineSample,
+		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)

@@ -852,7 +852,7 @@ func (r *Runtime) Inspect(ctx context.Context, containerID string) (*ports.Conta
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("inspecting container: %s: %w", stderr.String(), err)
+		return nil, inspectError("inspecting container", stderr.String(), err)
 	}
 
 	parts := strings.SplitN(strings.TrimSpace(stdout.String()), " ", 3)
@@ -872,18 +872,28 @@ func (r *Runtime) Inspect(ctx context.Context, containerID string) (*ports.Conta
 	}, nil
 }
 
-// ContainerSize returns the container's total disk usage (writable layer +
-// root filesystem), satisfying ports.ContainerSizer. Requires `docker inspect
+// inspectError describes a failed `docker inspect`, wrapping
+// ports.ErrContainerNotFound when docker says there is no such container.
+func inspectError(doing, stderr string, err error) error {
+	msg := strings.ToLower(stderr)
+	if strings.Contains(msg, "no such object") || strings.Contains(msg, "no such container") {
+		return fmt.Errorf("%s: %s: %w", doing, strings.TrimSpace(stderr), ports.ErrContainerNotFound)
+	}
+	return fmt.Errorf("%s: %s: %w", doing, stderr, err)
+}
+
+// ContainerSize returns the size of the container's writable layer,
+// satisfying ports.ContainerSizer. Requires `docker inspect
 // --size`, which computes disk usage on demand and can be slow on hosts with
 // many containers.
 func (r *Runtime) ContainerSize(ctx context.Context, containerID string) (int64, error) {
 	cmd := exec.CommandContext(ctx, "docker", "inspect", "--size",
-		"--format", "{{.SizeRootFs}}", containerID)
+		"--format", "{{.SizeRw}}", containerID)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return 0, fmt.Errorf("inspecting container size: %s: %w", stderr.String(), err)
+		return 0, inspectError("inspecting container size", stderr.String(), err)
 	}
 
 	size, err := strconv.ParseInt(strings.TrimSpace(stdout.String()), 10, 64)

@@ -70,6 +70,9 @@ type ClocheServer struct {
 	// degrades to a zero Snapshot in that case rather than panicking.
 	attentionCache *attention.Cache
 
+	slotWaitsMu sync.Mutex
+	slotWaits   map[string]slotWaits // project_dir -> waits since the last history sample
+
 	budget       *budget.Monitor // optional; daemon-wide daily usage cap
 	budgetParked map[string]bool // attempt_id -> parked by the budget cap (guarded by mu)
 
@@ -4406,6 +4409,7 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	}
 
 	loop := host.NewPhaseLoop(loopCfg, s.store, listTasksFn, mainFn)
+	loop.SetOnSlotWait(func(limit int, wait time.Duration) { s.recordSlotWait(projectDir, limit, wait) })
 	loop.SetLaunchGate(s.budgetBlocked)
 	loop.SetEmergencyOverflow(s.budget != nil && s.budget.Config().EmergencyOverflow)
 	// claim-task phase: runs before main for each picked task. Skipped when
@@ -4679,6 +4683,9 @@ func (s *ClocheServer) AttentionItems(ctx context.Context, projectDir string) ([
 					runner := &host.Runner{Store: s.store}
 					s.useModuleExecutor(runner, projDir, host.SlotListTasks)
 					tasks, _, err := host.RunListTasksWorkflow(ctx, runner, projDir)
+					if loop, ok := s.loopForProject(projDir); ok && err == nil {
+						loop.ObserveTasks(tasks)
+					}
 					return tasks, err
 				}
 			}
@@ -5172,7 +5179,7 @@ func formatOccupancyTime(t time.Time) string {
 
 // ListLoopOccupancy returns a cheap per-project summary (running count,
 // queued count, health, attention count) across all known projects, for a
-// dashboard tab bar polled every few seconds.
+// dashboard to poll every few seconds.
 func (s *ClocheServer) ListLoopOccupancy(ctx context.Context, req *pb.ListLoopOccupancyRequest) (*pb.ListLoopOccupancyResponse, error) {
 	dirs, err := s.store.ListProjects(ctx)
 	if err != nil {
@@ -5225,9 +5232,7 @@ func (s *ClocheServer) LoopOccupancySnapshot(projectDir string) (web.LoopOccupan
 			Index:       sl.Index,
 			RunID:       sl.RunID,
 			TaskID:      sl.TaskID,
-			AttemptID:   sl.AttemptID,
 			CurrentStep: sl.CurrentStep,
-			StartedAt:   formatOccupancyTime(sl.StartedAt),
 		})
 	}
 	for _, q := range occ.Queued {
@@ -5238,19 +5243,11 @@ func (s *ClocheServer) LoopOccupancySnapshot(projectDir string) (web.LoopOccupan
 			Since:  formatOccupancyTime(q.Since),
 		})
 	}
-	for _, p := range occ.Polls {
-		out.Polls = append(out.Polls, web.PollItem{
-			RunID:      p.RunID,
-			Step:       p.Step,
-			LastPollAt: formatOccupancyTime(p.LastPollAt),
-			PollCount:  p.PollCount,
-		})
-	}
 	return out, true
 }
 
-// AllLoopOccupancy implements web.OccupancyProvider, returning the
-// per-project occupancy summary across all projects.
+// AllLoopOccupancy implements web.OccupancyProvider, listing every project
+// ListLoopOccupancy reports.
 func (s *ClocheServer) AllLoopOccupancy() []web.ProjectOccupancy {
 	resp, err := s.ListLoopOccupancy(context.Background(), &pb.ListLoopOccupancyRequest{})
 	if err != nil {
@@ -5258,14 +5255,7 @@ func (s *ClocheServer) AllLoopOccupancy() []web.ProjectOccupancy {
 	}
 	out := make([]web.ProjectOccupancy, len(resp.Projects))
 	for i, p := range resp.Projects {
-		out[i] = web.ProjectOccupancy{
-			ProjectDir:     p.ProjectDir,
-			Name:           p.Name,
-			Running:        int(p.Running),
-			Queued:         int(p.Queued),
-			Health:         p.Health,
-			AttentionCount: int(p.AttentionCount),
-		}
+		out[i] = web.ProjectOccupancy{ProjectDir: p.ProjectDir}
 	}
 	return out
 }

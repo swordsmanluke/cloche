@@ -101,6 +101,7 @@ func (h *Handler) handleAPICloseTask(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to close task: %v", err)})
 		return
 	}
+	h.recordTaskEvent(dir, taskID, host.TaskEventClosed)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -152,6 +153,7 @@ func (h *Handler) handleAPIRunOnce(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("failed to dispatch run: %v", err)})
 		return
 	}
+	h.recordTaskEvent(dir, taskID, host.TaskEventClaimed)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok", "run_id": runID})

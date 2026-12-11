@@ -97,17 +97,10 @@ func TestRunLedgerPromptRevisionBackfill_PersistsAndMarksDone(t *testing.T) {
 
 	store.RunLedgerPromptRevisionBackfill(ctx, 2)
 
-	rows, err := store.ListContextKVForProject(ctx, dir)
+	gotFile, _, err := store.GetContextKey(ctx, "task1", "att1", "run-att1", "develop:implement:prompt_file")
 	require.NoError(t, err)
-	var gotFile, gotRev string
-	for _, r := range rows {
-		switch r.Key {
-		case "develop:implement:prompt_file":
-			gotFile = r.Value
-		case "develop:implement:prompt_rev":
-			gotRev = r.Value
-		}
-	}
+	gotRev, _, err := store.GetContextKey(ctx, "task1", "att1", "run-att1", "develop:implement:prompt_rev")
+	require.NoError(t, err)
 	assert.Equal(t, ".cloche/prompts/implement.md", gotFile)
 	assert.Equal(t, rev, gotRev)
 
@@ -166,16 +159,11 @@ func TestRunLedgerPromptRevisionBackfill_ResumesAcrossCalls(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending)
 
-	rows, err := store.ListContextKVForProject(ctx, dir)
-	require.NoError(t, err)
 	found := map[string]string{}
-	for _, r := range rows {
-		if r.AttemptID == "att1" && r.Key == "develop:implement:prompt_rev" {
-			found["att1"] = r.Value
-		}
-		if r.AttemptID == "att2" && r.Key == "develop:implement:prompt_rev" {
-			found["att2"] = r.Value
-		}
+	for _, att := range []string{"att1", "att2"} {
+		val, _, err := store.GetContextKey(ctx, "task1", att, "run-"+att, "develop:implement:prompt_rev")
+		require.NoError(t, err)
+		found[att] = val
 	}
 	assert.Equal(t, rev, found["att1"])
 	assert.Equal(t, rev, found["att2"])

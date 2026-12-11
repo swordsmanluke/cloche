@@ -12,7 +12,6 @@
     ];
 
     var STACK_POLL_MS = 4000;
-    var INSTRUMENTS_POLL_MS = 5000;
     var TICKER_POLL_MS = 5000;
     // Bounds on the live log stream buffer (detail.allLines) — see
     // enforceLineCap. Oldest lines are dropped once either cap is exceeded;
@@ -38,28 +37,11 @@
     // ellipsised line (see renderTicker) — enough to read as a feed, not so
     // many the request/DOM cost is noticeable.
     var TICKER_ENTRY_LIMIT = 8;
-    // How often the tab bar's project list (health/active/loop/attention) is
-    // refreshed in the background. Cheaper than the stack poll since it
-    // covers every project, not just the active one.
+    // How often the project list is refreshed in the background.
     var PROJECTS_POLL_MS = 15000;
-    // How many project tabs the fold rule keeps visible before spilling into
-    // "More" — see computeTabPlan(). Not a true pixel-width measurement, but
-    // a fixed budget large enough that a quiet loop never folds every
-    // project down to a single visible tab.
-    var TAB_VISIBLE_BUDGET = 8;
-    // Matches internal/attention.DefaultRefreshInterval — attention data
-    // older than this is flagged stale in the tab bar rather than presented
-    // as current.
-    var ATTENTION_STALE_MS = 60000;
-    var LAST_PROJECT_STORAGE_KEY = 'cloche:lastProjectSlug';
-    // Matches web.SystemProjectSlug — the synthetic tab grouping tasks/runs
-    // with no owning project. It has no orchestration loop, so loop controls
-    // are disabled rather than wired up to start/stop.
-    var SYSTEM_PROJECT_SLUG = 'system';
 
     var state = {
         projects: [],
-        projectsStatus: 'loading', // 'loading' | 'ready' | 'error'
         projectsTimer: null,
         activeSlug: '',
         activeTaskId: '',
@@ -75,9 +57,7 @@
         rowOrder: [],          // ordered list of keys, document order
         selectedIndex: -1,
         doneCollapsed: loadStoredDoneCollapsed(),
-        loopRunning: false,
         stackTimer: null,
-        instrumentsTimer: null,
         tickerTimer: null,
         activity: {
             open: false,
@@ -132,20 +112,16 @@
         selectProject(loc.slug, { repo: resolved.repo, taskId: resolved.taskId, pushHistory: false });
     });
 
-    // ---------- tab bar ----------
+    // ---------- projects ----------
 
-    // Fetches the tab bar's project list. Never gates first paint: callers
-    // render a skeleton via renderTabBar() before this resolves, and this
-    // patches in real data (including attention counts, which ride along on
-    // the same cached-and-fast /api/projects response) whenever it lands.
+    // Fetches the project list, for the open project's repositories. Never
+    // gates first paint.
     function loadProjects() {
         return fetch('/api/projects').then(function (r) {
             if (!r.ok) throw new Error('bad status ' + r.status);
             return r.json();
         }).then(function (projects) {
             state.projects = projects || [];
-            state.projectsStatus = 'ready';
-            renderTabBar();
             // The sub-tab row (and each row's "all repos" repo tag) needs
             // .repositories from this same response, which can resolve
             // after the stack already painted without it — refresh both
@@ -153,10 +129,7 @@
             // next stack poll.
             renderSubtabs();
             if (state.stack) renderMergedStack(false);
-        }).catch(function () {
-            state.projectsStatus = 'error';
-            renderTabBar();
-        });
+        }).catch(function () { /* the next poll retries */ });
     }
 
     function startProjectsPolling() {
@@ -170,175 +143,6 @@
             state.projectsTimer = null;
         }
     }
-
-    // Fold-rule/landing-project decision logic lives in console-tabs.js
-    // (loaded before this script — see console.html) so it can be unit
-    // tested without a DOM. sortedProjects is used pervasively below, so
-    // keep a local alias.
-    var sortedProjects = ConsoleTabs.sortedProjects;
-
-    function renderTabBarSkeleton() {
-        var tabsEl = document.getElementById('console-project-tabs');
-        var moreBtn = document.getElementById('console-more-btn');
-        var menuEl = document.getElementById('console-idle-menu');
-        tabsEl.innerHTML = '';
-        menuEl.innerHTML = '';
-        moreBtn.hidden = true;
-        menuEl.hidden = true;
-        for (var i = 0; i < 3; i++) {
-            var sk = document.createElement('span');
-            sk.className = 'console-tab-skeleton';
-            sk.setAttribute('aria-hidden', 'true');
-            tabsEl.appendChild(sk);
-        }
-    }
-
-    function renderTabBar() {
-        var tabsEl = document.getElementById('console-project-tabs');
-        var moreBtn = document.getElementById('console-more-btn');
-        var menuEl = document.getElementById('console-idle-menu');
-
-        if (!state.projects.length && state.projectsStatus === 'loading') {
-            renderTabBarSkeleton();
-            renderStalenessHint([]);
-            return;
-        }
-
-        tabsEl.innerHTML = '';
-        menuEl.innerHTML = '';
-
-        if (!state.projects.length) {
-            var none = document.createElement('span');
-            none.className = 'console-tab-count';
-            none.textContent = state.projectsStatus === 'error' ? 'Could not load projects' : 'No projects registered';
-            tabsEl.appendChild(none);
-            moreBtn.hidden = true;
-            menuEl.hidden = true;
-            renderStalenessHint([]);
-            return;
-        }
-
-        var plan = ConsoleTabs.computeTabPlan(state.projects, state.activeSlug, TAB_VISIBLE_BUDGET);
-
-        sortedProjects(plan.visible).forEach(function (p) { tabsEl.appendChild(renderTab(p, false)); });
-
-        if (plan.folded.length) {
-            moreBtn.hidden = false;
-            moreBtn.textContent = '+ ' + plan.folded.length + ' idle ▾';
-            sortedProjects(plan.folded).forEach(function (p) { menuEl.appendChild(renderTab(p, true)); });
-        } else {
-            moreBtn.hidden = true;
-            menuEl.hidden = true;
-        }
-
-        renderStalenessHint(state.projects);
-    }
-
-    // Flags the tab bar when the cached attention data behind attention_count
-    // is older than the cache's own refresh interval — a stuck/slow refresher
-    // rather than genuinely fresh "zero items".
-    function renderStalenessHint(projects) {
-        var el = document.getElementById('console-attention-stale');
-        if (!el) return;
-        var oldest = null;
-        projects.forEach(function (p) {
-            if (!p.attention_computed_at) return;
-            var t = Date.parse(p.attention_computed_at);
-            if (isNaN(t)) return;
-            if (oldest === null || t < oldest) oldest = t;
-        });
-        if (oldest === null || (Date.now() - oldest) <= ATTENTION_STALE_MS) {
-            el.hidden = true;
-            return;
-        }
-        var ageSeconds = Math.round((Date.now() - oldest) / 1000);
-        el.hidden = false;
-        el.textContent = 'attention data stale (' + formatDuration(ageSeconds) + ' old)';
-        el.title = 'The attention cache has not refreshed in over ' + formatDuration(Math.round(ATTENTION_STALE_MS / 1000));
-    }
-
-    function renderTab(p, inMenu) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'console-tab' + (p.slug === state.activeSlug ? ' console-tab-active' : '');
-
-        var dot = document.createElement('span');
-        dot.className = 'health-dot health-' + ((p.health && p.health.status) || 'grey');
-        btn.appendChild(dot);
-
-        var label = document.createElement('span');
-        label.textContent = p.label;
-        btn.appendChild(label);
-
-        if (p.active_count || p.attention_count) {
-            var meta = document.createElement('span');
-            meta.className = 'console-tab-meta';
-
-            if (p.active_count) {
-                var count = document.createElement('span');
-                count.className = 'console-tab-count';
-                count.textContent = p.active_count + ' ▸';
-                meta.appendChild(count);
-            }
-
-            if (p.active_count && p.attention_count) {
-                meta.appendChild(document.createTextNode(' · '));
-            }
-
-            if (p.attention_count) {
-                var flag = document.createElement('span');
-                flag.className = 'console-tab-flag';
-                flag.title = p.attention_count + ' need' + (p.attention_count === 1 ? 's' : '') + ' you';
-                flag.textContent = p.attention_count + ' ⚑';
-                meta.appendChild(flag);
-            }
-
-            btn.appendChild(meta);
-        }
-
-        btn.addEventListener('click', function () {
-            closeIdleMenu();
-            selectProject(p.slug, { pushHistory: true });
-        });
-
-        return btn;
-    }
-
-    // Anchors a header dropdown menu under its own button rather than the
-    // whole tab bar: the menu's positioned ancestor is wrapId's element
-    // (see .console-menu-wrap in style.css), so left: 0 already sits flush
-    // under the button; this only flips to right: 0 when that would push
-    // the menu past the right edge of the viewport.
-    function positionMenu(wrapId, menu) {
-        var wrap = document.getElementById(wrapId);
-        menu.style.left = '0';
-        menu.style.right = 'auto';
-        var wrapRect = wrap.getBoundingClientRect();
-        if (wrapRect.left + menu.offsetWidth > window.innerWidth) {
-            menu.style.left = 'auto';
-            menu.style.right = '0';
-        }
-    }
-
-    function closeIdleMenu() {
-        var menu = document.getElementById('console-idle-menu');
-        var btn = document.getElementById('console-more-btn');
-        if (!menu.hidden) {
-            menu.hidden = true;
-            btn.setAttribute('aria-expanded', 'false');
-        }
-    }
-
-    document.getElementById('console-more-btn').addEventListener('click', function (e) {
-        e.stopPropagation();
-        closeToolsMenu();
-        var menu = document.getElementById('console-idle-menu');
-        var willOpen = menu.hidden;
-        menu.hidden = !willOpen;
-        this.setAttribute('aria-expanded', String(willOpen));
-        if (willOpen) positionMenu('console-idle-wrap', menu);
-    });
-    document.addEventListener('click', closeIdleMenu);
 
     // ---------- density ----------
 
@@ -407,14 +211,6 @@
 
     // ---------- project selection ----------
 
-    // Persists the last project the user viewed so a bare "/" visit can land
-    // there next time (see resolveLandingSlug/reconcileLandingProject in init()).
-    function rememberLastProject(slug) {
-        try {
-            localStorage.setItem(LAST_PROJECT_STORAGE_KEY, slug);
-        } catch (e) { /* storage unavailable (private mode, disabled, etc.) */ }
-    }
-
     function selectProject(slug, opts) {
         opts = opts || {};
         if (!slug) return;
@@ -430,22 +226,11 @@
         state.rowOrder = [];
         state.selectedIndex = -1;
 
-        rememberLastProject(slug);
-
-        closeView();
-        scanStatus = null;
-
         stopStackPolling();
-        stopInstrumentsPolling();
         stopTickerPolling();
-        renderTabBar();
         renderSubtabs();
         renderStackSkeleton();
         renderCentrePane(null, null);
-        updateViewButtonsEnabled();
-
-        loadInstruments();
-        startInstrumentsPolling();
 
         loadTicker();
         startTickerPolling();
@@ -461,15 +246,6 @@
         if (opts.pushHistory) pushLocation(slug, state.activeRepo, state.activeTaskId);
     }
 
-    function switchProject(delta) {
-        var slugs = sortedProjects(state.projects).map(function (p) { return p.slug; });
-        if (!slugs.length) return;
-        var idx = slugs.indexOf(state.activeSlug);
-        if (idx === -1) idx = 0;
-        idx = (idx + delta + slugs.length) % slugs.length;
-        selectProject(slugs[idx], { pushHistory: true });
-    }
-
     // ---------- repo sub-tabs (docs/design/console-repo-grouping-mock.html, option 1) ----------
 
     function currentProject() {
@@ -479,7 +255,7 @@
     // selectRepo scopes the stack to repo ('' = all repos), reloading it
     // from scratch (the previous scope's data can't be filtered client-side
     // — see the ?repo= server-side aggregation) while leaving the rest of
-    // the project (instruments, ticker, tab bar) alone.
+    // the project (the ticker) alone.
     function selectRepo(repo, opts) {
         opts = opts || {};
         if (repo === state.activeRepo) {
@@ -658,6 +434,13 @@
     // every "earlier" page loaded so far (state.extraDone, which the poll
     // never discards) — so scrolling back through Done survives a poll
     // instead of resetting to page one each time.
+    // The project page's Tasks tab counts what the stack lists.
+    function renderTaskCount(stack) {
+        var el = document.getElementById('pp-count-tasks');
+        if (!el) return;
+        el.textContent = String(GROUPS.reduce(function (n, g) { return n + (stack[g.field] || []).length; }, 0));
+    }
+
     function renderMergedStack(initial) {
         if (!state.stack) return;
         var merged = {
@@ -668,6 +451,7 @@
             cursor: state.doneCursor
         };
         renderStack(merged, initial);
+        renderTaskCount(merged);
     }
 
     function rowKey(group, entry) {
@@ -1129,15 +913,6 @@
         return tag === 'input' || tag === 'textarea' || (el && el.isContentEditable);
     }
 
-    function escapeHtml(s) {
-        return String(s === undefined || s === null ? '' : s)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
     document.addEventListener('keydown', function (e) {
         if (isTypingTarget(e.target)) return;
         // Every shortcut below is a bare key (or Shift-modified, e.g.
@@ -1145,6 +920,10 @@
         // the browser or OS handles it (copy, reload, address bar, ...)
         // instead of a shortcut whose letter happens to collide with it.
         if (e.metaKey || e.ctrlKey || e.altKey) return;
+        // The project header's links and buttons, and its confirm dialog,
+        // keep their own keys.
+        if (document.querySelector('dialog[open]')) return;
+        if (e.key === 'Enter' && e.target.closest && e.target.closest('.pp-top')) return;
 
         var overlay = document.getElementById('console-help-overlay');
         if (!overlay.hidden) {
@@ -1159,34 +938,6 @@
         if (!activityOverlay.hidden) {
             if (e.key === 'Escape' || e.key === 'a') {
                 toggleActivity(false);
-                e.preventDefault();
-            }
-            return;
-        }
-
-        var ledgerOverlay = document.getElementById('console-ledger-overlay');
-        if (!ledgerOverlay.hidden) {
-            if (e.key === 'Escape' || e.key === 'l') {
-                toggleLedger(false);
-                e.preventDefault();
-            }
-            return;
-        }
-
-        // A drawer sits on top of a secondary view; Escape closes the
-        // topmost thing first rather than falling through to the stack.
-        if (anyDrawerOpen()) {
-            if (e.key === 'Escape') {
-                closeStepDrawer();
-                closeIntentDrawer();
-                e.preventDefault();
-            }
-            return;
-        }
-
-        if (isViewOpen()) {
-            if (e.key === 'Escape') {
-                closeView();
                 e.preventDefault();
             }
             return;
@@ -1209,36 +960,17 @@
                 deselect();
                 e.preventDefault();
                 break;
-            case 'Tab':
-                switchProject(e.shiftKey ? -1 : 1);
-                e.preventDefault();
-                break;
             case 'a':
                 toggleActivity(true);
                 e.preventDefault();
                 break;
-            case 'w':
-                openWorkflowsView();
-                e.preventDefault();
-                break;
-            case 'i':
-                openIntentView();
-                e.preventDefault();
-                break;
             case 'c':
-                // A needs-you compare-eligible task open in the centre pane
-                // claims 'c' for its compare/single-log toggle; otherwise it
-                // opens the Containers view, as advertised in the header button.
+                // Toggles a needs-you compare-eligible task between the
+                // compare view and the single-attempt log.
                 if (detail && detail.entry && isNeedsYouCompareKind(detail.entry.kind)) {
                     toggleCompareView();
-                } else {
-                    openContainersView();
+                    e.preventDefault();
                 }
-                e.preventDefault();
-                break;
-            case 'l':
-                toggleLedger(true);
-                e.preventDefault();
                 break;
             case 'd':
                 toggleDensity();
@@ -1462,203 +1194,6 @@
 
         var earlierBtn = document.getElementById('console-activity-load-earlier');
         earlierBtn.hidden = !state.activity.cursor;
-    }
-
-    // ---------- ledger ----------
-
-    document.getElementById('console-ledger-close').addEventListener('click', function () { toggleLedger(false); });
-
-    function toggleLedger(show) {
-        document.getElementById('console-ledger-overlay').hidden = !show;
-        if (show) loadLedger();
-    }
-
-    function loadLedger() {
-        var slug = state.activeSlug;
-        var body = document.getElementById('console-ledger-body');
-        if (!slug) {
-            body.innerHTML = '';
-            return;
-        }
-        body.innerHTML = '<div class="console-ledger-empty">Loading…</div>';
-        fetch('/api/projects/' + encodeURIComponent(slug) + '/ledger')
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                if (slug !== state.activeSlug) return; // stale response from a since-abandoned project
-                renderLedger(data || {});
-            })
-            .catch(function () {
-                body.innerHTML = '<div class="console-ledger-empty">Failed to load ledger.</div>';
-            });
-    }
-
-    function renderLedger(data) {
-        var body = document.getElementById('console-ledger-body');
-        body.innerHTML = '';
-        body.appendChild(renderLedgerSummary(data));
-        body.appendChild(renderLedgerPromptFiles(data.prompt_files || []));
-        body.appendChild(renderLedgerRequirements(data.requirements || [], data.task_requirements || []));
-    }
-
-    function renderLedgerSummary(data) {
-        var section = document.createElement('div');
-        section.className = 'console-ledger-section';
-
-        var stats = document.createElement('div');
-        stats.className = 'console-ledger-stats';
-        stats.appendChild(ledgerStatTile('Mean attempts to success', formatNumber(data.mean_attempts_to_success || 0)));
-        stats.appendChild(ledgerStatTile('Tokens per succeeded task', formatNumber(data.tokens_per_succeeded_task || 0)));
-        var points = data.pass_rate_over_time || [];
-        var latest = points.length ? points[points.length - 1] : null;
-        stats.appendChild(ledgerStatTile('Latest day pass rate', latest ? Math.round(latest.pass_rate * 100) + '%' : '—'));
-        section.appendChild(stats);
-
-        var table = document.createElement('table');
-        table.className = 'console-ledger-table';
-        var thead = document.createElement('thead');
-        thead.innerHTML = '<tr><th>Date</th><th>Attempts</th><th>Passed</th><th>Pass rate</th></tr>';
-        table.appendChild(thead);
-        var tbody = document.createElement('tbody');
-        if (!points.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="console-ledger-empty">No attempts yet.</td></tr>';
-        }
-        points.forEach(function (p) {
-            var tr = document.createElement('tr');
-            tr.innerHTML = '<td>' + escapeHtml(p.date) + '</td><td>' + p.attempts + '</td><td>' + p.passed +
-                '</td><td>' + Math.round((p.pass_rate || 0) * 100) + '%</td>';
-            tbody.appendChild(tr);
-        });
-        table.appendChild(tbody);
-        section.appendChild(table);
-        return section;
-    }
-
-    function ledgerStatTile(label, value) {
-        var tile = document.createElement('div');
-        tile.className = 'console-ledger-stat';
-        var v = document.createElement('div');
-        v.className = 'console-ledger-stat-value';
-        v.textContent = value;
-        var l = document.createElement('div');
-        l.className = 'console-ledger-stat-label';
-        l.textContent = label;
-        tile.appendChild(v);
-        tile.appendChild(l);
-        return tile;
-    }
-
-    function renderLedgerPromptFiles(files) {
-        var section = document.createElement('div');
-        section.className = 'console-ledger-section';
-        var h = document.createElement('h3');
-        h.textContent = 'Prompt revisions';
-        section.appendChild(h);
-
-        if (!files.length) {
-            var empty = document.createElement('div');
-            empty.className = 'console-ledger-empty';
-            empty.textContent = 'No prompt-revision data recorded yet.';
-            section.appendChild(empty);
-            return section;
-        }
-
-        files.forEach(function (file) {
-            var block = document.createElement('div');
-            block.className = 'console-ledger-file';
-
-            var title = document.createElement('div');
-            title.className = 'console-ledger-file-path';
-            title.textContent = file.path;
-            block.appendChild(title);
-
-            if (file.latest_change) {
-                var cmp = document.createElement('div');
-                cmp.className = 'console-ledger-comparison';
-                var before = file.latest_change.before, after = file.latest_change.after;
-                cmp.textContent = 'Latest change: ' + Math.round((before.pass_rate || 0) * 100) + '% pass (' +
-                    before.attempts + ' attempts) → ' + Math.round((after.pass_rate || 0) * 100) + '% pass (' +
-                    after.attempts + ' attempts)';
-                block.appendChild(cmp);
-            }
-
-            var table = document.createElement('table');
-            table.className = 'console-ledger-table';
-            table.innerHTML = '<thead><tr><th>Revision</th><th>Date</th><th>Message</th><th>Attempts</th>' +
-                '<th>Pass rate</th><th>Mean tokens</th></tr></thead>';
-            var tbody = document.createElement('tbody');
-            (file.revisions || []).forEach(function (rev) {
-                var tr = document.createElement('tr');
-                tr.innerHTML = '<td class="console-ledger-mono">' + escapeHtml(rev.revision) + '</td>' +
-                    '<td>' + escapeHtml(rev.date || '') + '</td>' +
-                    '<td>' + escapeHtml(rev.message || '') + '</td>' +
-                    '<td>' + rev.attempts + '</td>' +
-                    '<td>' + Math.round((rev.pass_rate || 0) * 100) + '%</td>' +
-                    '<td>' + formatNumber(rev.mean_tokens || 0) + '</td>';
-                tbody.appendChild(tr);
-            });
-            table.appendChild(tbody);
-            block.appendChild(table);
-            section.appendChild(block);
-        });
-        return section;
-    }
-
-    function renderLedgerRequirements(requirements, taskRequirements) {
-        var section = document.createElement('div');
-        section.className = 'console-ledger-section';
-        var h = document.createElement('h3');
-        h.textContent = 'Requirements';
-        section.appendChild(h);
-
-        if (!requirements.length) {
-            var empty = document.createElement('div');
-            empty.className = 'console-ledger-empty';
-            empty.textContent = 'No requirement injections recorded yet.';
-            section.appendChild(empty);
-            return section;
-        }
-
-        var table = document.createElement('table');
-        table.className = 'console-ledger-table';
-        table.innerHTML = '<thead><tr><th>Requirement</th><th>Tasks</th></tr></thead>';
-        var tbody = document.createElement('tbody');
-        requirements.forEach(function (req) {
-            var tr = document.createElement('tr');
-            var taskLabels = (req.tasks || []).map(function (t) { return t.title || t.task_id; }).join(', ');
-            tr.innerHTML = '<td><span class="console-ledger-mono">' + escapeHtml(req.id) + '</span>' +
-                (req.statement ? '<div class="console-ledger-requirement-text">' + escapeHtml(truncateText(req.statement, 140)) + '</div>' : '') +
-                '</td><td>' + escapeHtml(taskLabels) + '</td>';
-            tbody.appendChild(tr);
-        });
-        table.appendChild(tbody);
-        section.appendChild(table);
-
-        if (taskRequirements.length) {
-            var table2 = document.createElement('table');
-            table2.className = 'console-ledger-table';
-            table2.innerHTML = '<thead><tr><th>Task</th><th>Requirements</th></tr></thead>';
-            var tbody2 = document.createElement('tbody');
-            taskRequirements.forEach(function (t) {
-                var tr = document.createElement('tr');
-                tr.innerHTML = '<td>' + escapeHtml(t.title || t.task_id) + '</td><td class="console-ledger-mono">' +
-                    escapeHtml((t.requirement_ids || []).join(', ')) + '</td>';
-                tbody2.appendChild(tr);
-            });
-            table2.appendChild(tbody2);
-            section.appendChild(table2);
-        }
-        return section;
-    }
-
-    function truncateText(s, n) {
-        if (!s || s.length <= n) return s || '';
-        return s.slice(0, n - 1) + '…';
-    }
-
-    function escapeHtml(s) {
-        var div = document.createElement('div');
-        div.textContent = s == null ? '' : String(s);
-        return div.innerHTML;
     }
 
     // ---------- centre pane: entry point ----------
@@ -2091,7 +1626,6 @@
                 { keys: ['j', 'k'], label: 'task' },
                 { keys: ['[', ']'], label: 'step' },
                 { keys: ['⇧[', '⇧]'], label: 'attempt' },
-                { keys: ['tab'], label: 'project' },
                 { keys: ['f'], label: 'follow' },
                 { keys: ['a'], label: 'activity' }
             ];
@@ -2102,7 +1636,6 @@
                 { keys: ['j', 'k'], label: 'task' },
                 { keys: ['[', ']'], label: 'step' },
                 { keys: ['⇧[', '⇧]'], label: 'attempt' },
-                { keys: ['tab'], label: 'project' },
                 { keys: ['a'], label: 'activity' }
             ];
         }
@@ -2110,7 +1643,6 @@
         var base = [
             { keys: ['j', 'k'], label: 'task' },
             { keys: ['enter'], label: 'open' },
-            { keys: ['tab'], label: 'project' },
             { keys: ['a'], label: 'activity' }
         ];
         if (ConsoleTabs.repoNamesForProject(currentProject())) base.push({ keys: ['r'], label: 'repo' });
@@ -3542,941 +3074,6 @@
         viewer.scrollTop = where === 'top' ? 0 : viewer.scrollHeight;
     }
 
-    // ---------- secondary views (Workflows / Requirements / Containers) ----------
-    //
-    // These are opened from the header (buttons + w/i/c shortcuts), not
-    // routed pages — the console shell stays on the current project/task URL
-    // while a view is open. Escape closes the topmost drawer, then the view
-    // itself (see the keydown handler above).
-
-    function isViewOpen() {
-        return !document.getElementById('console-view-overlay').hidden;
-    }
-
-    function openView(title) {
-        document.getElementById('console-view-title').textContent = title;
-        document.getElementById('console-view-overlay').hidden = false;
-    }
-
-    function closeView() {
-        document.getElementById('console-view-overlay').hidden = true;
-        document.getElementById('console-view-body').innerHTML = '';
-        closeStepDrawer();
-        closeIntentDrawer();
-        stopScanPolling();
-    }
-
-    function isDrawerOpen(id) {
-        var el = document.getElementById(id);
-        return !!el && el.classList.contains('drawer-open');
-    }
-
-    function anyDrawerOpen() {
-        return isDrawerOpen('step-drawer') || isDrawerOpen('intent-drawer');
-    }
-
-    function closeStepDrawer() {
-        document.getElementById('step-drawer').classList.remove('drawer-open');
-        dagSelected = null;
-        applyDagHighlight();
-    }
-
-    function closeIntentDrawer() {
-        document.getElementById('intent-drawer').classList.remove('drawer-open');
-    }
-
-    function updateViewButtonsEnabled() {
-        var disabled = !state.activeSlug;
-        ['console-view-workflows-btn', 'console-view-intent-btn', 'console-view-containers-btn', 'console-ledger-btn'].forEach(function (id) {
-            document.getElementById(id).disabled = disabled;
-        });
-    }
-
-    // The Tools menu folds Workflows/Requirements/Containers/Ledger behind
-    // one button, following the same open/close pattern as the idle-projects
-    // menu (console-more-btn / console-idle-menu) above.
-    function closeToolsMenu() {
-        var menu = document.getElementById('console-tools-menu');
-        var btn = document.getElementById('console-tools-btn');
-        if (!menu.hidden) {
-            menu.hidden = true;
-            btn.setAttribute('aria-expanded', 'false');
-        }
-    }
-
-    document.getElementById('console-tools-btn').addEventListener('click', function (e) {
-        e.stopPropagation();
-        closeIdleMenu();
-        var menu = document.getElementById('console-tools-menu');
-        var willOpen = menu.hidden;
-        menu.hidden = !willOpen;
-        this.setAttribute('aria-expanded', String(willOpen));
-        if (willOpen) positionMenu('console-tools-wrap', menu);
-    });
-    document.addEventListener('click', closeToolsMenu);
-
-    // "Remove project…" purges every daemon record for the active project so
-    // its tab disappears; the daemon refuses while the loop or a run is
-    // active and the error is shown as-is. Files in the project dir stay.
-    document.getElementById('console-remove-project-btn').addEventListener('click', function () {
-        closeToolsMenu();
-        var p = null;
-        state.projects.forEach(function (x) { if (x.slug === state.activeSlug) p = x; });
-        if (!p || state.activeSlug === SYSTEM_PROJECT_SLUG) return;
-        var msg = 'Remove "' + p.label + '" from Cloche?\n\nThis permanently deletes all of its runs, tasks and logs metadata from the daemon. ' +
-            'Files in the project directory are not touched. The project reappears if you run something there again.';
-        if (!window.confirm(msg)) return;
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug), { method: 'DELETE' })
-            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-            .then(function (res) {
-                if (!res.ok) {
-                    alert('Could not remove project: ' + (res.data.error || 'unknown error'));
-                    return;
-                }
-                state.projects = state.projects.filter(function (x) { return x.slug !== p.slug; });
-                var next = state.projects.length ? ConsoleTabs.mostRecentSlug(state.projects) : null;
-                if (next) {
-                    selectProject(next);
-                } else {
-                    state.activeSlug = null;
-                    renderTabBar();
-                }
-            })
-            .catch(function () { alert('Could not remove project'); });
-    });
-
-    document.getElementById('console-view-close').addEventListener('click', closeView);
-    document.getElementById('step-drawer-close').addEventListener('click', closeStepDrawer);
-    document.getElementById('intent-drawer-close').addEventListener('click', closeIntentDrawer);
-    document.getElementById('console-view-workflows-btn').addEventListener('click', function () { closeToolsMenu(); openWorkflowsView(); });
-    document.getElementById('console-view-intent-btn').addEventListener('click', function () { closeToolsMenu(); openIntentView(); });
-    document.getElementById('console-view-containers-btn').addEventListener('click', function () { closeToolsMenu(); openContainersView(); });
-    document.getElementById('console-ledger-btn').addEventListener('click', function () { closeToolsMenu(); toggleLedger(true); });
-    updateViewButtonsEnabled();
-
-    // ---------- Workflows view ----------
-
-    // The DSL's real step config keys (see docs/workflows.md) — anything else
-    // (e.g. the old "command"/"script" branches, which no parsed step ever
-    // populates) is skipped rather than silently showing nothing useful.
-    var DRAWER_CONFIG_KEYS = [
-        'prompt', 'run', 'poll', 'interval', 'agent', 'agent_command',
-        'agent_args', 'intent_tracking', 'workflow_name', 'max_attempts'
-    ];
-
-    var workflowsData = [];
-    var activeLocation = 'container';
-
-    function openWorkflowsView() {
-        if (!state.activeSlug) return;
-        openView('Workflows');
-        var body = document.getElementById('console-view-body');
-        body.innerHTML =
-            '<div id="location-tabs" class="tab-bar"></div>' +
-            '<div id="workflow-tabs" class="tab-bar"></div>' +
-            '<div id="workflow-name-label"></div>' +
-            '<div id="workflow-dag"></div>';
-        document.getElementById('location-tabs').addEventListener('click', onLocationTabsClick);
-        document.getElementById('workflow-tabs').addEventListener('click', onWorkflowTabsClick);
-        document.getElementById('workflow-dag').addEventListener('click', onDagClick);
-        document.getElementById('workflow-dag').addEventListener('mouseover', onDagHover);
-        document.getElementById('workflow-dag').addEventListener('mouseleave', function () { dagHover = null; applyDagHighlight(); });
-        loadWorkflows();
-    }
-
-    function onLocationTabsClick(e) {
-        var btn = e.target.closest('[data-location]');
-        if (btn) switchLocation(btn.getAttribute('data-location'));
-    }
-
-    function onWorkflowTabsClick(e) {
-        var btn = e.target.closest('[data-workflow-index]');
-        if (btn) showFilteredWorkflow(parseInt(btn.getAttribute('data-workflow-index'), 10));
-    }
-
-    function onDagClick(e) {
-        var node = e.target.closest('[data-step]');
-        dagSelected = node ? node.getAttribute('data-step') : null;
-        applyDagHighlight();
-        if (node) openStepDrawer(node.getAttribute('data-workflow'), node.getAttribute('data-step'));
-    }
-
-    // Hovering a step lights up its outgoing edges; clicking one keeps them lit
-    // (while its drawer is open) so you can read where it goes.
-    function onDagHover(e) {
-        var node = e.target.closest('.dag-node');
-        var name = node ? node.getAttribute('data-step') : null;
-        if (name === dagHover) return;
-        dagHover = name;
-        applyDagHighlight();
-    }
-
-    function applyDagHighlight() {
-        var dagEl = document.getElementById('workflow-dag');
-        if (dagEl) ConsoleDag.highlight(dagEl, [dagHover, dagSelected]);
-    }
-
-    function loadWorkflows() {
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/workflows')
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                workflowsData = data || [];
-                if (workflowsData.length === 0) {
-                    document.getElementById('workflow-dag').innerHTML = '<p class="empty">No workflows found</p>';
-                    document.getElementById('location-tabs').innerHTML = '';
-                    document.getElementById('workflow-tabs').innerHTML = '';
-                    return;
-                }
-
-                var hasContainer = workflowsData.some(function (wf) { return wf.location === 'container'; });
-                var hasHost = workflowsData.some(function (wf) { return wf.location === 'host'; });
-
-                activeLocation = hasContainer ? 'container' : 'host';
-
-                var locationTabs = document.getElementById('location-tabs');
-                if (hasContainer && hasHost) {
-                    locationTabs.innerHTML =
-                        '<button type="button" class="tab-btn' + (activeLocation === 'host' ? ' tab-active' : '') +
-                        '" data-location="host">Host</button>' +
-                        '<button type="button" class="tab-btn' + (activeLocation === 'container' ? ' tab-active' : '') +
-                        '" data-location="container">Container</button>';
-                } else {
-                    locationTabs.innerHTML = '';
-                }
-
-                renderWorkflowTabs();
-            })
-            .catch(function () {
-                document.getElementById('workflow-dag').innerHTML = '<p class="empty">Failed to load workflows</p>';
-            });
-    }
-
-    function switchLocation(loc) {
-        activeLocation = loc;
-        var btns = document.querySelectorAll('#location-tabs .tab-btn');
-        Array.prototype.forEach.call(btns, function (b) {
-            var active = b.getAttribute('data-location') === loc;
-            b.classList.toggle('tab-active', active);
-            if (active) scrollTabIntoView(b);
-        });
-        renderWorkflowTabs();
-    }
-
-    // Scrolls a tab button into view within its own scrollable .tab-bar
-    // without dragging the rest of the page (e.g. the DAG below) along —
-    // 'nearest' on both axes limits the scroll to whichever ancestor
-    // actually needs to move.
-    function scrollTabIntoView(btn) {
-        if (btn && btn.scrollIntoView) {
-            btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-    }
-
-    // list-tasks and main are the orchestration entry points, so they're
-    // pinned first (in that order) ahead of a separator; everything else
-    // follows sorted case-insensitively by name. See ConsoleTabs.orderWorkflowTabs.
-    function orderedWorkflowsForActiveLocation() {
-        var filtered = workflowsData.filter(function (wf) { return wf.location === activeLocation; });
-        return ConsoleTabs.orderWorkflowTabs(filtered);
-    }
-
-    function renderWorkflowTabs() {
-        var order = orderedWorkflowsForActiveLocation();
-        var ordered = order.ordered;
-        var tabs = document.getElementById('workflow-tabs');
-
-        if (ordered.length === 0) {
-            tabs.innerHTML = '';
-            document.getElementById('workflow-dag').innerHTML = '<p class="empty">No ' + activeLocation + ' workflows found</p>';
-            return;
-        }
-
-        if (ordered.length > 1) {
-            var html = '';
-            ordered.forEach(function (wf, i) {
-                var badge = wf.builtin ? ' <span class="badge badge-cancelled">built-in</span>' : '';
-                html += '<button type="button" class="tab-btn' + (i === 0 ? ' tab-active' : '') +
-                    '" data-workflow-index="' + i + '">' + escapeHtml(wf.name) + badge + '</button>';
-                if (order.specialCount > 0 && i === order.specialCount - 1 && i < ordered.length - 1) {
-                    html += '<span class="tab-sep" aria-hidden="true"></span>';
-                }
-            });
-            tabs.innerHTML = html;
-        } else {
-            tabs.innerHTML = '';
-        }
-        showFilteredWorkflow(0);
-    }
-
-    function showFilteredWorkflow(idx) {
-        var ordered = orderedWorkflowsForActiveLocation().ordered;
-        var btns = document.querySelectorAll('#workflow-tabs .tab-btn');
-        Array.prototype.forEach.call(btns, function (b, i) { b.classList.toggle('tab-active', i === idx); });
-        if (btns[idx]) scrollTabIntoView(btns[idx]);
-        showWorkflow(ordered[idx]);
-    }
-
-    function showWorkflow(wf) {
-        var dagEl = document.getElementById('workflow-dag');
-        var nameLabel = document.getElementById('workflow-name-label');
-        if (nameLabel) {
-            nameLabel.innerHTML = wf.builtin ? '<span class="badge badge-cancelled">built-in</span>' : '';
-        }
-
-        if (!wf.steps || wf.steps.length === 0) {
-            dagEl.innerHTML = '<p class="empty">No steps defined</p>';
-            return;
-        }
-
-        if (dagCurrentWf !== wf) { dagSelected = null; dagHover = null; }
-        dagCurrentWf = wf;
-        renderDag();
-    }
-
-    var dagCurrentWf = null, dagVertical = null, dagResizeTimer = null, dagHover = null, dagSelected = null;
-
-    function renderDag() {
-        var dagEl = document.getElementById('workflow-dag');
-        if (!dagEl || !dagCurrentWf) return;
-        var r = ConsoleDag.render(dagCurrentWf, dagEl.clientWidth);
-        dagVertical = r.vertical;
-        dagEl.innerHTML = r.html;
-        applyDagHighlight();
-    }
-
-    // Re-pick the orientation when the pane is resized across the fit threshold.
-    window.addEventListener('resize', function () {
-        clearTimeout(dagResizeTimer);
-        dagResizeTimer = setTimeout(function () {
-            var dagEl = document.getElementById('workflow-dag');
-            if (!dagEl || !dagCurrentWf) return;
-            if (ConsoleDag.render(dagCurrentWf, dagEl.clientWidth).vertical !== dagVertical) renderDag();
-        }, 120);
-    });
-
-    function openStepDrawer(workflowName, stepName) {
-        var wf = workflowsData.find(function (w) { return w.name === workflowName; });
-        if (!wf) return;
-        var step = wf.steps.find(function (s) { return s.name === stepName; });
-        if (!step) return;
-
-        document.getElementById('drawer-title').textContent = stepName;
-        var body = '<dl class="console-facts-row">';
-        body += '<dt>Type</dt><dd>' + escapeHtml(step.type) + '</dd>';
-        body += '<dt>Results</dt><dd>' + (step.results && step.results.length ? escapeHtml(step.results.join(', ')) : 'none') + '</dd>';
-        if (step.config) {
-            DRAWER_CONFIG_KEYS.forEach(function (k) {
-                if (step.config[k] !== undefined && step.config[k] !== '') {
-                    body += '<dt>' + escapeHtml(k) + '</dt><dd class="mono">' + escapeHtml(step.config[k]) + '</dd>';
-                }
-            });
-        }
-        body += '</dl>';
-        body += '<div id="step-drawer-content"><p style="color:var(--text-muted)">Loading content...</p></div>';
-
-        document.getElementById('drawer-body').innerHTML = body;
-        document.getElementById('step-drawer').classList.add('drawer-open');
-
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/workflows/' +
-            encodeURIComponent(workflowName) + '/steps/' + encodeURIComponent(stepName) + '/content')
-            .then(function (r) { return r.ok ? r.text() : ''; })
-            .then(function (text) {
-                var el = document.getElementById('step-drawer-content');
-                if (!el) return;
-                if (text) {
-                    el.innerHTML = '<pre>' + escapeHtml(text) + '</pre>';
-                } else {
-                    el.style.display = 'none';
-                }
-            })
-            .catch(function () {});
-    }
-
-    // ---------- Requirements view ----------
-
-    var intentData = { requirements: [], last_scan_at: '', last_scan_stats: null };
-    var domainsData = { version: 1, domains: [] };
-    var scanStatus = null; // { runId, state, taskId }
-    var scanPollTimer = null;
-
-    function formatIntentTime(s) {
-        return s ? formatTimestamp(s) : 'never';
-    }
-
-    // formatScanStats renders a ScanStats (last_scan_stats) as the
-    // "N docs · M commits · K transcripts across R repos" summary, plus a
-    // warning listing any configured repo that contributed nothing.
-    function formatScanStats(stats) {
-        if (!stats || !stats.repos || !stats.repos.length) return '';
-        var totalDocs = 0, totalCommits = 0, totalRuns = 0, emptyNames = [];
-        stats.repos.forEach(function (r) {
-            var docs = (r.docs_new || 0) + (r.docs_changed || 0);
-            totalDocs += docs;
-            totalCommits += r.commits || 0;
-            totalRuns += r.runs || 0;
-            if (r.name && docs === 0 && !r.commits && !r.runs) emptyNames.push(r.name);
-        });
-        var line = totalDocs + ' docs · ' + totalCommits + ' commits · ' + totalRuns + ' transcripts';
-        if (stats.repos.length > 1) line += ' across ' + stats.repos.length + ' repos';
-        if (emptyNames.length) line += ' (warning: ' + emptyNames.join(', ') + ' contributed nothing)';
-        return line;
-    }
-
-    function isTerminalRunState(s) {
-        return s === 'succeeded' || s === 'failed' || s === 'cancelled';
-    }
-
-    function openIntentView() {
-        if (!state.activeSlug) return;
-        openView('Requirements');
-        var body = document.getElementById('console-view-body');
-        body.innerHTML =
-            '<div style="margin-bottom:0.75rem">' +
-            '<button type="button" class="btn btn-secondary btn-sm" id="intent-scan-btn">Scan now</button>' +
-            '<span class="container-scan-status" id="intent-scan-status"></span>' +
-            '</div>' +
-            '<div id="intent-meta" style="margin-bottom:0.75rem;color:var(--text-muted);font-size:0.85rem">Loading...</div>' +
-            '<label style="font-size:0.85rem;display:inline-flex;align-items:center;gap:0.35rem;margin-bottom:0.75rem">' +
-            '<input type="checkbox" id="intent-show-hidden"> Show superseded/disabled</label>' +
-            '<div id="intent-requirements">Loading...</div>' +
-            '<h2 style="margin-top:1.5rem">Domains</h2>' +
-            '<div id="intent-domains">Loading...</div>' +
-            '<button type="button" class="btn btn-secondary btn-sm" id="intent-add-domain-btn" style="margin-top:0.5rem">Add domain</button> ' +
-            '<button type="button" class="btn btn-secondary btn-sm" id="intent-save-domains-btn" style="margin-top:0.5rem">Save domains</button>';
-
-        document.getElementById('intent-scan-btn').addEventListener('click', scanIntent);
-        document.getElementById('intent-show-hidden').addEventListener('change', renderRequirements);
-        document.getElementById('intent-add-domain-btn').addEventListener('click', addDomainRow);
-        document.getElementById('intent-save-domains-btn').addEventListener('click', saveDomains);
-        document.getElementById('intent-requirements').addEventListener('click', onRequirementsClick);
-        document.getElementById('intent-domains').addEventListener('change', onDomainsChange);
-
-        renderScanStatus();
-        if (scanStatus && !isTerminalRunState(scanStatus.state)) pollScanRun();
-        loadIntent();
-    }
-
-    function onRequirementsClick(e) {
-        var btn = e.target.closest('button[data-action]');
-        if (!btn) return;
-        var id = btn.getAttribute('data-id');
-        if (btn.getAttribute('data-action') === 'toggle-status') {
-            toggleRequirementStatus(id, btn.getAttribute('data-status'));
-        } else if (btn.getAttribute('data-action') === 'edit') {
-            openIntentDrawer(id);
-        }
-    }
-
-    function loadIntent() {
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/requirements')
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                intentData = data || { requirements: [], last_scan_at: '', last_scan_stats: null };
-                var metaEl = document.getElementById('intent-meta');
-                if (metaEl) {
-                    var line = 'Last scan: ' + formatIntentTime(intentData.last_scan_at);
-                    var statsLine = formatScanStats(intentData.last_scan_stats);
-                    if (statsLine) line += ' — ' + statsLine;
-                    metaEl.textContent = line;
-                }
-                renderRequirements();
-            })
-            .catch(function () {});
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/domains')
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                domainsData = data || { version: 1, domains: [] };
-                renderDomains();
-            })
-            .catch(function () {});
-    }
-
-    function stopScanPolling() {
-        if (scanPollTimer) {
-            clearInterval(scanPollTimer);
-            scanPollTimer = null;
-        }
-    }
-
-    function renderScanStatus() {
-        var el = document.getElementById('intent-scan-status');
-        if (!el) return;
-        if (!scanStatus) {
-            el.innerHTML = '';
-            return;
-        }
-        var label = 'Scan dispatched: ' + scanStatus.runId + (scanStatus.state ? ' (' + scanStatus.state + ')' : '');
-        if (scanStatus.taskId) {
-            el.innerHTML = ' — ' + escapeHtml(label) + ' <a href="#" id="intent-scan-open-link">open</a>';
-            var link = document.getElementById('intent-scan-open-link');
-            link.addEventListener('click', function (e) {
-                e.preventDefault();
-                var taskId = scanStatus.taskId;
-                closeView();
-                selectTaskById(taskId);
-            });
-        } else {
-            el.textContent = ' — ' + label;
-        }
-    }
-
-    function pollScanRun() {
-        stopScanPolling();
-        var check = function () {
-            if (!scanStatus) { stopScanPolling(); return; }
-            fetch('/api/runs/' + encodeURIComponent(scanStatus.runId))
-                .then(function (r) { return r.json(); })
-                .then(function (run) {
-                    if (!scanStatus) return;
-                    scanStatus.state = run.state;
-                    if (run.task_id) scanStatus.taskId = run.task_id;
-                    renderScanStatus();
-                    if (isTerminalRunState(run.state)) {
-                        stopScanPolling();
-                        loadIntent();
-                    }
-                })
-                .catch(function () {});
-        };
-        check();
-        scanPollTimer = setInterval(check, 3000);
-    }
-
-    function scanIntent() {
-        var btn = document.getElementById('intent-scan-btn');
-        if (btn) btn.disabled = true;
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/scan', { method: 'POST' })
-            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-            .then(function (res) {
-                if (btn) btn.disabled = false;
-                if (!res.ok) {
-                    alert('Failed to start scan: ' + (res.data.error || 'unknown error'));
-                    return;
-                }
-                scanStatus = { runId: res.data.run_id || '', state: 'running', taskId: res.data.task_id || '' };
-                renderScanStatus();
-                pollScanRun();
-            })
-            .catch(function () {
-                if (btn) btn.disabled = false;
-                alert('Failed to start scan');
-            });
-    }
-
-    function renderRequirements() {
-        var showHiddenEl = document.getElementById('intent-show-hidden');
-        var showHidden = !!(showHiddenEl && showHiddenEl.checked);
-        var reqs = (intentData.requirements || []).filter(function (r) {
-            return showHidden || (r.status !== 'superseded' && r.status !== 'disabled');
-        });
-
-        var el = document.getElementById('intent-requirements');
-        if (!el) return;
-        if (reqs.length === 0) {
-            el.innerHTML = '<p class="empty">No requirements' + (showHidden ? '' : ' (or all hidden)') + '</p>';
-            return;
-        }
-
-        var html = '<table class="runs-table" style="margin:0"><thead><tr>';
-        html += '<th>Statement</th><th>Scope</th><th>Status</th><th>Confidence</th><th>Provenance</th><th></th>';
-        html += '</tr></thead><tbody>';
-        reqs.forEach(function (r) {
-            html += '<tr>';
-            html += '<td>' + escapeHtml(r.statement) +
-                (r.new_since_scan ? ' <span class="badge badge-running">new</span>' : '') +
-                (r.user_edited ? ' <span class="badge badge-stopped">edited</span>' : '') + '</td>';
-            html += '<td>';
-            if (r.scope && r.scope.level === 'domain' && r.scope.domains) {
-                r.scope.domains.forEach(function (d) {
-                    html += '<span class="badge badge-cancelled" style="margin-right:0.25rem">' + escapeHtml(d) + '</span>';
-                });
-            } else {
-                html += '<span class="badge badge-cancelled">project</span>';
-            }
-            html += '</td>';
-            html += '<td><button type="button" class="btn btn-secondary btn-sm" data-action="toggle-status" data-id="' +
-                escapeHtml(r.id) + '" data-status="' + escapeHtml(r.status) + '">' + escapeHtml(r.status) + '</button></td>';
-            html += '<td>' + escapeHtml(r.confidence || '') + '</td>';
-            html += '<td>';
-            if (r.provenance && r.provenance.link) {
-                html += '<a href="' + escapeHtml(r.provenance.link) + '" target="_blank" rel="noopener">' + escapeHtml(r.provenance.kind) + '</a>';
-            } else if (r.provenance) {
-                html += escapeHtml(r.provenance.kind || '');
-            }
-            html += '</td>';
-            html += '<td><button type="button" class="btn btn-secondary btn-sm" data-action="edit" data-id="' + escapeHtml(r.id) + '">Edit</button></td>';
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-        el.innerHTML = html;
-    }
-
-    function toggleRequirementStatus(id, currentStatus) {
-        var next = currentStatus === 'disabled' ? 'active' : 'disabled';
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/requirements', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: id, status: next })
-        })
-            .then(function (r) { return r.json(); })
-            .then(function () { loadIntent(); })
-            .catch(function () { alert('Failed to update status'); });
-    }
-
-    function openIntentDrawer(id) {
-        var r = (intentData.requirements || []).find(function (x) { return x.id === id; });
-        if (!r) return;
-
-        document.getElementById('intent-drawer-title').textContent = r.id;
-        var domains = (r.scope && r.scope.domains) ? r.scope.domains.join(', ') : '';
-        var body = '<label>Statement</label>';
-        body += '<textarea id="intent-edit-statement" rows="4" style="width:100%">' + escapeHtml(r.statement) + '</textarea>';
-        body += '<label style="display:block;margin-top:0.75rem">Scope level</label>';
-        body += '<select id="intent-edit-scope-level">';
-        body += '<option value="project"' + (r.scope && r.scope.level === 'project' ? ' selected' : '') + '>project</option>';
-        body += '<option value="domain"' + (r.scope && r.scope.level === 'domain' ? ' selected' : '') + '>domain</option>';
-        body += '</select>';
-        body += '<label style="display:block;margin-top:0.75rem">Domains (comma-separated)</label>';
-        body += '<input type="text" id="intent-edit-domains" value="' + escapeHtml(domains) + '" style="width:100%">';
-        body += '<button type="button" class="btn btn-primary" id="intent-edit-save-btn" style="margin-top:1rem">Save</button>';
-
-        document.getElementById('intent-drawer-body').innerHTML = body;
-        document.getElementById('intent-edit-save-btn').addEventListener('click', function () { saveIntentEdit(id); });
-        document.getElementById('intent-drawer').classList.add('drawer-open');
-    }
-
-    function saveIntentEdit(id) {
-        var statement = document.getElementById('intent-edit-statement').value;
-        var level = document.getElementById('intent-edit-scope-level').value;
-        var domains = document.getElementById('intent-edit-domains').value
-            .split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/requirements', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                id: id,
-                statement: statement,
-                scope: { level: level, domains: domains }
-            })
-        })
-            .then(function (r) { return r.json(); })
-            .then(function () {
-                closeIntentDrawer();
-                loadIntent();
-            })
-            .catch(function () { alert('Failed to save requirement'); });
-    }
-
-    function renderDomains() {
-        var el = document.getElementById('intent-domains');
-        if (!el) return;
-        var domains = domainsData.domains || [];
-        if (domains.length === 0) {
-            el.innerHTML = '<p class="empty">No domains defined</p>';
-            return;
-        }
-        var html = '<table class="runs-table" style="margin:0"><thead><tr>';
-        html += '<th>Name</th><th>Description</th><th>Paths (comma-separated)</th>';
-        html += '</tr></thead><tbody>';
-        domains.forEach(function (d, i) {
-            html += '<tr>';
-            html += '<td><input type="text" value="' + escapeHtml(d.name || '') + '" data-field="name" data-index="' + i + '"></td>';
-            html += '<td><input type="text" value="' + escapeHtml(d.description || '') + '" data-field="description" data-index="' + i + '" style="width:100%"></td>';
-            html += '<td><input type="text" value="' + escapeHtml((d.paths || []).join(', ')) + '" data-field="paths" data-index="' + i + '" style="width:100%"></td>';
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-        el.innerHTML = html;
-    }
-
-    function onDomainsChange(e) {
-        var input = e.target.closest('input[data-field]');
-        if (!input) return;
-        var i = parseInt(input.getAttribute('data-index'), 10);
-        var field = input.getAttribute('data-field');
-        domainsData.domains[i] = domainsData.domains[i] || {};
-        if (field === 'paths') {
-            domainsData.domains[i].paths = input.value.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-        } else {
-            domainsData.domains[i][field] = input.value;
-        }
-        domainsData.domains[i].user_edited = true;
-    }
-
-    function addDomainRow() {
-        domainsData.domains = domainsData.domains || [];
-        domainsData.domains.push({ name: '', description: '', paths: [], user_edited: true });
-        renderDomains();
-    }
-
-    function saveDomains() {
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/intent/domains', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(domainsData)
-        })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                domainsData = data;
-                renderDomains();
-            })
-            .catch(function () { alert('Failed to save domains'); });
-    }
-
-    // ---------- Containers view ----------
-
-    function formatBytes(n) {
-        if (!n) return '0 B';
-        var units = ['B', 'KB', 'MB', 'GB', 'TB'];
-        var i = 0;
-        var v = n;
-        while (v >= 1024 && i < units.length - 1) {
-            v /= 1024;
-            i++;
-        }
-        return (i === 0 ? String(v) : v.toFixed(1)) + ' ' + units[i];
-    }
-
-    function containerStateBadgeClass(s) {
-        switch (s) {
-            case 'running': return 'badge-running';
-            case 'available': return 'badge-succeeded';
-            case 'stopped': return 'badge-stopped';
-            default: return 'badge-cancelled';
-        }
-    }
-
-    function openContainersView() {
-        if (!state.activeSlug) return;
-        openView('Containers');
-        var body = document.getElementById('console-view-body');
-        body.innerHTML =
-            '<div id="containers-list">Loading...</div>' +
-            '<div style="margin-top:1rem">' +
-            '<button type="button" class="btn btn-danger btn-sm" id="containers-cleanup-btn" hidden>Clean up old containers in this project</button>' +
-            '<span class="container-scan-status" id="containers-cleanup-status"></span>' +
-            '</div>';
-        document.getElementById('containers-cleanup-btn').addEventListener('click', cleanupProjectContainers);
-        document.getElementById('containers-list').addEventListener('click', onContainersListClick);
-        loadContainers();
-    }
-
-    function onContainersListClick(e) {
-        var btn = e.target.closest('button[data-delete-run]');
-        if (btn) deleteContainer(btn.getAttribute('data-delete-run'), btn);
-    }
-
-    function loadContainers() {
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/containers')
-            .then(function (r) { return r.json(); })
-            .then(function (groups) { renderContainers(groups || []); })
-            .catch(function () {
-                var el = document.getElementById('containers-list');
-                if (el) el.innerHTML = '<p class="empty">Failed to load containers</p>';
-            });
-    }
-
-    function renderContainers(groups) {
-        var el = document.getElementById('containers-list');
-        var cleanupBtn = document.getElementById('containers-cleanup-btn');
-        if (!el) return;
-
-        if (groups.length === 0) {
-            el.innerHTML = '<p class="empty">No retained containers in this project</p>';
-            if (cleanupBtn) cleanupBtn.hidden = true;
-            return;
-        }
-        if (cleanupBtn) cleanupBtn.hidden = false;
-
-        var html = '';
-        groups.forEach(function (g) {
-            html += '<div class="container-task-group">';
-            html += '<div class="container-task-group-title">' + escapeHtml(g.title || g.task_id) + '</div>';
-            html += '<table class="runs-table" style="margin:0"><thead><tr>';
-            html += '<th>Run</th><th>Workflow</th><th>Container</th><th>State</th><th>Size</th><th>Age</th><th></th>';
-            html += '</tr></thead><tbody>';
-            (g.containers || []).forEach(function (c) {
-                html += '<tr>';
-                html += '<td class="mono">' + escapeHtml(c.run_id) + '</td>';
-                html += '<td>' + escapeHtml(c.workflow_name) + '</td>';
-                html += '<td class="mono">' + escapeHtml((c.container_id || '').slice(0, 12)) + '</td>';
-                html += '<td><span class="badge ' + containerStateBadgeClass(c.state) + '">' + escapeHtml(c.state) + '</span></td>';
-                html += '<td>' + (c.size_bytes ? formatBytes(c.size_bytes) : '—') + '</td>';
-                html += '<td>' + formatDuration(c.age_seconds) + ' ago</td>';
-                html += '<td><button type="button" class="btn btn-danger btn-sm" data-delete-run="' + escapeHtml(c.run_id) + '">Delete</button></td>';
-                html += '</tr>';
-            });
-            html += '</tbody></table></div>';
-        });
-        el.innerHTML = html;
-    }
-
-    function deleteContainer(runId, btn) {
-        if (btn) btn.disabled = true;
-        fetch('/api/runs/' + encodeURIComponent(runId) + '/container', { method: 'DELETE' })
-            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-            .then(function (res) {
-                if (!res.ok) {
-                    alert('Failed to delete container: ' + (res.data.error || 'unknown error'));
-                    if (btn) btn.disabled = false;
-                    return;
-                }
-                loadContainers();
-            })
-            .catch(function () {
-                alert('Failed to delete container');
-                if (btn) btn.disabled = false;
-            });
-    }
-
-    function cleanupProjectContainers() {
-        var btn = document.getElementById('containers-cleanup-btn');
-        if (btn) btn.disabled = true;
-        fetch('/api/projects/' + encodeURIComponent(state.activeSlug) + '/containers', { method: 'DELETE' })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                var status = document.getElementById('containers-cleanup-status');
-                if (status) {
-                    status.textContent = ' Cleaned up ' + (data.deleted || 0) + ' container' +
-                        (data.deleted === 1 ? '' : 's') + ' in this project.';
-                }
-                if (btn) btn.disabled = false;
-                loadContainers();
-            })
-            .catch(function () {
-                if (btn) btn.disabled = false;
-                alert('Failed to clean up containers');
-            });
-    }
-
-    // ---------- daemon instruments ----------
-
-    function loadInstruments() {
-        var slug = state.activeSlug;
-        var instrumentsEl = document.getElementById('console-instruments');
-        if (!slug) {
-            instrumentsEl.innerHTML = '';
-            return Promise.resolve();
-        }
-        return Promise.all([
-            fetch('/api/projects/' + encodeURIComponent(slug) + '/loop/status')
-                .then(function (r) { return r.json(); }).catch(function () { return { running: false }; }),
-            fetch('/api/projects/' + encodeURIComponent(slug) + '/loop/occupancy')
-                .then(function (r) { return r.json(); }).catch(function () { return { max_concurrency: 0, slots: [], queued: [] }; }),
-            fetch('/api/projects/' + encodeURIComponent(slug) + '/usage')
-                .then(function (r) { return r.json(); }).catch(function () { return { burn_rate_1h: [] }; })
-        ]).then(function (results) {
-            if (slug !== state.activeSlug) return; // stale response from a since-abandoned project
-            renderInstruments({ loop: results[0], occupancy: results[1], usage: results[2] });
-        });
-    }
-
-    function startInstrumentsPolling() {
-        stopInstrumentsPolling();
-        state.instrumentsTimer = setInterval(loadInstruments, INSTRUMENTS_POLL_MS);
-    }
-
-    function stopInstrumentsPolling() {
-        if (state.instrumentsTimer) {
-            clearInterval(state.instrumentsTimer);
-            state.instrumentsTimer = null;
-        }
-    }
-
-    function renderInstruments(data) {
-        var el = document.getElementById('console-instruments');
-        el.innerHTML = '';
-
-        state.loopRunning = !!(data.loop && data.loop.running);
-
-        var isSystemProject = state.activeSlug === SYSTEM_PROJECT_SLUG;
-
-        var loopSpan = instrumentSpan('console-loop');
-        loopSpan.appendChild(document.createTextNode('loop '));
-        var loopBtn = document.createElement('button');
-        loopBtn.type = 'button';
-        loopBtn.id = 'console-loop-toggle';
-        loopBtn.className = 'console-instrument-toggle' + (state.loopRunning ? ' on' : '');
-        loopBtn.textContent = state.loopRunning ? 'running' : 'stopped';
-        if (isSystemProject) {
-            loopBtn.disabled = true;
-            loopBtn.title = 'No orchestration loop for the system project';
-        } else {
-            loopBtn.title = state.loopRunning ? 'Stop loop' : 'Start loop';
-            loopBtn.addEventListener('click', toggleLoop);
-        }
-        loopSpan.appendChild(loopBtn);
-        el.appendChild(loopSpan);
-
-        var occ = data.occupancy || {};
-        var busy = (occ.slots || []).length;
-        var max = occ.max_concurrency || 0;
-
-        var slotsSpan = instrumentSpan('console-slot-meter');
-        slotsSpan.appendChild(document.createTextNode('slots '));
-        var pips = document.createElement('b');
-        pips.className = 'console-slots-pips';
-        for (var i = 0; i < max; i++) {
-            var pip = document.createElement('i');
-            if (i < busy) pip.className = 'busy';
-            pips.appendChild(pip);
-        }
-        slotsSpan.appendChild(pips);
-        slotsSpan.appendChild(document.createTextNode(' '));
-        var slotsVal = document.createElement('b');
-        slotsVal.textContent = busy + '/' + max;
-        slotsSpan.appendChild(slotsVal);
-        el.appendChild(slotsSpan);
-
-        var queueSpan = instrumentSpan('console-queue');
-        queueSpan.appendChild(document.createTextNode('queue '));
-        var queueVal = document.createElement('b');
-        queueVal.textContent = String((occ.queued || []).length);
-        queueSpan.appendChild(queueVal);
-        el.appendChild(queueSpan);
-
-        var burnSpan = instrumentSpan('console-burn');
-        burnSpan.appendChild(document.createTextNode('burn '));
-        var burnVal = document.createElement('b');
-        burnVal.className = 'ac';
-        burnVal.textContent = formatBurn(data.usage);
-        burnSpan.appendChild(burnVal);
-        el.appendChild(burnSpan);
-    }
-
-    function instrumentSpan(cls) {
-        var span = document.createElement('span');
-        span.className = 'console-instrument ' + cls;
-        return span;
-    }
-
-    function toggleLoop() {
-        var slug = state.activeSlug;
-        if (!slug) return;
-        var btn = document.getElementById('console-loop-toggle');
-        if (btn) btn.disabled = true;
-        var url = '/api/projects/' + encodeURIComponent(slug) + (state.loopRunning ? '/loop/stop' : '/trigger');
-        fetch(url, { method: 'POST' })
-            .then(function () { loadInstruments(); })
-            .catch(function () { loadInstruments(); });
-    }
-
-    function formatBurn(usage) {
-        var rows = (usage && usage.burn_rate_1h) || [];
-        var total = rows.reduce(function (sum, r) { return sum + (r.burn_rate || 0); }, 0);
-        var inFlight = rows.some(function (r) { return r.in_flight; });
-        var prefix = inFlight ? '~' : '';
-        if (total <= 0) return prefix + '0/hr';
-        return prefix + formatNumber(total) + '/hr';
-    }
-
-    function formatNumber(n) {
-        if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-        if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
-        return String(Math.round(n));
-    }
-
     // ---------- formatting helpers ----------
 
     function formatElapsed(seconds) { return formatDuration(seconds); }
@@ -4506,36 +3103,6 @@
 
     // ---------- init ----------
 
-    // Landing project for a bare "/" visit (loc.slug === ''): the last
-    // project the user viewed, read synchronously from localStorage so it
-    // doesn't cost a request; falling back to the server's own best-effort
-    // pick (root.dataset.projectSlug — most recent run, else alphabetical;
-    // see handleLegacyRoot) until the project list loads and
-    // reconcileLandingProject() can confirm or correct it.
-    function lastViewedSlug() {
-        try {
-            return localStorage.getItem(LAST_PROJECT_STORAGE_KEY);
-        } catch (e) { /* storage unavailable */ }
-        return null;
-    }
-
-    function resolveLandingSlug() {
-        return ConsoleTabs.pickLandingSlug(lastViewedSlug(), [], root.dataset.projectSlug || '');
-    }
-
-    // Runs once the project list has actually loaded, and only for a bare
-    // "/" visit: upgrades the optimistic landing guess (localStorage or the
-    // server's default) to the true "most recent run, else alphabetical"
-    // project if that guess was empty or no longer valid (e.g. a
-    // localStorage entry for a project that's since been removed).
-    function reconcileLandingProject() {
-        if (!state.projects.length) return;
-        var target = ConsoleTabs.pickLandingSlug(lastViewedSlug(), state.projects, root.dataset.projectSlug || '');
-        if (target && target !== state.activeSlug) {
-            selectProject(target, { pushHistory: false });
-        }
-    }
-
     // reconcileRepoFromURL re-resolves the current URL's rest segments once
     // real project data (with .repositories) is available, upgrading the
     // optimistic legacy guess init() made before that data existed — see
@@ -4555,7 +3122,7 @@
     // ---------- background-tab throttling ----------
     //
     // A backgrounded console tab still ran every poll (stack/ticker/
-    // instruments/projects/detail) and kept its log EventSource open
+    // projects/detail) and kept its log EventSource open
     // indefinitely — combined with the unbounded stream growth this fixed
     // above, that's most of how a quiet background tab turned into a frozen
     // one. Pause everything pollable while hidden, catch up with one
@@ -4569,7 +3136,6 @@
         stopProjectsPolling();
         stopStackPolling();
         stopTickerPolling();
-        stopInstrumentsPolling();
         stopDetailPoll();
         if (detail && detail.eventSource && !hiddenStreamCloseTimer) {
             hiddenStreamCloseTimer = window.setTimeout(function () {
@@ -4594,8 +3160,6 @@
             startStackPolling();
             loadTicker();
             startTickerPolling();
-            loadInstruments();
-            startInstrumentsPolling();
         }
         if (detail && detail.streamPausedForVisibility) {
             detail.streamPausedForVisibility = false;
@@ -4620,8 +3184,7 @@
 
     function init() {
         var loc = parseLocation();
-        var explicitSlug = loc.slug || '';
-        var initialSlug = explicitSlug || resolveLandingSlug();
+        var initialSlug = loc.slug || '';
         // Optimistic legacy guess: the project list (and thus its
         // .repositories) hasn't loaded yet, so a single rest segment is
         // assumed to be a task ID until reconcileRepoFromURL can check it
@@ -4629,9 +3192,7 @@
         var rest = loc.rest.length ? loc.rest : (root.dataset.taskId ? [root.dataset.taskId] : []);
         var initial = ConsoleTabs.resolveRepoAndTask(null, rest);
 
-        // Paint the tab bar skeleton immediately; nothing below gates on a
-        // network round trip.
-        renderTabBar();
+        // Nothing below gates on a network round trip.
         renderFooterVersion();
 
         var projectsPromise = loadProjects();
@@ -4643,13 +3204,7 @@
             renderCentrePane(null, null);
         }
 
-        projectsPromise.then(function () {
-            if (!explicitSlug) {
-                reconcileLandingProject();
-                return;
-            }
-            reconcileRepoFromURL();
-        });
+        projectsPromise.then(reconcileRepoFromURL);
     }
 
     init();

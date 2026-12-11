@@ -1,0 +1,152 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="page-head">
+            <h1>Trends</h1>
+            {{if .Sample}}<span class="pill p-warn" tabindex="0" title="These numbers are examples, not your runs.">Sample data</span>{{end}}
+        </div>
+
+        {{if .SampleNote}}<p class="trends-empty">{{.SampleNote}} <a class="lnk" href="{{.SampleHref}}">{{.SampleLabel}}</a></p>{{end}}
+
+        <div class="trends-pickers">
+            {{range .Pickers}}
+            <form class="picker" method="get" action="/trends" role="group" aria-label="{{.Label}}">
+                <span class="picker-label">{{.Label}}</span>
+                {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+                {{$name := .Name}}
+                {{range .Options}}<button type="submit" class="btn"{{if .Value}} name="{{$name}}" value="{{.Value}}"{{end}} aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">{{.Label}}</button>{{end}}
+            </form>
+            {{end}}
+        </div>
+        <p class="trends-period">{{.PeriodLabel}}</p>
+
+        <section aria-label="Key numbers" class="kpis">
+            {{range .KPIs}}
+            <article class="kpi" data-kpi="{{.Label}}">
+                <h2 class="kpi-label">{{.Label}}</h2>
+                <p class="kpi-value">{{.Value}}</p>
+                <p class="kpi-compare {{.Class}}">{{if .Arrow}}<span aria-hidden="true">{{.Arrow}}</span> {{end}}<span class="kpi-text">{{.Compare}}</span></p>
+            </article>
+            {{end}}
+        </section>
+
+        <section aria-labelledby="chart-title">
+            <h2 id="chart-title" class="sec-title">Pass rate by day</h2>
+            <div class="panel trends-chart">
+                <svg class="trends-svg" viewBox="0 0 {{.Chart.W}} {{.Chart.H}}" width="{{.Chart.W}}" height="{{.Chart.H}}" role="img" tabindex="0" aria-label="{{.Chart.Label}}">
+                    {{range .Chart.YTicks}}
+                    <line class="grid" x1="{{$.Chart.PlotL}}" x2="{{$.Chart.PlotR}}" y1="{{.GY}}" y2="{{.GY}}"/>
+                    <text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+                    {{end}}
+                    {{range .Chart.XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+                    {{range .Chart.Markers}}
+                    <line class="marker" data-marker="{{.Text}}" x1="{{.X}}" x2="{{.X}}" y1="{{$.Chart.PlotT}}" y2="{{$.Chart.PlotB}}" stroke-dasharray="5 4"/>
+                    <text class="marker-label" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="{{.Anchor}}">{{.Text}}</text>
+                    {{end}}
+                    {{if .Chart.Points}}<polyline class="line" points="{{.Chart.Points}}"/>{{end}}
+                </svg>
+            </div>
+        </section>
+
+        <section aria-labelledby="changes-title">
+            <h2 id="changes-title" class="sec-title">Changes <span class="sec-count">{{len .Changes}}</span></h2>
+            <div class="panel trends-changes" role="table" aria-label="Edits and their effect, seven days before and after">
+                <div class="row trends-row trends-head" role="row">
+                    <span role="columnheader">Change</span><span role="columnheader">Date</span><span role="columnheader">Pass rate, 7 days before and after</span><span role="columnheader" class="num">Attempts per passed task</span><span role="columnheader" class="num">Tasks compared</span>
+                </div>
+                {{range .Changes}}
+                <div class="row trends-row" role="row">
+                    <span role="cell" class="status-task"><span>{{.File}}</span><span class="mono status-sub">{{.Revs}}</span></span>
+                    <span role="cell">{{.Date}}</span>
+                    <span role="cell" class="trends-pass"><span class="mono">{{.Pass}}</span> <span class="pill {{.VerdictClass}}">{{.Verdict}}</span></span>
+                    <span role="cell" class="num">{{.Attempts}}</span>
+                    <span role="cell" class="num">{{.Tasks}}</span>
+                </div>
+                {{else}}
+                <p class="trends-empty" role="row">No prompt, script or workflow was edited in this period.{{if .NextHref}} <a class="lnk" href="{{.NextHref}}">{{.NextLabel}}</a>{{end}}</p>
+                {{end}}
+            </div>
+        </section>
+
+        {{with .Lower}}
+        <section aria-labelledby="steps-title" data-section="steps">
+            <h2 id="steps-title" class="sec-title">Step performance <span class="sec-count">{{.StepsSub}}</span></h2>
+            {{if .StepGroups}}
+            <div class="panel trends-steps" tabindex="0" role="table" aria-label="Step performance">
+                <div class="row step-row trends-head" role="row">
+                    <span role="columnheader">Step</span><span role="columnheader" class="num">Median time</span><span role="columnheader">{{.SparkHead}}</span><span role="columnheader">Change</span><span role="columnheader" class="num">Failure rate</span><span role="columnheader" class="num">Tokens</span>
+                </div>
+                {{range .StepGroups}}
+                {{if .Workflow}}<div class="row step-group" role="row" data-workflow="{{.Workflow}}"><span role="rowheader">{{.Workflow}}</span></div>{{end}}
+                {{range .Rows}}
+                <div class="row step-row" role="row" data-step="{{.Name}}">
+                    <span role="cell" class="mono">{{.Name}}</span>
+                    <span role="cell" class="num">{{.Median}}</span>
+                    <span role="cell"><svg class="spark" viewBox="0 0 {{.Spark.W}} {{.Spark.H}}" width="{{.Spark.W}}" height="{{.Spark.H}}" role="img" aria-label="{{.Spark.Label}}">{{if .Spark.Points}}<polyline points="{{.Spark.Points}}"/>{{end}}</svg></span>
+                    <span role="cell"><span class="pill {{.ChangeClass}}">{{.Change}}</span></span>
+                    <span role="cell" class="num">{{.Failure}}</span>
+                    <span role="cell" class="num">{{.Tokens}}</span>
+                </div>
+                {{end}}
+                {{end}}
+            </div>
+            {{else}}{{template "trends-collecting" .StepsEmpty}}{{end}}
+        </section>
+
+        <section aria-labelledby="agents-title" data-section="agents">
+            <h2 id="agents-title" class="sec-title">Tokens per passed task, by agent <span class="sec-count">{{.PeriodSub}}</span></h2>
+            {{with .Agents}}
+            <ul class="agent-legend">
+                {{range .Lines}}
+                <li data-agent="{{.Name}}"><svg width="28" height="8" viewBox="0 0 28 8" aria-hidden="true"><line x1="0" x2="28" y1="4" y2="4" stroke="{{.Colour}}" stroke-width="2"{{if .Dash}} stroke-dasharray="{{.Dash}}"{{end}}/></svg><span>{{.Legend}}</span></li>
+                {{end}}
+            </ul>
+            <div class="panel trends-chart" tabindex="0">
+                <svg class="trends-svg" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" role="img" aria-label="{{.Label}}">
+                    {{$a := .}}
+                    {{range .YTicks}}
+                    <line class="grid" x1="{{$a.PlotL}}" x2="{{$a.PlotR}}" y1="{{.GY}}" y2="{{.GY}}"/>
+                    <text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+                    {{end}}
+                    {{range .XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+                    {{range .Lines}}<polyline class="agent-line" data-agent="{{.Name}}" points="{{.Points}}" stroke="{{.Colour}}"{{if .Dash}} stroke-dasharray="{{.Dash}}"{{end}}/>{{end}}
+                </svg>
+            </div>
+            {{else}}{{template "trends-collecting" $.Lower.AgentsEmpty}}{{end}}
+        </section>
+
+        <section aria-labelledby="capacity-title" data-section="capacity">
+            <h2 id="capacity-title" class="sec-title">Engine capacity <span class="sec-count">{{.PeriodSub}}</span></h2>
+            {{if .Capacity}}
+            <p class="sec-note">Is the engine or the work the bottleneck?</p>
+            <div class="metrics">{{range .Capacity}}{{template "trends-metric" .}}{{end}}</div>
+            {{else}}{{template "trends-collecting" .CapacityEmpty}}{{end}}
+        </section>
+
+        <section id="host" aria-labelledby="host-title" data-section="host">
+            <h2 id="host-title" class="sec-title">Host <span class="sec-count">{{.PeriodSub}}</span></h2>
+            {{if .Host}}
+            <p class="sec-note">The dotted line is the alert threshold.</p>
+            <div class="metrics">{{range .Host}}{{template "trends-metric" .}}{{end}}</div>
+            {{else}}{{template "trends-collecting" .HostEmpty}}{{end}}
+        </section>
+        {{end}}
+    </main>
+</div>
+{{end}}
+
+{{define "trends-collecting"}}<div class="panel trends-collecting"><p>{{.Text}} <a class="lnk" href="{{.Href}}">{{.Link}}</a></p></div>{{end}}
+
+{{define "trends-metric"}}
+<article class="metric" data-metric="{{.Name}}">
+    <h3 class="metric-name">{{.Name}} <span class="metric-kind">{{.Kind}}</span></h3>
+    <p class="metric-reading">{{.Reading}}</p>
+    <svg class="metric-chart" viewBox="0 0 {{.Chart.W}} {{.Chart.H}}" preserveAspectRatio="none" role="img" aria-label="{{.Chart.Label}}">
+        <line class="threshold" x1="0" x2="{{.Chart.W}}" y1="{{.Chart.ThresholdY}}" y2="{{.Chart.ThresholdY}}" stroke-dasharray="2 3"/>
+        {{if .Chart.Points}}<polyline points="{{.Chart.Points}}"/>{{end}}
+    </svg>
+    <p class="metric-threshold">{{.Threshold}}</p>
+    {{if .Note}}<p class="metric-note">{{.Note}}</p>{{end}}
+</article>
+{{end}}

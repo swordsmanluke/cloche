@@ -1,31 +1,11 @@
 {{define "content"}}
+<div class="pp-console">
+{{template "project-head" .Head}}
 <div id="console-app" class="console-app"
      data-project-slug="{{.ProjectSlug}}"
      data-task-id="{{.TaskID}}"
      data-cloche-version="{{clocheVersion}}"
      data-density="comfortable">
-    <header class="console-tabbar" id="console-tabbar">
-        <span class="console-brand">Cloche</span>
-        <nav class="console-project-tabs" id="console-project-tabs" aria-label="Projects"></nav>
-        <div class="console-menu-wrap" id="console-idle-wrap">
-            <button type="button" class="console-more-btn" id="console-more-btn" hidden
-                    aria-haspopup="true" aria-expanded="false"></button>
-            <div class="console-idle-menu" id="console-idle-menu" hidden></div>
-        </div>
-        <span class="console-stale-hint" id="console-attention-stale" hidden></span>
-        <div class="console-menu-wrap" id="console-tools-wrap">
-            <button type="button" class="console-tools-btn" id="console-tools-btn"
-                    aria-haspopup="true" aria-expanded="false">Tools ▾</button>
-            <div class="console-tools-menu" id="console-tools-menu" hidden>
-                <button type="button" class="console-action-btn" id="console-view-workflows-btn" title="Workflows (w)">Workflows</button>
-                <button type="button" class="console-action-btn" id="console-view-intent-btn" title="Requirements (i)">Requirements</button>
-                <button type="button" class="console-action-btn" id="console-view-containers-btn" title="Containers (c)">Containers</button>
-                <button type="button" class="console-action-btn" id="console-ledger-btn" title="Ledger (l)">Ledger</button>
-                <button type="button" class="console-action-btn console-action-danger" id="console-remove-project-btn" title="Remove this project from Cloche">Remove project…</button>
-            </div>
-        </div>
-        <div class="console-instruments" id="console-instruments"></div>
-    </header>
     <nav class="console-subtabs" id="console-subtabs" aria-label="Repositories" hidden></nav>
     <div class="console-body">
         <aside class="console-stack" id="console-stack" aria-label="Task stack"></aside>
@@ -53,25 +33,14 @@
             <button type="button" class="console-load-earlier" id="console-activity-load-earlier" hidden>Load earlier</button>
         </div>
     </div>
-    <div class="console-ledger-overlay" id="console-ledger-overlay" hidden>
-        <div class="console-ledger-panel" role="dialog" aria-modal="true" aria-label="Project ledger">
-            <div class="console-ledger-header">
-                <h2>Ledger</h2>
-                <button type="button" id="console-ledger-close" class="btn btn-secondary btn-sm">Close</button>
-            </div>
-            <div class="console-ledger-body" id="console-ledger-body"></div>
-        </div>
-    </div>
     <div class="console-help-overlay" id="console-help-overlay" hidden>
         <div class="console-help-panel" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
             <h2>Keyboard shortcuts</h2>
             <dl>
                 <dt>j / k</dt><dd>Move selection down / up</dd>
-                <dt>Tab / Shift+Tab</dt><dd>Switch project</dd>
                 <dt>Enter</dt><dd>Open the selected task</dd>
-                <dt>Esc</dt><dd>Return to the stack, or close an open view/drawer</dd>
+                <dt>Esc</dt><dd>Return to the stack, or close an open overlay</dd>
                 <dt>a</dt><dd>Open the activity stream</dd>
-                <dt>l</dt><dd>Open the project ledger</dd>
                 <dt>[ / ]</dt><dd>Scope the log to the previous / next step, wrapping across child-run steps</dd>
                 <dt>Shift+[ / Shift+]</dt><dd>Switch to the previous / next attempt</dd>
                 <dt>g / G</dt><dd>Scroll the log to the top / bottom</dd>
@@ -79,9 +48,7 @@
                 <dt>r</dt><dd>Release your claim on the open needs-you task (when available); otherwise cycles the repo sub-tabs (when the project has more than one repository)</dd>
                 <dt>Shift+R</dt><dd>Jump straight to the "all repos" sub-tab (when the project has more than one repository)</dd>
                 <dt>x</dt><dd>Close the open needs-you task in the tracker (when available)</dd>
-                <dt>w</dt><dd>Open the Workflows view</dd>
-                <dt>i</dt><dd>Open the Requirements view</dd>
-                <dt>c</dt><dd>Open the Containers view, or toggle the needs-you compare view / single-attempt log when one is open</dd>
+                <dt>c</dt><dd>Toggle the needs-you compare view / single-attempt log when one is open</dd>
                 <dt>d</dt><dd>Toggle compact / comfortable density</dd>
                 <dt>?</dt><dd>Toggle this help</dd>
             </dl>
@@ -90,29 +57,7 @@
             <button type="button" id="console-help-close" class="btn btn-secondary btn-sm">Close</button>
         </div>
     </div>
-    <div class="console-view-overlay" id="console-view-overlay" hidden>
-        <div class="console-view-panel" role="dialog" aria-modal="true" aria-label="Secondary view">
-            <div class="console-view-topbar">
-                <h2 id="console-view-title"></h2>
-                <button type="button" class="drawer-close" id="console-view-close" aria-label="Close">&times;</button>
-            </div>
-            <div class="console-view-body" id="console-view-body"></div>
-        </div>
-    </div>
-    <div class="drawer" id="step-drawer">
-        <div class="drawer-header">
-            <span id="drawer-title"></span>
-            <button type="button" class="drawer-close" id="step-drawer-close" aria-label="Close">&times;</button>
-        </div>
-        <div class="drawer-body" id="drawer-body"></div>
-    </div>
-    <div class="drawer" id="intent-drawer">
-        <div class="drawer-header">
-            <span id="intent-drawer-title"></span>
-            <button type="button" class="drawer-close" id="intent-drawer-close" aria-label="Close">&times;</button>
-        </div>
-        <div class="drawer-body" id="intent-drawer-body"></div>
-    </div>
+</div>
 </div>
 {{end}}
-{{define "scripts"}}<script src="/static/console-tabs.js"></script><script src="/static/console-dag.js"></script><script src="/static/console.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/console-tabs.js"></script><script src="/static/project.js"></script><script src="/static/console.js"></script>{{end}}

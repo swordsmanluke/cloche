@@ -1,10 +1,11 @@
-// Unit tests for static/console-dag.js: happy-path spine, off-path lanes,
-// and the horizontal/vertical orientation choice. Pure Node, no DOM.
+// Unit tests for static/console-dag.js: happy-path spine, off-path lanes and
+// the drawing's geometry. Pure Node, no DOM.
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Dag = require('./static/console-dag.js');
+const draw = (w) => Dag.svg(Dag.layout(w)).svg;
 
 const wf = {
     name: 'develop', entry_step: 'implement',
@@ -37,32 +38,16 @@ test('happy path runs along lane 0; fix sits under test, abort beside fix', () =
     assert.equal(n.abort.col, n.fix.col - 1);
 });
 
-test('orientation: horizontal when it fits, vertical when it does not', () => {
-    assert.equal(Dag.render(wf, 0).vertical, false);
-    assert.equal(Dag.render(wf, 5000).vertical, false);
-    const v = Dag.render(wf, 400);
-    assert.equal(v.vertical, true);
-    const L = Dag.layout(wf);
-    const h = Dag.svg(L, false), vt = Dag.svg(L, true);
-    assert.ok(h.w > h.h, 'horizontal drawing is wider than tall');
-    assert.ok(vt.h > vt.w, 'vertical drawing is taller than wide');
-    assert.ok(vt.w < h.w);
-});
-
 test('every step is a clickable node and every wire is drawn once per pair', () => {
-    const { html } = Dag.render(wf, 5000);
+    const html = draw(wf);
     for (const s of wf.steps) assert.match(html, new RegExp('data-step="' + s.name + '"'));
     assert.match(html, /changes requested/);
     assert.doesNotMatch(html, /timeout/); // implicit wires are hidden
-    assert.match(html, /dag-legend-item[^>]*><span[^>]*><\/span>prompt step</);
-    assert.match(html, /<\/span>script step</);
-    assert.match(html, /<\/span>poll step</);
-    assert.doesNotMatch(html, /an LLM does the work/);
 });
 
 test('single step with no wires still renders', () => {
     const one = { name: 'x', entry_step: 'a', steps: [{ name: 'a', type: 'script' }], wires: [] };
-    assert.match(Dag.render(one, 800).html, /data-step="a"/);
+    assert.match(draw(one), /data-step="a"/);
 });
 
 // ---- Real workflows -------------------------------------------------------
@@ -133,7 +118,7 @@ test('workflow with no done (check-main) still lays out a spine', () => {
 });
 
 for (const w of real.filter((x) => x.steps.length > 1)) {
-    test('drawing is well-formed in both orientations: ' + w.name, () => {
+    test('drawing is well-formed: ' + w.name, () => {
         const L = Dag.layout(w);
         // no two nodes share a grid cell, and every step was placed
         const cells = new Set();
@@ -144,21 +129,18 @@ for (const w of real.filter((x) => x.steps.length > 1)) {
         }
         for (const s of w.steps) assert.ok(L.nodes[s.name], s.name + ' not placed');
 
-        for (const vertical of [false, true]) {
-            const html = Dag.svg(L, vertical).svg;
-            const g = geometry(html);
-            for (const r of g.rects) {
-                assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= g.W && r.y + r.h <= g.H, 'node outside drawing');
+        const g = geometry(Dag.svg(L).svg);
+        for (const r of g.rects) {
+            assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= g.W && r.y + r.h <= g.H, 'node outside drawing');
+        }
+        for (let i = 0; i < g.rects.length; i++) {
+            for (let j = i + 1; j < g.rects.length; j++) {
+                const a = g.rects[i], b = g.rects[j];
+                assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), 'nodes overlap');
             }
-            for (let i = 0; i < g.rects.length; i++) {
-                for (let j = i + 1; j < g.rects.length; j++) {
-                    const a = g.rects[i], b = g.rects[j];
-                    assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), 'nodes overlap');
-                }
-            }
-            for (const l of g.labels) {
-                assert.ok(l.x0 >= 0 && l.x1 <= g.W + 1 && l.y0 >= 0 && l.y1 <= g.H + 1, 'label "' + l.text + '" clipped');
-            }
+        }
+        for (const l of g.labels) {
+            assert.ok(l.x0 >= 0 && l.x1 <= g.W + 1 && l.y0 >= 0 && l.y1 <= g.H + 1, 'label "' + l.text + '" clipped');
         }
     });
 }
@@ -166,33 +148,17 @@ for (const w of real.filter((x) => x.steps.length > 1)) {
 // check-main has parallel loop-back edges through one row, so its labels are
 // known to crowd; every other real workflow must be free of label collisions.
 for (const w of real.filter((x) => x.steps.length > 1 && !x.name.endsWith('#check-main'))) {
-    test('no overlapping edge labels (vertical and horizontal): ' + w.name, () => {
+    test('no overlapping edge labels: ' + w.name, () => {
         const L = Dag.layout(w);
-        for (const vertical of [false, true]) {
-            const g = geometry(Dag.svg(L, vertical).svg);
-            for (let i = 0; i < g.labels.length; i++) {
-                for (let j = i + 1; j < g.labels.length; j++) {
-                    assert.ok(!overlap(g.labels[i], g.labels[j]),
-                        (vertical ? 'vertical' : 'horizontal') + ': "' + g.labels[i].text + '" overlaps "' + g.labels[j].text + '"');
-                }
+        const g = geometry(Dag.svg(L).svg);
+        for (let i = 0; i < g.labels.length; i++) {
+            for (let j = i + 1; j < g.labels.length; j++) {
+                assert.ok(!overlap(g.labels[i], g.labels[j]),
+                    '"' + g.labels[i].text + '" overlaps "' + g.labels[j].text + '"');
             }
         }
     });
 }
-
-test('vertical drawing is never wider than horizontal for real workflows with 5+ columns', () => {
-    for (const w of real.filter((x) => Dag.layout(x).cols >= 5)) {
-        const L = Dag.layout(w);
-        assert.ok(Dag.svg(L, true).w < Dag.svg(L, false).w, w.name);
-    }
-});
-
-test('render() flips to vertical exactly when horizontal would not fit', () => {
-    const w = byName('develop.cloche#develop');
-    const need = Dag.svg(Dag.layout(w), false).w;
-    assert.equal(Dag.render(w, need).vertical, false);
-    assert.equal(Dag.render(w, need - 1).vertical, true);
-});
 
 test('odd shapes: self-loop, two-step cycle, long names, parallel results', () => {
     const odd = {
@@ -206,9 +172,9 @@ test('odd shapes: self-loop, two-step cycle, long names, parallel results', () =
             { from: 'b', result: 'success', to: 'done' }
         ]
     };
-    const r = Dag.render(odd, 0);
-    assert.match(r.html, /success, ok/);
-    const g = geometry(r.html);
+    const html = draw(odd);
+    assert.match(html, /success, ok/);
+    const g = geometry(html);
     assert.ok(g.rects.every((x) => x.x + x.w <= g.W));
 });
 
@@ -230,17 +196,15 @@ function edgesAndNodes(html) {
 for (const w of real.filter((x) => x.steps.length > 1)) {
     test('no edge runs behind a node it does not touch: ' + w.name, () => {
         const L = Dag.layout(w);
-        for (const vertical of [false, true]) {
-            const { nodes, edges } = edgesAndNodes(Dag.svg(L, vertical).svg);
-            for (const e of edges) {
-                for (const n of nodes) {
-                    if (n.id === e.from || n.id === e.to) continue;
-                    for (let i = 0; i < e.pts.length - 1; i++) {
-                        const [x0, y0] = e.pts[i], [x1, y1] = e.pts[i + 1];
-                        const hit = Math.min(x0, x1) < n.x + n.w - 1 && Math.max(x0, x1) > n.x + 1 &&
-                            Math.min(y0, y1) < n.y + n.h - 1 && Math.max(y0, y1) > n.y + 1;
-                        assert.ok(!hit, (vertical ? 'vertical' : 'horizontal') + ': ' + e.from + ' -> ' + e.to + ' runs behind ' + n.id);
-                    }
+        const { nodes, edges } = edgesAndNodes(Dag.svg(L).svg);
+        for (const e of edges) {
+            for (const n of nodes) {
+                if (n.id === e.from || n.id === e.to) continue;
+                for (let i = 0; i < e.pts.length - 1; i++) {
+                    const [x0, y0] = e.pts[i], [x1, y1] = e.pts[i + 1];
+                    const hit = Math.min(x0, x1) < n.x + n.w - 1 && Math.max(x0, x1) > n.x + 1 &&
+                        Math.min(y0, y1) < n.y + n.h - 1 && Math.max(y0, y1) > n.y + 1;
+                    assert.ok(!hit, e.from + ' -> ' + e.to + ' runs behind ' + n.id);
                 }
             }
         }

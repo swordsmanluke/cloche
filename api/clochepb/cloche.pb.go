@@ -1221,7 +1221,7 @@ type RunSummary struct {
 	// rather than one parsed from the project's .cloche files.
 	IsBuiltin bool `protobuf:"varint,18,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
 	// True when this run was dispatched by an explicit request (cloche run/resume,
-	// cloche intent scan, dashboard "Scan now") rather than the orchestration loop
+	// cloche intent scan) rather than the orchestration loop
 	// or an automated trigger (e.g. the post-task intent-scan trigger).
 	UserInitiated bool `protobuf:"varint,19,opt,name=user_initiated,json=userInitiated,proto3" json:"user_initiated,omitempty"`
 	unknownFields protoimpl.UnknownFields

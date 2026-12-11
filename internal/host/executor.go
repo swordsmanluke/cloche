@@ -584,9 +584,8 @@ func (e *Executor) seedIntentKV(ctx context.Context, step *domain.Step) {
 // recordPromptRevisionKV records which prompt file (if any) this step's
 // `prompt` config resolves to, and the git commit that last touched it as of
 // dispatch time, under the same "<workflow>:<step>:" key prefix seedIntentKV
-// uses for injected requirement IDs. This lets the ledger view (see
-// internal/adapters/web/handler_ledger.go) join attempts to the prompt
-// revision their agent steps ran with. Best-effort: git/lookup failures are
+// uses for injected requirement IDs. This lets the Run page show the prompt
+// revision an attempt's agent steps ran with. Best-effort: git/lookup failures are
 // silently skipped, same as seedIntentKV's degrade-gracefully approach.
 func (e *Executor) recordPromptRevisionKV(ctx context.Context, step *domain.Step) {
 	relPath, ok := promptrev.ResolveFile(step.Config["prompt"])

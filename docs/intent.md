@@ -105,7 +105,7 @@ domains:
     paths: ["internal/version/**", "docs/plans/*release*"]
 ```
 
-Edit this file directly, or through `cloche intent`/the dashboard. A scan proposes
+Edit this file directly. A scan proposes
 additions and description touch-ups but never removes or rewrites a domain a human
 marked `user_edited: true`.
 
@@ -250,12 +250,9 @@ Material from a configured repository is provenance-tagged with its location so 
 requirement's source is never ambiguous: a doc at `repos/anarkana/docs/x.md` is recorded
 with `provenance.ref = "repos/anarkana/docs/x.md"`, and a commit is recorded as
 `provenance.ref = "repos/anarkana@<sha>"` (a bare SHA, as before, for a commit at the
-project root or in a legacy project with no `[[repositories]]`). The dashboard's
-provenance links resolve these the same way: a doc link reads the file at its
-repo-qualified path (already project-relative, so no extra plumbing is needed), and the
-commit link (`GET /api/projects/{name}/info/prompt-diff`) takes an additional `repo=`
-query parameter naming the repo's configured path, so `git show`/`git diff` run inside
-that repo's own working tree instead of the wrapper's.
+project root or in a legacy project with no `[[repositories]]`). A doc ref is already
+project-relative. To read a repo-qualified commit, run `git show` inside that repo's own
+working tree (`git -C repos/anarkana show <sha>`), not the wrapper's.
 
 **Scoping requirements to repositories.** Most requirements only make sense inside
 the project they came from — a rule about one repo's error format, applied to another
@@ -290,13 +287,10 @@ transcript) otherwise looks the same as a rich one until the resulting requireme
 out sparse, every `collect-sources` pass records what it collected, per repo: docs
 (new/changed), commits (oldest..newest SHA range), runs/transcripts, and bytes handed to
 extract. `collect-sources` logs one summary line per repo (visible in the intent-scan
-run's step output); the aggregate goes in `scan-state.yaml` as `last_scan_stats`,
-returned alongside `last_scan_at` by `GET /api/projects/{slug}/intent/requirements`, and
-shown in the Requirements view's meta line ("last scan: 12 docs · 48 commits · 6
-transcripts across 2 repos") — which also warns when a configured repository
-contributed nothing, usually a sign of a stale `[[repositories]]` path or a directory
-that isn't actually a git checkout. `cloche intent scan` prints the same aggregate
-summary once the run finishes.
+run's step output); the aggregate goes in `scan-state.yaml` as `last_scan_stats`.
+A configured repository that contributed nothing is usually a sign of a stale
+`[[repositories]]` path or a directory that isn't actually a git checkout. `cloche intent
+scan` prints the aggregate summary once the run finishes, with that warning.
 
 **`--full` resets collection cursors.** `cloche intent scan --full` reaches
 `collect-sources` and `discover-domains` through an explicit `CLOCHE_INTENT_FULL` env
@@ -459,13 +453,8 @@ subcommand reference.
 
 ## Web dashboard
 
-The console has an intent view, opened with `i` (the Requirements view — see
-[`docs/web-dashboard.md`](web-dashboard.md)). The backing HTTP API is also available for
-scripting: requirements CRUD
-(`GET`/`PATCH /api/projects/{name}/intent/requirements`), the domain map
-(`GET`/`PUT /api/projects/{name}/intent/domains`), scan dispatch
-(`POST /api/projects/{name}/intent/scan`), and source doc content
-(`GET /api/projects/{name}/intent/doc`).
+The dashboard has no intent view and no intent HTTP API. Use `cloche intent`, or edit
+the files under `.cloche/intent/`.
 
 ## Configuration reference
 

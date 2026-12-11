@@ -1,10 +1,8 @@
-// Workflow graph layout + SVG rendering for the console's Workflows view.
+// Workflow graph layout + SVG rendering for the project page's Workflows tab.
 // Pure (no DOM): layout(wf) places steps on a "happy path" spine with
-// off-path steps (fix loops, abort) in lanes beside it; svg(wf, layout,
-// vertical) draws it. The same layout is drawn left-to-right when it fits
-// the container, otherwise top-to-bottom so long workflows scroll
-// vertically. Loaded as a global (ConsoleDag) in the browser and as a
-// CommonJS module under Node for tests.
+// off-path steps (fix loops, abort) in lanes beside it; svg(layout) draws it
+// left to right (a wide drawing scrolls inside its panel). Loaded as a global
+// (ConsoleDag) in the browser and as a CommonJS module under Node for tests.
 (function (root, factory) {
     'use strict';
     if (typeof module !== 'undefined' && module.exports) {
@@ -14,14 +12,6 @@
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
-
-    // Legend text; details live in the docs. Agent steps are prompt-driven.
-    var TYPE_DESC = {
-        agent: 'prompt step',
-        script: 'script step',
-        poll: 'poll step',
-        workflow: 'workflow'
-    };
 
     function isSuccess(r) { return r === 'success' || r === 'ok' || r === 'done' || r === 'pass'; }
 
@@ -174,9 +164,7 @@
         });
         order.forEach(function (id) { nodes[id].col -= minCol; });
 
-        var types = [];
-        wf.steps.forEach(function (s) { if (types.indexOf(s.type) < 0) types.push(s.type); });
-        return { nodes: nodes, order: order, edges: all, cols: maxCol - minCol + 1, lanes: maxLane + 1, types: types, wfName: wf.name };
+        return { nodes: nodes, order: order, edges: all, cols: maxCol - minCol + 1, lanes: maxLane + 1, wfName: wf.name };
     }
 
     // Stable DOM id for a node; the synthetic start pill can't collide with a step name.
@@ -185,7 +173,7 @@
     var STEP_H = 54, PILL_W = 84, PILL_H = 34, PAD = 24;
 
     // svg draws a layout; returns { svg, w, h } (pixel size of the drawing).
-    function svg(L, vertical) {
+    function svg(L) {
         var maxName = 0;
         L.order.forEach(function (id) {
             var n = L.nodes[id];
@@ -197,32 +185,30 @@
         var labelLen = 0;
         L.edges.forEach(function (e) {
             var a = L.nodes[e.from], b = L.nodes[e.to];
-            if (!vertical && !(a.lane === b.lane && Math.abs(a.col - b.col) === 1)) return;
+            if (!(a.lane === b.lane && Math.abs(a.col - b.col) === 1)) return;
             if (label(e).length > labelLen) labelLen = label(e).length;
         });
         var gap = Math.min(170, Math.max(72, labelLen * 6.6 + 24));
 
-        // Abstract axes: m runs along the flow, c across it.
-        var mPitch = vertical ? STEP_H + 56 : stepW + gap;
-        var cPitch = vertical ? stepW + gap : STEP_H + 64;
+        // Abstract axes: m runs along the flow (x), c across it (y).
+        var mPitch = stepW + gap;
+        var cPitch = STEP_H + 64;
 
         var info = {};
         L.order.forEach(function (id) {
             var n = L.nodes[id];
             var w = n.pill ? PILL_W : stepW, h = n.pill ? PILL_H : STEP_H;
-            var maxM = vertical ? STEP_H : stepW, maxC = vertical ? stepW : STEP_H;
             info[id] = {
                 n: n, w: w, h: h,
-                m: PAD + n.col * mPitch + maxM / 2,
-                c: PAD + n.lane * cPitch + maxC / 2,
-                hm: (vertical ? h : w) / 2,
-                hc: (vertical ? w : h) / 2
+                m: PAD + n.col * mPitch + stepW / 2,
+                c: PAD + n.lane * cPitch + STEP_H / 2,
+                hm: w / 2,
+                hc: h / 2
             };
         });
 
         var maxX = 0, maxY = 0;
         function grow(x, y) { if (x > maxX) maxX = x; if (y > maxY) maxY = y; }
-        function pt(m, c) { return vertical ? [c, m] : [m, c]; }
 
         var has = {};
         L.edges.forEach(function (e) { has[e.from + '\u0000' + e.to] = true; });
@@ -248,8 +234,8 @@
             return false;
         }
         var obstacles = L.order.map(function (id) {
-            var i = info[id], c = pt(i.m, i.c);
-            return [c[0] - i.w / 2 - 2, c[1] - i.h / 2 - 2, c[0] + i.w / 2 + 2, c[1] + i.h / 2 + 2];
+            var i = info[id];
+            return [i.m - i.w / 2 - 2, i.c - i.h / 2 - 2, i.m + i.w / 2 + 2, i.c + i.h / 2 + 2];
         });
         var detours = 0, out = '';
         L.edges.forEach(function (e) {
@@ -285,10 +271,9 @@
             } else {
                 pts = [[a.m + (dc > 0 ? a.hm : -a.hm), a.c], [b.m, a.c], [b.m, b.c + b.hc]];
             }
-            var sp = pts.map(function (p) { return pt(p[0], p[1]); });
-            sp.forEach(function (p) { grow(p[0], p[1]); });
+            pts.forEach(function (p) { grow(p[0], p[1]); });
             out += '<path class="dag-edge" data-from="' + esc(domId(e.from)) + '" data-to="' + esc(domId(e.to)) + '" marker-end="url(#dag-arrow)" d="' +
-                sp.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + '"/>';
+                pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + '"/>';
 
             var text = label(e);
             if (!text) return;
@@ -296,15 +281,15 @@
             // Candidate spots: every segment, both sides. Prefer the segment next
             // to the source (so edges sharing a trunk stay readable), then the
             // longest; take the first spot that hits no node or earlier label.
-            var segLen = function (i) { return Math.abs(sp[i + 1][0] - sp[i][0]) + Math.abs(sp[i + 1][1] - sp[i][1]); };
-            var idx = sp.slice(1).map(function (_, i) { return i; }).filter(function (i) { return segLen(i) >= 20; });
+            var segLen = function (i) { return Math.abs(pts[i + 1][0] - pts[i][0]) + Math.abs(pts[i + 1][1] - pts[i][1]); };
+            var idx = pts.slice(1).map(function (_, i) { return i; }).filter(function (i) { return segLen(i) >= 20; });
             idx.sort(function (x, y) {
                 var fx = x === 0 && segLen(0) >= tw + 12 ? 1 : 0, fy = y === 0 && segLen(0) >= tw + 12 ? 1 : 0;
                 return fy - fx || segLen(y) - segLen(x);
             });
             var spots = [];
             idx.forEach(function (i) {
-                var p0 = sp[i], p1 = sp[i + 1];
+                var p0 = pts[i], p1 = pts[i + 1];
                 var mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2;
                 // default: above a horizontal line, right of a vertical one
                 var horiz = p0[1] === p1[1];
@@ -331,18 +316,17 @@
 
         L.order.forEach(function (id) {
             var i = info[id];
-            var c = pt(i.m, i.c);
-            var x = c[0] - i.w / 2, y = c[1] - i.h / 2;
+            var x = i.m - i.w / 2, y = i.c - i.h / 2;
             grow(x + i.w, y + i.h);
             if (i.n.pill) {
                 out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
-                    '<text class="dag-node-text" text-anchor="middle" x="' + c[0] + '" y="' + (c[1] + 4) + '">' + esc(i.n.pill) + '</text></g>';
+                    '<text class="dag-node-text" text-anchor="middle" x="' + i.m + '" y="' + (i.c + 4) + '">' + esc(i.n.pill) + '</text></g>';
             } else {
                 var s = i.n.step;
                 out += '<g class="dag-node" data-node="' + esc(s.name) + '" data-workflow="' + esc(L.wfName) + '" data-step="' + esc(s.name) + '">' +
                     '<rect class="dag-node-rect dag-type-' + esc(s.type) + '" rx="8" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
-                    '<text class="dag-node-text" text-anchor="middle" x="' + c[0] + '" y="' + (c[1] - 3) + '">' + esc(s.name) + '</text>' +
-                    '<text class="dag-node-sub" text-anchor="middle" x="' + c[0] + '" y="' + (c[1] + 14) + '">' + esc(s.type) + '</text></g>';
+                    '<text class="dag-node-text" text-anchor="middle" x="' + i.m + '" y="' + (i.c - 3) + '">' + esc(s.name) + '</text>' +
+                    '<text class="dag-node-sub" text-anchor="middle" x="' + i.m + '" y="' + (i.c + 14) + '">' + esc(s.type) + '</text></g>';
             }
         });
 
@@ -350,23 +334,6 @@
         var head = '<svg class="dag-svg" width="' + w + '" height="' + h + '"><defs>' +
             '<marker id="dag-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon class="dag-arrow" fill="context-stroke" points="0 0, 8 3, 0 6"/></marker></defs>';
         return { svg: head + out + '</svg>', w: w, h: h };
-    }
-
-    function legend(L) {
-        var items = L.types.filter(function (t) { return TYPE_DESC[t]; }).map(function (t) {
-            return '<span class="dag-legend-item"><span class="dag-swatch dag-type-' + esc(t) + '"></span>' + esc(TYPE_DESC[t]) + '</span>';
-        });
-        return items.length ? '<div class="dag-legend">' + items.join('') + '</div>' : '';
-    }
-
-    // render picks the orientation: horizontal when it fits `availWidth`
-    // (0/unknown counts as fitting), else vertical. Returns the html.
-    function render(wf, availWidth) {
-        var L = layout(wf);
-        var r = svg(L, false);
-        var vertical = availWidth > 0 && r.w > availWidth;
-        if (vertical) r = svg(L, true);
-        return { html: r.svg + legend(L), vertical: vertical };
     }
 
     // highlight marks the edges leaving each named step (and the nodes they
@@ -387,5 +354,5 @@
         });
     }
 
-    return { layout: layout, svg: svg, render: render, highlight: highlight };
+    return { layout: layout, svg: svg, highlight: highlight };
 }));

@@ -1,0 +1,48 @@
+{{define "content"}}
+{{template "project-head" .Head}}
+<div class="rd">
+    <main class="rd-main pw-main">
+        {{range .Workflows.Notices}}<p class="pw-problem">{{.}}</p>{{end}}
+        {{if .Workflows.Empty}}
+        <section class="panel pw-problem" aria-label="No workflows">
+            <p>{{.Workflows.Empty}}</p>
+            <p><a class="lnk" href="">Reload</a></p>
+        </section>
+        {{else}}
+        <div class="pw-bar">
+            <div class="pw-toggle" role="group" aria-label="Workflow kind">
+                <button type="button" class="btn" data-kind="container" aria-pressed="true">Container</button>
+                <button type="button" class="btn" data-kind="host" aria-pressed="false">Host</button>
+                <button type="button" class="btn" data-kind="module" aria-pressed="false">Modules</button>
+            </div>
+        </div>
+        <noscript><p>The workflow graph needs JavaScript. Enable it, or read the files in <span class="mono">.cloche/</span>.</p></noscript>
+        <div class="pw-bar">
+            <div class="pw-tabs" id="pw-tabs" role="group" aria-label="Workflow"></div>
+            <div class="pw-file">
+                <span class="mono" id="pw-path"></span>
+                <button type="button" class="btn" id="pw-view-source" aria-pressed="false" aria-controls="pw-panel">View source</button>
+            </div>
+        </div>
+        <section class="panel" aria-label="Workflow graph">
+            <div class="pw-problem" id="pw-problem" role="status" hidden></div>
+            <div class="pw-graph" id="pw-graph" tabindex="0" role="group"></div>
+            <ul class="sr-only" id="pw-wires" aria-label="Wires"></ul>
+            <div class="pw-legend">
+                <span><i class="pw-swatch pw-agent" aria-hidden="true"></i>prompt step</span>
+                <span><i class="pw-swatch pw-script" aria-hidden="true"></i>script step</span>
+                <span data-type="poll" hidden><i class="pw-swatch pw-poll" aria-hidden="true"></i>poll step</span>
+                <span data-type="workflow" hidden><i class="pw-swatch pw-workflow" aria-hidden="true"></i>workflow step</span>
+                <span>Select a step to see what it runs.</span>
+            </div>
+        </section>
+        <section class="panel pw-panel" id="pw-panel" aria-label="Selected step">
+            <div class="pw-details" id="pw-details"></div>
+            <div class="pw-source" id="pw-source"></div>
+        </section>
+        <script type="application/json" id="pw-data">{{.Workflows}}</script>
+        {{end}}
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/console-dag.js"></script><script src="/static/project.js"></script><script src="/static/project-workflows.js"></script>{{end}}

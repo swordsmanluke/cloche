@@ -29,6 +29,29 @@ Choose any available port. For a specific interface:
 http = "127.0.0.1:8080"
 ```
 
+The Status page's Disk widget turns to the warning colour when the filesystem holding the
+daemon's data directory is more than 90% used. Change the threshold with `disk_alert_percent`
+under `[daemon]` in `~/.config/cloche/config`.
+
+### Trends history and alert thresholds
+
+While it runs, the daemon samples its slots and the machine every minute into `cloche.db` and
+keeps 180 days. The Trends page draws its Engine capacity and Host charts from these samples;
+a section with none says since when they have been collected. The dotted threshold lines are
+set under `[daemon]` in `~/.config/cloche/config` and read when the daemon starts:
+
+| Key | Card | Default |
+|---|---|---|
+| `slots_alert` | Slots busy | the slot limit |
+| `queue_alert` | Queue depth | the slot limit |
+| `wait_alert` | Wait for a slot (duration, e.g. `"10m"`) | `"5m"` |
+| `disk_alert_percent` | Disk used (also the Status page warning) | `90` |
+| `cpu_alert_percent` | CPU | `90` |
+| `memory_alert_percent` | Memory used | `90` |
+| `load_alert` | Load | the CPU core count |
+
+A zero, or a `wait_alert` that is not a positive duration, means the default.
+
 The CLI command `cloche health` needs the daemon's HTTP address, since it talks
 to the daemon's HTTP API. It uses `CLOCHE_HTTP`, falling back to `[daemon] http` in
 `~/.config/cloche/config`, and errors only if neither is set. `cloche tasks` falls back to `localhost:8080` when `CLOCHE_HTTP`
@@ -42,39 +65,35 @@ daemon shuts down. While down, the dashboard's status is visible via `cloche sta
 
 ---
 
-## The Console
+## Project pages and the console
 
-The dashboard is a single page — a "console shell" — built from a tab bar, a task stack,
-and a centre pane, routed by project and task rather than by a fixed set of pages.
+Each project has its own pages under `/{project}`, reached from the System page's Projects
+table, a project name on Status, or a breadcrumb. They share the site header and a project
+header: breadcrumb **System / project**, the name, a **Loop** pill with **Stop loop** /
+**Start loop**, the project directory, and **Remove project** (which asks for confirmation,
+then deletes the daemon's records of the project; files are untouched, and the daemon
+refuses while the loop or a run is active). Three tabs follow, each with a count and its own
+URL:
 
-### Tab bar
+- **Tasks** (`/{project}`, `/{project}/{task}`) — the console described below: a task stack
+  and a centre pane.
+- **Workflows** (`/{project}/workflows`) — see [Workflows](#workflows).
+- **Modules** (`/{project}/modules`) — not built yet.
 
-Across the top: one tab per registered project (a health dot, a running-count badge, and
-an attention flag when something needs you). The fold rule always keeps the active
-project and anything with live activity (a running loop, active runs, or attention items)
-visible, then fills a fixed budget of remaining slots with the most recently active
-projects (by latest run start); only genuinely stale, inactive projects beyond that budget
-fold into a **More** menu. This keeps a stopped loop with no current activity from folding
-every other project down to a single visible tab. Clicking a tab switches projects without
-a page navigation. A staleness hint appears next to the tab bar when the cached attention
-data behind `attention_count` hasn't refreshed recently.
-
-A synthetic **System** tab (slug `system`) groups tasks and runs with no owning project —
-e.g. a `cloche run` invoked outside a registered project. It only appears once such a row
-actually exists, and has no orchestration loop of its own (the Loop instrument is disabled
-there).
+The System pseudo-project (`/_system`) groups tasks and runs with no owning project, e.g. a
+`cloche run` invoked outside a registered project. It has only the console: no loop,
+removal or tabs.
 
 ### Repo sub-tabs
 
 A project declaring more than one `[[repositories]]` entry in `.cloche/config.toml` gets a
-second row directly beneath the project tab row: a small "repo" label, an **all repos**
+row at the top of the console: a small "repo" label, an **all repos**
 pseudo-tab (the default — today's merged view), then one sub-tab per configured
-repository, each carrying the same running-count/attention badges as project tabs.
+repository, each carrying running-count/attention badges.
 Selecting a repo sub-tab scopes the task stack to that repo only — the other repos' rows
 are removed from the stack entirely, not merely labelled. Legacy projects (no
 `[[repositories]]`, or exactly one — the auto-seeded implicit default) render no sub-tab
-row at all: the body grid goes straight from the project tab row to the stack, identical
-to a project registered before this feature existed.
+row at all.
 
 Which sub-tab a task appears under is decided by `internal/domain.ResolveRunRepositories`
 (see the `[[repositories]]` reference in [USAGE.md](USAGE.md#repositories-1)), not just
@@ -87,18 +106,6 @@ than one repo sub-tab at once; **all repos** always shows the union. A task matc
 of these rules is unattributed — it still appears under **all repos** only, and is folded
 into that tab's counts as a separate "unattributed" figure rather than silently missing
 from every named sub-tab.
-
-On the right, daemon instruments for the active project:
-
-- **Loop** — toggles the orchestration loop, showing "running"/"stopped" (`POST /trigger`
-  to start, `POST /loop/stop` to stop); disabled on the System tab, which has no loop.
-- **Slots** — busy/max concurrency slots plus how many tasks are waiting for a free slot
-  (`GET /loop/occupancy`).
-- **Burn** — combined token burn rate across agents over the last hour (`GET /usage`).
-
-A **Tools ▾** button next to the instruments opens a menu with the Workflows,
-Requirements, Containers, and Ledger entries (see below); the daemon's version is shown
-in the foot bar instead (see Foot bar).
 
 ### Task stack
 
@@ -238,22 +245,34 @@ with no task selected.
 
 The pre-console URLs (`/projects/{name}[/runs]`, `/runs[/{id}]`, `/tasks/{id}`,
 `/failed-tasks`) redirect into the new scheme for one release before being removed.
-`GET /` no longer redirects — it renders the console shell directly at `/`, seeded with a
-best-effort landing project (the project with the most recently started run, falling back
-to alphabetical-by-slug). The client then prefers the last project the user actually
-viewed, if any, persisted client-side in `localStorage`, upgrading to the server's pick
-once the project list loads if that preference is empty or stale.
+`GET /` is the redesign's Status page and no longer serves the console: the console lives
+only at `/{project-slug}`. `/trends` and `/system` are the Trends and System pages. Status
+shows the Running table and queued rows from live daemon state (see
+[`docs/design/ui-pages.md`](design/ui-pages.md)); its other sections and the Trends and System
+pages render a placeholder under the new header (see [Redesign pages](#redesign-pages)). `/runs` and `/failed-tasks` redirect to `/`.
+
+### Redesign pages
+
+`/` (Status), `/trends` (Trends) and `/system` (System) are the pages of the redesign in
+`docs/design/web-redesign.md`. They share one header — the `cloche` wordmark and a nav of
+Status, Trends and System, the current item bold with a 2px accent underline and
+`aria-current="page"` — and the shared classes in `static/style.css` (`.btn`, `.lnk`,
+`.pill`, `.panel`, `.row`, `.mono`, `.num`), all scoped to the `.rd` root so the console's
+own `.btn` and `.mono` keep their sizes. The console has no header and no link to these
+pages; it shares only the colour tokens. The page bodies are placeholders for now.
+The System pseudo-project's console lives at `/_system`. A project in a directory named
+`trends`, `system` or `_system` gets the suffixed slug `parent--base` (for example
+`/acme--trends`), the form used for duplicate names, so those three paths always belong to
+the pages and the System console. Old links to `/system` for either of them change.
 
 ### Keyboard
 
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move the stack selection down / up |
-| `Tab` / `Shift+Tab` | Switch to the next / previous project |
 | `Enter` | Open the selected task in the centre pane |
-| `Esc` | Close an open drawer/view, else return to the stack (clears the centre pane) |
+| `Esc` | Close an open overlay, else return to the stack (clears the centre pane) |
 | `a` | Open the activity stream |
-| `l` | Open the project ledger |
 | `[` / `]` | Scope the log to the previous / next step, crossing into child-run steps and wrapping at the ends |
 | `Shift+[` / `Shift+]` | Switch to the previous / next attempt |
 | `g` / `G` | Scroll the log to the top / bottom |
@@ -261,9 +280,7 @@ once the project list loads if that preference is empty or stale.
 | `r` | Release your claim on the open needs-you task (when available); otherwise cycles the repo sub-tabs (multi-repo projects only) |
 | `Shift+R` | Jump straight to the "all repos" sub-tab (multi-repo projects only) |
 | `x` | Close the open needs-you task in the tracker (when available) |
-| `w` | Open the Workflows view |
-| `i` | Open the Requirements view |
-| `c` | Open the Containers view, or toggle the needs-you compare view / single-attempt log when one is open |
+| `c` | Toggle the needs-you compare view / single-attempt log when one is open |
 | `d` | Toggle compact / comfortable density |
 | `?` | Toggle the keyboard shortcuts overlay |
 
@@ -281,7 +298,7 @@ Shows a one-line activity ticker on the left and a short, contextual set of key 
 the middle — the ticker is the only real content, so it gets the width; the hints are
 chrome that changes with the selected task's state rather than always listing every
 shortcut (the full list stays behind `?`). A running task shows `j`/`k`, `[`/`]` step,
-`⇧[`/`⇧]` attempt, `tab`, `f`, `a`; a needs-you task shows `j`/`k`, `[`/`]` step, `⇧[`/`⇧]`
+`⇧[`/`⇧]` attempt, `f`, `a`; a needs-you task shows `j`/`k`, `[`/`]` step, `⇧[`/`⇧]`
 attempt, and whichever of `r`/`x` its attention item actually offers; anything else falls
 back to a short baseline. `g`/`G` and the log type filter live in the log bar instead,
 since they act on the log pane, not the task. The daemon's version sits to the right of
@@ -291,7 +308,7 @@ lifetime, so it renders once at boot rather than polling).
 ### Background tabs
 
 While the console tab is hidden (`document.visibilityState`), all polling (stack, ticker,
-instruments, projects, and the detail pane's own poll) pauses; switching back triggers one
+projects, and the detail pane's own poll) pauses; switching back triggers one
 immediate refresh of each rather than waiting for the next interval. If the tab stays
 hidden for more than 5 minutes, the open detail log stream is closed outright rather than
 left running unattended; returning to the tab opens a fresh stream and replays from
@@ -320,67 +337,26 @@ covers today plus a fixed page size, and a **Load earlier** button pages further
 history via an opaque cursor (an `activity_log` row ID), the same pattern the task
 stack's "Done" group uses for its own cursor.
 
-### Secondary views: Workflows, Requirements, Containers, Ledger
+### Workflows
 
-A **Tools ▾** button in the tab bar opens a menu folding Workflows, Requirements,
-Containers, and Ledger behind one control (the same open/close pattern as the idle-projects
-**More** menu); their keyboard shortcuts (`w` / `i` / `c` / `l`) still open each view
-directly, independent of the menu. Each opens a project-scoped view as an overlay on top
-of the console shell — none of them navigate away from the current project/task URL.
-`Esc` closes the topmost open drawer first, then the view itself, before falling back to
-the stack-deselect behavior described above.
+The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflow, the
+`.cloche` file's path and revision, and **View source**. The graph scrolls sideways inside
+its panel; prompt and script steps are coloured differently and wires are labelled with
+their result names. Select a step (click, or Tab to it and press Enter) to see its results,
+timeout, prompt or script with line numbers, and a link to Trends.
 
-- **Workflows** — the read-only DAG of steps/wires for the active project's container and
-  host workflows (`GET /api/projects/{slug}/workflows`), with location/workflow tabs when
-  more than one applies. Built-in workflows are marked with a `built-in` badge. Clicking a
-  step node opens a drawer with its type, results, and whichever of the DSL's real config
-  keys it uses (`prompt`, `run`, `poll`, `interval`, `agent`, `agent_command`, `agent_args`,
-  `intent_tracking`, `workflow_name`, `max_attempts`), plus the referenced prompt/script
-  content (`GET /api/projects/{slug}/workflows/{workflow}/steps/{step}/content`).
-- **Requirements** — the requirements table, its edit drawer, and the domain editor, driven by
-  the same `GET/PATCH /api/projects/{slug}/intent/requirements` and
-  `GET/PUT /api/projects/{slug}/intent/domains` endpoints as before. **Scan now**
-  (`POST /api/projects/{slug}/intent/scan`) shows the dispatched run's id and live state
-  next to the button, with a link to jump straight to that run's task in the stack, instead
-  of silently reloading the requirements table.
-- **Containers** — retained containers for the project, grouped by task, each row showing
-  size and age (`GET /api/projects/{slug}/containers`). Delete a single container
-  (`DELETE /api/runs/{id}/container`) or clean up every retained container in the project
-  (`DELETE /api/projects/{slug}/containers`) — there is no cross-project clean-up button;
-  the daemon-wide `DELETE /api/containers` endpoint still exists but nothing in the
-  dashboard links to it, since a single click there could silently remove another
-  project's kept containers.
+It shows the workflows in the project's `.cloche/*.cloche` files and the ones its installed
+modules export; built-in workflows are not listed. Contents are read from the working tree.
+Revisions are the last commit that changed each file, marked **+ uncommitted changes** when the
+file differs from it, or **not committed**. Tabs are in the order the files were added to git.
 
-### Ledger
+A file that is missing, cannot be parsed, or links outside the project (or module) directory is
+named, with what to do about it, instead of being shown.
 
-The **Ledger** entry in the Tools menu (or pressing `l`) opens a per-project overlay
-summarizing outcomes across every attempt, from `GET /api/projects/{slug}/ledger`:
+**Results by revision** opens Trends for the project and workflow. Trends lists only workflows
+that have runs, and shows all workflows for one that has none.
 
-- **Summary** — mean attempts to success, mean tokens per succeeded task, and the
-  latest day's pass rate, plus a day-by-day pass-rate table.
-- **Prompt revisions** — for each prompt file used by an agent step (`prompt =
-  file("...")` in the workflow DSL), its outcome stats broken out by git revision
-  (newest first, from `git log --follow`), and a before/after comparison for the most
-  recent edit that has recorded attempts.
-- **Requirements** — standing requirements (from `.cloche/intent/`) cross-referenced
-  with the tasks whose steps ran with them injected, and the reverse index (task →
-  requirement IDs).
-
-The prompt-file resolution and git-revision lookups live in `internal/promptrev`
-(`ResolveFile` parses the `file("...")` reference; `GitRevision`/`GitRevisionAt` return the
-commit that last touched the file, or empty when unknown).
-
-Attribution of an attempt to a prompt revision is recorded at step-dispatch time
-(`host.Executor.recordPromptRevisionKV` and its `grpc.DaemonExecutor` counterpart for
-container steps), keyed by the resolved prompt file and the git commit that last
-touched it as of dispatch. Attempts that predate this recording are backfilled once by
-a bounded-parallelism background job at daemon start
-(`sqlite.Store.RunLedgerPromptRevisionBackfill`, gated via `_migrations` so it resumes
-across restarts instead of redoing finished projects) rather than on this request path;
-while that sweep hasn't reached a project yet, the response reports what's recorded so
-far plus `backfill_pending: true` instead of blocking. Per-file `git log --follow`
-history is cached keyed on the repo's current HEAD (`promptrev.HistoryCache`), so a
-request only ever shells out again after a new commit. Escape or `l` closes the overlay.
+Retained containers are managed on the System page.
 
 ---
 
@@ -392,8 +368,8 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/projects` — per-project health, active-run count, attention count
   (`attention_count`/`attention_computed_at`, read from the background attention cache —
   see `internal/attention.Cache` — rather than computed per request), and `loop_running`/
-  `latest_run_at` (used by the tab bar's fold rule and the "/" landing-project fallback).
-  Also includes the synthetic `system` project (see Tab bar above) once any project-less
+  `latest_run_at`.
+  Also includes the synthetic `_system` project (see Project pages above) once any project-less
   task or run exists; omitted otherwise, and always omitted when the request passes
   `?project=`. `repositories: [{name, path}]` lists every `[[repositories]]` entry declared
   for the project (omitted for a legacy project); the console only renders the repo
@@ -420,10 +396,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `POST /api/projects/{name}/attention/mute` — mutes a "Needs you" item by its `key`
   (see `GET .../tasks/stack`'s `needs_you[].key`); currently only meaningful for
   `builtin-failures` items.
-- `GET /api/projects/{name}/loop/status`, `POST /loop/stop`, `POST /trigger` — loop control.
-- `GET /api/projects/{name}/loop/occupancy`, `GET /api/projects/occupancy` — concurrency
-  slots and queue depth, per-project and all-projects.
-- `GET /api/projects/{name}/usage` — token burn rate and 24h totals.
+- `POST /api/projects/{name}/trigger` — starts the project's orchestration loop.
 - `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` — run detail (steps, child runs,
   container state, per-agent token totals, `container_starts` start-up timings, prompt file/git revision) and live SSE log
   streaming.
@@ -435,18 +408,11 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/attempts/{id}/stream`, `GET /api/attempts/{id}/logs` — SSE streaming and
   paginated log lines across an attempt's host run and any spawned child runs.
 - `GET /api/activity` — the activity ticker/stream (see Foot bar above), filtered by
-  `?project=<slug>` (all projects when omitted; `system` for just the synthetic System
+  `?project=<slug>` (all projects when omitted; `_system` for just the synthetic System
   project) and `?failures_only=1`, paged via `?before=<cursor>&limit=<n>`.
-- `GET /api/projects/{name}/intent/...` — intent requirements, domains, and scan control.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
-  workflow structure and step content for the Workflows view's DAG and drawer.
-- `GET /api/projects/{name}/containers`, `DELETE .../containers`, `DELETE /api/runs/{id}/container` —
-  per-task retained-container listing (with size/age), project-scoped clean-up, and
-  per-container delete for the Containers view.
-- `GET /api/projects/{name}/ledger` — pass rate over time, mean attempts/tokens to
-  success, per-prompt-file revision outcomes, and requirement-injection
-  cross-references (see Ledger above); `backfill_pending: true` while the historical
-  prompt-revision backfill hasn't reached this project yet.
+  workflow structure and step content.
+- `DELETE /api/runs/{id}/container` — deletes the retained container of one run.
 
 These are unchanged by the console-shell rework; only the HTML pages that used to render
 around them were replaced.

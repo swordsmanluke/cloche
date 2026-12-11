@@ -66,38 +66,12 @@ type RunStore interface {
 	GetAttempt(ctx context.Context, id string) (*domain.Attempt, error)
 	ListAttempts(ctx context.Context, taskID string) ([]*domain.Attempt, error)
 	FailStaleAttempts(ctx context.Context) (int64, error)
-	// ListContextKVForProject returns every context_kv row belonging to an
-	// attempt of projectDir, for cross-attempt aggregation (the ledger
-	// view's prompt-revision and requirement-injection tables).
-	ListContextKVForProject(ctx context.Context, projectDir string) ([]ContextKVRow, error)
-	// AttemptTokenTotals returns total (input+output) token usage per
-	// attempt for projectDir, summed across every run tied to that attempt.
-	AttemptTokenTotals(ctx context.Context, projectDir string) (map[string]int64, error)
-}
-
-// ContextKVRow is one row of the per-attempt context KV store, returned by
-// ListContextKVForProject for cross-attempt aggregation.
-type ContextKVRow struct {
-	TaskID    string
-	AttemptID string
-	RunID     string
-	Key       string
-	Value     string
 }
 
 // ProjectMigrator is an optional interface that a RunStore may implement
 // to perform per-project data migrations (e.g., moving log files to v2 layout).
 type ProjectMigrator interface {
 	MigrateProjectLogs(projectDir string) error
-}
-
-// LedgerBackfillStatus is an optional interface a RunStore may implement to
-// report whether the one-time historical prompt-revision backfill (see
-// internal/adapters/sqlite/ledger_backfill.go) has finished for a project.
-// The ledger handler uses this to surface a backfill_pending flag instead of
-// running the backfill itself on a request path.
-type LedgerBackfillStatus interface {
-	LedgerBackfillPending(ctx context.Context, projectDir string) (bool, error)
 }
 
 // RunHistoryProbe is an optional interface that a RunStore may implement to
@@ -234,6 +208,47 @@ type PollStore interface {
 // .cloche/ directory are not touched. Returns the number of runs deleted.
 type ProjectPurger interface {
 	PurgeProject(ctx context.Context, projectDir string) (int64, error)
+}
+
+// FinishedRunQuery selects finished runs across every project for the Status
+// page's Recent panel.
+type FinishedRunQuery struct {
+	// FailedOnly restricts the list to runs in the failed state.
+	FailedOnly bool
+	// BeforeMs and BeforeID, when BeforeMs is non-zero, resume strictly after
+	// the (completed-at unix ms, run ID) cursor in newest-first order.
+	BeforeMs int64
+	BeforeID string
+	Limit    int
+}
+
+// FinishedRunStore is an optional interface a RunStore may implement to back
+// the Recent runs API (web handler_recent_runs.go).
+type FinishedRunStore interface {
+	// ListFinishedRuns returns top-level terminal runs (the same set as
+	// ListDoneRunsByProject, across all projects), newest completed first,
+	// ties broken by run ID descending.
+	ListFinishedRuns(ctx context.Context, q FinishedRunQuery) ([]*domain.Run, error)
+	// CountFinishedSince counts finished runs completed strictly after
+	// sinceMs (unix ms) and how many of them failed.
+	CountFinishedSince(ctx context.Context, sinceMs int64) (finished, failed int, err error)
+}
+
+// HistoryStore reads the recorded engine and host samples.
+type HistoryStore interface {
+	// Samples returns the samples taken in [from, to), oldest first.
+	Samples(ctx context.Context, from, to time.Time) ([]domain.HistorySample, error)
+	// CollectingSince is when collection started; zero when it never did.
+	CollectingSince(ctx context.Context) (time.Time, error)
+}
+
+// HistoryRecorder writes the engine and host samples (see internal/history).
+type HistoryRecorder interface {
+	// StartCollecting records when collection started; later calls keep the first.
+	StartCollecting(ctx context.Context, at time.Time) error
+	SaveSample(ctx context.Context, sample domain.HistorySample) error
+	// DeleteSamplesBefore drops the samples taken before t.
+	DeleteSamplesBefore(ctx context.Context, t time.Time) error
 }
 
 // StepSeedStore records what a host run's `repos` workflow steps seeded their

@@ -1052,10 +1052,8 @@ This line is omitted if no usage data exists for the task.
 
 ### Token Usage in the Web Dashboard
 
-The console shell's tab bar shows a **Burn** instrument for the active project — the
-combined tokens/hour across agents over the last hour, from
-`GET /api/projects/{name}/usage`, which also returns per-agent burn rate and 24h
-totals for scripting or a future detail pane.
+The Status page's engine strip shows the burn rate. For scripting, use the `GetUsage`
+gRPC endpoint below.
 
 ### `GetUsage` gRPC Endpoint
 
@@ -1447,7 +1445,7 @@ task the automatic post-task intent-scan trigger creates) — it isn't a user-fa
 item, just marked so it isn't mistaken for one — or `-` otherwise.
 With `--runs`: workflow ID, workflow, state, type, origin, task ID, title, error. Type is
 `host` or `container`. Origin is `user` for a run dispatched by an explicit request
-(`cloche run`/`resume`, `cloche intent scan`, `POST /api/projects/{name}/intent/scan`) or `auto`
+(`cloche run`/`resume`, `cloche intent scan`) or `auto`
 for one dispatched by the orchestration loop or an automated trigger (e.g. the post-task
 intent-scan trigger), with `(built-in)` appended when the workflow itself is built-in.
 
@@ -2339,8 +2337,8 @@ for the design rationale.
 ### `[attention]`
 
 Controls the thresholds used to derive the "Needs you" set shown by `cloche status`
-(see above), the `/api/projects`, `/api/projects/{slug}/attention`, and
-`/api/projects/occupancy` dashboard endpoints, and the daemon's `GetAttention` RPC.
+(see above), the `/api/projects` and `/api/projects/{slug}/attention` dashboard endpoints,
+and the daemon's `GetAttention` RPC.
 See `internal/attention` for the derivation logic.
 
 Per-project thresholds go in a project's `.cloche/config.toml`:

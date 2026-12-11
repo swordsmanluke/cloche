@@ -1,0 +1,43 @@
+{{/* The site header, project header and tab row shared by the project pages. */}}
+{{define "project-head"}}
+<div class="rd pp-top">
+    {{template "header" .Nav}}
+    <div class="pp-head">
+        <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="/system">System</a> <span aria-hidden="true">/</span>
+            <a href="/{{.Slug}}"{{if eq .Tab "tasks"}} aria-current="page"{{end}}>{{.Slug}}</a>
+        </nav>
+        <div class="pp-title">
+            <h1>{{.Name}}</h1>
+            {{if .Dir}}
+            <span class="pill {{if .Running}}p-ok{{else}}p-warn{{end}}" id="pp-loop-pill"><span class="sr-only">Loop </span>{{if .Running}}Running{{else}}Stopped{{end}}</span>
+            <form method="post" action="/system/projects/{{.Slug}}/loop" id="pp-loop-form">
+                <input type="hidden" name="action" value="{{if .Running}}stop{{else}}start{{end}}">
+                <input type="hidden" name="return" value="project">
+                <input type="hidden" name="tab" value="{{.Tab}}">
+                <button type="submit" class="btn" id="pp-loop-button">{{if .Running}}Stop loop{{else}}Start loop{{end}}</button>
+            </form>
+            <button type="button" class="btn pp-remove" id="pp-remove" aria-haspopup="dialog">Remove project</button>
+            {{end}}
+        </div>
+        {{if .Dir}}<p class="mono pp-dir">{{.Dir}}</p>{{else}}<p class="pp-dir">Runs that belong to no project.</p>{{end}}
+        <p class="pp-error" id="pp-error" role="alert"{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+        {{if .Tabs}}
+        <nav class="pp-tabs" aria-label="Project">
+            {{range .Tabs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}} <span class="pp-count" id="pp-count-{{.Key}}">{{.Count}}</span></a>{{end}}
+        </nav>
+        {{end}}
+    </div>
+    {{if .Dir}}
+    <dialog class="pp-dialog" id="pp-remove-dialog" aria-labelledby="pp-remove-title" data-url="/api/projects/{{.Slug}}">
+        <h2 id="pp-remove-title">Remove {{.Name}}?</h2>
+        <p>This permanently deletes the daemon's records of every run, task and log of <b>{{.Name}}</b>. Files in <span class="mono">{{.Dir}}</span> are not touched. The project reappears if you run something there again.</p>
+        <p class="pp-error" id="pp-remove-error" role="alert" hidden></p>
+        <div class="pp-dialog-actions">
+            <button type="button" class="btn" id="pp-remove-cancel" autofocus>Cancel</button>
+            <button type="button" class="btn pp-danger" id="pp-remove-confirm">Remove {{.Name}}</button>
+        </div>
+    </dialog>
+    {{end}}
+</div>
+{{end}}

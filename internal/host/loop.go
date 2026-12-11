@@ -158,6 +158,9 @@ type Loop struct {
 	lastTasks           []Task                    // most recently fetched tasks
 	taskRuns            map[string]TaskAssignment // task ID -> assignment info
 	queuedSince         map[string]time.Time      // task ID -> time first observed open+unassigned; guarded by dedupMu
+	slotWaiting         map[string]time.Time      // pickable task ID -> first seen waiting (see slot_history.go); guarded by dedupMu
+	pickedSince         time.Time                 // when the last picked task started waiting; loop goroutine only
+	onSlotWait          func(limit int, wait time.Duration)
 }
 
 // NewLoop creates an orchestration loop using a single run function. Internally
@@ -470,9 +473,19 @@ func (l *Loop) runPhased() {
 
 			// Runs that finished polling and are just waiting to resume take
 			// priority over brand-new task launches.
-			if inFlight < l.config.MaxConcurrent && l.pollCoord != nil && l.pollCoord.grantNextResume(l.config.ProjectDir) {
-				inFlight++
-				continue
+			if inFlight < l.config.MaxConcurrent && l.pollCoord != nil {
+				// Only this loop grants its resumes, so the oldest pending
+				// one is the one granted.
+				pending := l.pollCoord.PendingResumes(l.config.ProjectDir)
+				if l.pollCoord.grantNextResume(l.config.ProjectDir) {
+					var since time.Time
+					if len(pending) > 0 {
+						since = pending[0].QueuedAt
+					}
+					l.slotGranted(since)
+					inFlight++
+					continue
+				}
 			}
 
 			// Check how many host runs are active for this project.
@@ -543,6 +556,9 @@ func (l *Loop) runPhased() {
 				if claim != nil && claim.Title != "" {
 					taskTitle = claim.Title
 				}
+				if err := RecordTaskEvent(l.config.ProjectDir, TaskEvent{TaskID: taskID, Kind: TaskEventClaimed, Source: TaskEventSourceLoop}); err != nil {
+					log.Printf("orchestration loop: recording claim of task %s: %v", taskID, err)
+				}
 			}
 
 			// Create an Attempt record for this loop iteration.
@@ -566,6 +582,10 @@ func (l *Loop) runPhased() {
 
 			if tracked && baseErr == nil {
 				baseErr = l.storeBaseBranch(taskID, baseBranch)
+			}
+
+			if baseErr == nil {
+				l.slotGranted(l.pickedSince)
 			}
 
 			// Launch main in a goroutine.
@@ -897,6 +917,8 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 			delete(l.dedup, id)
 		}
 	}
+	l.observeTasksLocked(tasks, now)
+	l.pickedSince = time.Time{}
 
 	ordered := make([]Task, 0, len(tasks))
 	for _, task := range tasks {
@@ -928,6 +950,8 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 			continue
 		}
 		l.dedup[task.ID] = now
+		l.pickedSince = l.slotWaiting[task.ID]
+		delete(l.slotWaiting, task.ID)
 		l.taskLabels.Store(task.ID, append([]string(nil), task.Labels...))
 		l.taskBaseFields.Store(task.ID, task.BaseBranch)
 		log.Printf("orchestration loop: assigned task %s for %s", task.ID, l.config.ProjectDir)

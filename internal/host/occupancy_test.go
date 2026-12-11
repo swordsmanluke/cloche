@@ -48,7 +48,7 @@ func noopMain(ctx context.Context, projectDir, taskID, taskTitle, attemptID stri
 // TestLoop_Occupancy verifies that a loop reports busy slots (from in-flight
 // host runs), capacity-queued tasks (open but not yet assigned), and
 // asynchronously-driven polls (parked runs, not holding a slot) — the data
-// backing the GetLoopOccupancy RPC / GET .../loop/occupancy endpoint.
+// backing the GetLoopOccupancy RPC.
 func TestLoop_Occupancy(t *testing.T) {
 	now := time.Now()
 	runningRun := &domain.Run{

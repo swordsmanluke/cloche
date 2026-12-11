@@ -27,7 +27,7 @@ func runGitForPromptRevisionTest(t *testing.T, dir string, args ...string) strin
 // TestExecutor_AgentStep_RecordsPromptRevisionKV verifies that dispatching an
 // agent step whose prompt config is a file("...") reference records both the
 // resolved prompt file path and the git commit that last touched it, under
-// the ledger's "<workflow>:<step>:prompt_file"/"prompt_rev" KV keys.
+// the "<workflow>:<step>:prompt_file"/"prompt_rev" KV keys.
 func TestExecutor_AgentStep_RecordsPromptRevisionKV(t *testing.T) {
 	tmpDir := t.TempDir()
 	outputDir := filepath.Join(tmpDir, "output")

@@ -16,7 +16,7 @@ import (
 // TestSystemProjectTab covers the "system" pseudo-project (see
 // SystemProjectSlug): user-initiated tasks/runs created outside a
 // registered project (ProjectDir "") must still surface in the console —
-// the tab bar, the task stack, and the run detail view — rather than being
+// the project list, the task stack, and the run detail view — rather than being
 // silently invisible.
 func TestSystemProjectTab(t *testing.T) {
 	h, store := setupHandler(t)
@@ -80,14 +80,15 @@ func TestSystemProjectTab(t *testing.T) {
 	})
 
 	t.Run("resolveProjectDir does not 404 on the system slug", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/system", nil)
+		req := httptest.NewRequest("GET", "/_system/user-6ve8", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Contains(t, w.Body.String(), `data-project-slug="_system"`)
 	})
 
 	t.Run("task stack lists the task", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/projects/system/tasks/stack", nil)
+		req := httptest.NewRequest("GET", "/api/projects/_system/tasks/stack", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code)
@@ -113,18 +114,6 @@ func TestSystemProjectTab(t *testing.T) {
 		assert.Equal(t, "user-6ve8", detail.TaskID)
 	})
 
-	t.Run("loop status reports not running, no orchestration loop", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/projects/system/loop/status", nil)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		require.Equal(t, http.StatusOK, w.Code)
-
-		var body struct {
-			Running bool `json:"running"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-		assert.False(t, body.Running)
-	})
 }
 
 // TestSystemProjectTab_AbsentWithoutProjectlessRows confirms the system tab

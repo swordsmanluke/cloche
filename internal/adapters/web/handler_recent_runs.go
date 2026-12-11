@@ -1,0 +1,217 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
+
+const (
+	recentRunsDefaultLimit = 25
+	recentRunsMaxLimit     = 100
+)
+
+// recentRun is one finished run in the Status page's Recent panel. The JSON
+// shape is what static/status-recent.js renders.
+type recentRun struct {
+	ID          string `json:"id"` // task ID, or the run ID for a run with no task
+	RunID       string `json:"runId"`
+	Title       string `json:"title"`
+	Project     string `json:"project"`
+	ProjectSlug string `json:"projectSlug,omitempty"` // names the project page
+	Workflow    string `json:"workflow"`
+	Outcome     string `json:"outcome"` // passed | failed | cancelled
+	Note        string `json:"note"`
+	Attempts    int    `json:"attempts"`
+	DurationS   int    `json:"durationSec"`
+	Tokens      int64  `json:"tokens"`
+	FinishedAt  string `json:"finishedAt"`
+}
+
+// recentRunsSince holds the header counts for ?since=.
+type recentRunsSince struct {
+	Finished int `json:"finished"`
+	Failed   int `json:"failed"`
+}
+
+// recentRunsResponse is the payload for GET /api/recent-runs.
+type recentRunsResponse struct {
+	Runs []recentRun `json:"runs"`
+	// Cursor, when set, is the ?before= value that loads the next older page.
+	Cursor string `json:"cursor,omitempty"`
+	// Since is present only when ?since= was given.
+	Since *recentRunsSince `json:"since,omitempty"`
+}
+
+func recentCursor(r *domain.Run) string {
+	return strconv.FormatInt(r.CompletedAt.UnixMilli(), 10) + "_" + r.ID
+}
+
+func parseRecentCursor(s string) (ms int64, id string, ok bool) {
+	msStr, id, found := strings.Cut(s, "_")
+	ms, err := strconv.ParseInt(msStr, 10, 64)
+	return ms, id, found && err == nil && ms > 0
+}
+
+// handleAPIRecentRuns serves GET /api/recent-runs: finished runs across all
+// projects, newest first. Query: failed=1 (failed runs only), before=<cursor>
+// and limit=<n> (paging back), since=<RFC3339 last visit> (adds the counts of
+// runs finished, and failed, after that time — over all runs, not just the
+// page or the failed filter).
+func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	w.Header().Set("Content-Type", "application/json")
+	fail := func(code int, msg string) {
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	}
+
+	fs, ok := h.store.(ports.FinishedRunStore)
+	if !ok {
+		fail(http.StatusNotImplemented, "recent runs are not supported by this store")
+		return
+	}
+
+	limit := recentRunsDefaultLimit
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
+		limit = min(n, recentRunsMaxLimit)
+	}
+	fq := ports.FinishedRunQuery{FailedOnly: q.Get("failed") == "1", Limit: limit + 1}
+	if raw := q.Get("before"); raw != "" {
+		ms, id, ok := parseRecentCursor(raw)
+		if !ok {
+			fail(http.StatusBadRequest, "invalid before cursor")
+			return
+		}
+		fq.BeforeMs, fq.BeforeID = ms, id
+	}
+	var sinceMs int64
+	if raw := q.Get("since"); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			fail(http.StatusBadRequest, "since must be an RFC3339 time")
+			return
+		}
+		sinceMs = t.UnixMilli()
+	}
+
+	ctx := r.Context()
+	runs, err := fs.ListFinishedRuns(ctx, fq)
+	if err != nil {
+		fail(http.StatusInternalServerError, fmt.Sprintf("failed to list finished runs: %v", err))
+		return
+	}
+	resp := recentRunsResponse{Runs: []recentRun{}}
+	if len(runs) > limit {
+		runs = runs[:limit]
+		resp.Cursor = recentCursor(runs[limit-1])
+	}
+	if sinceMs != 0 {
+		finished, failed, err := fs.CountFinishedSince(ctx, sinceMs)
+		if err != nil {
+			fail(http.StatusInternalServerError, fmt.Sprintf("failed to count finished runs: %v", err))
+			return
+		}
+		resp.Since = &recentRunsSince{Finished: finished, Failed: failed}
+	}
+
+	tasks := map[string]*domain.Task{}
+	if h.taskStore != nil {
+		var ids []string
+		for _, run := range runs {
+			if run.TaskID != "" {
+				ids = append(ids, run.TaskID)
+			}
+		}
+		if len(ids) > 0 {
+			if ts, err := h.taskStore.ListTasksByIDs(ctx, ids); err == nil {
+				for _, t := range ts {
+					tasks[t.ID] = t
+				}
+			}
+		}
+	}
+	_, slugs, err := h.systemProjectDirs(ctx)
+	if err != nil {
+		log.Printf("web: recent runs: %v", err) // rows lose their project links
+	}
+	for _, run := range runs {
+		var steps []*domain.StepExecution
+		if h.captures != nil {
+			steps, _ = h.captures.GetCaptures(ctx, run.ID)
+		}
+		row := buildRecentRun(run, tasks[run.TaskID], steps)
+		row.ProjectSlug = slugs[run.ProjectDir]
+		resp.Runs = append(resp.Runs, row)
+	}
+	json.NewEncoder(w).Encode(resp)
+}
+
+func buildRecentRun(run *domain.Run, task *domain.Task, steps []*domain.StepExecution) recentRun {
+	out := recentRun{
+		ID: run.TaskID, RunID: run.ID, Title: run.TaskTitle,
+		Project: projectLabels([]string{run.ProjectDir})[run.ProjectDir], Workflow: run.WorkflowName,
+		Attempts: 1, FinishedAt: run.CompletedAt.UTC().Format(time.RFC3339),
+	}
+	if out.ID == "" {
+		out.ID = run.ID
+	}
+	if task != nil && task.Title != "" {
+		out.Title = task.Title
+	}
+	if out.Title == "" {
+		out.Title = run.Title
+	}
+	if out.Title == "" {
+		out.Title = out.ID
+	}
+	if d := run.CompletedAt.Sub(run.StartedAt); d > 0 {
+		out.DurationS = int(d.Seconds())
+	}
+	var failing string
+	for _, s := range steps {
+		if s.Usage != nil {
+			out.Tokens += s.Usage.InputTokens + s.Usage.OutputTokens
+		}
+		if !s.Skipped && s.Result != "" && s.Result != "success" {
+			failing = s.StepName
+		}
+	}
+
+	retrying := false
+	if task != nil && run.AttemptID != "" {
+		for i, a := range task.Attempts {
+			if a.ID == run.AttemptID {
+				out.Attempts = i + 1
+				retrying = i+1 < len(task.Attempts) && task.Attempts[len(task.Attempts)-1].Result == domain.AttemptResultRunning
+			}
+		}
+	}
+
+	switch run.State {
+	case domain.RunStateSucceeded:
+		out.Outcome = "passed"
+		if out.Attempts > 1 {
+			out.Note = "on the retry"
+		}
+	case domain.RunStateCancelled:
+		out.Outcome = "cancelled"
+		out.Note = "cancelled"
+	default:
+		out.Outcome = "failed"
+		switch {
+		case retrying:
+			out.Note = fmt.Sprintf("attempt %d · retrying now", out.Attempts)
+		case failing != "":
+			out.Note = "at " + run.WorkflowName + " > " + failing
+		}
+	}
+	return out
+}

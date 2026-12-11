@@ -706,7 +706,7 @@ func intentScanCommand(args []string, w io.Writer) error {
 // intentScanWithClient does the actual RunWorkflow dispatch, split out from
 // intentScanCommand so it can be tested against a fake ClocheServiceClient
 // without dialing a real daemon. It then waits for the run to finish and
-// prints the same collection summary the Requirements view shows, so a
+// prints the collection summary, so a
 // foreground `cloche intent scan` gives useful feedback instead of just a
 // run ID.
 func intentScanWithClient(ctx context.Context, client pb.ClocheServiceClient, args []string, w io.Writer) error {
@@ -816,7 +816,7 @@ func loadScanStats(projectDir string) (intent.ScanStats, error) {
 }
 
 // formatScanSummaryLine formats a ScanStats as the aggregate summary shown
-// by `cloche intent scan` and the Requirements view's meta line: total docs,
+// by `cloche intent scan`: total docs,
 // commits, and runs/transcripts collected across however many repos were
 // scanned, plus a warning for any configured repo that contributed nothing.
 func formatScanSummaryLine(stats intent.ScanStats) string {

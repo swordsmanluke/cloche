@@ -124,8 +124,7 @@ type Collection struct {
 	// Stats records what this pass collected, per repo (root plus every
 	// configured [[repositories]] entry), for callers that persist it as
 	// ScanState.LastScanStats and report it (collect-sources' per-repo log
-	// lines, `cloche intent scan`'s summary, the Requirements view's meta
-	// line).
+	// lines, `cloche intent scan`'s summary).
 	Stats intent.ScanStats
 }
 

@@ -1,0 +1,549 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
+
+// Verdicts of a change's before/after comparison.
+const (
+	VerdictBetter        = "better"
+	VerdictNoClearChange = "no clear change yet"
+)
+
+// TrendsQuery is what the pickers select. Project and Workflow are empty for
+// "all"; Days is 7, 30 or 90.
+type TrendsQuery struct {
+	Project  string
+	Workflow string
+	Days     int
+}
+
+// TrendsKPIs holds each KPI for the period and for the period before it.
+type TrendsKPIs struct {
+	PassRate, PassRatePrev                   float64 // 0..1
+	AttemptsPerPassed, AttemptsPerPassedPrev float64 // 0 when nothing passed
+	MedianDuration, MedianDurationPrev       time.Duration
+	TokensPerPassed, TokensPerPassedPrev     int // 0 when nothing passed
+}
+
+// TrendsDay is the pass rate of one day (0..1).
+type TrendsDay struct {
+	Date     time.Time
+	PassRate float64
+	NoData   bool // no run finished that day; the chart leaves the day out of the line
+}
+
+// TrendsChange is one edit of a prompt, script or workflow file and how the
+// seven days before and after it compare.
+type TrendsChange struct {
+	File, OldRev, NewRev          string
+	At                            time.Time
+	PassBefore, PassAfter         float64 // 0..1
+	AttemptsBefore, AttemptsAfter float64
+	TasksBefore, TasksAfter       int
+	Verdict                       string // VerdictBetter or VerdictNoClearChange
+}
+
+// TrendsData is everything the Trends page draws.
+type TrendsData struct {
+	// Sample is true while the numbers are not from real runs; the page then
+	// shows the "Sample data" pill.
+	Sample    bool
+	Projects  []string // picker options besides "All projects"
+	Workflows []string // picker options besides "All workflows"
+	KPIs      TrendsKPIs
+	Days      []TrendsDay // oldest first, one per day of the period
+	Changes   []TrendsChange
+
+	// The lower sections. An empty slice or nil pointer means there is no
+	// history for that section, and the page shows its empty state.
+	Steps    []TrendsStep
+	Agents   []TrendsAgent
+	Capacity *TrendsCapacity
+	Host     *TrendsHost
+	// CollectingSince is when the engine and host history started; zero when
+	// unknown. The empty states of those two sections name it.
+	CollectingSince time.Time
+}
+
+// TrendsPoint is one day of a series.
+type TrendsPoint struct {
+	Value  float64
+	NoData bool // nothing recorded that day; the chart leaves it out of the line
+}
+
+// TrendsStep is how one step of one workflow did in the period.
+type TrendsStep struct {
+	Workflow, Name     string
+	Median, MedianPrev time.Duration // MedianPrev is 0 when it did not run before
+	Trend              []TrendsPoint // median seconds per day, oldest first
+	FailureRate        float64       // 0..1
+	Tokens             int           // 0 when the step used none
+}
+
+// TrendsAgent is one agent's tokens per passed task, one point per day of
+// TrendsData.Days.
+type TrendsAgent struct {
+	Name   string
+	Tokens []TrendsPoint
+}
+
+// TrendsCapacity is the engine's load over the period. The series are daily,
+// oldest first.
+type TrendsCapacity struct {
+	SlotLimit    int
+	SlotsAlert   int           // threshold of the slots chart; 0 means SlotLimit
+	QueueAlert   int           // threshold of the queue chart; 0 means SlotLimit
+	SlotsBusy    []TrendsPoint // daily average
+	SlotsAverage float64
+	SlotsAtLimit float64       // share of the time every slot was busy, 0..1
+	QueuePeaks   []TrendsPoint // daily peak
+	QueuePeak    int
+	QueueAverage float64
+	Waits        []TrendsPoint // daily median wait, seconds
+	WaitMedian   time.Duration
+	WaitLongest  time.Duration
+	WaitAlert    time.Duration
+}
+
+// TrendsHost is the machine's health over the period. The series are daily,
+// oldest first; disk, CPU and memory are percentages.
+type TrendsHost struct {
+	Disk, CPU, Memory, Load []TrendsPoint
+
+	DiskNow, MemoryNow   int     // percent used now
+	CPUAverage, CPUPeak  int     // percent
+	LoadAverage, LoadMax float64 // load average
+
+	DiskAlert, CPUAlert, MemoryAlert int     // percent
+	LoadAlert                        float64 // default: the CPU core count
+}
+
+// TrendsProvider supplies the Trends page data. Without WithTrendsProvider the
+// handler uses sampleTrends (see trends_sample.go).
+type TrendsProvider interface {
+	Trends(ctx context.Context, q TrendsQuery) TrendsData
+}
+
+// WithTrendsProvider overrides the Trends page data source.
+func WithTrendsProvider(p TrendsProvider) HandlerOption {
+	return func(h *Handler) { h.trends = p }
+}
+
+// WithHistoryStore overrides where the engine and host samples are read from.
+func WithHistoryStore(s ports.HistoryStore) HandlerOption {
+	return func(h *Handler) { h.samples = s }
+}
+
+// ---- view model ----
+
+type trendsKPIView struct {
+	Label, Value, Compare, Class string // Class: kpi-good, kpi-bad or kpi-flat
+	Arrow                        string // decorative; the words carry the meaning
+}
+
+type trendsPick struct {
+	Label   string
+	Value   string
+	Pressed bool
+}
+
+type trendsPicker struct {
+	Name    string // query parameter
+	Label   string
+	Hidden  [][2]string // the other pickers' current values, kept on submit
+	Options []trendsPick
+}
+
+type trendsChangeView struct {
+	File, Revs, Date            string
+	Pass, Verdict, VerdictClass string
+	Attempts, Tasks             string
+}
+
+type chartPoint struct{ X, Y string }
+
+type chartTick struct{ X, Y, GY, Label, Anchor string } // GY: the gridline height of a Y tick
+
+type chartMarker struct {
+	X, LabelX, LabelY, Text, Anchor string
+}
+
+type trendsChartView struct {
+	W, H                       int
+	Label                      string
+	Points                     string
+	Dots                       []chartPoint
+	YTicks                     []chartTick
+	XTicks                     []chartTick
+	Markers                    []chartMarker
+	PlotL, PlotR, PlotT, PlotB string
+}
+
+type trendsView struct {
+	Title         string
+	Sample        bool
+	PeriodLabel   string
+	Pickers       []trendsPicker
+	HeaderPickers bool // the Status header's Project and Group-by pickers; never set here
+	KPIs          []trendsKPIView
+	Chart         trendsChartView
+	Changes       []trendsChangeView
+	NextHref      string // empty-table next action; empty when there is none
+	NextLabel     string
+	Lower         trendsLowerView
+	// SampleNote and its link are the empty-history next action, shown with the pill.
+	SampleNote, SampleHref, SampleLabel string
+}
+
+func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
+	p := h.trends
+	if p == nil {
+		p = liveTrends{store: h.store, captures: h.captures, history: h.history,
+			samples: h.samples, hosts: h.thresholds.host(h.engineCfg.DiskAlertPercent, 0), limits: h.thresholds,
+			fallback: sampleTrends{diskAlert: h.engineCfg.DiskAlertPercent, limits: h.thresholds}}
+	}
+	q := parseTrendsQuery(r.URL.Query())
+	data := p.Trends(r.Context(), q)
+	// The option lists come from the data, so an unknown project or workflow in
+	// the address is dropped (shown as "all") and the data read again.
+	if (q.Project != "" && !contains(data.Projects, q.Project)) || (q.Workflow != "" && !contains(data.Workflows, q.Workflow)) {
+		if !contains(data.Projects, q.Project) {
+			q.Project = ""
+		}
+		if !contains(data.Workflows, q.Workflow) {
+			q.Workflow = ""
+		}
+		data = p.Trends(r.Context(), q)
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.pages["trends"].ExecuteTemplate(w, "layout", buildTrendsView(q, data)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func parseTrendsQuery(v url.Values) TrendsQuery {
+	q := TrendsQuery{Project: v.Get("project"), Workflow: v.Get("workflow"), Days: 30}
+	switch n, _ := strconv.Atoi(v.Get("days")); n {
+	case 7, 30, 90:
+		q.Days = n
+	}
+	return q
+}
+
+func trendsPeriods() []int { return []int{7, 30, 90} }
+
+func buildTrendsView(q TrendsQuery, d TrendsData) trendsView {
+	v := trendsView{Title: "Trends", Sample: d.Sample}
+	if d.Sample {
+		v.SampleNote = "No finished runs yet, so these numbers are examples."
+		v.SampleHref, v.SampleLabel = "/system", "Review project loops to start some"
+	}
+
+	// Pickers. Each is its own GET form whose buttons set one parameter and
+	// carry the others as hidden inputs, so it works without JavaScript.
+	hidden := func(skip string) [][2]string {
+		var h [][2]string
+		if skip != "project" && q.Project != "" {
+			h = append(h, [2]string{"project", q.Project})
+		}
+		if skip != "workflow" && q.Workflow != "" {
+			h = append(h, [2]string{"workflow", q.Workflow})
+		}
+		if skip != "days" {
+			h = append(h, [2]string{"days", strconv.Itoa(q.Days)})
+		}
+		return h
+	}
+	proj := trendsPicker{Name: "project", Label: "Project", Hidden: hidden("project"),
+		Options: []trendsPick{{Label: "All projects", Pressed: q.Project == ""}}}
+	for _, n := range d.Projects {
+		proj.Options = append(proj.Options, trendsPick{Label: n, Value: n, Pressed: q.Project == n})
+	}
+	wf := trendsPicker{Name: "workflow", Label: "Workflow", Hidden: hidden("workflow"),
+		Options: []trendsPick{{Label: "All workflows", Pressed: q.Workflow == ""}}}
+	for _, n := range d.Workflows {
+		wf.Options = append(wf.Options, trendsPick{Label: n, Value: n, Pressed: q.Workflow == n})
+	}
+	per := trendsPicker{Name: "days", Label: "Period", Hidden: hidden("days")}
+	for _, n := range trendsPeriods() {
+		per.Options = append(per.Options, trendsPick{Label: fmt.Sprintf("%d days", n), Value: strconv.Itoa(n), Pressed: q.Days == n})
+	}
+	v.Pickers = []trendsPicker{proj, wf, per}
+
+	// Period label.
+	v.PeriodLabel = fmt.Sprintf("Last %d days, compared with the %d days before", q.Days, q.Days)
+	if len(d.Days) > 0 {
+		v.PeriodLabel = fmt.Sprintf("%s to %s, compared with the %d days before",
+			shortDate(d.Days[0].Date), shortDate(d.Days[len(d.Days)-1].Date), q.Days)
+	}
+
+	// KPI cards.
+	k := d.KPIs
+	period := fmt.Sprintf("in the %d days before", q.Days)
+	v.KPIs = []trendsKPIView{
+		kpiCard("Pass rate", pct(k.PassRate), pct(k.PassRatePrev), k.PassRate, k.PassRatePrev, true, true, period),
+		kpiCard("Attempts per passed task", dashZero(k.AttemptsPerPassed, fmt.Sprintf("%.1f", k.AttemptsPerPassed)),
+			dashZero(k.AttemptsPerPassedPrev, fmt.Sprintf("%.1f", k.AttemptsPerPassedPrev)), k.AttemptsPerPassed, k.AttemptsPerPassedPrev, false, false, ""),
+		kpiCard("Median task duration", durText(k.MedianDuration), durText(k.MedianDurationPrev),
+			k.MedianDuration.Seconds(), k.MedianDurationPrev.Seconds(), false, false, ""),
+		kpiCard("Tokens per passed task", tokText(k.TokensPerPassed), tokText(k.TokensPerPassedPrev),
+			float64(k.TokensPerPassed), float64(k.TokensPerPassedPrev), false, false, ""),
+	}
+
+	v.Chart = buildTrendsChart(q.Days, d)
+	v.Lower = buildTrendsLower(q, d)
+
+	for _, c := range d.Changes {
+		cls := "p-mute"
+		if c.Verdict == VerdictBetter {
+			cls = "p-ok"
+		}
+		v.Changes = append(v.Changes, trendsChangeView{
+			File: c.File, Revs: c.OldRev + " -> " + c.NewRev, Date: shortDate(c.At),
+			Pass:    pct(c.PassBefore) + " -> " + pct(c.PassAfter),
+			Verdict: c.Verdict, VerdictClass: cls,
+			Attempts: dashZero(c.AttemptsBefore, fmt.Sprintf("%.1f", c.AttemptsBefore)) + " -> " + dashZero(c.AttemptsAfter, fmt.Sprintf("%.1f", c.AttemptsAfter)),
+			Tasks:    fmt.Sprintf("%d and %d", c.TasksBefore, c.TasksAfter),
+		})
+	}
+	if len(v.Changes) == 0 && q.Days < 90 {
+		next := 30
+		if q.Days == 30 {
+			next = 90
+		}
+		nq := q
+		nq.Days = next
+		v.NextHref = "/trends?" + trendsValues(nq).Encode()
+		v.NextLabel = fmt.Sprintf("Show %d days", next)
+	}
+	return v
+}
+
+func trendsValues(q TrendsQuery) url.Values {
+	v := url.Values{}
+	if q.Project != "" {
+		v.Set("project", q.Project)
+	}
+	if q.Workflow != "" {
+		v.Set("workflow", q.Workflow)
+	}
+	v.Set("days", strconv.Itoa(q.Days))
+	return v
+}
+
+// kpiCard builds a card. higherIsBetter picks the good/bad class; the words
+// "up from" and "down from" state the direction either way. period, when set,
+// follows the previous value ("up from 71% in the 30 days before").
+func kpiCard(label, value, prevText string, now, prev float64, higherIsBetter, zeroOK bool, period string) trendsKPIView {
+	c := trendsKPIView{Label: label, Value: value, Class: "kpi-flat"}
+	if !zeroOK && (prev == 0 || now == 0) {
+		// Nothing to compare (no passes in one of the periods).
+		c.Compare = "no earlier value to compare"
+		if prev != 0 {
+			c.Compare = "was " + prevText + " in the period before"
+		}
+		return c
+	}
+	var word string
+	switch {
+	case math.Abs(now-prev) < 1e-9 || value == prevText:
+		word, c.Arrow = "same as", "="
+	case now > prev:
+		word, c.Arrow = "up from", "▲"
+		c.Class = goodBad(higherIsBetter)
+	default:
+		word, c.Arrow = "down from", "▼"
+		c.Class = goodBad(!higherIsBetter)
+	}
+	c.Compare = word + " " + prevText
+	if period != "" {
+		c.Compare += " " + period
+	}
+	return c
+}
+
+func goodBad(good bool) string {
+	if good {
+		return "kpi-good"
+	}
+	return "kpi-bad"
+}
+
+func pct(f float64) string { return fmt.Sprintf("%d%%", int(math.Round(f*100))) }
+
+// dashZero shows a dash for a value that has no meaning without a pass.
+func dashZero(f float64, s string) string {
+	if f == 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return "—"
+	}
+	return s
+}
+
+func durText(d time.Duration) string {
+	if d <= 0 {
+		return "—"
+	}
+	s := int(d.Round(time.Second).Seconds())
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm %02ds", s/60, s%60)
+	default:
+		return fmt.Sprintf("%dh %02dm", s/3600, s%3600/60)
+	}
+}
+
+func tokText(n int) string {
+	switch {
+	case n <= 0:
+		return "—"
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 1_000_000:
+		return fmt.Sprintf("%dk", int(math.Round(float64(n)/1000)))
+	default:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	}
+}
+
+func shortDate(t time.Time) string { return t.Format("Jan 2") }
+
+// ---- chart ----
+
+const (
+	chartW, chartH                 = 720, 300
+	chartL, chartR, chartT, chartB = 48, chartW - 16, 44, chartH - 32
+)
+
+func buildTrendsChart(days int, d TrendsData) trendsChartView {
+	c := trendsChartView{W: chartW, H: chartH,
+		PlotL: strconv.Itoa(chartL), PlotR: strconv.Itoa(chartR), PlotT: strconv.Itoa(chartT), PlotB: strconv.Itoa(chartB)}
+	n := len(d.Days)
+	y := func(v float64) float64 {
+		v = math.Max(0, math.Min(1, v))
+		return chartB - v*float64(chartB-chartT)
+	}
+	x := func(i float64) float64 {
+		if n < 2 {
+			return chartL
+		}
+		return chartL + i*float64(chartR-chartL)/float64(n-1)
+	}
+
+	for _, p := range []int{0, 25, 50, 75, 100} {
+		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(chartL - 8), Y: coord(y(float64(p)/100) + 4), GY: coord(y(float64(p) / 100)), Label: fmt.Sprintf("%d%%", p), Anchor: "end"})
+	}
+	hasData := false
+	for _, day := range d.Days {
+		hasData = hasData || !day.NoData
+	}
+	if n == 0 || !hasData {
+		c.Label = fmt.Sprintf("Pass rate by day, last %d days: no finished runs.", days)
+		return c
+	}
+	var pts []string
+	for i, day := range d.Days {
+		if day.NoData {
+			continue
+		}
+		px, py := coord(x(float64(i))), coord(y(day.PassRate))
+		pts = append(pts, px+","+py)
+		c.Dots = append(c.Dots, chartPoint{X: px, Y: py})
+	}
+	c.Points = strings.Join(pts, " ")
+	for _, i := range []int{0, (n - 1) / 2, n - 1} {
+		anchor := "middle"
+		if i == 0 {
+			anchor = "start"
+		} else if i == n-1 {
+			anchor = "end"
+		}
+		if n == 1 {
+			anchor = "middle"
+		}
+		c.XTicks = append(c.XTicks, chartTick{X: coord(x(float64(i))), Y: strconv.Itoa(chartH - 10), Label: shortDate(d.Days[i].Date), Anchor: anchor})
+		if n <= 2 {
+			break
+		}
+	}
+
+	// Markers at the edit's day; label heights alternate so near edits do not overlap.
+	first := d.Days[0].Date
+	chs := append([]TrendsChange(nil), d.Changes...)
+	sort.Slice(chs, func(i, j int) bool { return chs[i].At.Before(chs[j].At) })
+	var edits []string
+	for i, ch := range chs {
+		off := ch.At.Sub(first).Hours() / 24
+		if off < 0 || off > float64(n-1) {
+			continue
+		}
+		mx := x(off)
+		m := chartMarker{X: coord(mx), Text: ch.File + " edited", Anchor: "start", LabelX: coord(mx + 4), LabelY: strconv.Itoa(chartT - 8 - 14*(i%2))}
+		if mx > float64(chartW-190) {
+			m.Anchor, m.LabelX = "end", coord(mx-4)
+		}
+		c.Markers = append(c.Markers, m)
+		edits = append(edits, fmt.Sprintf("%s edited %s", ch.File, shortDate(ch.At)))
+	}
+
+	k := n / 3
+	if k > 7 {
+		k = 7
+	}
+	if k < 1 {
+		k = 1
+	}
+	a, b := avgPass(d.Days[:k]), avgPass(d.Days[n-k:])
+	var trend string
+	switch {
+	case b-a >= 0.02:
+		trend = fmt.Sprintf("rose from %s to %s", pct(a), pct(b))
+	case a-b >= 0.02:
+		trend = fmt.Sprintf("fell from %s to %s", pct(a), pct(b))
+	default:
+		trend = fmt.Sprintf("stayed near %s", pct(b))
+	}
+	c.Label = fmt.Sprintf("Pass rate by day, %s to %s: %s.", shortDate(d.Days[0].Date), shortDate(d.Days[n-1].Date), trend)
+	if len(edits) > 0 {
+		c.Label += " Dashed markers show edits: " + strings.Join(edits, ", ") + "."
+	}
+	return c
+}
+
+// avgPass averages the days that have data; 0 when none do.
+func avgPass(ds []TrendsDay) float64 {
+	var s float64
+	var n int
+	for _, d := range ds {
+		if !d.NoData {
+			s += d.PassRate
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return s / float64(n)
+}

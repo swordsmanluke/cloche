@@ -1,7 +1,7 @@
 // Unit tests for background-tab throttling (static/console.js
 // pauseBackgroundWork / resumeBackgroundWork, wired to the
 // 'visibilitychange' event): a hidden console tab must stop polling
-// (stack/ticker/instruments/projects), and showing it again must both
+// (stack/ticker/projects), and showing it again must both
 // restart those polls and immediately refresh once rather than waiting for
 // the next interval tick. Runs the real static/console-tabs.js +
 // static/console.js in a jsdom window against a stubbed fetch — no real
@@ -109,7 +109,7 @@ test('hiding the tab clears the background poll intervals', async () => {
 
     try {
         const before = active.size;
-        assert.ok(before > 0, 'boot should have started at least one poll interval (projects/stack/ticker/instruments)');
+        assert.ok(before > 0, 'boot should have started at least one poll interval (projects/stack/ticker)');
 
         setHidden(window, true);
         fireVisibilityChange(window);
