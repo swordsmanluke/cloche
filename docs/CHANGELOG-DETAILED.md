@@ -17,6 +17,49 @@
 - `50db20b` Added the BDD test plan and `features/group_binds` scenarios for group binds and bind settings.
 - `fc029023` Added `features/ask_user_park.feature` (steps pending) for the ask_user park-before-timeout fix.
 
+## v3.48.0 — 2026-12-11
+
+### Breaking
+
+- `7dafc6e` Claude auth is no longer copied from the host's `~/.claude`; the image carries `CLAUDE_CODE_OAUTH_TOKEN` and `cloche doctor` checks `.cloche/credentials/claude.env`. Migration: run `claude setup-token`, add `claude.env`, add the Dockerfile steps from `docs/agent-setup-claude.md` and rebuild.
+- `7dafc6e` `cloche questions`, `.cloche/questions.ids`, the questions HTTP routes, `cloche dra wait questions`, the built-in `judge` workflow and `[questions] judge` are removed. Migration: use `ask` / `ask-async` steps and `env.SAGA_JUDGE = "off"`.
+- `7dafc6e` The help channel (`clo ask`, `ask_user` and `/mcp`, `cloche threads`, the dashboard thread panel and its routes, Slack delivery, `[help]` config, related gRPC calls and fields) is removed; runs parked on a help thread are failed at daemon startup. Migration: use `ask` steps.
+- `7dafc6e` A module is loaded only if a bind targets it or `project.cloche` has a `module` block for it. Migration: add `module <name> { }` for modules used without a bind.
+- `7dafc6e` Group binds are replaced by module-declared interfaces, and the `qa` contract is now `ask`, `ask-async`, `await-answer` and `read-answer` with a JSON-only question file. Migration: update vendored modules and give custom `qa` modules `interface = "qa"` and the four workflows.
+- `7dafc6e` Workflows may not be named after a loaded module's interface, and module exports may not take built-in workflow names. Migration: rename them.
+- `7dafc6e` A `[[repositories]]` path that is a plain subdirectory of another git repository is a config error. Migration: declare it under `[[components]]`.
+- `7dafc6e` Seeding a run that hides paths needs git 2.27 or newer in the image. Migration: upgrade git in the image and run `cloche doctor`.
+
+### Features
+
+- `7dafc6e` `workflow_name = "module::workflow"` calls a module's workflow without a bind.
+- `7dafc6e` `module <name> { env.X = "..." }` blocks load modules and set their environment, and `cloche validate` compares modules that provide the same interface.
+- `7dafc6e` `ask` and `ask-async` workflows in the `saga` module, with the judge run as a step of the calling run and posted question ids reused by a later attempt after a restart or timeout.
+- `7dafc6e` Container workflows, including ones started with `cloche run`, can call host workflows that wait at a poll step, and the wait does not count against enclosing `workflow_name` timeouts.
+- `7dafc6e` DRA wake-ups can ask a question and stay in the same run until it is answered.
+- `7dafc6e` `[[components]]` and repository `shared` paths give a run part of a monorepo, with `CLOCHE_SUBSET_PATHS`, `{{ $repos }}` / `{{ $subset_paths }}` and a check on which paths may land.
+- `7dafc6e` `workflow` steps in host workflows accept `repos`.
+- `7dafc6e` Steps of called workflows are identified by call path (for example `develop:implement`) in status, logs and the console.
+- `7dafc6e` `cloche doctor` checks that the project and DRA images have a git that can receive the workspace seed.
+
+### Fixes
+
+- `7dafc6e` Successful `list-tasks` polls are no longer recorded, and a one-off startup cleanup deletes past successful `list-tasks` runs and vacuums the database.
+- `7dafc6e` The DRA image now includes git so DRA containers can be seeded.
+- `7dafc6e` Deepening to full git history no longer sends the contents of hidden paths.
+- `7dafc6e` Poll steps in host workflows now finish even if the orchestration loop is stopped.
+- `7dafc6e` `depends_on` repositories are now seeded from the run's base branch (or local `main`) instead of their HEAD.
+- `7dafc6e` Resuming after a `workflow_name` step now carries over the call's declared outputs, temp files and called-step logs.
+- `7dafc6e` Non-regular files, such as symlinks, in artifacts collected from a container are removed before the daemon writes or indexes them.
+
+### UI/UX
+
+- `7dafc6e` The `merge` module's squash commit message now keeps each commit's body as well as its subject.
+
+### Internal
+
+- `7dafc6e` Rebuilds `main` at 3.48.0 as a single commit on top of 3.41.0 after the intermediate history was lost; includes new tests, design-doc updates, regenerated protos and removal of the Slack dependency.
+
 ## v3.41.0 — 2026-12-08
 
 ### Breaking

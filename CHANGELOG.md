@@ -13,6 +13,30 @@
 - `ask_user` no longer returns a timeout to Claude agents after ~60s, before `park_after` can park the run: blocking `tools/call` requests on `/mcp` now reply as an SSE stream with 15s keepalives when the client accepts `text/event-stream`.
 - `cloche stop` on a DRA wake-up left the DRA refused as "already running" until a daemon restart. A stopped wake-up now starts no fallback session, records `cancelled` (or `parked`) in `dra-sessions.json`, and frees the DRA once its container teardown and `notes.md` copy-back finish, or after 2 minutes if the teardown hangs (its late copy-back is then dropped).
 
+## v3.48.0 — 2026-12-11
+
+### Breaking changes
+
+- Containers no longer receive anything from the host's `~/.claude`, so Claude steps that relied on session reuse will fail to authenticate. Claude Code now uses a `CLAUDE_CODE_OAUTH_TOKEN` baked into the project image, or `ANTHROPIC_API_KEY` from the daemon's environment. Migration: before upgrading, run `claude setup-token`, save the token in `.cloche/credentials/claude.env` (mode 600, gitignored), add the [Dockerfile steps](docs/agent-setup-claude.md) and rebuild the image.
+- Questions are now asked from workflow steps, and `cloche questions`, its HTTP routes, `cloche dra wait questions`, the built-in `judge` workflow and `[questions] judge` are removed. Migration: use a `workflow_name = "ask"` (or `"ask-async"`) step, replace `--no-judge` with `env.SAGA_JUDGE = "off"`, delete `cloche questions` instructions from prompts and DRA charters, and update a custom `qa` module as described in the [migration table](docs/modules.md#migrating-from-cloche-questions).
+- The help channel is removed: `clo ask`, the `ask_user` MCP tool, `cloche threads`, the dashboard reply panel, Slack delivery and the `[help]` config. Migration: use `ask` steps instead; a run parked on a help thread is failed when the new daemon starts and cannot be resumed.
+- Installed modules are no longer all loaded, and group binds now depend on the module declaring an interface. Migration: add `module <name> { }` to `.cloche/project.cloche` for each module used without a bind, and update vendored `saga`, `beads-tasks`, `github-tasks` and `merge` modules so they declare `interface`.
+- Some names that used to be accepted are now errors: a workflow named after a loaded module's interface (including `merge` when the merge module is loaded), and a module export named after a built-in workflow. A `[[repositories]]` path that is only a subdirectory of another git repository is also rejected. Migration: rename the workflow or export, and declare subdirectories as [`[[components]]`](docs/USAGE.md#components).
+- Runs that hide part of a repository are now seeded with a filtered pack, which needs a newer git inside the image. Migration: use git 2.27 or newer in project images (`cloche doctor` checks it) and rebuild the DRA image with `make docker-dra`.
+
+### Features
+
+- Calling a module's workflow required a bind. A step can now call `workflow_name = "module::workflow"` directly, `module <name> { env.X = "..." }` blocks load a module and set its environment, and any module can declare an `interface` that `bind <interface> = <module>` fills. ([design](docs/plans/2026-12-06-module-workflows-design.md))
+- A workflow could not simply stop and wait for an answer. `ask` steps post questions through the bound `qa` module and wait, including from container workflows and DRA wake-ups, and time spent at a poll step no longer counts against the calling step's timeout. ([design](docs/plans/2026-12-06-module-workflows-design.md))
+- Tasks in a monorepo had to copy the whole repository. `[[components]]` in the project config names path subsets that a task's `repos` or `cloche run --repos` can select, and a result that changes anything outside the selected paths is not published. ([design](docs/plans/2026-11-30-monorepo-subset-design.md))
+- A check after a component change may need more of the repository than the task selected. A `workflow` step in a host workflow can now set its own `repos`, and it starts from the run's earlier results. ([design](docs/plans/2026-11-30-monorepo-subset-design.md))
+
+### Notable fixes
+
+- Every successful `list-tasks` poll was written to the run history, growing the daemon database. Successful polls are no longer recorded; on first start the daemon also **permanently deletes** past successful `list-tasks` runs and vacuums the database, while failed ones are kept.
+- DRA containers could not be seeded because the DRA image had no git. The image now includes it, and `cloche doctor` fails on a stale image; rebuild with `make docker-dra`.
+- With `git_history = "full"`, the contents of paths hidden from a run could still reach the container through older commits. History is now filtered the same way as the initial seed.
+
 ## v3.41.0 — 2026-12-08
 
 ### Breaking changes
