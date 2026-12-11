@@ -1,64 +1,56 @@
 # Cloche Detailed Changelog
 
-## Unreleased
-
-### Features
-
-- `1dcc7f8` Group binds (`bind qa = module`, `bind tasks = module`) and bind `env.` settings: parsing, resolution and `cloche validate` checks (missing export, non-module target, reserved `qa`/`tasks` names, credential warning).
-- `90b4377` Bind env reaches slot runs in the gRPC executor and host phases, merged under a step's `with` and counted toward contract `env:` requirements.
-
-### Fixes
-
-- `e7500a55` Recovery turn for a missing `CLOCHE_RESULT` marker: `recoveryPrompt` lists the step's declared results as the only valid names, and `runRecoveryTurn` treats an undeclared answer as no marker (step resolves to `fail`) so the engine no longer aborts with `step returned undeclared result`. Steps with no declared results skip validation.
-- `fc029023` `/mcp` `tools/call` replies as SSE (keepalive comment or `notifications/progress` every 15s; final result as one `message` event) when the client accepts `text/event-stream`, so `ask_user` survives the client's ~60s silent-request limit and parks via `park_after`. Added `WithMCPKeepalive` for tests.
-
-### Internal
-
-- `50db20b` Added the BDD test plan and `features/group_binds` scenarios for group binds and bind settings.
-- `fc029023` Added `features/ask_user_park.feature` (steps pending) for the ask_user park-before-timeout fix.
-
 ## v3.48.0 — 2026-12-11
 
 ### Breaking
 
-- `7dafc6e` Claude auth is no longer copied from the host's `~/.claude`; the image carries `CLAUDE_CODE_OAUTH_TOKEN` and `cloche doctor` checks `.cloche/credentials/claude.env`. Migration: run `claude setup-token`, add `claude.env`, add the Dockerfile steps from `docs/agent-setup-claude.md` and rebuild.
-- `7dafc6e` `cloche questions`, `.cloche/questions.ids`, the questions HTTP routes, `cloche dra wait questions`, the built-in `judge` workflow and `[questions] judge` are removed. Migration: use `ask` / `ask-async` steps and `env.SAGA_JUDGE = "off"`.
-- `7dafc6e` The help channel (`clo ask`, `ask_user` and `/mcp`, `cloche threads`, the dashboard thread panel and its routes, Slack delivery, `[help]` config, related gRPC calls and fields) is removed; runs parked on a help thread are failed at daemon startup. Migration: use `ask` steps.
-- `7dafc6e` A module is loaded only if a bind targets it or `project.cloche` has a `module` block for it. Migration: add `module <name> { }` for modules used without a bind.
-- `7dafc6e` Group binds are replaced by module-declared interfaces, and the `qa` contract is now `ask`, `ask-async`, `await-answer` and `read-answer` with a JSON-only question file. Migration: update vendored modules and give custom `qa` modules `interface = "qa"` and the four workflows.
-- `7dafc6e` Workflows may not be named after a loaded module's interface, and module exports may not take built-in workflow names. Migration: rename them.
-- `7dafc6e` A `[[repositories]]` path that is a plain subdirectory of another git repository is a config error. Migration: declare it under `[[components]]`.
-- `7dafc6e` Seeding a run that hides paths needs git 2.27 or newer in the image. Migration: upgrade git in the image and run `cloche doctor`.
+- `7dafc6e` Claude auth is no longer copied from the host's `~/.claude` (`authfiles.go` and `stageAuthFiles` are removed): containers and interactive consoles get no `.credentials.json`, `settings.json`, `settings.local.json` or `~/.claude.json`, and the `settings.json` keys `env`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` and `otelHeadersHelper` are no longer forwarded. The image carries `CLAUDE_CODE_OAUTH_TOKEN`; `ANTHROPIC_API_KEY` is still passed through from the daemon's environment; `cloche doctor` checks `.cloche/credentials/claude.env`. Migration: run `claude setup-token`, add `claude.env`, add the Dockerfile steps from `docs/agent-setup-claude.md` (including the minimal `~/.claude.json`) and rebuild.
+- `7dafc6e` `cloche questions`, `.cloche/questions.ids`, the questions HTTP routes, `cloche dra wait questions`, the built-in `judge` workflow and `[questions] judge` are removed. `cloche validate` warns on a leftover `[questions] judge = false` and on a project workflow named `judge`. Migration: use `ask` / `ask-async` steps and `env.SAGA_JUDGE = "off"`.
+- `7dafc6e` The help channel (`clo ask`, `ask_user` and `/mcp`, `cloche threads`, the dashboard thread panel and its routes, Slack delivery, `[help]` config, the gRPC calls `AskHelp`, `ListThreads`, `GetThread` and `ReplyThread` and their fields, the `parked` attention item, the `help_*` activity kinds, and `CLOCHE_MCP_URL` / `CLOCHE_MCP_TOKEN` in containers) is removed; runs parked on a help thread are failed at daemon startup, and a leftover `[help]` section is ignored with a warning. Migration: use `ask` steps.
+- `7dafc6e` A module is loaded only if a bind targets it or `project.cloche` has a `module` block for it; other installed modules are no longer validated by `cloche validate` or `cloche doctor`. Nothing to migrate for existing binds; a `module <name> { }` block is needed only to call `module::workflow` without a bind.
+- `7dafc6e` Group binds are replaced by module-declared interfaces: `bind qa = <module>` / `bind tasks = <module>` against a module with no `interface` in `module.toml` is an error, and the task loop reports it instead of running `main`. Migration: update vendored `saga`, `beads-tasks` and `github-tasks`, and give custom modules an `interface` line. Per-slot binds such as `merge-result = merge` work without it.
+- `7dafc6e` The `qa` contract is now `ask`, `ask-async`, `await-answer` and `read-answer`. `read-answer` takes `kv: question_ids` (was `question_id`) and writes `out: answers_path` (was `answer_path`), a JSON list of `{id, prompt, selected, other, text, author}` that replaces the `Selected:` / `Other:` text file; `ask` blocks and writes `answers_path` too. The question file must be JSON, directly inside the run's `temp_file_dir`; YAML is refused. Migration: give custom `qa` modules `interface = "qa"` and the four workflows.
+- `7dafc6e` New `cloche validate` and run-time errors: two interface binds in one scope whose modules both export the called workflow; a call its bound provider does not export; a bare name that only a loaded, unbound module exports; a `module` block that is not at the top level of `project.cloche`, is repeated, or names an uninstalled module (also a `cloche doctor` failure).
+- `7dafc6e` `workflow_name = "a:b"` with a single colon is a parse error. Bind targets accept `module::workflow`; the older `module:workflow` bind target still works.
+- `7dafc6e` Workflows may not be named after an interface that a loaded module declares, and module exports may not take built-in workflow names. `qa` and `tasks` are no longer reserved unconditionally, only while a loaded module declares them. Migration: rename them.
+- `7dafc6e` `cloche validate` and `cloche doctor` report a `[[repositories]]` path that is a plain subdirectory of another git repository as an error. Migration: declare it under `[[components]]`.
+- `7dafc6e` A run that hides paths is seeded with a filtered pack and a cone-mode sparse checkout instead of a synthetic commit. It receives every tracked file directly in the repository root and in ancestors of a kept directory, and all tree entries, so `git ls-files` lists hidden names. `HEAD` is the real base commit, and git commands that need a hidden blob fail. Needs git 2.27 or newer in the image. Migration: hide directories rather than root-level files, upgrade git in the image and run `cloche doctor`.
+- `7dafc6e` Host logs for steps of called workflows moved from the attempt directory to `.cloche/logs/<task>/<attempt>/<calling-step>/`; containers keep a per-call copy under `.cloche/output/calls/`, which needs an image built with the current `cloche-agent`. `cloche status --input` rejects a bare step name that ran in several calls.
+- `7dafc6e` `depends_on` repositories are seeded from the run's base branch (or local `main`) instead of their HEAD; a base branch that cannot be resolved in a dependency fails the run.
 
 ### Features
 
 - `7dafc6e` `workflow_name = "module::workflow"` calls a module's workflow without a bind.
-- `7dafc6e` `module <name> { env.X = "..." }` blocks load modules and set their environment, and `cloche validate` compares modules that provide the same interface.
-- `7dafc6e` `ask` and `ask-async` workflows in the `saga` module, with the judge run as a step of the calling run and posted question ids reused by a later attempt after a restart or timeout.
-- `7dafc6e` Container workflows, including ones started with `cloche run`, can call host workflows that wait at a poll step, and the wait does not count against enclosing `workflow_name` timeouts.
-- `7dafc6e` DRA wake-ups can ask a question and stay in the same run until it is answered.
-- `7dafc6e` `[[components]]` and repository `shared` paths give a run part of a monorepo, with `CLOCHE_SUBSET_PATHS`, `{{ $repos }}` / `{{ $subset_paths }}` and a check on which paths may land.
-- `7dafc6e` `workflow` steps in host workflows accept `repos`.
-- `7dafc6e` Steps of called workflows are identified by call path (for example `develop:implement`) in status, logs and the console.
+- `7dafc6e` `module <name> { env.X = "..." }` blocks load modules and set their environment, and `cloche validate` warns when modules that provide the same interface differ. Env precedence is daemon env < enclosing call < `module` block < bind settings < a step's `with`.
+- `7dafc6e` `ask` and `ask-async` workflows in the `saga` module, with the judge run as a `claude` host step of the calling run (it needs `claude` on the host, and its tokens count against the run) and posted question ids reused by a later attempt after a restart or timeout. `env.SAGA_FEATURE` supplies the feature when the question file names none.
+- `7dafc6e` Container workflows can call host workflows that wait at a poll step, and the wait does not count against enclosing `workflow_name` timeouts. Waiting containers do not count against `concurrency`.
+- `7dafc6e` Container workflows started with `cloche run` are run step by step by the daemon over the container pool, so they can call host workflows; a failed direct run keeps its container.
+- `7dafc6e` `[[components]]` and repository `shared` paths give a run part of a monorepo, with `CLOCHE_SUBSET_PATHS`, `{{ $subset_paths }}` and a check on which paths may land. `cloche extract` refuses a change outside the component's paths.
+- `7dafc6e` `workflow_name` steps in host workflows accept `repos` (a non-empty list; rejected in container workflows). `child_branch` is repointed only when such a step succeeds.
+- `7dafc6e` Steps of called workflows are identified by call path (for example `develop:implement`) in status, logs, the console and `GET /api/runs/{id}/steps/{step}/output`.
 - `7dafc6e` `cloche doctor` checks that the project and DRA images have a git that can receive the workspace seed.
 
 ### Fixes
 
-- `7dafc6e` Successful `list-tasks` polls are no longer recorded, and a one-off startup cleanup deletes past successful `list-tasks` runs and vacuums the database.
+- `7dafc6e` Successful `list-tasks` polls are no longer recorded, and a one-off background cleanup at startup deletes past successful `list-tasks` runs and all `list-tasks` activity-log rows, then vacuums the database. Failed runs are kept.
 - `7dafc6e` The DRA image now includes git so DRA containers can be seeded.
 - `7dafc6e` Deepening to full git history no longer sends the contents of hidden paths.
-- `7dafc6e` Poll steps in host workflows now finish even if the orchestration loop is stopped.
-- `7dafc6e` `depends_on` repositories are now seeded from the run's base branch (or local `main`) instead of their HEAD.
-- `7dafc6e` Resuming after a `workflow_name` step now carries over the call's declared outputs, temp files and called-step logs.
+- `7dafc6e` Poll steps in host workflows now finish even if the orchestration loop is stopped, and the first poll fires when the step starts.
+- `7dafc6e` Host `poll` and `skip` commands of a module workflow now receive `CLOCHE_MODULE_DIR` and the bind's env settings.
+- `7dafc6e` The derived timeout of a `workflow_name` step with no `timeout` now resolves bound and `module::workflow` targets and sums nested calls.
+- `7dafc6e` `cloche resume` of a failure inside a called workflow restarts at the run's own `workflow_name` step and carries over the call's declared outputs, temp files and called-step logs.
 - `7dafc6e` Non-regular files, such as symlinks, in artifacts collected from a container are removed before the daemon writes or indexes them.
+- `7dafc6e` Extraction through the throwaway-git fallback no longer records paths outside the sparse cone as deleted.
+- `7dafc6e` A step may be named `collect`.
 
 ### UI/UX
 
-- `7dafc6e` The `merge` module's squash commit message now keeps each commit's body as well as its subject.
+- `7dafc6e` The `merge` module's squash commit message now keeps each commit's body as well as its subject (after replacing a vendored `.cloche/modules/merge`).
+- `7dafc6e` Unrouted `/api/...` paths answer `404 {"error":"not found"}` instead of 405.
 
 ### Internal
 
-- `7dafc6e` Rebuilds `main` at 3.48.0 as a single commit on top of 3.41.0 after the intermediate history was lost; includes new tests, design-doc updates, regenerated protos and removal of the Slack dependency.
+- `7dafc6e` Rebuilds `main` at 3.48.0 as a single commit on top of 3.41.0 after the intermediate history was lost; includes new tests, design-doc updates, regenerated protos and removal of the Slack dependency. Schema additions: `attempts.path_set` and the `step_seeds` table.
 
 ## v3.41.0 — 2026-12-08
 
