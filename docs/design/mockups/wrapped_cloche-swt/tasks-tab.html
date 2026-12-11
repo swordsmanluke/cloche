@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Project Tasks tab: Needs attention, Running, Recent for one project</title>
+<style>
+body{margin:0;background:#0f1412;color:#d8ded9;font:14px "IBM Plex Sans",Arial,sans-serif}
+.pg{max-width:1440px;padding:24px 32px}
+.tabs{display:flex;gap:24px;border-bottom:1px solid #26302b;margin-bottom:24px}
+.tabs span{padding:10px 0;color:#aab5ae}.tabs b{padding:10px 0;border-bottom:2px solid #e0a458}
+.c{color:#8a968f;font-weight:400}
+h2{font-size:16px;font-weight:600;margin:0 0 8px}
+.sec{margin-bottom:32px}
+.panel{background:#151b18;border:1px solid #26302b;border-radius:6px;overflow-x:auto}
+.row{display:grid;gap:14px;align-items:center;padding:10px 14px;border-top:1px solid #26302b;font-size:13px}
+.row:first-child{border-top:0}
+.hd{font-size:12px;font-weight:500;color:#8a968f}
+.na{grid-template-columns:132px 1fr 70px auto;min-width:640px}
+.rn{grid-template-columns:1fr 130px 170px 120px 70px 100px 90px;min-width:900px}
+.rc{grid-template-columns:1fr 130px 230px 80px 80px 80px 90px;min-width:900px}
+.m{font-family:"IBM Plex Mono",monospace;font-size:12px;color:#8a968f}
+.n{font-family:"IBM Plex Mono",monospace;text-align:right}
+.p{border-radius:4px;padding:2px 6px;font-size:12px;white-space:nowrap}
+.bad{background:#3a1a17;color:#f5a39b}.info{background:#16293f;color:#8cc2ff}.ok{background:#12301f;color:#86d9a8}.mute{background:#1b2320;color:#aab5ae}.warn{background:#3a2c16;color:#e9b877}
+.btn{display:inline-block;border:1px solid #3a4640;background:#1b2320;border-radius:4px;padding:11px 12px;white-space:nowrap;margin-left:6px}
+.s{display:inline-block;height:6px;width:12px;background:#3a4640;margin-right:2px;border-radius:2px}
+.s.d{background:#6fcf97}.s.c{background:#5aa9ff;width:18px}
+.t2{color:#aab5ae}
+.div{padding:6px 14px;color:#8a968f;border-top:1px solid #26302b;background:#0f1412;font-size:12px}
+</style><body><div class="pg">
+<div class="tabs"><b>Tasks <span class="c">9</span></b><span>Workflows <span class="c">4</span></span><span>Modules <span class="c">3</span></span></div>
+
+<div class="sec"><h2>Needs attention <span class="c">2</span></h2><div class="panel">
+<div class="row na"><span><span class="p bad">Failed 3 times</span></span><div>Intent A/B: bonsai executor wrapper<br><span class="m">cloche-usjb · Failed at develop &gt; test on every attempt, same error</span></div><span class="m">22m ago</span><span><span class="btn">Compare attempts</span><span class="btn">Run once</span><span class="btn">Release claim</span></span></div>
+<div class="row na"><span><span class="p info">Waiting for you</span></span><div>Agent is waiting for your reply<br><span class="m">weaver-pd2 · Parked at develop &gt; implement</span></div><span class="m">18 days</span><span><span class="btn">Open task</span><span class="btn">Cancel run</span></span></div>
+</div></div>
+
+<div class="sec"><h2>Running <span class="c">2 tasks · 1 queued</span></h2><div class="panel">
+<div class="row rn hd"><span>Task</span><span>Workflow</span><span>Progress</span><span>Current step</span><span class="n">In step</span><span>Attempt</span><span class="n">Tokens</span></div>
+<div class="row rn"><div>Hidden acceptance corpus + runner<br><span class="m">cloche-fnn6</span></div><span>develop</span><span role="img" aria-label="Step 3 of 6, implement"><span class="s d"></span><span class="s d"></span><span class="s c"></span><span class="s"></span><span class="s"></span><span class="s"></span><br><span class="m">Step 3 of 6</span></span><span>implement</span><span class="n">2m 04</span><span><span class="p mute">First attempt</span></span><span class="n">41.2k</span></div>
+<div class="row rn"><div>12-task list with drift constraints<br><span class="m">cloche-ccgl</span></div><span>develop</span><span role="img" aria-label="Step 5 of 6, review"><span class="s d"></span><span class="s d"></span><span class="s d"></span><span class="s d"></span><span class="s c"></span><span class="s"></span><br><span class="m">Step 5 of 6</span></span><span>review</span><span class="n">1m 25</span><span><span class="p warn">Retry · attempt 2</span></span><span class="n">96.0k</span></div>
+<div class="row" style="grid-template-columns:132px 1fr auto"><span><span class="p mute">Queued 1</span></span><span class="m">user-hecd · main (user-initiated) · waiting 3m for a slot</span><span class="btn">Cancel</span></div>
+</div></div>
+
+<div class="sec"><h2>Recent</h2>
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span class="t2">4 finished since your last visit at 08:14 · 1 failed</span><span><span class="btn" aria-pressed="true" style="border-color:#e0a458;color:#e9b877">All</span><span class="btn" aria-pressed="false">Failed only</span></span></div>
+<div class="panel">
+<div class="row rc hd"><span>Task</span><span>Workflow</span><span>Outcome</span><span class="n">Attempts</span><span class="n">Duration</span><span class="n">Tokens</span><span class="n">Finished</span></div>
+<div class="row rc"><div>Fix flaky retry test<br><span class="m">cloche-9x2k</span></div><span>develop</span><span><span class="p ok">Passed</span> <span class="m">on the retry</span></span><span class="n">2</span><span class="n">14m 10</span><span class="n">120.4k</span><span class="n">09:41</span></div>
+<div class="row rc"><div>Document the claim API<br><span class="m">cloche-77aa</span></div><span>document</span><span><span class="p bad">Failed</span> <span class="m">at develop &gt; test</span></span><span class="n">1</span><span class="n">6m 02</span><span class="n">38.8k</span><span class="n">09:12</span></div>
+<div class="div">Before your last visit</div>
+<div class="row rc t2"><div>Rename slot metrics<br><span class="m">cloche-31bc</span></div><span>develop</span><span><span class="p ok">Passed</span></span><span class="n">1</span><span class="n">9m 48</span><span class="n">70.1k</span><span class="n">Yesterday</span></div>
+</div><div style="margin-top:8px"><span class="btn" style="margin-left:0;border-color:transparent;color:#e9b877">Load earlier</span></div></div>
+</div></body></html>
