@@ -39,6 +39,78 @@
                 {{end}}
             </div>
         </section>
+        <section aria-labelledby="steps-title">
+            <h2 id="steps-title" class="sec-title">Steps <span class="sec-count">{{len .Steps.Rows}}</span></h2>
+            <div class="run-cols">
+                <div class="run-steps">
+                    <div class="panel" role="region" aria-label="Steps" tabindex="0">
+                        <div class="row run-step run-step-head" role="presentation"><span>Step</span><span>Type</span><span>Started</span><span>Duration</span><span>Result</span><span class="num">Tokens</span></div>
+                        {{range .Steps.Rows}}
+                        <a class="row run-step{{if .Selected}} row-sel{{end}}" href="{{.URL}}" data-step="{{.ID}}"{{if .Selected}} aria-current="step"{{end}}>
+                            <span class="run-step-name" style="padding-left: {{.IndentPx}}px">{{.Name}}</span>
+                            <span>{{.Type}}</span>
+                            <span class="mono">{{.Started}}</span>
+                            <span class="run-dur"><span class="mono">{{.Duration}}</span><span class="run-bar" aria-hidden="true"><span style="width: {{.BarPct}}%"></span></span></span>
+                            <span><span class="pill {{.ResultCl}}">{{.Result}}</span></span>
+                            <span class="num">{{.Tokens}}</span>
+                        </a>
+                        {{end}}
+                    </div>
+                </div>
+                <div class="run-detail" id="step-detail">
+                    {{if .Steps.Missing}}<div class="panel run-missing" id="step-missing" role="alert">
+                        <h3>Step not found</h3>
+                        <p>This run has no step with the id <span class="mono">{{.Steps.Missing}}</span>. The link may be from a different run, or the step never ran.</p>
+                        <p>Select a step from the table, or <a class="lnk" href="{{.Steps.Default}}">open the default step</a>.</p>
+                    </div>{{end}}
+                    {{range .Steps.Details}}
+                    <section class="run-detail-pane panel" data-step="{{.ID}}" aria-label="Step {{.Name}}"{{if .Hidden}} hidden{{end}} data-url="{{.URL}}">
+                        <div class="run-detail-head">
+                            <h3>{{.Name}}</h3> <span class="pill {{.ResultCl}}">{{.Result}}</span>
+                            <button type="button" class="btn run-copy" data-copy>Copy link</button>
+                        </div>
+                        <p class="run-summary">{{.Summary}}</p>
+                        <p class="mono run-path">{{.Path}}</p>
+                        {{if .RanNote}}<p class="run-ran">{{.RanNote}} <a class="lnk" href="{{.ChangesURL}}">See what changed</a></p>{{end}}
+                        <div class="run-tabs" role="group" aria-label="Step detail view">
+                            <button type="button" class="btn" data-tab="input" aria-pressed="true">Input</button>
+                            <button type="button" class="btn" data-tab="output" aria-pressed="false">Output</button>
+                            <button type="button" class="btn" data-tab="log" aria-pressed="false">System log</button>
+                        </div>
+                        <div class="run-tab" data-pane="input">
+                            <dl class="run-input">
+                                <dt>Command</dt><dd class="mono">{{.Command}}</dd>
+                                <dt>Working directory</dt><dd class="mono">{{.WorkDir}}</dd>
+                                <dt>Runs in</dt><dd class="mono">{{.Container}}</dd>
+                                <dt>Environment</dt><dd>{{if .EnvSummary}}<details><summary>{{.EnvSummary}}</summary><span class="mono">{{.EnvNames}}</span></details>{{else}}none recorded{{end}}</dd>
+                                <dt>Wires</dt><dd class="mono">{{.Wires}}</dd>
+                            </dl>
+                            {{if .Prompt}}<h4 class="run-sub">Prompt as sent</h4><pre class="run-prompt">{{.Prompt}}</pre>{{end}}
+                        </div>
+                        <div class="run-tab" data-pane="output" hidden>
+                            <div class="run-out-head">
+                                <span class="run-count">{{.OutputCount}}</span>
+                                {{if .HasFailure}}<button type="button" class="btn" data-jump>Jump to first failure</button>{{end}}
+                            </div>
+                            <div class="run-out" tabindex="0">
+                                {{range .Output}}<div class="run-line{{if .Failed}} run-line-fail{{end}}"><span class="run-ts">{{.No}}</span><span class="run-text">{{.Text}}</span></div>
+                                {{else}}<p class="task-empty">Nothing was recorded for this step. Check that it writes to stdout or stderr, that it ran at all (see the Result), and the System log tab for what Cloche saw.</p>{{end}}
+                            </div>
+                        </div>
+                        <div class="run-tab" data-pane="log" hidden>
+                            <p class="run-log-intro">{{.LogIntro}}</p>
+                            <div class="run-out">
+                                {{range .Log}}<div class="run-line"><span class="run-ts">{{.Time}}</span><span class="run-text"><span class="run-src">{{.Source}}</span> {{.Text}}</span></div>
+                                {{else}}<p class="task-empty">Nothing was recorded in the system log for this window. Check that the daemon was running then, or open the attempt's full log from the task page.</p>{{end}}
+                            </div>
+                        </div>
+                    </section>
+                    {{end}}
+                </div>
+            </div>
+        </section>
     </main>
 </div>
 {{end}}
+
+{{define "scripts"}}<script src="/static/run-page.js"></script>{{end}}

@@ -2270,3 +2270,36 @@ h2 {
 .rd .run-err { overflow-wrap: anywhere; color: var(--bad-fg); }
 .rd .row-sel { background: var(--pnl2); box-shadow: inset 3px 0 0 var(--ac); }
 .rd .run-repeat { color: var(--bad-fg); font-size: 13px; }
+
+/* ---------- Run page: Steps table and step detail ---------- */
+.rd .run-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.rd .run-steps { flex: 1 1 600px; min-width: 0; }
+.rd .run-detail { flex: 1 1 400px; min-width: 0; }
+.rd .run-step { --cols: minmax(170px, 1.4fr) 120px 80px 150px 80px 70px; --row-min: 760px; color: inherit; text-decoration: none; }
+.rd .run-step-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .run-step-name { overflow-wrap: anywhere; }
+.rd .run-dur { display: flex; align-items: center; gap: 8px; }
+.rd .run-bar { flex: 1; min-width: 20px; height: 6px; background: var(--pnl2); border-radius: 3px; overflow: hidden; }
+.rd .run-bar > span { display: block; height: 100%; background: var(--ac); }
+.rd .run-detail-pane { padding: 16px; overflow-x: hidden; }
+.rd .run-detail-pane[hidden], .rd .run-tab[hidden] { display: none; }
+.rd .run-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rd .run-detail-head h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.rd .run-copy { margin-left: auto; }
+.rd .run-summary, .rd .run-path { margin: 8px 0 0; overflow-wrap: anywhere; }
+.rd .run-ran { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--ln-strong); border-radius: var(--radius); font-size: 13px; }
+.rd .run-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.rd .run-input { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.rd .run-input dt { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .run-input dd { margin: 0; overflow-wrap: anywhere; }
+.rd .run-sub { margin: 16px 0 8px; font-size: 13px; }
+.rd .run-prompt { margin: 0; padding: 12px; background: var(--pnl2); border-radius: var(--radius); font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rd .run-out-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.rd .run-count, .rd .run-log-intro { color: var(--mu); font-size: 12px; }
+.rd .run-out { max-height: 360px; overflow-y: auto; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+.rd .run-line { display: grid; grid-template-columns: 96px minmax(0, 1fr); }
+.rd .run-ts { color: var(--mu); }
+.rd .run-missing { margin-bottom: 8px; }
+.rd .run-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rd .run-line-fail { background: var(--bad-bg); color: var(--bad-fg); }
+.rd .run-src { color: var(--mu); }

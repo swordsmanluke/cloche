@@ -49,6 +49,12 @@ func WithContainerManager(c ContainerManager) HandlerOption {
 	return func(h *Handler) { h.container = c }
 }
 
+// WithFileRevision overrides how the Run page looks up the current revision of
+// a prompt or workflow file (default: the last git commit touching it).
+func WithFileRevision(f func(dir, relPath string) string) HandlerOption {
+	return func(h *Handler) { h.fileRevision = f }
+}
+
 // WithLogBroadcaster sets the log broadcaster for SSE streaming.
 func WithLogBroadcaster(b *logstream.Broadcaster) HandlerOption {
 	return func(h *Handler) { h.logBroadcast = b }
@@ -289,6 +295,7 @@ type Handler struct {
 	logStore          ports.LogStore
 	container         ContainerLogger
 	logBroadcast      *logstream.Broadcaster
+	fileRevision      func(dir, relPath string) string // nil = promptrev.GitRevision
 	taskProvider      TaskProvider
 	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
 	judgeLauncher     JudgeLauncher

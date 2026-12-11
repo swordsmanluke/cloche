@@ -99,8 +99,11 @@ func TestRunPage_FailedMultiAttemptShowsTrueFactsAndAttempts(t *testing.T) {
 		assert.Contains(t, body, want)
 	}
 	assert.Equal(t, 3, strings.Count(body, `data-attempt="`))
-	assert.Equal(t, 3, strings.Count(body, runErrLine), "first error comes from the step output, not the noise line")
-	assert.NotContains(t, body, "=== RUN")
+	// The Steps section shows the step's full output; the first error in the
+	// Attempts table comes from it, not from the noise line.
+	attempts, _, _ := strings.Cut(body, `id="steps-title"`)
+	assert.Equal(t, 3, strings.Count(attempts, runErrLine), "first error comes from the step output, not the noise line")
+	assert.NotContains(t, attempts, "=== RUN")
 	assert.Equal(t, 1, strings.Count(body, `aria-current="true"`))
 	assert.Contains(t, body, `data-attempt="3" aria-current="true"`)
 	assert.Contains(t, body, "unknown</span>") // attempts 1 and 2 recorded no prompt

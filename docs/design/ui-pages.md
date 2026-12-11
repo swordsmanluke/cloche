@@ -7,7 +7,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 |-----|------|-------|
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
-| `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table (steps and step detail not built) | Top half built on real run data |
+| `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
 
@@ -295,7 +295,7 @@ work: no task provider; Release claim without a claim; Close in tracker for a ta
 longer lists. Compare attempts links to the console view `/{project}/{task}` (which opens needs-you
 tasks in compare mode) and is disabled with a note while there is only one attempt.
 
-## Run page (top half)
+## Run page
 
 `/{project}/tasks/{task}/runs/{run}` (CLOCHE-Q320), served from `handler_run_page.go` and `templates/run.html`, built
 from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`, `row`).
@@ -315,5 +315,44 @@ from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`,
   keys (the failed step's, else the first recorded). Container size needs a `ports.ContainerSizer` and a kept container.
 - Anything the stores lack shows as `unknown` (prompt file/revision, container size, base revision, first error of a
   failed attempt with no output); no container shows `none recorded`. The page never errors for missing data.
-- Not built: the Steps table and step detail.
-- Tests: `handler_run_page_test.go`, `features/run_page_header.feature`.
+- **Steps** and **step detail** (lower half, `handler_run_steps.go`, `static/run-page.js`): two columns in `.run-cols`
+  (`.run-steps` `flex: 1 1 600px`, `.run-detail` `flex: 1 1 400px`, both `min-width: 0`), stacked when the page is narrow.
+  The steps table (`.run-step` rows in a panel that scrolls itself) has Step (child steps indented 20px; retries named
+  `fix · try 1 of 2`), Type (`script`, `agent · claude`, `workflow`), Started, Duration with a bar proportional to the
+  longest step, Result pill (words: success / fail / give-up / not run) and Tokens. The selected row has `.row-sel` and
+  `aria-current="step"`. Each row is a link to `?step=<id>`; the script intercepts it. The page loads with the `step`
+  query's step selected, else the first failed step, else the first.
+- The detail panel (one `.run-detail-pane` per step, the others `hidden`) shows name and pill, Copy link (copies the
+  page URL with `?step=`), a one-line summary, the mono step path, the "Ran with file @ rev. The current version is
+  rev. See what changed" note (links to the project's Trends page), and Input / Output / System log buttons using
+  `aria-pressed`. Output: line count, Jump to first failure (scrolls the first `.run-line-fail`), failed lines
+  highlighted, long lines wrap, 96px timestamp column. Input: command, working directory, container, environment
+  variable count (names in a `<details>`), wires, and the full prompt for agent steps. System log: daemon lines between
+  the step's start and end.
+- **Real data** (`run_steps_data.go`; view building stays pure in `handler_run_steps.go`):
+  - *Steps*: the attempt's top-level run becomes a depth-0 workflow row (result from the run state, tokens summed) and its
+    captures the steps beneath it; a step that spawned a child run is a `workflow` row with the child's steps
+    indented under it. A step captured more than once is a retry (`fix · try 1 of 2`, ids `fix-1`, `fix-2`). Steps
+    the workflow file defines but the run never reached of a finished run show as `not run`. Ids are the step
+    name (`name-N` for retries); a repeat across child workflows is prefixed with its parent's id. Type comes from
+    the recorded step input (prompt = agent, script, poll), else the usage record, else the workflow definition.
+  - *Input*: script steps' command and environment names are read back from the recorded step input
+    (`stepinput.Script`); agent steps show the recorded prompt as sent (the try's own input for retries). Working
+    directory (`/workspace`, or the project for host workflows) and wires come from the current workflow file;
+    container is the run's. Anything not recorded shows `not recorded`.
+  - *Output*: the step's log file (`readStepOutput`; agent streams rendered to text), last 2000 lines. The log has no
+    timestamps, so lines are numbered. On a step that did not succeed, the first line matching fail/error/panic/
+    `--- FAIL`/non-zero exit, and every line after it, is flagged (else the last line). Exit code is the last
+    `exit status N` / `exit code N` line, omitted from the summary when the log has none. Retries share one log file,
+    so each try shows the same output.
+  - *System log*: the attempt's `full.log` (`[time] [type] text`), the lines inside the step's start-to-end window; a
+    symlink or non-regular file is ignored. Child-run lines are in it because the daemon forwards them.
+  - *Ran with*: `<workflow>:<step>:prompt_file` / `prompt_rev` from the context KV, against the file's current git
+    revision (`WithFileRevision` overrides the lookup). Same revision: "still the current version", no changes link.
+  - *Selection*: `?step=<id>` selects a step and Copy link copies that URL. An id the run has no step for selects
+    nothing and shows a "Step not found" panel (`#step-missing`, `role="alert"`) naming the id, with "Select a step
+    from the table" and a link to the default step; picking a row hides the panel. No `?step` selects the first
+    failed step, else the first.
+  - Empty Output / System log panes say nothing was recorded and what to check next.
+- Tests: `handler_run_page_test.go`, `handler_run_steps_test.go`, `run-page.test.js`, `features/run_page_header.feature`,
+  `features/run_page_steps.feature`.

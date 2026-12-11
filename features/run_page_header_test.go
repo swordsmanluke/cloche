@@ -36,6 +36,7 @@ type runPageWorld struct {
 	page   string
 	css    string
 	loaded bool
+	opts   []web.HandlerOption // extra handler options (e.g. a stubbed file revision)
 }
 
 func (w *runPageWorld) close() {
@@ -133,7 +134,7 @@ func (w *runPageWorld) setPrompt(file, rev string) error {
 
 func (w *runPageWorld) get(path string) (string, error) {
 	if w.server == nil {
-		h, err := web.NewHandler(w.store, w.store)
+		h, err := web.NewHandler(w.store, w.store, w.opts...)
 		if err != nil {
 			return "", err
 		}
