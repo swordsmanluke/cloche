@@ -2346,3 +2346,18 @@ h2 {
 .rd .sys-error[hidden] { display: none; }
 .rd .sys-empty p { margin: 0; }
 .rd .sys-foot { margin: 0; padding: 4px 12px; border-top: 1px solid var(--ln); }
+.rd .sys-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.rd .sys-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rd .sys-figure { margin-left: 6px; color: var(--mu); font-weight: 400; }
+.rd .sys-inline-error { border-top: 1px solid var(--bad); }
+.rd .ret-cols { --cols: minmax(150px, 1.2fr) minmax(150px, 1.2fr) 130px 80px 80px 100px; --row-min: 760px; }
+.rd .ret-row .mono { overflow-wrap: anywhere; }
+.rd .host-list { margin: 0; }
+.rd .host-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); column-gap: 14px; padding: 12px 16px; border-top: 1px solid var(--ln); font-size: 13px; }
+.rd .host-row dt { color: var(--mu); }
+.rd .host-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rd .host-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.rd .host-meter { max-width: 420px; height: 6px; margin: 8px 0; background: var(--pnl3); border-radius: 3px; overflow: hidden; }
+.rd .host-meter i { display: block; height: 100%; background: var(--tx2); }
+.rd .host-meter.warn i { background: var(--warn); }
+.rd .host-breakdown { color: var(--tx2); }

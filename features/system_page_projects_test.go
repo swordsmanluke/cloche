@@ -209,13 +209,20 @@ func (w *systemWorld) panelHint(hint string) error { return w.contains(hint, "hi
 
 func (w *systemWorld) columns(list string) error {
 	var got []string
-	for _, m := range regexp.MustCompile(`role="columnheader"[^>]*>([^<]+)<`).FindAllStringSubmatch(w.page, -1) {
+	for _, m := range regexp.MustCompile(`role="columnheader"[^>]*>([^<]+)<`).FindAllStringSubmatch(w.projectsPanel(), -1) {
 		got = append(got, m[1])
 	}
 	if strings.Join(got, ", ") != list {
 		return fmt.Errorf("columns are %q, want %q", strings.Join(got, ", "), list)
 	}
 	return nil
+}
+
+// projectsPanel is the page up to the sections below Projects, which have
+// tables and hidden rows of their own.
+func (w *systemWorld) projectsPanel() string {
+	panel, _, _ := strings.Cut(w.page, `id="retained"`)
+	return panel
 }
 
 // rowHTML returns the markup of a project's row.
@@ -243,7 +250,7 @@ func (w *systemWorld) rowShows(name, loop, right, conc, tracker string) error {
 
 func (w *systemWorld) visibleRows(n int) error {
 	total := strings.Count(w.page, `class="row sys-cols sys-project"`)
-	got := total - strings.Count(w.page, ` hidden>`)
+	got := total - strings.Count(w.projectsPanel(), ` hidden>`)
 	if got != n {
 		return fmt.Errorf("%d visible project rows, want %d", got, n)
 	}

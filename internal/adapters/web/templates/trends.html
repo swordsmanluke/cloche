@@ -124,7 +124,7 @@
             {{else}}{{template "trends-collecting" .CapacityEmpty}}{{end}}
         </section>
 
-        <section aria-labelledby="host-title" data-section="host">
+        <section id="host" aria-labelledby="host-title" data-section="host">
             <h2 id="host-title" class="sec-title">Host <span class="sec-count">{{.PeriodSub}}</span></h2>
             {{if .Host}}
             <p class="sec-note">The dotted line is the alert threshold.</p>

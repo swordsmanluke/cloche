@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"io"
 	"path"
 	"time"
@@ -236,9 +237,13 @@ type TerminalResizer interface {
 	ResizeTerminal(ctx context.Context, containerID string, rows, cols int) error
 }
 
-// ContainerSizer is an optional interface for querying a container's disk
-// usage (its writable layer plus root filesystem). Used by the dashboard's
-// Containers view to surface the storage cost of retained containers.
+// ErrContainerNotFound is wrapped by Inspect and ContainerSize errors when the
+// container no longer exists, as opposed to the runtime failing to answer.
+var ErrContainerNotFound = errors.New("container not found")
+
+// ContainerSizer is an optional interface for querying the disk a container
+// takes up: its writable layer, which is what removing it frees. The image
+// underneath is shared and not counted.
 type ContainerSizer interface {
 	ContainerSize(ctx context.Context, containerID string) (sizeBytes int64, err error)
 }

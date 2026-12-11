@@ -45,7 +45,7 @@ func newMockContainerManager() *mockContainerManager {
 // Containers view's size column without a real Docker daemon.
 func (m *mockContainerManager) ContainerSize(_ context.Context, containerID string) (int64, error) {
 	if !m.containers[containerID] {
-		return 0, fmt.Errorf("container %s not found", containerID)
+		return 0, fmt.Errorf("container %s: %w", containerID, ports.ErrContainerNotFound)
 	}
 	return m.sizes[containerID], nil
 }
@@ -74,7 +74,7 @@ func (m *mockContainerManager) Remove(_ context.Context, containerID string) err
 
 func (m *mockContainerManager) Inspect(_ context.Context, containerID string) (*ports.ContainerStatus, error) {
 	if !m.containers[containerID] {
-		return nil, fmt.Errorf("container %s not found", containerID)
+		return nil, fmt.Errorf("container %s: %w", containerID, ports.ErrContainerNotFound)
 	}
 	return &ports.ContainerStatus{Running: m.running[containerID], ExitCode: 0}, nil
 }

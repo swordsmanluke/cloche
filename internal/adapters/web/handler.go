@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"html/template"
@@ -329,6 +330,8 @@ type Handler struct {
 	engineStatus      EngineStatusSource
 	engineCfg         EngineStatusConfig
 	hostProbe         HostProbe
+	retained          RetainedContainerSource // System page; see WithRetainedContainerSource
+	hostResources     HostResourcesSource     // System page Host panel
 	pages             map[string]*template.Template
 	mux               *http.ServeMux
 	patterns          []string // every registered mux pattern, for tests
@@ -374,6 +377,13 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	if h.hostProbe == nil {
 		h.hostProbe = &procHostProbe{}
 	}
+	if h.retained == nil {
+		h.retained = storeRetainedContainers{h: h}
+	}
+	if h.hostResources == nil {
+		// TODO(wrapped_cloche-gta): real host readings.
+		h.hostResources = NewFakeHostResources(sampleHostResources(), nil)
+	}
 	if h.engineStatus == nil {
 		h.engineStatus = liveEngineStatus{h: h}
 	}
@@ -387,6 +397,8 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /trends", h.handleTrends)
 	h.route("GET /system", h.handleSystem)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
+	h.route("DELETE /system/containers/{container}", h.handleSystemDeleteContainer)
+	h.route("DELETE /system/projects/{slug}/containers", h.handleSystemDeleteProjectContainers)
 	h.route("GET /projects/{name}/runs", h.handleLegacyProjectRedirect)
 	h.route("GET /runs", h.handleLegacyRunsRedirect)
 	h.route("GET /runs/{id}", h.handleLegacyRunRedirect)
@@ -1497,18 +1509,23 @@ func (h *Handler) handleAPIDeleteAllContainers(w http.ResponseWriter, r *http.Re
 // containers successfully removed and any per-run errors.
 func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, runs []*domain.Run) (int, []string) {
 	var deleted int
-	var errors []string
+	var failures []string
 	for _, run := range runs {
 		if !run.ContainerKept || run.ContainerID == "" {
 			continue
 		}
 		// Check container is not running
 		status, err := mgr.Inspect(ctx, run.ContainerID)
+		if err != nil && !errors.Is(err, ports.ErrContainerNotFound) {
+			// Docker did not answer: the container may well still exist.
+			failures = append(failures, fmt.Sprintf("%s: inspect failed: %v", run.ID, err))
+			continue
+		}
 		if err != nil {
 			// Container already gone — just clear the flag
 			run.ContainerKept = false
 			if err := h.store.UpdateRun(ctx, run); err != nil {
-				errors = append(errors, fmt.Sprintf("%s: update failed: %v", run.ID, err))
+				failures = append(failures, fmt.Sprintf("%s: update failed: %v", run.ID, err))
 				continue
 			}
 			deleted++
@@ -1517,22 +1534,22 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 		if status.Running {
 			// Stop first, then remove
 			if err := mgr.Stop(ctx, run.ContainerID); err != nil {
-				errors = append(errors, fmt.Sprintf("%s: stop failed: %v", run.ID, err))
+				failures = append(failures, fmt.Sprintf("%s: stop failed: %v", run.ID, err))
 				continue
 			}
 		}
 		if err := mgr.Remove(ctx, run.ContainerID); err != nil {
-			errors = append(errors, fmt.Sprintf("%s: %v", run.ID, err))
+			failures = append(failures, fmt.Sprintf("%s: %v", run.ID, err))
 			continue
 		}
 		run.ContainerKept = false
 		if err := h.store.UpdateRun(ctx, run); err != nil {
-			errors = append(errors, fmt.Sprintf("%s: update failed: %v", run.ID, err))
+			failures = append(failures, fmt.Sprintf("%s: update failed: %v", run.ID, err))
 			continue
 		}
 		deleted++
 	}
-	return deleted, errors
+	return deleted, failures
 }
 
 // defaultLogTail is the maximum number of log lines sent on initial page load.

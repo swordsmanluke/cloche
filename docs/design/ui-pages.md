@@ -8,7 +8,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none); step performance and tokens by agent built from run history; engine capacity and host built from the samples the daemon records |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
-| `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop (see below); the rest not yet shown |
+| `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
 
 The URLs were settled in CLOCHE-Q308.
@@ -42,7 +42,42 @@ Projects with work running sort first, then by name. The buttons use the daemon 
 runs in progress finish. Starting a loop that is already running does nothing. A failed toggle shows
 the reason and the command to run; a store read failure shows the error with `cloche doctor` and a
 reload link; with no projects the panel says how to add one (`cloche init`, then `cloche loop`).
-Workflows, Modules, Retained containers and Host sections are not built.
+### Retained containers and Host
+
+Below Projects (`handler_system_resources.go`). **Host still shows sample data**:
+`fakeHostResources` (`handler_system_fakes.go`), behind the `HostResourcesSource` interface.
+
+**Retained containers N · size** covers every project; sizes and the total are the writable layer
+(`docker inspect --size`, `SizeRw`). Columns Task (id, with its project under it), Run, Kept because
+(`failed`, `cancelled`, `--keep-container`), Size, Age, "Delete…". Rows are largest first; the 4
+largest show, then "Show N more" / "Show fewer" (`/system?more=1` without the script). There is one
+"Delete all for <project>…" button per project that has containers. Both deletes confirm first,
+naming the container (a Docker id is cut to 12 characters) or project, and need the script:
+`DELETE /system/containers/{container}` and `DELETE /system/projects/{slug}/containers` reply with
+the redrawn section (`?more=1` keeps it open), or `{"error": ..., "section": ...}` so that a partly
+failed "Delete all" still redraws. With nothing retained the section says why containers are kept
+and links to Status.
+
+The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is read per request:
+
+| Rule | Detail |
+|------|--------|
+| Listed | One row per container id that a finished run is flagged as keeping. A container that a parked, waiting, pending or running run also refers to is left out, so it is never deleted |
+| Kept because | From the newest of those runs: failed → `failed`, cancelled → `cancelled`, succeeded → `--keep-container` |
+| Age | Since that run ended |
+| Already gone | Docker says there is no such container: not listed. Deleting it only clears the run's kept flag |
+| Size unreadable | Listed last with `unknown`; the totals read "at least N" (or "size unknown"), with a `cloche doctor` hint |
+| Delete fails | Including when Docker does not answer: the run stays flagged, the row stays and the error is shown |
+
+A run records one container id. A host run that kept several containers is listed with the last one
+it used only.
+
+**Host** (`#host`, where the Status engine strip's Disk, CPU and Mem lead) links "30-day history" to
+`/trends#host` and shows Disk (used of total, percent, a warn pill above `[daemon]
+disk_alert_percent`, a meter with a text alternative, and the images / retained containers / run
+logs / cloche.db breakdown), CPU, Memory and the 1, 5 and 15 minute load averages.
+
+Each of the three sections reports its own read failure, with `cloche doctor` and a reload link.
 
 ## Shared header
 
@@ -374,7 +409,7 @@ from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`,
   `workflow > step`. First error is the first line mentioning fail/error/panic in that step's output (else its first
   line, else the run's error message), read through `readStepOutput`, the same lookup as the step output API. Tokens
   and agent come from the captures; prompt `file @ rev` from the `<workflow>:<step>:prompt_file` / `prompt_rev` context
-  keys (the failed step's, else the first recorded). Container size needs a `ports.ContainerSizer` and a kept container.
+  keys (the failed step's, else the first recorded). Container size (the writable layer) needs a `ports.ContainerSizer` and a kept container.
 - Anything the stores lack shows as `unknown` (prompt file/revision, container size, base revision, first error of a
   failed attempt with no output); no container shows `none recorded`. The page never errors for missing data.
 - **Steps** and **step detail** (lower half, `handler_run_steps.go`, `static/run-page.js`): two columns in `.run-cols`

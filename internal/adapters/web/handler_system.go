@@ -27,7 +27,8 @@ func newSystemRowView(r systemProjectRow) systemRowView {
 }
 
 // handleSystem renders the System page. Idle projects are hidden unless
-// ?idle=1 (the no-JavaScript form of the "Show N idle projects" button).
+// ?idle=1 (the no-JavaScript form of the "Show N idle projects" button), and
+// only the largest retained containers are listed unless ?more=1.
 func (h *Handler) handleSystem(w http.ResponseWriter, r *http.Request) {
 	h.renderSystem(w, r, http.StatusOK, "")
 }
@@ -49,6 +50,8 @@ func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status in
 		}
 		rows = append(rows, v)
 	}
+	retained := h.retainedSection(r.Context(), r.FormValue("more") == "1")
+	retained.ShowIdle = r.FormValue("idle") == "1"
 	data := map[string]any{
 		"Title":     "System",
 		"Header":    h.systemHeader(r.Host),
@@ -58,6 +61,8 @@ func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status in
 		"ShowIdle":  r.FormValue("idle") == "1",
 		"LoadError": loadError,
 		"LoopError": loopError,
+		"Retained":  retained,
+		"Host":      h.hostSection(r.Context()),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

@@ -69,3 +69,73 @@ test('an unreachable daemon offers a next action', async () => {
     await new Promise((r) => setTimeout(r, 0));
     assert.match(w.document.getElementById('sys-error').textContent, /cloche doctor/);
 });
+
+const row = (id, hidden) => `<div class="ret-row" data-container="${id}"${hidden ? ' hidden' : ''}>
+<button type="button" data-delete="${id}" data-url="/system/containers/${id}" data-confirm="Delete container ${id}?">Delete…</button></div>`;
+const section = (rows) => `<section id="retained"><h2 id="retained-h" tabindex="-1">Retained containers</h2>
+<p id="retained-error" role="alert" hidden></p><div id="retained-table">${rows}</div>
+<form method="get" action="/system"><button type="submit" id="retained-toggle" aria-expanded="false" data-more="1">Show 1 more</button></form></section>`;
+
+function loadRetained(fetchImpl, answer) {
+    const dom = new JSDOM('<body>' + section(row('big') + row('small', true)) + '</body>', { runScripts: 'outside-only' });
+    const calls = { confirms: [], requests: [] };
+    dom.window.confirm = (m) => { calls.confirms.push(m); return answer; };
+    dom.window.fetch = (url, opts) => { calls.requests.push(opts.method + ' ' + url); return fetchImpl(); };
+    dom.window.eval(SCRIPT);
+    return { w: dom.window, calls };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('a dismissed delete confirmation sends nothing', () => {
+    const { w, calls } = loadRetained(() => Promise.reject(new Error('unused')), false);
+    w.document.querySelector('[data-delete="big"]').click();
+    assert.deepEqual(calls.confirms, ['Delete container big?']);
+    assert.deepEqual(calls.requests, []);
+});
+
+test('show more toggles the rows behind the button', () => {
+    const { w } = loadRetained(() => Promise.reject(new Error('unused')), false);
+    const btn = w.document.getElementById('retained-toggle');
+    btn.click();
+    assert.equal(w.document.querySelector('[data-container="small"]').hidden, false);
+    assert.equal(btn.textContent, 'Show fewer');
+    btn.click();
+    assert.equal(w.document.querySelector('[data-container="small"]').hidden, true);
+    assert.equal(w.document.querySelector('[data-container="big"]').hidden, false);
+    assert.equal(btn.textContent, 'Show 1 more');
+});
+
+test('a confirmed delete swaps in the reply, keeping the list open, and later deletes still work', async () => {
+    const { w, calls } = loadRetained(() => Promise.resolve({ ok: true, text: () => Promise.resolve(section(row('small'))) }), true);
+    w.document.getElementById('retained-toggle').click();
+    w.document.querySelector('[data-delete="big"]').click();
+    await settle();
+    assert.equal(w.document.querySelector('[data-container="big"]'), null);
+    assert.equal(w.document.activeElement.id, 'retained-h');
+    w.document.querySelector('[data-delete="small"]').click();
+    assert.deepEqual(calls.requests, ['DELETE /system/containers/big?more=1', 'DELETE /system/containers/small']);
+});
+
+test('a failed delete keeps the row and shows what to do', async () => {
+    const { w } = loadRetained(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'Could not delete container big. Try again.' }) }), true);
+    const btn = w.document.querySelector('[data-delete="big"]');
+    btn.click();
+    await settle();
+    const box = w.document.getElementById('retained-error');
+    assert.equal(box.hidden, false);
+    assert.match(box.textContent, /Try again/);
+    assert.equal(btn.disabled, false);
+});
+
+test('a partly failed delete shows what is left and the error', async () => {
+    const section = '<section id="retained"><h2 id="retained-h" tabindex="-1">R</h2>' +
+        '<p id="retained-error" role="alert" hidden></p><div class="ret-row" data-container="small"></div></section>';
+    const { w } = loadRetained(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'Could not delete the containers of cloche. Try again.', section }) }), true);
+    w.document.querySelector('[data-delete="big"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual([...w.document.querySelectorAll('.ret-row')].map((r) => r.dataset.container), ['small']);
+    const box = w.document.getElementById('retained-error');
+    assert.equal(box.hidden, false);
+    assert.match(box.textContent, /Try again/);
+});

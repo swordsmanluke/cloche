@@ -291,7 +291,7 @@ func (h *Handler) containerFact(ctx context.Context, run *domain.Run) string {
 	}
 	size := runUnknown
 	if sizer, ok := h.container.(ports.ContainerSizer); ok && run.ContainerKept {
-		if n, err := sizer.ContainerSize(ctx, run.ContainerID); err == nil && n > 0 {
+		if n, err := sizer.ContainerSize(ctx, run.ContainerID); err == nil {
 			size = formatBytes(n)
 		}
 	}
@@ -299,16 +299,21 @@ func (h *Handler) containerFact(ctx context.Context, run *domain.Run) string {
 }
 
 func formatBytes(n int64) string {
-	const unit = 1024
-	if n < unit {
+	if n < 1024 {
 		return fmt.Sprintf("%d B", n)
 	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
+	v, unit := scaleBytes(n)
+	return fmt.Sprintf("%.1f %cB", v, unit)
+}
+
+// scaleBytes expresses n (1024 or more) in the largest 1024-based unit it fills.
+func scaleBytes(n int64) (float64, byte) {
+	v, i := float64(n)/1024, 0
+	for v >= 1024 {
+		v /= 1024
+		i++
 	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+	return v, "KMGTPE"[i]
 }
 
 // runBannerText is the plain-words outcome sentence for attempt cur.

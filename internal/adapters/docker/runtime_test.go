@@ -2,6 +2,7 @@ package docker_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,4 +124,36 @@ func TestDockerRuntime_FilesPresent(t *testing.T) {
 	exitCode, err := rt.Wait(ctx, containerID)
 	require.NoError(t, err)
 	assert.Equal(t, 0, exitCode, "cat should succeed — file was copied into container")
+}
+
+// fakeDockerCLI puts a `docker` on PATH that runs script.
+func fakeDockerCLI(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"+script+"\n"), 0755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestContainerSize_IsTheWritableLayer(t *testing.T) {
+	fakeDockerCLI(t, `case "$*" in *"{{.SizeRw}}"*) echo 4096 ;; *) echo 999999 ;; esac`)
+	size, err := (&docker.Runtime{}).ContainerSize(context.Background(), "c1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(4096), size)
+}
+
+func TestContainerLookups_TellGoneFromUnanswered(t *testing.T) {
+	for stderr, gone := range map[string]bool{
+		"Error: No such object: c1":                true,
+		"error: no such object: c1":                true,
+		"Cannot connect to the Docker daemon at x": false,
+	} {
+		fakeDockerCLI(t, "echo '"+stderr+"' >&2; exit 1")
+		rt := &docker.Runtime{}
+		_, sizeErr := rt.ContainerSize(context.Background(), "c1")
+		_, inspectErr := rt.Inspect(context.Background(), "c1")
+		for _, err := range []error{sizeErr, inspectErr} {
+			require.Error(t, err)
+			assert.Equal(t, gone, errors.Is(err, ports.ErrContainerNotFound), stderr)
+		}
+	}
 }
