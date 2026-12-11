@@ -1,0 +1,44 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main task-page run-page">
+        <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="{{.StatusURL}}">Status</a> <span aria-hidden="true">/</span>
+            <a href="{{.StatusURL}}?project={{.Project}}">{{.Project}}</a> <span aria-hidden="true">/</span>
+            <a class="mono" href="{{.TaskURL}}">{{.TaskID}}</a> <span aria-hidden="true">/</span>
+            <span aria-current="page">Attempt {{.AttemptNum}}</span>
+        </nav>
+        <div class="page-head">
+            <h1>{{.TaskTitle}}</h1>
+            <div class="task-actions">
+                {{range .Actions}}{{if .Href}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{else}}<button type="button" class="btn"{{if .Note}} disabled aria-disabled="true" title="{{.Note}}"{{end}}>{{.Label}}</button>{{end}}
+                {{end}}
+            </div>
+        </div>
+        <div class="task-banner" role="status"><span class="pill {{.BannerCls}}">{{.BannerPill}}</span> <span>{{.BannerText}}</span></div>
+        <dl class="task-facts">
+            {{range .Facts}}<div><dt>{{.Label}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd></div>
+            {{end}}
+        </dl>
+        <section aria-labelledby="att-title">
+            <div class="task-sec-head">
+                <h2 id="att-title" class="sec-title">Attempts <span class="sec-count">{{len .Attempts}}</span></h2>
+                {{if .RepeatNote}}<span class="run-repeat">{{.RepeatNote}}</span>{{end}}
+            </div>
+            <div class="panel" role="region" aria-label="Attempts" tabindex="0">
+                <div class="row run-att run-att-head" role="presentation"><span>Attempt</span><span>Stopped at</span><span>First error</span><span>Duration</span><span class="num">Tokens</span><span>Prompt used</span></div>
+                {{range .Attempts}}
+                <div class="row run-att{{if .Current}} row-sel{{end}}" data-attempt="{{.Num}}"{{if .Current}} aria-current="true"{{end}}>
+                    <span class="run-att-name"><span>Attempt {{.Num}}</span> <a class="lnk mono" href="{{.RunURL}}" aria-label="Open run {{.RunID}}, attempt {{.Num}}">{{.RunID}}</a></span>
+                    <span><span class="pill {{.PillCls}}">{{.Pill}}</span> <span class="mono">{{.Step}}</span></span>
+                    <span class="mono run-err{{if .SameAsFirst}} run-err-repeat{{end}}">{{.FirstError}}</span>
+                    <span class="mono">{{.Duration}}</span>
+                    <span class="num">{{.Tokens}}</span>
+                    <span class="mono">{{.PromptUsed}}</span>
+                </div>
+                {{end}}
+            </div>
+        </section>
+    </main>
+</div>
+{{end}}

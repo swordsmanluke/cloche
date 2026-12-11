@@ -250,6 +250,10 @@ func (h *Handler) handleProjectSubpath(w http.ResponseWriter, r *http.Request) {
 		h.handleTaskPage(w, r, id)
 		return
 	}
+	if taskID, runID, ok := runPageIDs(r.PathValue("taskID")); ok {
+		h.handleRunPage(w, r, taskID, runID)
+		return
+	}
 	h.handleConsoleShell(w, r)
 }
 

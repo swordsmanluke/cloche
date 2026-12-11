@@ -282,6 +282,9 @@ func (w *trendsWorld) verdictShown(verdict string) error {
 func (w *trendsWorld) noPageScroll() error {
 	// "the page does not scroll horizontally" is shared with needs_attention_panel.feature,
 	// whose world holds the page when this one has none.
+	if w.rd.page == "" && activeRunPage != nil && activeRunPage.page != "" {
+		return activeRunPage.noHorizontalScroll()
+	}
 	if w.rd.page == "" && activeNeedsAttention != nil && activeNeedsAttention.page != "" {
 		return activeNeedsAttention.noHorizontalScroll()
 	}

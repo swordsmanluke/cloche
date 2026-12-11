@@ -336,7 +336,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console", "placeholder", "status", "task", "trends"} {
+	for _, page := range []string{"console", "placeholder", "status", "task", "trends", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -1169,36 +1169,41 @@ func (h *Handler) handleAPIStepOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOutput := func(data []byte) {
-		if format != "raw" {
-			data = logstream.ParseClaudeStream(data)
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write(data)
+	data, ok := h.readStepOutput(r.Context(), run, step, logType)
+	if !ok {
+		http.Error(w, "step output not found", http.StatusNotFound)
+		return
 	}
+	if format != "raw" {
+		data = logstream.ParseClaudeStream(data)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write(data)
+}
 
-	// Try log index first for fast lookup
+// readStepOutput returns the raw log of step in run: the log index first,
+// then the v2 and legacy file conventions. It never falls back to container
+// logs, which mix every step's output.
+func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, logType string) ([]byte, bool) {
+	id := run.ID
 	if h.logStore != nil {
-		logFiles, err := h.logStore.GetLogFilesByStep(r.Context(), id, step)
-		if err == nil && len(logFiles) > 0 {
-			// If type filter specified, narrow results
+		logFiles, err := h.logStore.GetLogFilesByStep(ctx, id, step)
+		if err == nil {
 			for _, lf := range logFiles {
 				if logType != "" && lf.FileType != logType {
 					continue
 				}
 				data, readErr := os.ReadFile(lf.FilePath)
 				if readErr == nil && len(data) > 0 {
-					writeOutput(data)
-					return
+					return data, true
 				}
 			}
 		}
 	}
 
-	// Fall back to file path conventions.
-	// Try v2 path (.cloche/logs/<taskID>/<attemptID>/<workflow>-<step>.log) first,
-	// then v2 without prefix (host workflows write <step>.log, not <workflow>-<step>.log),
-	// then legacy path (.cloche/<runID>/output/<step>.log).
+	// v2 path (.cloche/logs/<taskID>/<attemptID>/<workflow>-<step>.log), then
+	// v2 without prefix (host workflows write <step>.log), then legacy
+	// (.cloche/<runID>/output/<step>.log).
 	legacyOutputDir := filepath.Join(run.ProjectDir, ".cloche", id, "output")
 	var searchDirs []struct{ dir, prefix string }
 	if run.AttemptID != "" && run.TaskID != "" {
@@ -1212,22 +1217,15 @@ func (h *Handler) handleAPIStepOutput(w http.ResponseWriter, r *http.Request) {
 		if logType == "llm" {
 			llmPath := filepath.Join(sd.dir, sd.prefix+"llm-"+step+".log")
 			if data, err := os.ReadFile(llmPath); err == nil && len(data) > 0 {
-				writeOutput(data)
-				return
+				return data, true
 			}
 		}
 		outputPath := filepath.Join(sd.dir, sd.prefix+step+".log")
 		if data, err := os.ReadFile(outputPath); err == nil && len(data) > 0 {
-			writeOutput(data)
-			return
+			return data, true
 		}
 	}
-
-	// Do NOT fall back to container.log or live docker logs here — those
-	// contain unfiltered output from ALL steps and would show the wrong
-	// content for this specific step (the root cause of web-UI log mismatches).
-
-	http.Error(w, "step output not found", http.StatusNotFound)
+	return nil, false
 }
 
 func (h *Handler) handleAPIStopRun(w http.ResponseWriter, r *http.Request) {

@@ -2261,3 +2261,12 @@ h2 {
 .rd .task-history li > .mono { color: var(--mu); }
 .rd .task-history li.bad { color: var(--bad); }
 .rd .task-history li.bad > .mono { color: var(--bad-fg); }
+
+/* ---------- Run page: Attempts table ---------- */
+.rd .run-att { --cols: 170px 190px minmax(260px, 1fr) 90px 70px 190px; --row-min: 1040px; }
+.rd .run-att-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .run-att .lnk { justify-content: flex-start; }
+.rd .run-att-name { display: flex; flex-direction: column; gap: 2px; }
+.rd .run-err { overflow-wrap: anywhere; color: var(--bad-fg); }
+.rd .row-sel { background: var(--pnl2); box-shadow: inset 3px 0 0 var(--ac); }
+.rd .run-repeat { color: var(--bad-fg); font-size: 13px; }

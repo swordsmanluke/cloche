@@ -7,6 +7,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 |-----|------|-------|
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
+| `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table (steps and step detail not built) | Top half built on real run data |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
 
@@ -293,3 +294,26 @@ daemon's error as detail. A button is `disabled` with a `title` and `data-note` 
 work: no task provider; Release claim without a claim; Close in tracker for a task the tracker no
 longer lists. Compare attempts links to the console view `/{project}/{task}` (which opens needs-you
 tasks in compare mode) and is disabled with a note while there is only one attempt.
+
+## Run page (top half)
+
+`/{project}/tasks/{task}/runs/{run}` (CLOCHE-Q320), served from `handler_run_page.go` and `templates/run.html`, built
+from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`, `row`).
+- Breadcrumb Status / project / task id / "Attempt N"; title (the task title); actions (Open task link, Run again,
+  disabled for now); outcome banner (pill plus a plain sentence); facts (Workflow, Run id, Started, Duration, Tokens plus
+  agent, Container id/kept/size, Base revision).
+- **Attempts** table in a panel that scrolls on its own (`.run-att`, 1040px minimum row): Attempt with its run id link,
+  Stopped at (pill plus `workflow > step`), First error (mono, red), Duration, Tokens, Prompt used (`file @ rev`).
+  The attempt being shown has the selected-row style (`.row-sel`, `aria-current="true"`). When every attempt has the same
+  first error, a note says so above the table.
+- **Data** (`buildRunPage`): the run comes from the run store and must belong to the project and task in the URL, else
+  404 (a child run shows its top-level run's attempt). Attempts are the task's top-level runs, oldest first. State
+  and the banner come from the attempt's aggregate state; a failed attempt names the first failed step as
+  `workflow > step`. First error is the first line mentioning fail/error/panic in that step's output (else its first
+  line, else the run's error message), read through `readStepOutput`, the same lookup as the step output API. Tokens
+  and agent come from the captures; prompt `file @ rev` from the `<workflow>:<step>:prompt_file` / `prompt_rev` context
+  keys (the failed step's, else the first recorded). Container size needs a `ports.ContainerSizer` and a kept container.
+- Anything the stores lack shows as `unknown` (prompt file/revision, container size, base revision, first error of a
+  failed attempt with no output); no container shows `none recorded`. The page never errors for missing data.
+- Not built: the Steps table and step detail.
+- Tests: `handler_run_page_test.go`, `features/run_page_header.feature`.
