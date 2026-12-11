@@ -11,7 +11,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
 | `/{project}[/{task}]` | Project page, Tasks tab: the console (task stack, task detail and logs) | Built |
 | `/{project}/workflows` | Project page, Workflows tab: graph and step panel | Built on the project's files, modules and git history |
-| `/{project}/modules` | Project page, Modules tab | Placeholder |
+| `/{project}/modules` | Project page, Modules tab | Table with workflow chips, built on sample data (see below) |
 
 The URLs were settled in CLOCHE-Q308.
 
@@ -64,6 +64,23 @@ Problems are said in place with a next action: no `.cloche` directory or no work
 replaced by the message), an unparsable file (a tab named after the file, marked "unreadable",
 with its source; it is not counted), a missing or refused prompt or script (in the step panel),
 and duplicate workflow names or modules that fail to load (a line above the graph).
+
+**Modules** (`templates/project_modules.html`) is a table: Module (name, description), Provides
+these workflows (chips), Bound (pill "All N bound" ok; "N of M" and "Not bound" muted) and
+Requires (binaries then env vars). A chip links to
+`/{project}/workflows?module=<module>&workflow=<name>`, which opens that graph under the Modules
+toggle; a link that matches no module workflow shows the default view. The table scrolls inside
+its panel (`--row-min: 800px`).
+
+The rows are the modules `module.Load` finds (vendored and `path:`), by name, as many as the tab
+counts. Name, description and chips (`exports`) come from `module.toml`; Requires is `requires`
+then `credentials`, or a dash. With no modules the tab suggests `cloche module add`. If any module
+cannot be loaded, the error and `cloche validate` replace the table (and the tab counts 0).
+
+Bound counts the module's exports that the project's binds resolve to (`project_binds.go`, using
+`module.Resolver`): binds in `project.cloche` and at file, workflow and step scope, group binds
+included. Binds written inside modules do not count, nor does a bind that cannot take effect (one
+overridden by a `bind!`, a file-scope bind in a file with no workflow) or does not resolve.
 
 ## System page
 

@@ -2,10 +2,15 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 // The project pages: /{project} (Tasks, the console), /{project}/workflows
@@ -45,6 +50,80 @@ type projectPage struct {
 	ProjectSlug string
 	TaskID      string
 	Workflows   projectWorkflowData // Workflows tab
+	Modules     []projectModule     // Modules tab
+	// ModulesError replaces the table when the modules cannot be loaded.
+	ModulesError string
+}
+
+// projectModule is one row of the Modules tab.
+type projectModule struct {
+	Name, Description string
+	Workflows         []moduleChip // the module's exports
+	Bound             int          // how many of them the project binds
+	Requires          []string     // binaries, then env vars
+}
+
+// moduleChip links to one exported workflow's graph on the Workflows tab.
+type moduleChip struct{ Name, Href string }
+
+// BoundLabel says in words how much of the module the project binds.
+func (m projectModule) BoundLabel() string {
+	switch {
+	case m.Bound == 0:
+		return "Not bound"
+	case m.Bound >= len(m.Workflows):
+		return fmt.Sprintf("All %d bound", len(m.Workflows))
+	}
+	return fmt.Sprintf("%d of %d", m.Bound, len(m.Workflows))
+}
+
+// BoundClass is the pill's colour: only a fully bound module is not muted.
+func (m projectModule) BoundClass() string {
+	if m.Bound > 0 && m.Bound >= len(m.Workflows) {
+		return "p-ok"
+	}
+	return "p-mute"
+}
+
+// RequiresText is the Requires cell: a dash when the module needs nothing.
+func (m projectModule) RequiresText() string {
+	if len(m.Requires) == 0 {
+		return "—"
+	}
+	return strings.Join(m.Requires, " · ")
+}
+
+// moduleChips links each export. The module is part of the link because two
+// modules may export the same names.
+func moduleChips(slug, module string, exports ...string) []moduleChip {
+	chips := make([]moduleChip, len(exports))
+	for i, name := range exports {
+		query := url.Values{"module": {module}, "workflow": {name}}
+		chips[i] = moduleChip{Name: name, Href: "/" + url.PathEscape(slug) + "/workflows?" + query.Encode()}
+	}
+	return chips
+}
+
+// projectModules is one row per installed module of the project in dir, by
+// name: the same modules the tab counts (projectModuleCount).
+func projectModules(dir, slug string) ([]projectModule, error) {
+	reg, err := module.Load(dir)
+	if err != nil {
+		return nil, err
+	}
+	bound := boundExports(dir, reg)
+	var rows []projectModule
+	for _, name := range reg.Names() {
+		mod := reg.Modules[name]
+		rows = append(rows, projectModule{
+			Name:        name,
+			Description: mod.Description,
+			Workflows:   moduleChips(slug, name, mod.Exports...),
+			Bound:       len(bound[name]),
+			Requires:    slices.Concat(mod.Requires, mod.Credentials),
+		})
+	}
+	return rows, nil
 }
 
 func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projectHead {
@@ -97,6 +176,10 @@ func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, stat
 		data.Workflows = h.projectWorkflows(r.Context(), dir, slug)
 	case projectTabModules:
 		page = "project_modules"
+		var err error
+		if data.Modules, err = projectModules(dir, slug); err != nil {
+			data.ModulesError = modulesProblem(err)
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

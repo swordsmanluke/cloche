@@ -55,8 +55,8 @@ function markup() {
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
-function boot(fetchStub) {
-    const dom = new JSDOM('<!DOCTYPE html><body>' + markup() + '</body>', { url: 'http://localhost/cloche/workflows', runScripts: 'outside-only' });
+function boot(fetchStub, query) {
+    const dom = new JSDOM('<!DOCTYPE html><body>' + markup() + '</body>', { url: 'http://localhost/cloche/workflows' + (query || ''), runScripts: 'outside-only' });
     const w = dom.window;
     w.fetch = fetchStub || (() => Promise.reject(new TypeError('no fetch')));
     for (const js of ['static/console-dag.js', 'static/project.js', 'static/project-workflows.js']) w.eval(read(js));
@@ -81,6 +81,31 @@ test('the kind toggle swaps the workflow tabs, and an empty kind says what to do
     assert.deepEqual(tabNames(w), []);
     assert.match(text(w, '#pw-details'), /no host workflows. Choose another kind/);
     assert.equal(w.document.getElementById('pw-view-source').disabled, true);
+});
+
+const chosen = (w) => ({
+    kind: w.document.querySelector('.pw-toggle [aria-pressed="true"]').dataset.kind,
+    tab: [...w.document.querySelectorAll('#pw-tabs [aria-pressed="true"]')].map((b) => b.dataset.module + '/' + b.dataset.workflow).join()
+});
+
+test('a link naming a module workflow opens it under Modules', () => {
+    // Two modules exporting the same name: the module picks between them.
+    const twin = Object.assign({}, DATA.workflows[1], { module: 'other' });
+    DATA.workflows.splice(1, 0, twin);
+    try {
+        const w = boot(null, '?module=saga&workflow=ask');
+        assert.deepEqual(chosen(w), { kind: 'module', tab: 'saga/ask' });
+        assert.equal(text(w, '#pw-path'), '.cloche/modules/saga/module.cloche @ 1');
+        assert.ok(node(w, 'ask'));
+    } finally {
+        DATA.workflows.splice(1, 1);
+    }
+});
+
+test('a link to an unknown module workflow shows the default view', () => {
+    for (const query of ['?module=missing&workflow=ask', '?module=saga&workflow=nope', '?workflow=develop', '?module=saga']) {
+        assert.deepEqual(chosen(boot(null, query)), { kind: 'container', tab: '/develop' }, query);
+    }
 });
 
 test('every wire has a text alternative', () => {

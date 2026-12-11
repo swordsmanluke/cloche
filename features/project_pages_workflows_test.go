@@ -168,6 +168,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     kinds: all('.pw-toggle [data-kind]', (e) => e.textContent),
     workflowTabs: all('#pw-tabs .pw-tab-name', (e) => e.textContent),
     filePath: text('#pw-path'),
+    chosenKind: text('.pw-toggle [aria-pressed="true"]'),
+    chosenWorkflow: all('#pw-tabs [aria-pressed="true"]', (e) => e.dataset.module + '/' + e.dataset.workflow).join(),
     graphSteps: all('#pw-graph [data-node]', (e) => e.getAttribute('data-node') === '@start' ? 'start' : e.getAttribute('data-node')),
     nodeClasses: Object.fromEntries(all('#pw-graph .dag-node', (e) => [e.dataset.step, e.querySelector('rect').getAttribute('class')])),
     edgeLabels: all('#pw-graph .dag-edge-label', (e) => ({ from: e.dataset.from, to: e.dataset.to, text: e.textContent })),
@@ -189,6 +191,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 type ppView struct {
 	Path, LoopPill, LoopButton, Dialog, TaskCount, FilePath, Legend, SourceTitle string
 	Problem, SourceProblem, Empty                                                string
+	ChosenKind, ChosenWorkflow                                                   string
 	Requests, Rows, Kinds, WorkflowTabs, GraphSteps, WireTexts, ProjectLinks     []string
 	Prevented                                                                    []bool
 	DialogOpen, Footer                                                           bool

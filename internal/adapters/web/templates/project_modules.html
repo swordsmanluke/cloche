@@ -2,11 +2,34 @@
 {{template "project-head" .Head}}
 <div class="rd">
     <main class="rd-main pw-main">
-        <section class="panel pp-placeholder" aria-labelledby="pm-title">
-            <h2 id="pm-title">Modules</h2>
-            {{/* TODO(wrapped_cloche-m9p): the Modules table. */}}
-            <p>The module table is not built yet. To see this project's modules, run <code>cloche module list</code> in its directory, or <a href="/{{.Head.Slug}}/workflows">open Workflows</a>.</p>
+        {{if .ModulesError}}
+        <section class="panel" aria-label="Modules not loaded">
+            <p class="pm-error" role="alert">{{.ModulesError}} <a href="/{{.Head.Slug}}/modules">Reload</a></p>
         </section>
+        {{else if .Modules}}
+        <section class="panel" aria-label="Modules" tabindex="0">
+            <div role="table" aria-label="Modules">
+                <div role="row" class="row pm-row pm-head">
+                    <span role="columnheader">Module</span>
+                    <span role="columnheader">Provides these workflows</span>
+                    <span role="columnheader">Bound</span>
+                    <span role="columnheader">Requires</span>
+                </div>
+                {{range .Modules}}
+                <div role="row" class="row pm-row" data-module="{{.Name}}">
+                    <span role="cell" class="pm-module"><b>{{.Name}}</b><span class="pm-desc">{{.Description}}</span></span>
+                    <span role="cell" class="pm-chips">{{range .Workflows}}<a class="btn pm-chip" href="{{.Href}}">{{.Name}}</a>{{end}}</span>
+                    <span role="cell"><span class="pill pm-bound {{.BoundClass}}">{{.BoundLabel}}</span></span>
+                    <span role="cell" class="mono pm-requires">{{.RequiresText}}</span>
+                </div>
+                {{end}}
+            </div>
+        </section>
+        {{else}}
+        <section class="panel" aria-label="No modules">
+            <p>This project has no modules. Add one by running <code>cloche module add &lt;git-url or path&gt;</code> in its directory, then <a href="/{{.Head.Slug}}/modules">reload</a>.</p>
+        </section>
+        {{end}}
     </main>
 </div>
 {{end}}

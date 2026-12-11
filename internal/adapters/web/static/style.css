@@ -2390,8 +2390,19 @@ h2 {
 .rd .pp-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 16px; }
 .rd .pp-danger { color: var(--bad-fg); border-color: var(--bad); }
 
-.rd .pp-placeholder { padding: 16px; }
-.rd .pp-placeholder h2 { margin: 0 0 8px; font-size: 16px; }
+/* ---------- Project page: Modules table ---------- */
+.rd .pm-row {
+    --cols: minmax(200px, 1.2fr) minmax(280px, 2fr) 110px minmax(130px, 0.8fr);
+    --row-min: 800px;
+}
+.rd .pm-head { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .pm-module, .rd .pm-requires { min-width: 0; overflow-wrap: anywhere; }
+.rd .pm-desc { display: block; color: var(--mu); font-size: 12px; }
+.rd .pm-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.rd .pm-chip { padding: 0 10px; border-radius: 4px; font-family: var(--mono); font-size: 12px; }
+.rd .pm-chip:hover { border-color: var(--ac); text-decoration: none; }
+.rd .pm-requires { color: var(--tx2); }
+.rd .pm-error { overflow-wrap: anywhere; }
 
 .rd .pw-main { gap: 16px; padding-top: 24px; }
 .rd .pw-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }

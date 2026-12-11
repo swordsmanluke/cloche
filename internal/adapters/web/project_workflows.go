@@ -167,6 +167,11 @@ func projectModuleCount(dir string) int {
 	return len(reg.Modules)
 }
 
+// modulesProblem says why the modules could not be loaded, and what to do.
+func modulesProblem(err error) string {
+	return fmt.Sprintf("Modules could not be loaded: %v. Fix that, check with `cloche validate`, then reload.", err)
+}
+
 // workflowReader builds one request's projectWorkflowData.
 type workflowReader struct {
 	ctx       context.Context
@@ -255,7 +260,7 @@ func (r *workflowReader) sortByAge(found []foundWorkflow) {
 func (r *workflowReader) addModules(data *projectWorkflowData) {
 	reg, err := module.Load(r.dir)
 	if err != nil {
-		data.NoModules = fmt.Sprintf("Modules could not be loaded: %v. Fix that, check with `cloche validate`, then reload.", err)
+		data.NoModules = modulesProblem(err)
 		data.Notices = append(data.Notices, data.NoModules)
 		return
 	}

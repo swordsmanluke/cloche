@@ -269,6 +269,17 @@
     });
     graph.addEventListener('mouseleave', function () { hovered = null; markSelected(); });
 
-    // Open on the first kind that has anything.
-    showKind(KINDS.filter(function (k) { return workflows.some(function (w) { return w.kind === k; }); })[0] || kind);
+    // A link from the Modules tab names a module's workflow
+    // (?module=&workflow=). Without one, or when the project has no such
+    // workflow, open on the first kind that has anything.
+    var query = new URLSearchParams(window.location.search);
+    var linked = workflows.filter(function (w) {
+        return w.kind === 'module' && w.module === query.get('module') && w.name === query.get('workflow');
+    })[0];
+    if (linked) {
+        showKind('module');
+        showWorkflow(linked);
+    } else {
+        showKind(KINDS.filter(function (k) { return workflows.some(function (w) { return w.kind === k; }); })[0] || kind);
+    }
 })();
