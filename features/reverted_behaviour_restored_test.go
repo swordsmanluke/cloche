@@ -529,9 +529,9 @@ func (w *revertedWorld) preparationProceeds() error {
 		m, err := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), pattern))
 		return err == nil && len(m) > 0
 	}
-	for deadline := time.Now().Add(10 * time.Second); !staged("cloche-overrides*/override.txt") || !staged("cloche-auth*/.credentials.json"); {
+	for deadline := time.Now().Add(10 * time.Second); !staged("cloche-overrides*/override.txt"); {
 		if time.Now().After(deadline) {
-			return errors.New("overrides and credentials were not staged while egress was still being set up")
+			return errors.New("overrides were not staged while egress was still being set up")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -324,9 +324,9 @@ func (c *pushSeedCtx) inPlaceBeforeFirstStep() error {
 			return fmt.Errorf("%s: %s missing from the workspace: %w", name, rel, err)
 		}
 	}
+	// Nothing is copied from the host's ~/.claude any more, so there is no auth copy.
 	for name, sub := range map[string]string{
 		"manifest": "cp - " + psContainer + ":/etc",
-		"auth":     psContainer + ":/home/agent/.claude/",
 	} {
 		i := c.callIndex(sub)
 		if i < 0 {
@@ -402,7 +402,7 @@ func (c *pushSeedCtx) ownedByAgent() error {
 	}
 	// ... and everything docker cp wrote afterwards was handed to it.
 	in := c.fake.RootExecInput(psContainer)
-	for _, want := range []string{"/workspace/override.txt", "/workspace/mods/ext", "/workspace/.cloche/runs/task1", "/home/agent/.claude"} {
+	for _, want := range []string{"/workspace/override.txt", "/workspace/mods/ext", "/workspace/.cloche/runs/task1"} {
 		if !strings.Contains(in, want) {
 			return fmt.Errorf("%s was not chowned to the agent user; chown list:\n%s", want, in)
 		}
@@ -884,7 +884,7 @@ func initGitTransportPushSeedScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^the push-seed run fails before its first step$`, c.failsBeforeFirstStep)
 	ctx.Step(`^the push-seed failure message names the seed push and the underlying cause$`, c.failedPushCause)
-	ctx.Step(`^the seed, overrides, manifest, prompt, external-module dirs, .clocheinclude files and auth are in place before the first step$`, c.inPlaceBeforeFirstStep)
+	ctx.Step(`^the seed, overrides, manifest, prompt, external-module dirs and .clocheinclude files are in place before the first step$`, c.inPlaceBeforeFirstStep)
 	ctx.Step(`^cloche-agent made no change to the push-seed workspace before its first step$`, c.agentLeftWorkspaceAlone)
 	ctx.Step(`^a push-seed run that was committed to an image after its first step$`, c.committedRun)
 	ctx.Step(`^the push-seed run is resumed from that image$`, c.resume)

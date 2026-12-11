@@ -46,7 +46,7 @@ Feature: Git transport 4 - push-seeded container workspace
   Scenario: The agent does not touch the workspace before its first step
     Given a push-seed project with a committed file "src/main.go" and an untracked file "local.env" named in .clocheinclude
     When a push-seed run starts its container
-    Then the seed, overrides, manifest, prompt, external-module dirs, .clocheinclude files and auth are in place before the first step
+    Then the seed, overrides, manifest, prompt, external-module dirs and .clocheinclude files are in place before the first step
     And cloche-agent made no change to the push-seed workspace before its first step
 
   Scenario: Resume from a committed image still starts
