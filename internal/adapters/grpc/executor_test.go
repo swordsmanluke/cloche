@@ -159,7 +159,7 @@ func TestDaemonExecutor_WorkflowStepTimeout_DerivesFromChildStepTimeouts(t *test
 		Config: map[string]string{"workflow_name": "balance-tune"},
 	}
 
-	d, resolved := de.WorkflowStepTimeout(step)
+	d, resolved := de.WorkflowStepTimeout(context.Background(), step)
 	require.True(t, resolved)
 	assert.Equal(t, 45*time.Minute+time.Hour+domain.WorkflowStepTimeoutOverhead, d)
 }
@@ -181,7 +181,7 @@ func TestDaemonExecutor_WorkflowStepTimeout_UnknownWorkflowNotResolved(t *testin
 		Config: map[string]string{"workflow_name": "nonexistent"},
 	}
 
-	_, resolved := de.WorkflowStepTimeout(step)
+	_, resolved := de.WorkflowStepTimeout(context.Background(), step)
 	assert.False(t, resolved)
 }
 
@@ -1321,11 +1321,14 @@ func TestDaemonExecutor_PrepareExtractWorktrees_SingleRepoBackCompat(t *testing.
 func TestDaemonExecutor_AggregateHostSubWorkflowLogs(t *testing.T) {
 	tmpDir := t.TempDir()
 	logDir := filepath.Join(tmpDir, ".cloche", "logs", "task1", "att1")
-	require.NoError(t, os.MkdirAll(logDir, 0755))
+	innerDir := filepath.Join(logDir, "finalize")
+	require.NoError(t, os.MkdirAll(innerDir, 0755))
 
-	// Write two inner step log files.
-	require.NoError(t, os.WriteFile(filepath.Join(logDir, "checkout.log"), []byte("checkout output\n"), 0644))
-	require.NoError(t, os.WriteFile(filepath.Join(logDir, "build.log"), []byte("build output\n"), 0644))
+	// The inner step logs are in the calling step's directory; a same-named
+	// log of the caller is not part of the call.
+	require.NoError(t, os.WriteFile(filepath.Join(innerDir, "checkout.log"), []byte("checkout output\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(innerDir, "build.log"), []byte("build output\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(logDir, "build.log"), []byte("caller's build\n"), 0644))
 
 	de := &DaemonExecutor{
 		projectDir: tmpDir,
@@ -1346,6 +1349,7 @@ func TestDaemonExecutor_AggregateHostSubWorkflowLogs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "checkout output")
 	assert.Contains(t, string(data), "build output")
+	assert.NotContains(t, string(data), "caller's build")
 }
 
 // TestDaemonExecutor_AggregateHostSubWorkflowLogs_SkipsWhenNoTaskID verifies
@@ -1489,7 +1493,7 @@ func TestDaemonExecutor_WorkflowStep_HostSubWorkflowPersistsCapture(t *testing.T
 	require.NotEmpty(t, saved, "expected the inner 'build' step to be captured against the outer host run")
 	var completed *domain.StepExecution
 	for _, s := range saved {
-		if s.StepName == "build" && s.Result != "" {
+		if s.StepName == "dispatch:build" && s.Result != "" {
 			completed = s
 		}
 	}
@@ -1871,6 +1875,13 @@ func moduleCallFixture(t *testing.T, contract *domain.Contract, script string) (
 }
 
 func TestDaemonExecutor_ModuleCall_WithSeedsKVEnvAndModuleDir(t *testing.T) {
+	// A bound bare name and a direct reference are handled alike.
+	for _, ref := range []string{"check", "mod::check"} {
+		t.Run(ref, func(t *testing.T) { testModuleCallWith(t, ref) })
+	}
+}
+
+func testModuleCallWith(t *testing.T, ref string) {
 	de, store, modDir, outFile := moduleCallFixture(t,
 		&domain.Contract{KV: []string{"task_id2"}, Env: []string{"MODEL"}, Out: []string{"review_path"}},
 		`echo "$CLOCHE_MODULE_DIR $MODEL" > $OUT`)
@@ -1880,7 +1891,7 @@ func TestDaemonExecutor_ModuleCall_WithSeedsKVEnvAndModuleDir(t *testing.T) {
 
 	step := &domain.Step{
 		Name: "review", Type: domain.StepTypeWorkflow,
-		Config: map[string]string{"workflow_name": "check"},
+		Config: map[string]string{"workflow_name": ref},
 		With: []domain.WithEntry{
 			{Key: "task_id2", Source: domain.WithKV, Value: "ticket"},
 			{Key: "MODEL", Env: true, Source: domain.WithLiteral, Value: "opus"},

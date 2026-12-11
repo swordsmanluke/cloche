@@ -34,7 +34,7 @@ service ClocheService {
   rpc GetProjectInfo(GetProjectInfoRequest) returns (GetProjectInfoResponse);
 
   // PurgeProject deletes every record the daemon holds for a project (runs,
-  // tasks, attempts, logs metadata, KV, help threads, activity) so it no
+  // tasks, attempts, logs metadata, KV, activity) so it no
   // longer appears in `cloche list`/the console. Refuses while the project's
   // loop is running or it has pending/running runs. Files under the
   // project's own .cloche/ are left alone.
@@ -98,22 +98,6 @@ service ClocheService {
   // agent. The agent connects after container startup; the daemon sends step
   // execution commands; the agent sends back status events and results.
   rpc AgentSession(stream AgentMessage) returns (stream DaemonMessage);
-
-  // AskHelp opens (or continues) a help thread and blocks until a user reply
-  // arrives, up to the configured park_after grace period. Phase 1: long
-  // waits simply keep blocking (no parking yet). A second AskHelp for a run
-  // that already has an open ask is rejected.
-  rpc AskHelp(AskHelpRequest) returns (AskHelpResponse);
-
-  // ListThreads returns help threads, optionally filtered by channel and
-  // including archived/closed threads.
-  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
-
-  // GetThread returns a single thread and its full transcript.
-  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
-
-  // ReplyThread appends a user reply to a thread, unblocking the waiting AskHelp call.
-  rpc ReplyThread(ReplyThreadRequest) returns (ReplyThreadResponse);
 }
 
 message RunWorkflowRequest {
@@ -170,14 +154,9 @@ message GetStatusResponse {
   string last_poll_at = 13;
   // Populated when state == "waiting": number of times the poll script has been invoked.
   int32 poll_count = 14;
-  // Populated when the run has an open help thread awaiting a user reply.
-  string pending_help_address = 15; // "<channel>/<name>"
-  string pending_help_title = 16;
-  // Populated when state == "parked": the help thread address/title the run
-  // is parked awaiting a reply on. Set alongside pending_help_* fields at
-  // park time, but persists after the container is stopped (unlike
-  // pending_help_* which only reflects an in-place block).
-  string parked_thread_address = 17;
+  reserved 15, 16, 17; // pending_help_address, pending_help_title, parked_thread_address (help channel, removed)
+  reserved "pending_help_address", "pending_help_title", "parked_thread_address";
+  // Populated when state == "parked": why the run is parked (e.g. "budget").
   string parked_title = 18;
 }
 
@@ -282,11 +261,9 @@ message RunSummary {
   string last_poll_at = 12;
   // Populated when state == "waiting": number of times the poll script has been invoked.
   int32 poll_count = 13;
-  // Populated when the run has an open help thread awaiting a user reply.
-  string pending_help_address = 14; // "<channel>/<name>"
-  string pending_help_title = 15;
+  reserved 14, 15, 16; // pending_help_address, pending_help_title, parked_thread_address (help channel, removed)
+  reserved "pending_help_address", "pending_help_title", "parked_thread_address";
   // Populated when state == "parked": see GetStatusResponse for semantics.
-  string parked_thread_address = 16;
   string parked_title = 17;
   // True when workflow_name resolved to a built-in workflow (see internal/builtin)
   // rather than one parsed from the project's .cloche files.
@@ -389,7 +366,8 @@ message AttentionItem {
   string reason = 5;           // one-line human-readable explanation
   string since = 6;            // RFC3339 timestamp of when this item started needing attention
   repeated string actions = 7; // short action verbs that apply, e.g. "reply", "release", "retry"
-  string thread_address = 8;   // set for kind == "parked": the help-thread address awaiting a reply
+  reserved 8;                  // thread_address (help channel, removed)
+  reserved "thread_address";
 }
 
 message GetAttentionResponse {
@@ -492,7 +470,8 @@ message TaskSummary {
   // Populated when status == "waiting": number of times the poll script has been invoked.
   int32 poll_count = 10;
   // Populated when status == "parked": see GetStatusResponse for semantics.
-  string parked_thread_address = 11;
+  reserved 11;                 // parked_thread_address (help channel, removed)
+  reserved "parked_thread_address";
   string parked_title = 12;
   // True when this task's runs are for a built-in workflow (see internal/builtin),
   // e.g. a synthetic task created for the automatic intent-scan trigger — not a
@@ -670,7 +649,7 @@ message DaemonMessage {
     StepCancelled      step_cancelled = 2; // cancel in-progress step
     HostWorkflowResult host_result    = 3; // result of requested host workflow
     Shutdown           shutdown       = 4; // graceful shutdown
-    ParkStep           park_step      = 5; // park the in-progress step (help channel)
+    ParkStep           park_step      = 5; // park the in-progress step (reply: reserved "parked" result)
   }
 }
 
@@ -764,9 +743,9 @@ message StepCancelled {
   string request_id = 1;
 }
 
-// ParkStep is sent by the daemon when a step's help-channel ask has gone
-// unanswered past park_after. cloche-agent terminates the step subprocess and
-// replies StepResult{result: "parked"} (a reserved result name).
+// ParkStep tells cloche-agent to park the in-progress step. It terminates the
+// step subprocess and replies StepResult{result: "parked"} (a reserved result
+// name). The daemon no longer sends it; the agent still honours it.
 message ParkStep {
   string request_id = 1;
   string step_name  = 2;
@@ -781,81 +760,6 @@ message TokenUsage {
   int64 output_tokens = 2;
   string agent_name   = 3; // resolved agent command, e.g. "claude"; may be empty for old agents
 }
-
-// AskHelpRequest opens or continues a help thread from an agent step.
-message AskHelpRequest {
-  string task_id    = 1;
-  string attempt_id = 2;
-  string run_id     = 3;
-  string step_name  = 4;
-  string question   = 5;
-  string title      = 6; // optional; defaults to first line of question
-  string thread_id  = 7; // optional; continue an existing thread
-  repeated string options = 8; // optional suggested answers
-  string ask_key    = 9; // optional idempotency key; see replay (phase 2)
-  // When true, disables parking for this ask: it blocks in place until
-  // replied or the step's own timeout fires, instead of parking after
-  // park_after. For steps that cannot replay safely on resume (see replay
-  // semantics for generic steps).
-  bool no_park = 10;
-}
-
-message AskHelpResponse {
-  string answer    = 1;
-  string thread_id = 2;
-  // True when park_after expired with no reply: the run is being parked and
-  // answer is empty. Callers should treat this as "no answer yet" rather than
-  // an error; a well-formed answer will arrive on resume.
-  bool   parked    = 3;
-}
-
-message ListThreadsRequest {
-  bool   all     = 1; // include archived/closed threads
-  string channel = 2; // empty = all channels
-}
-
-message HelpThreadSummary {
-  string id         = 1;
-  string channel    = 2;
-  string name       = 3;
-  string task_id    = 4;
-  string attempt_id = 5;
-  string run_id     = 6;
-  string step_name  = 7;
-  string title      = 8;
-  string state      = 9;
-  string created_at = 10;
-  string updated_at = 11;
-}
-
-message ListThreadsResponse {
-  repeated HelpThreadSummary threads = 1;
-}
-
-// GetThreadRequest accepts a "<channel>/<name>" address, a bare thread ID,
-// or (when unambiguous) a bare name.
-message GetThreadRequest {
-  string address = 1;
-}
-
-message HelpMessageEntry {
-  string author     = 1; // "agent" | "user"
-  string body       = 2;
-  repeated string options = 3;
-  string created_at = 4;
-}
-
-message GetThreadResponse {
-  HelpThreadSummary thread = 1;
-  repeated HelpMessageEntry messages = 2;
-}
-
-message ReplyThreadRequest {
-  string address = 1; // "<channel>/<name>", bare name, or raw thread ID
-  string body    = 2;
-}
-
-message ReplyThreadResponse {}
 
 message GetBudgetRequest {}
 

@@ -4,12 +4,12 @@ set -euo pipefail
 exec 2>&1
 trap 'echo "error: ${BASH_SOURCE[0]} line $LINENO: $BASH_COMMAND"' ERR
 file="$(cloche get questions_file)"
-n="$(grep -o '"prompt"' "$file" | wc -l)"
-[ "$n" -gt 0 ] || { echo "error: no questions in $file"; exit 1; }
+prompts="$(grep -o '"prompt" *: *"[^"]*"' "$file" | sed 's/^"prompt" *: *"//; s/"$//' || true)"
+[ -n "$prompts" ] || { echo "error: no questions in $file"; exit 1; }
 ids=""
-for _ in $(seq "$n"); do
-  id="$(qa-stub create)"
+while IFS= read -r prompt; do
+  id="$(qa-stub create "$prompt")"
   ids="${ids:+$ids
 }$id"
-done
+done <<<"$prompts"
 cloche set question_ids "$ids"

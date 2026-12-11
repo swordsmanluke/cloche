@@ -2,6 +2,7 @@ package dsl
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -130,12 +131,13 @@ func ParseAll(input string, opts ...ParseOption) (map[string]*domain.Workflow, e
 }
 
 // File is a parsed .cloche file: its workflows plus any file-level binds
-// (top-level `bind` statements, which scope over every workflow in the file)
-// and `image` blocks, in declaration order.
+// (top-level `bind` statements, which scope over every workflow in the file),
+// `image` blocks and `module` blocks, in declaration order.
 type File struct {
 	Workflows map[string]*domain.Workflow
 	Binds     []domain.Bind
 	Images    []domain.Image
+	Modules   []domain.ModuleBlock // only ever set for project.cloche
 }
 
 // ParseFile parses a .cloche file, returning its workflows and file-level
@@ -164,6 +166,23 @@ func ParseFile(input string, opts ...ParseOption) (*File, error) {
 				return nil, err
 			}
 			f.Images = append(f.Images, img)
+			continue
+		}
+		if p.atModuleBlock() {
+			if !p.inProjectFile() {
+				return nil, p.misplacedModuleBlock()
+			}
+			line, col := p.current.Line, p.current.Col
+			block, err := p.parseModuleBlock()
+			if err != nil {
+				return nil, err
+			}
+			for _, prev := range f.Modules {
+				if prev.Name == block.Name {
+					return nil, fmt.Errorf("line %d col %d: more than one module block for %q", line, col, block.Name)
+				}
+			}
+			f.Modules = append(f.Modules, block)
 			continue
 		}
 		wf, err := p.parseWorkflow()
@@ -224,6 +243,41 @@ func (p *Parser) parseBind() ([]domain.Bind, error) {
 		return nil, err
 	}
 	return binds, nil
+}
+
+// atModuleBlock reports whether the parser is positioned at `module <name>`
+// (or a nameless `module {`, so the error names the missing module name).
+func (p *Parser) atModuleBlock() bool {
+	return p.current.Type == TokenIdent && p.current.Literal == "module" &&
+		(p.peek.Type == TokenIdent || p.peek.Type == TokenLBrace)
+}
+
+// inProjectFile reports whether the source may hold module blocks: it is
+// .cloche/project.cloche, or the caller named no source file.
+func (p *Parser) inProjectFile() bool {
+	return p.source == "" || (filepath.Base(p.source) == "project.cloche" &&
+		filepath.Base(filepath.Dir(p.source)) == ".cloche")
+}
+
+func (p *Parser) misplacedModuleBlock() error {
+	return fmt.Errorf("line %d col %d: a module block is only allowed at the top level of .cloche/project.cloche", p.current.Line, p.current.Col)
+}
+
+// parseModuleBlock parses `module <name> { env.X = "literal" ... }`.
+func (p *Parser) parseModuleBlock() (domain.ModuleBlock, error) {
+	p.advance() // consume "module"
+	name, err := p.expect(TokenIdent)
+	if err != nil {
+		return domain.ModuleBlock{}, fmt.Errorf("expected module name: %w", err)
+	}
+	if p.current.Type != TokenLBrace {
+		return domain.ModuleBlock{}, fmt.Errorf("line %d col %d: module %q: expected \"{\"", p.current.Line, p.current.Col, name.Literal)
+	}
+	env, err := p.parseEnvSettings(fmt.Sprintf("module %q", name.Literal))
+	if err != nil {
+		return domain.ModuleBlock{}, err
+	}
+	return domain.ModuleBlock{Name: name.Literal, Env: env}, nil
 }
 
 // atImage reports whether the parser is positioned at `image <name>` (or a
@@ -333,7 +387,8 @@ func (p *Parser) parseImageInt(image string) (int, error) {
 	return n, nil
 }
 
-// parseBindEntry parses `slot = target`, where target is `name` or `module:name`.
+// parseBindEntry parses `slot = target`, where target is `name`,
+// `module::name` or the older `module:name`.
 func (p *Parser) parseBindEntry(force bool) (domain.Bind, error) {
 	slot, err := p.expect(TokenIdent)
 	if err != nil {
@@ -347,20 +402,18 @@ func (p *Parser) parseBindEntry(force bool) (domain.Bind, error) {
 		return domain.Bind{}, fmt.Errorf("expected bind target for slot %q: %w", slot.Literal, err)
 	}
 	t := target.Literal
-	if p.current.Type == TokenColon {
+	if p.current.Type == TokenColon || p.current.Type == TokenDoubleColon {
+		sep := p.current.Literal
 		p.advance()
 		wfTok, err := p.expect(TokenIdent)
 		if err != nil {
-			return domain.Bind{}, fmt.Errorf("expected workflow name after %q: in bind: %w", t+":", err)
+			return domain.Bind{}, fmt.Errorf("expected workflow name after %q in bind: %w", t+sep, err)
 		}
-		t += ":" + wfTok.Literal
+		t += sep + wfTok.Literal
 	}
 	b := domain.Bind{Slot: slot.Literal, Target: t, Force: force}
-	if _, ok := domain.BindGroups[b.Slot]; ok {
-		b.Group = true
-	}
 	if p.current.Type == TokenLBrace {
-		env, err := p.parseBindSettings(slot.Literal)
+		env, err := p.parseEnvSettings(fmt.Sprintf("bind %q", slot.Literal))
 		if err != nil {
 			return domain.Bind{}, err
 		}
@@ -369,29 +422,30 @@ func (p *Parser) parseBindEntry(force bool) (domain.Bind, error) {
 	return b, nil
 }
 
-// parseBindSettings parses a bind's `{ env.X = "literal" ... }` block.
-// Only literal string values are accepted.
-func (p *Parser) parseBindSettings(slot string) (map[string]string, error) {
+// parseEnvSettings parses the `{ env.X = "literal" ... }` block of a bind or
+// module statement, named by what in errors. Only literal string values are
+// accepted.
+func (p *Parser) parseEnvSettings(what string) (map[string]string, error) {
 	p.advance() // consume {
 	env := map[string]string{}
 	for p.current.Type != TokenRBrace && p.current.Type != TokenEOF {
-		key, err := p.expect(TokenIdent)
-		if err != nil || key.Literal != "env" {
-			return nil, fmt.Errorf("line %d col %d: bind %q settings must be env.NAME = \"value\"", p.current.Line, p.current.Col, slot)
+		if p.current.Type != TokenIdent || p.current.Literal != "env" {
+			return nil, fmt.Errorf("line %d col %d: %s settings must be env.NAME = \"value\", got %q", p.current.Line, p.current.Col, what, p.current.Literal)
 		}
+		p.advance() // consume "env"
 		if _, err := p.expect(TokenDot); err != nil {
-			return nil, fmt.Errorf("bind %q settings: expected \".\" after env: %w", slot, err)
+			return nil, fmt.Errorf("%s settings: expected \".\" after env: %w", what, err)
 		}
 		name, err := p.expect(TokenIdent)
 		if err != nil {
-			return nil, fmt.Errorf("bind %q settings: expected env var name: %w", slot, err)
+			return nil, fmt.Errorf("%s settings: expected env var name: %w", what, err)
 		}
 		if _, err := p.expect(TokenEquals); err != nil {
 			return nil, err
 		}
 		val, err := p.expect(TokenString)
 		if err != nil {
-			return nil, fmt.Errorf("bind %q settings: env.%s must be a quoted literal: %w", slot, name.Literal, err)
+			return nil, fmt.Errorf("%s settings: env.%s must be a quoted literal: %w", what, name.Literal, err)
 		}
 		env[name.Literal] = val.Literal
 	}
@@ -563,6 +617,8 @@ func (p *Parser) parseWorkflow() (*domain.Workflow, error) {
 			if err := p.parseContract(wf); err != nil {
 				return nil, err
 			}
+		} else if p.atModuleBlock() {
+			return nil, p.misplacedModuleBlock()
 		} else if p.atBind() {
 			binds, err := p.parseBind()
 			if err != nil {
@@ -587,7 +643,7 @@ func (p *Parser) parseWorkflow() (*domain.Workflow, error) {
 			if wf.EntryStep == "" {
 				wf.EntryStep = step.Name
 			}
-		} else if p.current.Type == TokenIdent && p.current.Literal == "collect" {
+		} else if p.current.Type == TokenIdent && p.current.Literal == "collect" && p.peek.Type != TokenColon {
 			collect, err := p.parseCollect()
 			if err != nil {
 				return nil, err
@@ -967,6 +1023,8 @@ func (p *Parser) parseStep() (*domain.Step, error) {
 			if err := p.parseWith(step); err != nil {
 				return nil, err
 			}
+		} else if p.atModuleBlock() {
+			return nil, p.misplacedModuleBlock()
 		} else if p.atBind() {
 			binds, err := p.parseBind()
 			if err != nil {
@@ -1013,6 +1071,9 @@ func (p *Parser) parseStep() (*domain.Step, error) {
 		step.Type = domain.StepTypeScript
 	case hasWorkflowName:
 		step.Type = domain.StepTypeWorkflow
+		if _, _, err := domain.SplitWorkflowRef(step.Config["workflow_name"]); err != nil {
+			return nil, fmt.Errorf("step %q: %w", step.Name, err)
+		}
 	case hasPoll:
 		// Poll step: requires interval.
 		intervalStr := step.Config["interval"]
@@ -1027,7 +1088,29 @@ func (p *Parser) parseStep() (*domain.Step, error) {
 		return nil, fmt.Errorf("step %q has none of 'prompt', 'run', 'workflow_name', or 'poll'; must have exactly one", step.Name)
 	}
 
+	if err := checkStepRepos(step); err != nil {
+		return nil, err
+	}
+
 	return step, nil
+}
+
+// checkStepRepos requires a workflow step's `repos` to be a non-empty list: an
+// empty one would otherwise select every repository. Other step types have no
+// `repos`, so theirs stays an ordinary config key, which validation reports as
+// unrecognized.
+func checkStepRepos(step *domain.Step) error {
+	if step.Type != domain.StepTypeWorkflow {
+		if step.Repos != nil {
+			step.Config["repos"] = strings.Join(step.Repos, ",")
+			step.Repos = nil
+		}
+		return nil
+	}
+	if _, scalar := step.Config["repos"]; scalar || (step.Repos != nil && len(step.Repos) == 0) {
+		return fmt.Errorf("step %q: repos must be a non-empty list of names, such as repos = [\"billing\"]", step.Name)
+	}
+	return nil
 }
 
 func (p *Parser) parseStepField(step *domain.Step, prefix string) error {
@@ -1063,6 +1146,12 @@ func (p *Parser) parseStepField(step *domain.Step, prefix string) error {
 			return err
 		}
 		step.Results = results
+	} else if key == "repos" && p.current.Type == TokenLBracket {
+		values, err := p.parseStringList()
+		if err != nil {
+			return err
+		}
+		step.Repos = append([]string{}, values...)
 	} else if p.current.Type == TokenLBracket {
 		values, err := p.parseStringList()
 		if err != nil {

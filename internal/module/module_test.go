@@ -54,6 +54,7 @@ credentials = ["JIRA_TOKEN"]
 uses = ["claim-task"]
 `)
 	write(t, filepath.Join(mod, "tasks.cloche"), "bind lint = rubocop\n"+wfSrc)
+	loadByBlock(t, dir, "jira-tasks")
 
 	reg, err := module.Load(dir)
 	require.NoError(t, err)
@@ -85,6 +86,7 @@ func TestLoad_LocalPathModule(t *testing.T) {
 name = "my-review"
 source = "path:shared/my-review"
 `)
+	loadByBlock(t, dir, "my-review")
 
 	reg, err := module.Load(dir)
 	require.NoError(t, err)

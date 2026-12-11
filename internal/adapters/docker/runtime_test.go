@@ -2,10 +2,13 @@ package docker_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,23 +23,53 @@ func skipIfNoDocker(t *testing.T) {
 	}
 }
 
-func TestDockerRuntime_StartAndStop(t *testing.T) {
+// seededConfig commits a temp project holding testfile.txt and returns a config
+// that seeds a container from that commit (CLOCHE-A236). It skips the test
+// without Docker or cloche-base, which has the git the seed needs.
+//
+// Only a wrapped container can be seeded, so cmd must start with
+// "cloche-agent".
+func seededConfig(t *testing.T, cmd ...string) ports.ContainerConfig {
+	t.Helper()
 	skipIfNoDocker(t)
+	const image = "cloche-base:latest"
+	if err := exec.Command("docker", "image", "inspect", image).Run(); err != nil {
+		t.Skip(image + " not available")
+	}
+
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "testfile.txt"), []byte("hello"), 0644))
+	git("init", "-q", "-b", "master")
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+
+	return ports.ContainerConfig{
+		Image:        image,
+		WorkflowName: "test",
+		ProjectDir:   dir,
+		SeedPush:     &ports.PushSeed{RepoDir: dir, BaseSHA: git("rev-parse", "HEAD"), Branch: "master"},
+		// Unique: the features suite runs these tests too, possibly at the
+		// same time, and the run ID names the container.
+		RunID: fmt.Sprintf("test-run-%d", time.Now().UnixNano()),
+		Cmd:   cmd,
+	}
+}
+
+func TestDockerRuntime_StartAndStop(t *testing.T) {
+	// The egress proxy runs until it is signalled.
+	cfg := seededConfig(t, "cloche-agent", "egress")
 
 	rt, err := docker.NewRuntime()
 	require.NoError(t, err)
 
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
-
 	ctx := context.Background()
-	containerID, err := rt.Start(ctx, ports.ContainerConfig{
-		Image:        "alpine:latest",
-		WorkflowName: "test",
-		ProjectDir:   dir,
-		RunID:        "test-run-1",
-		Cmd:          []string{"sleep", "30"},
-	})
+	containerID, err := rt.Start(ctx, cfg)
 	require.NoError(t, err)
 	assert.NotEmpty(t, containerID)
 	defer rt.Remove(ctx, containerID)
@@ -46,22 +79,13 @@ func TestDockerRuntime_StartAndStop(t *testing.T) {
 }
 
 func TestDockerRuntime_Wait(t *testing.T) {
-	skipIfNoDocker(t)
+	cfg := seededConfig(t, "cloche-agent", "--version")
 
 	rt, err := docker.NewRuntime()
 	require.NoError(t, err)
 
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
-
 	ctx := context.Background()
-	containerID, err := rt.Start(ctx, ports.ContainerConfig{
-		Image:        "alpine:latest",
-		WorkflowName: "test",
-		ProjectDir:   dir,
-		RunID:        "test-run-2",
-		Cmd:          []string{"echo", "hello"},
-	})
+	containerID, err := rt.Start(ctx, cfg)
 	require.NoError(t, err)
 	defer rt.Remove(ctx, containerID)
 
@@ -71,22 +95,13 @@ func TestDockerRuntime_Wait(t *testing.T) {
 }
 
 func TestDockerRuntime_ContainerSize(t *testing.T) {
-	skipIfNoDocker(t)
+	cfg := seededConfig(t, "cloche-agent", "--version")
 
 	rt, err := docker.NewRuntime()
 	require.NoError(t, err)
 
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
-
 	ctx := context.Background()
-	containerID, err := rt.Start(ctx, ports.ContainerConfig{
-		Image:        "alpine:latest",
-		WorkflowName: "test",
-		ProjectDir:   dir,
-		RunID:        "test-run-size",
-		Cmd:          []string{"echo", "hello"},
-	})
+	containerID, err := rt.Start(ctx, cfg)
 	require.NoError(t, err)
 	defer rt.Remove(ctx, containerID)
 
@@ -99,28 +114,31 @@ func TestDockerRuntime_ContainerSize(t *testing.T) {
 }
 
 func TestDockerRuntime_FilesPresent(t *testing.T) {
-	skipIfNoDocker(t)
+	cfg := seededConfig(t, "cloche-agent", "--version")
+	// An uncommitted edit: the container must hold the committed content.
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.ProjectDir, "testfile.txt"), []byte("uncommitted"), 0644))
 
 	rt, err := docker.NewRuntime()
 	require.NoError(t, err)
 
-	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "testfile.txt"), []byte("hello"), 0644))
-
 	ctx := context.Background()
-	// Run cat on the copied file to verify it exists in container
-	containerID, err := rt.Start(ctx, ports.ContainerConfig{
-		Image:        "alpine:latest",
-		WorkflowName: "test",
-		ProjectDir:   dir,
-		RunID:        "test-run-3",
-		Cmd:          []string{"cat", "/workspace/testfile.txt"},
-	})
+	containerID, err := rt.Start(ctx, cfg)
 	require.NoError(t, err)
 	defer rt.Remove(ctx, containerID)
 
 	exitCode, err := rt.Wait(ctx, containerID)
 	require.NoError(t, err)
-	assert.Equal(t, 0, exitCode, "cat should succeed — file was copied into container")
+	require.Equal(t, 0, exitCode)
+
+	// The test's own temp dir receives the copy, so it is checked to be a
+	// regular file before it is read: the container wrote it.
+	got := filepath.Join(t.TempDir(), "testfile.txt")
+	require.NoError(t, rt.CopyFrom(ctx, containerID, "/workspace/testfile.txt", got))
+	info, err := os.Lstat(got)
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular(), "testfile.txt from the container is not a regular file")
+	content, err := os.ReadFile(got)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(content))
+	t.Log("found the committed testfile.txt in /workspace")
 }

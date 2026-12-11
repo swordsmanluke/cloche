@@ -84,15 +84,3 @@ func (h *Handler) draCancelWait(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONStatus(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-
-// draQuestions serves the questions routes to a DRA: the same module slots as
-// the project routes, authenticated by the DRA credential instead of the
-// project's signal token. A DRA may ask, await and read; the guide stays out.
-func (h *Handler) draQuestions(next func(http.ResponseWriter, *http.Request, projectAuth)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		next(w, r, func(w http.ResponseWriter, r *http.Request) (string, bool) {
-			c, ok := h.draClaims(w, r)
-			return c.Project, ok
-		})
-	}
-}

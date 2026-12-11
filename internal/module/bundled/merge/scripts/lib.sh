@@ -182,3 +182,15 @@ refuse_unsafe_symlinks() {
   done < <(git -C "$repo" diff-tree -r -z --no-renames --diff-filter=AMT "$from" "$to")
 }
 
+
+# commit_messages <repo> <range> <bullet> [skip-prefix]
+# Prints each commit in <range> (oldest first) as "<bullet><subject>" followed by
+# its body indented two spaces, so squashing keeps the messages, not just subjects.
+# Commits whose subject starts with <skip-prefix> are left out.
+commit_messages() {
+  git -C "$1" log --reverse --format='%s%x1f%b%x1e' "$2" | awk -v pre="$3" -v skip="${4:-}" '
+    BEGIN { RS = "\036"; FS = "\037" }
+    { sub(/^\n+/, "", $1); if ($1 == "" || (skip != "" && index($1, skip) == 1)) next
+      print pre $1; sub(/\n+$/, "", $2); n = split($2, l, "\n")
+      for (i = 1; i <= n; i++) print (l[i] == "" ? "" : "  " l[i]) }'
+}

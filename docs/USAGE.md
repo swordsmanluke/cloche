@@ -46,16 +46,17 @@ workflow develop {
 |-----|------|-------------|
 | `prompt` | string or `file("path")` | Prompt template. Makes this an agent step. |
 | `run` | string | Shell command. Makes this a script step. |
-| `workflow_name` | string | Workflow to dispatch by name. Makes this a workflow step. Available in both host and container workflows. |
+| `workflow_name` | string | Workflow to dispatch: a name (resolved by [binds](modules.md#binds), then project workflows, then built-ins) or `"module::workflow"` ([that module's workflow](modules.md#calling-a-module-directly); the module must be [loaded](modules.md#loaded-and-ignored-modules)). Makes this a workflow step. Available in both host and container workflows. |
 | `results` | ident list | Declared result names, e.g. `[success, fail, give-up]`. |
 | `max_attempts` | integer | Max retries before automatic `give-up` result, e.g. `2`. |
-| `timeout` | string | Step timeout as Go duration, e.g. `"30m"`, `"2h"`. Default: 30m. |
+| `timeout` | string | Step timeout as Go duration, e.g. `"30m"`, `"2h"`. Default: 30m (poll steps 72h; workflow steps are [derived from the target](workflows.md#step-types)). Time spent waiting at a poll step does not count against the timeout of any enclosing `workflow_name` step (see [Waiting inside a called workflow](workflows.md#waiting-inside-a-called-workflow)). |
 | `token-limit` | integer | Maximum **output** tokens for this step. Produces a `"token-limit"` result (implicitly wired to `abort`) when exceeded. Default: 500 000. `-1` disables enforcement; `0` aborts immediately without running the step. |
 | `agent_command` | string | Agent binary name(s), comma-separated for fallback chains, e.g. `"claude,gemini"`. |
 | `agent_args` | string | Override default agent arguments. |
 | `agent` | identifier | Reference a named agent declared in the workflow's `agent` block. Expands into `agent_command` and `agent_args`. Step-level `agent_command`/`agent_args` still override it. |
 | `usage_command` | string | Shell command to run after an agent step completes to capture token usage. Output must be JSON: `{"input_tokens": N, "output_tokens": N}`. If absent or the command fails, usage is not tracked. Overrides any adapter-level default (e.g. from `[agents.codex]` in `config.toml`). |
 | `prompt_step` | string | For workflow steps: which preceding step's output to use as the prompt. |
+| `repos` | string list | For workflow steps in host workflows: the repositories and components the sub-workflow's containers hold, instead of the run's list. See [Step-level `repos`](workflows.md#step-level-repos). |
 | `repository` | string | Repository name (from `[[repositories]]` in `config.toml`) this host workflow step touches. Used only to attribute the run to that repo's console sub-tab (see [Repo sub-tabs](web-dashboard.md#repo-sub-tabs)) when the workflow itself doesn't declare `repos`; it does not change which files the step can access. |
 | `poll` | string | Polling script/command. Makes this a poll step; requires `interval`. See [Poll Step](workflows.md#poll-step). |
 | `interval` | string | Poll frequency as Go duration, e.g. `"5m"`. Used with `poll`. |
@@ -312,7 +313,7 @@ Prompt files support `{{ }}` directives that are evaluated before the agent is i
 
 | Form | Meaning |
 |------|---------|
-| `{{ $name }}` | Variable lookup: built-in (`$task_id`, `$run_id`, `$step_name`, `$workdir`, `$prev_output`, `$task_description`, `$result_nonce`), then KV store |
+| `{{ $name }}` | Variable lookup: built-in (`$task_id`, `$run_id`, `$step_name`, `$workdir`, `$prev_output`, `$task_description`, `$result_nonce`, `$repos`, `$subset_paths`), then KV store |
 | `{{! cmd }}` | Run `cmd` via `sh -c`; substitute stdout (30 s timeout) |
 | `{{@ path }}` | Read file at `path`; substitute its contents verbatim |
 | `$$` | Literal `$` inside `{{! ... }}` only |
@@ -349,7 +350,7 @@ Known agents (e.g. `claude`) get default arguments automatically. Unknown agents
 
 For detailed container setup instructions per agent:
 
-- [How to set up Claude Code](agent-setup-claude.md) — session-based auth, no API key needed
+- [How to set up Claude Code](agent-setup-claude.md) — OAuth token baked into the image (`claude setup-token`), no API key needed
 - [How to set up Codex](agent-setup-codex.md) — API key configuration
 
 ## Workflow Locations
@@ -464,10 +465,12 @@ A branch named by 1 or 2 that cannot be resolved is an error, never replaced by 
 The default is not stored on the task. A resumed run keeps the choice of the run it resumes.
 
 For a run with a base branch, each repository in the `--repos` selection (every `[[repositories]]`
-entry when omitted, or the project directory when none are configured) is seeded from the
+entry when omitted, or the project directory when none are configured), and each repository
+copied with them through `depends_on`, is seeded from the
 tip of the local branch, else of `origin/<branch>`, and its result branch is cut at that
-same commit. Nothing is fetched. Other repositories, including a project root that is not
-selected and repositories copied only through `depends_on`, are seeded from their HEAD.
+same commit (a `depends_on` repository gets no result branch). Nothing is fetched. A project
+root that is not selected is seeded from its HEAD. The default follows the same split:
+`depends_on` repositories use local `main` too.
 This covers a container workflow and the container workflows a host workflow starts;
 resuming the run keeps the branch. A host workflow resolves it when its first container
 needs it and keeps that commit for the rest of the run. If the branch can no longer be
@@ -745,7 +748,7 @@ daemon startup. On startup the daemon fails every run the previous daemon left
 pending/running/waiting; for each such run started by the orchestration loop (not by
 hand) with a task id, it runs `release-task` once per (project, task) before the loops
 start, so their first pass sees the task open again. A failed release is logged as a
-warning and startup continues. Parked runs (`cloche loop stop --hard`) are left alone.
+warning and startup continues. Parked runs (`cloche loop stop --hard`, the daily budget) are left alone, except a run an older version parked on a help thread, which is failed (see [`[help]`](#help-removed)).
 The daemon sets `CLOCHE_TASK_ID` to the task being released.
 
 **How to configure:**
@@ -969,13 +972,13 @@ workflow develop {
 
 ## Container Isolation Model
 
-- **Files in**: the host pushes the run's base commit (the tip of its [base branch](#task-base-branch); by default local `main`, or HEAD without one) into a git repository initialised in `/workspace/` over `docker exec` (no bind mounts, no host-side checkout or copy). Only that commit's tree crosses: no older history and no other run's objects, so the container's `.git` holds one commit (a `git_history = "full"` workflow deepens the workspace in place before its first step; see [workflows.md](workflows.md#git-history-git_history)). Tracked paths hidden by an unselected repo or a copy-only run are left out by pushing a seed commit without them, so the container's `HEAD` is then a synthetic commit that carries the base's parents. Nested `[[repositories]]` get their own push into their own directory. **Uncommitted changes and untracked files never reach the container** unless `.clocheinclude` names them (see [workflows.md](workflows.md#files-outside-git-clocheinclude)); if the push fails the run fails (CLOCHE-A236) rather than copying the live tree. Override files from `.cloche/overrides/`, the prompt and auth are copied in afterwards. Container images need git 1.9 or newer to receive the push.
+- **Files in**: the host pushes the run's base commit (the tip of its [base branch](#task-base-branch); by default local `main`, or HEAD without one) into a git repository initialised in `/workspace/` over `docker exec` (no bind mounts, no host-side checkout or copy). Only that commit's tree crosses: no older history and no other run's objects, so the container's `.git` holds one commit (a `git_history = "full"` workflow deepens the workspace in place before its first step; see [workflows.md](workflows.md#git-history-git_history)). Tracked paths hidden by an unselected repo or a copy-only run are left out by sending a filtered pack of the same base commit instead (all trees, only the blobs of the kept directories) into a partial clone with a cone sparse checkout: the container's `HEAD` is still the host's base commit, `git ls-files` lists the hidden paths, their contents are not in the container, and `git status` is clean. Cone mode always includes the files directly in the repository root. Nested `[[repositories]]` get their own push into their own directory. **Uncommitted changes and untracked files never reach the container** unless `.clocheinclude` names them (see [workflows.md](workflows.md#files-outside-git-clocheinclude)); if the push fails the run fails (CLOCHE-A236) rather than copying the live tree. Override files from `.cloche/overrides/`, the prompt and auth are copied in afterwards. Container images need git 2.27 or newer (cone-mode sparse checkout and `sparse:oid` pack filters); `cloche doctor` checks the project image and, in a project with a DRA, `cloche-dra`.
 - **Overrides stay out of results**: overrides shape the container's environment, not the run's output. Cloche records a hash of each file it writes from `.cloche/overrides/` (in `/etc/cloche/overrides.json`, outside `/workspace`, owned by root). At extraction, any of those files the agent left unchanged is put back as it was at the base commit, or removed if the base commit didn't have it, so it never reaches `cloche/<run-id>`. An override file the agent edited is kept and committed like any other change.
 - **Merging config overrides**: a file in `.cloche/overrides/` named with `.merge` just before its extension is merged into the matching project file instead of replacing it. `.claude/settings.merge.json` merges into `.claude/settings.json`; `app.merge.yaml` into `app.yaml`; `pyproject.merge.toml` into `pyproject.toml`. Supported formats are JSON, YAML (`.yaml`/`.yml`) and TOML. Merging follows JSON Merge Patch (RFC 7386): maps merge recursively, scalars and lists replace the project's value, and `null` deletes a key (YAML `null`/`~`; TOML has no null, so TOML merges can't delete keys). If the project file doesn't exist, or isn't copied into the container (repo selection), the merge applies to an empty document and the host file is never read. The merged file is re-serialised (sorted keys, no comments) and, like any override, left out of the result branch unless the agent edits it. Any problem fails the run at container start rather than falling back to a copy: a merge file or target that doesn't parse, a top level that isn't a map, a YAML file with more than one document or non-string keys, an unsupported extension, or a plain override and a merge file for the same target. `cloche validate` runs the same checks.
 - **Files out**: On completion, the daemon commits the container's `/workspace` inside the container (`git add -A`, `commit --no-verify`), fetches that commit into a per-run scoped bare repository (`.cloche/runs/<run-id>/git/`, objects shared with your repo), validates the tree, re-authors it as one cloche commit on the branch tip and moves the `cloche/<run-id>` branch with a compare-and-swap. The branch is always cut at the commit the container was seeded with, even if your repository has moved on since, so merging it keeps work that landed during the run. In a host workflow, a container whose seeded commit the daemon cannot establish publishes nothing, and the step fails with the reason in its log; this includes a parked container resumed from its committed image. Nothing is copied out of the container and no worktree is created: cost follows the size of the change, and the daemon logs per-phase timings. If the agent made commits inside the container, their messages are preserved in the squash commit (like `git merge --squash`); its history and authorship are not used. When no container commits exist, the commit message includes a file-change summary instead. If the container's `.git` is missing or damaged, the tree is built from a throwaway git dir in the container's `/tmp` instead (nothing is written to `/workspace`). Two extractions onto one branch do not lose each other: if the branch moved meanwhile, the results are merged (an overlapping edit fails the extraction rather than overwriting).
 - **Refused entries**: symlinks whose target is absolute or escapes the tree, and submodule entries, are dropped from the result unless the base commit already has the identical entry; they are reported as Refused.
 - **Deletions on the way out**: a file tracked at the run's base commit but absent from the container's tree is landed as a deletion, whether the agent used `git rm` or plain `rm`. The former mass-deletion guard and its environment-variable override are gone: the result is read from the container's git, not from a copy that could be incomplete.
-- **Auth files**: `~/.claude/.credentials.json` is copied into each container at `/home/agent/.claude/` for Claude Code session reuse. Autonomous (workflow) containers also get a `settings.json` reduced to its auth/env keys (`env`, `apiKeyHelper`, `forceLoginMethod`, `forceLoginOrgUUID`, `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`) — host hooks, model, effort/thinking, permissions and plugins are deliberately left behind so an agent step is driven by its prompt alone. Interactive consoles get the full `settings.json`, `settings.local.json` and `~/.claude.json`. Copied (not bind-mounted) so each container gets its own isolated copy.
+- **Claude auth**: nothing is copied from `~/.claude`. The image carries `CLAUDE_CODE_OAUTH_TOKEN` (from `.cloche/credentials/claude.env`, see [agent-setup-claude.md](agent-setup-claude.md)); `ANTHROPIC_API_KEY` in the daemon's environment is also passed through. Host hooks, model, permissions and plugins never reach a container, so an agent step is driven by its prompt alone.
 - **Network**: Containers have network access (needed for API calls).
 - **Cleanup**: Containers are removed after successful runs unless `--keep-container` is set. Failed runs always keep their container. Support services declared with `service` blocks follow the same rule (see [Service Blocks](workflows.md#service-blocks)).
 - **Orphaned services**: at startup, after marking attempts left running by the previous daemon as failed, `cloched` removes the support-service containers (labelled `cloche.attempt`) of every attempt that is not running. Services started with `--keep-container` (`cloche.keep=true`) are left alone. The attempt's network is removed only if no container is still attached, so a failed attempt's kept agent container keeps it. A sweep failure is logged as a startup warning and does not stop the daemon.
@@ -1205,7 +1208,7 @@ cloche doctor [--project <dir>] [--verbose] [--timeout <duration>]
 ```
 
 Runs checks in order and prints a status line for each. Exits with code 1
-if any check fails. Project config, Workflow syntax, DRA image, DRA HTTP access, Modules, Image source dir, Project image
+if any check fails. Project config, Workflow syntax, DRA image, DRA image git, DRA HTTP access, Modules, Image source dir, Project image
 build, and Agent binary only run when the current (or `--project`) directory
 contains a `.cloche/` subdirectory.
 
@@ -1221,8 +1224,9 @@ contains a `.cloche/` subdirectory.
 | Project config | Loads `.cloche/config.toml`, reports parse errors, warns if `active = false` or `TODO(cloche-init)` markers remain. |
 | Workflow syntax | Parses all `.cloche/*.cloche` files using the same logic as `cloche validate`. |
 | DRA image | Only shown when a workflow under `.cloche/` declares `container { profile = "dra" }`. Fails if `cloche-dra:latest` is missing; build it with `make docker-dra`. |
+| DRA image git | Only shown with the DRA image check, when `cloche-dra:latest` exists. Starts a short-lived container from it and fails if its git cannot receive the workspace seed (an image built before git was added, for one); rebuild it with `make docker-dra`. |
 | DRA HTTP access | Only shown when a workflow under `.cloche/` declares `container { profile = "dra" }`. Warns (not fatal) when the daemon HTTP listener (`CLOCHE_HTTP` or `[daemon] http`) is disabled or bound to loopback only, since a DRA container reaches it through the egress sidecar at `host.docker.internal`. See [DRAs](dras.md#network). |
-| Modules | For each installed module, fails if a `requires` binary is not on `PATH`; warns (not fatal) if a declared credential is not set in the environment. Suggests installing the binaries, or setting credentials in the environment or `CLOCHE_EXTRA_ENV`. |
+| Modules | For each [loaded module](modules.md#loaded-and-ignored-modules) (ignored ones are skipped), fails if a `requires` binary is not on `PATH`; warns (not fatal) if a declared credential is not set in the environment. Suggests installing the binaries, or setting credentials in the environment or `CLOCHE_EXTRA_ENV`. Also fails on a `module` block naming a module that is not installed. |
 | Image source dir | Warns (not fatal) when the existing project image was built from a different source directory. The next `EnsureImage` call will rebuild it automatically. |
 | Project image build | Calls `EnsureImage` to build or confirm the project Docker image. |
 | Agent binary | Starts a short-lived container from the project image, runs `cloche-agent --version`, and warns if the baked-in agent version differs from the host version. |
@@ -1233,7 +1237,7 @@ Each failing check prints actionable remediation steps inline.
 |------|-------------|
 | `--verbose`, `-v` | Print details for all checks (version, detected credential source, etc.). |
 | `--project <dir>` | Run against the specified project directory instead of the current working directory. |
-| `--timeout <duration>` | Timeout for the agent binary check (default `60s`). The container is always cleaned up. |
+| `--timeout <duration>` | Timeout for the agent binary check and each image git probe (default `60s`). The container is always cleaned up. |
 
 ### `cloche run`
 
@@ -1263,6 +1267,12 @@ See [Image Blocks](workflows.md#image-blocks).
 The command prints the workflow ID, task ID, and attempt ID on success. Use the task ID
 with `cloche status`, `cloche logs`, and `cloche list`.
 
+The daemon walks a container workflow's steps itself, sending each to the agent in the
+container, so `workflow_name` steps work as they do under a host workflow: a called host
+workflow runs on the host, and a run waiting at its poll step shows as
+[`waiting`](workflows.md#waiting-inside-a-called-workflow). The result lands on the branch
+`cloche/<workflow-id>`.
+
 ### `cloche resume`
 
 Resume a failed workflow run from a specific step.
@@ -1290,7 +1300,9 @@ container must still exist (failed runs keep their containers by default).
 
 A step is considered failed — and therefore resumable — if it produced either an `error`
 result (the step crashed) or a `fail` result via normal wiring (e.g. wired to `abort`).
-When resolving the resume step automatically, the earliest such step is chosen.
+When resolving the resume step automatically, the earliest such step is chosen; if it ran
+inside a called workflow, resume starts at the run's own `workflow_name` step that made the
+call.
 
 **How resume works:** Resume creates a new Attempt (with a fresh attempt ID) rather
 than modifying the failed run. The previous attempt and its run record remain in their
@@ -1300,8 +1312,11 @@ back to the old attempt. The command returns the new workflow ID and new attempt
 - **Host workflows:** Successful step outputs from the previous attempt are copied into
   the new attempt's directory. The new run executes from the resume step forward, with
   those copied outputs available via `CLOCHE_PREV_OUTPUT`. If a skipped step is a
-  `workflow_name` step, the old run's `child_*` KV keys are copied too, so later steps
-  such as the merge can find the result branches.
+  `workflow_name` step, the new run also gets what that call handed back: the old run's
+  `child_*` KV keys (so the merge can find the result branches), the keys the called
+  workflow declares as `out:` or the step copies with `from out.<key>`, the files in the
+  old run's `temp_file_dir` (copied to the new one, with those keys repointed; symlinks
+  are skipped), and the logs of the called steps.
 - **Container workflows:** Each container from the failed attempt is committed to a
   Docker image (`docker commit`), capturing its filesystem state. New containers are
   started from those images (named `cloche-resume:<attemptID>-<containerID>`). The
@@ -1334,13 +1349,13 @@ status for that task. With a step ID and `--input`, prints the input that step r
 
 | Argument | Output |
 |----------|--------|
-| Task ID | Task status, title, base branch (`Base:    <branch>`, the git branch the task's work is based on; `main` when none is set. Set another with the `base_branch` list-tasks field or a [`base:<branch>` label](#task-base-branch)), project, latest attempt ID, result, end timestamp, and total tokens consumed across all attempts (omitted if no usage data). When the task is `waiting` at a poll step, also shows the step name, time since last poll, and poll count (e.g. `Waiting: code-review — last polled 4m ago (3 polls)`). When the run has an open help thread (`clo ask` / `ask_user` blocked awaiting a reply), also shows `Pending question: <title> (<channel>/<name>)` — this can appear even while the run is otherwise `running`. When a help-channel ask went unanswered past `park_after`, shows `parked — awaiting reply: <title> (<channel>/<name>)`; reply with `cloche threads reply <channel>/<name> ...` to resume. |
+| Task ID | Task status, title, base branch (`Base:    <branch>`, the git branch the task's work is based on; `main` when none is set. Set another with the `base_branch` list-tasks field or a [`base:<branch>` label](#task-base-branch)), project, latest attempt ID, result, end timestamp, and total tokens consumed across all attempts (omitted if no usage data). When the task is `waiting` at a poll step, also shows the step name, time since last poll, and poll count (e.g. `Waiting: code-review — last polled 4m ago (3 polls)`). |
 | _(none)_ | Daemon version, web dashboard status (`Web: http://<addr>` if up, or `Web: DOWN (<error>)` if configured but its listener is down), run statistics (past hour), active tasks with attempt IDs and in-progress runs shown as composite IDs (e.g. `cloche-1234:aj19:main`), a "Needs you" section (see below), and per-agent token burn rate for the last hour (omitted if no usage data). In a project directory, also shows project name, concurrency, loop state, a `Slots: <busy>/<max> busy · <queued> queued` line reporting orchestration loop concurrency-slot usage, and the count of resumable (parked) runs. The web dashboard line is omitted entirely if the dashboard isn't configured (`CLOCHE_HTTP`/`[daemon] http` unset). |
 
 | Flag | Description |
 |------|-------------|
 | `--all` | Show global stats instead of project-specific stats (overview mode only). |
-| `--input` | Print the recorded input of the step the ID names, one block per execution attempt (oldest first). The ID must resolve to a step: `<attempt>:<workflow>:<step>`, `<task>:<attempt>:<step>` or `<task>:<attempt>:<workflow>:<step>`. |
+| `--input` | Print the recorded input of the step the ID names, one block per execution attempt (oldest first). The ID must resolve to a step: `<attempt>:<workflow>:<step>`, `<task>:<attempt>:<step>` or `<task>:<attempt>:<workflow>:<step>`. `<step>` may be a [call path](workflows.md#call-paths); a bare name that ran in several called workflows (and not as the run's own step) is rejected with the call paths to choose from. |
 | `--no-color` | Disable ANSI color output. Set `CLOCHE_FORCE_COLOR=1` to force color on even when stdout is not a terminal. |
 
 #### Step inputs
@@ -1380,7 +1395,6 @@ that require human action, derived by `internal/attention`:
 
 | Kind | Meaning | Actions shown |
 |------|---------|---------------|
-| `parked` | A run is parked awaiting a reply on a help thread. | `reply`, `resume` |
 | `stale-claim` | The task tracker still shows a task in-progress but no pending/running run is claiming it. | `release` |
 | `repeat-failure` | A task still open in the tracker has hit the consecutive-failure threshold. | `retry`, `close` |
 | `long-poll` | A poll step has been waiting longer than the configured threshold. | `logs`, `cancel` |
@@ -1430,16 +1444,12 @@ projects. Use `--runs` to show a flat run listing instead of the task-oriented v
 Default output columns: task ID, type, status, attempt count, latest attempt ID, title.
 Type is `built-in` for a task whose runs are for a built-in workflow (e.g. the synthetic
 task the automatic post-task intent-scan trigger creates) — it isn't a user-facing work
-item, just marked so it isn't mistaken for one — or `-` otherwise. A task awaiting a
-help-channel reply after parking shows `[awaiting reply: <title> (<channel>/<name>)]`
-appended to its status.
+item, just marked so it isn't mistaken for one — or `-` otherwise.
 With `--runs`: workflow ID, workflow, state, type, origin, task ID, title, error. Type is
 `host` or `container`. Origin is `user` for a run dispatched by an explicit request
 (`cloche run`/`resume`, `cloche intent scan`, `POST /api/projects/{name}/intent/scan`) or `auto`
 for one dispatched by the orchestration loop or an automated trigger (e.g. the post-task
-intent-scan trigger), with `(built-in)` appended when the workflow itself is built-in. A
-run with an open help thread shows `[pending question: <channel>/<name>]` appended to its
-state; a parked run shows `[awaiting reply: <title> (<channel>/<name>)]`.
+intent-scan trigger), with `(built-in)` appended when the workflow itself is built-in.
 
 ### `cloche logs`
 
@@ -1456,7 +1466,8 @@ The first argument accepts any level of the ID hierarchy:
 | Workflow ID | `a3f7:develop` | Logs for that workflow run |
 | Step ID | `a3f7:develop:implement` | Logs for that step |
 
-Legacy composite `task:attempt[:step]` is also accepted.
+Legacy composite `task:attempt[:step]` is also accepted. A step of a called workflow is
+named by its [call path](workflows.md#call-paths), e.g. `a3f7:main:develop:implement`.
 
 | Flag | Description |
 |------|-------------|
@@ -1522,7 +1533,7 @@ cloche extract <id> [--at <dir>] [--branch <name>] [--no-git]
 
 Extracts the container's `/workspace`. The container must still exist — run the workflow with `--keep-container` to retain it.
 
-**Git mode (default):** Creates a branch at the run's base SHA and commits the container's result on top of it (the fetch-based extraction described under "Files out"). No worktree or directory is created; check the branch out yourself if you need files (`git worktree add --detach <dir> <branch>`).
+**Git mode (default):** Creates a branch at the run's base SHA and commits the container's result on top of it (the fetch-based extraction described under "Files out"). No worktree or directory is created; check the branch out yourself if you need files (`git worktree add --detach <dir> <branch>`). If the run's project-root repository has a [component](#components) path set, a change outside it fails the command, naming the paths; `--no-git` copies the files unchecked.
 
 **`--no-git` mode:** Performs a plain file copy with no git operations. Requires `--at`.
 
@@ -1596,11 +1607,12 @@ Checks performed:
 - **config.toml** — parses correctly, fields are valid.
 - **Workflow files** — syntax, result wiring completeness, terminal coverage (all paths reach `done`/`abort`), no orphan steps, config key validation.
 - **File references** — prompt `file()` paths resolve to `.cloche/prompts/`, script `run` paths resolve to `.cloche/scripts/`.
-- **Cross-file consistency** — `workflow_name` references in steps resolve to defined workflows, or to a slot named by a bind (at project-root, file, workflow or step scope). `project.cloche` holds only root binds and is not parsed as a workflow file.
-- **workflow_name timeout fit** (warning, all workflows only) — a `workflow_name` step's explicit `timeout` is checked against the target workflow's own step timeouts summed; if the explicit timeout is shorter, the sub-workflow could be killed before its own steps can time out.
-- **Modules, binds and contracts** (all workflows only) — each `module.toml` parses, its `exports` exist and it has a README; `requires` binaries are on `PATH` (error; `cloche doctor` checks this too); bind targets exist and a bare target is not ambiguous between a module and a project workflow; group binds (`bind qa = …`, `bind tasks = …`) target a module that exports every slot in the group, and no workflow is named `qa` or `tasks`; a bind setting that names a module credential warns; for each `workflow_name` step the bound workflow's `contract` is checked against what is available at that point (`success`/`fail` wired; `kv:` inputs seeded, supplied by `with`, or declared as `out:` upstream — an input only a script step might write is a warning, an input nothing could provide is an error; `out.<key>` remaps must name declared outs).
+- **Cross-file consistency** — `workflow_name` references in steps resolve to defined workflows, or to a slot named by a bind (at project-root, file, workflow or step scope; an interface bind names its module's exports). A `module::workflow` reference must name an export of a loaded module (a private workflow only from inside that module), and a name that only loaded, unbound modules export is an error. `project.cloche` holds only root binds and `module` blocks and is not parsed as a workflow file.
+- **workflow_name timeout fit** (warning, all workflows only) — a `workflow_name` step's explicit `timeout` is checked against the target workflow's own step timeouts summed; if the explicit timeout is shorter, the sub-workflow could be killed before its own steps can time out. The sum includes poll step timeouts, although [waiting at a poll step does not count](workflows.md#waiting-inside-a-called-workflow) against the caller, so the warning can be ignored when only a poll step accounts for the difference.
+- **Modules, binds and contracts** (all workflows only) — only [loaded modules](modules.md#loaded-and-ignored-modules) are checked beyond parsing; a `module` block must be at the top level of `project.cloche`, name an installed module, appear once and hold only literal `env.X` settings (one that sets a credential warns); each `module.toml` parses, its `exports` exist and it has a README; `requires` binaries are on `PATH` (error; `cloche doctor` checks this too); bind targets exist and a bare target is not ambiguous between a module and a project workflow; no module exports a built-in workflow name; a call is not left with two interface-bound providers in one scope; an interface bind (`bind qa = …`, `bind tasks = …`) targets a module that declares that `interface`, and no workflow is named like an interface a loaded module declares; a bind setting that names a module credential warns; for each `workflow_name` step the bound workflow's `contract` is checked against what is available at that point (`success`/`fail` wired; `kv:` inputs seeded, supplied by `with`, or declared as `out:` upstream — an input only a script step might write is a warning, an input nothing could provide is an error; an `env:` input not supplied by a `module` block, bind settings, `with` or the caller's contract is a warning; `out.<key>` remaps must name declared outs).
+- **Interface providers** (all workflows only) — loaded modules declaring the same `interface` are compared with the one that [defines it](modules.md#compatibility-between-providers): a missing export, extra `kv:` input or unwritten `out:` is a warning. A call whose winning interface bind points at a module lacking the called workflow is an error.
 - **Module warnings** — exported workflow without a contract, vendored module content that no longer matches the `modules.lock` hash, and `credentials` not set in the environment or `CLOCHE_EXTRA_ENV`.
-- **DRAs** — each `.cloche/dras/<name>/` has a `charter.md` and a valid name (lowercase letters, digits, `-`). See [`docs/dras.md`](dras.md).
+- **DRAs** — each `.cloche/dras/<name>/` has a `charter.md` and a valid name (lowercase letters, digits, `-`). With at least one DRA, a bare `ask` must resolve at the project root through a bind (`bind qa = <module>`) or a project workflow (a module that is only loaded does not count), need no `kv:` beyond `questions_file` and declare `out: answers_path`; otherwise validate fails. See [`docs/dras.md`](dras.md#asking).
 
 Exits 0 and prints "All configuration valid." on success. Exits 1 and prints each error with file path on failure. Warnings (e.g. the timeout fit check) print to stderr with a `WARNING:` prefix but do not affect the exit code.
 
@@ -1713,7 +1725,6 @@ cloche dra list [--project <dir>]
 cloche dra wake <name> --message <text> [--project <dir>]
 cloche dra heartbeat <name> [--project <dir>]
 cloche dra wait <poll> [--arg k=v ...] [--interval <dur>] [--timeout <dur>] --note <text>
-cloche dra wait questions --ids Q14,Q15 [--interval <dur>] [--timeout <dur>] --note <text>
 cloche dra wait --cancel <id>
 cloche dra waits
 ```
@@ -1725,15 +1736,17 @@ cloche dra waits
 
 `list` prints each DRA's name, its session id (`-` until its first wake-up), its last wake-up (run id, result, how the session was obtained, time) and the first heading of its charter.
 
-`wake` starts a wake-up by hand: a container run in the DRA image that resumes the DRA's named Claude Code session, or starts a new one if there is none or resuming fails. It is refused while that DRA already has a wake-up running (a wake-up stopped with `cloche stop` counts until its container teardown finishes, at most 2 minutes), and is never blocked by the daily budget cap (only warned). See [`docs/dras.md`](dras.md#wake-ups).
+`wake` starts a wake-up by hand: a container run in the DRA image that resumes the DRA's named Claude Code session, or starts a new one if there is none or resuming fails. If the agent needs a ruling it asks through the project's `ask` workflow and the same run waits for the answer (see [`docs/dras.md`](dras.md#asking)). It is refused while that DRA already has a wake-up running (a wake-up stopped with `cloche stop` counts until its container teardown finishes, at most 2 minutes), and is never blocked by the daily budget cap (only warned). See [`docs/dras.md`](dras.md#wake-ups).
 
 `heartbeat` queues an event for the DRA instead of waking it directly; the daemon delivers queued events together in one wake-up (a heartbeat wakes the DRA only if its interval, default 4h, has passed). See [`docs/dras.md`](dras.md#triggers).
 
-`wait`, `waits` and `wait --cancel` are run by a DRA from inside its wake-up; the daemon takes the DRA's name from its wake-up credential (`CLOCHE_DRA_TOKEN`), so a DRA only ever sees and cancels its own waits, and `--project` does not apply. `wait <poll>` registers a wait on a poll the project owner wrote; the DRA names the poll and never supplies script text. It prints `Registered wait <id>`. `--arg k=v` (repeatable) reaches the poll as the environment variable `CLOCHE_WAIT_ARG_<K>`, `--interval` (default `5m`, minimum `1m`) is how often it runs, `--timeout` (default `72h`) is how long to wait, and `--note` (required) comes back with the wait event. `wait questions --ids Q14,Q15` waits on the built-in questions poll. An unknown poll is refused with `unknown poll <name>; this DRA has: a, b`, and a DRA may hold at most 20 pending waits. `waits` lists pending waits (id, poll, args, interval, timeout, note); `wait --cancel <id>` removes one. See [`docs/dras.md`](dras.md#waits). Pending waits are stored in `.cloche/runs/dra-waits.json` and survive a daemon restart; each poll runs as a `dra-wait-<name>` host run.
+`wait`, `waits` and `wait --cancel` are run by a DRA from inside its wake-up; the daemon takes the DRA's name from its wake-up credential (`CLOCHE_DRA_TOKEN`), so a DRA only ever sees and cancels its own waits, and `--project` does not apply. `wait <poll>` registers a wait on a poll the project owner wrote; the DRA names the poll and never supplies script text. It prints `Registered wait <id>`. `--arg k=v` (repeatable) reaches the poll as the environment variable `CLOCHE_WAIT_ARG_<K>`, `--interval` (default `5m`, minimum `1m`) is how often it runs, `--timeout` (default `72h`) is how long to wait, and `--note` (required) comes back with the wait event. The built-in questions poll was removed; a questions wait still pending at upgrade ends with a failed wait event that says to use `ask`. An unknown poll is refused with `unknown poll <name>; this DRA has: a, b`, and a DRA may hold at most 20 pending waits. `waits` lists pending waits (id, poll, args, interval, timeout, note); `wait --cancel <id>` removes one. See [`docs/dras.md`](dras.md#waits). Pending waits are stored in `.cloche/runs/dra-waits.json` and survive a daemon restart; each poll runs as a `dra-wait-<name>` host run.
 
 ### `cloche module`
 
 Install and manage workflow modules. All subcommands are local file operations on `.cloche/` (no daemon needed), and nothing in a module is executed at install or update time.
+
+An installed module is used only once it is [loaded](modules.md#loaded-and-ignored-modules): a bind targets it, or `.cloche/project.cloche` has `module <name> { }`. **Breaking:** a project that calls `"m::w"` without binding `m` must add that block.
 
 ```
 cloche module add <git-url>[@ref] [--project <dir>]
@@ -1752,40 +1765,12 @@ cloche module remove <name> [--project <dir>]
 
 Vendored files are not committed automatically — review and commit them along with `.cloche/modules.lock`.
 
-### `cloche questions`
+### `cloche questions` (removed)
 
-Ask questions through the project's bound `qa` backend module, poll for answers, and read them back. Add `bind qa = <module>` to `.cloche/project.cloche` first; without it `ask` fails and names that line.
-
-```
-cloche questions ask --file <path> [--no-judge] [--project <dir>]
-cloche questions await [<id>...] [--project <dir>]
-cloche questions read <id> [--project <dir>]
-cloche questions guide [--judge] [--project <dir>]
-```
-
-| Subcommand | Description |
-|------------|-------------|
-| `ask` | Posts every question in the file and prints one new id per line. A malformed file is rejected (nothing is created) with an error naming the problem. After a successful ask the daemon asks the judge launcher once, with the new ids; `--no-judge` (or `[questions] judge = false`) skips that. A judge that cannot launch never fails the ask. The judge is the built-in `judge` host workflow (a project workflow of that name replaces it); it runs in the background as a recorded run, is held back while the budget gate is closed, and never changes the ask's outcome. See [modules.md](modules.md#the-judge). |
-| `await` | One non-blocking check. Prints `CLOCHE_RESULT:answered` when no question is open and nothing otherwise, so it works unchanged as a `poll =` command. |
-| `read` | Prints the answer. Exits 1 when the question has none. A human answer wins over a judge answer. |
-| `guide` | Prints the bound module's `asking.md`; `--judge` prints its `judge.md`. |
-
-The question file is YAML or JSON:
-
-```yaml
-title: Schema choice
-context: Why we are asking
-questions:
-  - prompt: Which database?
-    detail: optional longer text
-    options:
-      - {label: postgres, description: relational, recommended: true}
-backend: {}   # optional, opaque: passed through to the bound module
-```
-
-`title` and each `prompt` are required. See `docs/plans/2026-11-13-qa-backends-design.md`.
-
-The CLI calls the daemon's HTTP routes (`POST /api/projects/{name}/questions/ask|await|read`, `GET .../questions/guide`), authenticated with the project's signal token like `cloche tasks create`; the daemon runs the bound module's `ask`, `await-answer` and `read-answer` slots with the bind's env settings. `ask` records the returned ids in `.cloche/questions.ids` (gitignored), which a bare `await` checks. The module contract is in [`docs/modules.md`](modules.md#questions-the-qa-contract).
+`cloche questions ask|await|read|guide` and the `.cloche/questions.ids` file are removed; they are
+unknown commands now, and the `/api/projects/{name}/questions/*` and `/api/dra/questions/*` routes
+return 404. Ask from a workflow step instead (`workflow_name = "ask"`, or `"ask-async"`). The table
+in [modules.md](modules.md#migrating-from-cloche-questions) says what to change in a project.
 
 ### `cloche get`
 
@@ -1861,7 +1846,7 @@ A run without a base branch may also have `run_base_branch` set to `main` (see
 | Key | Value |
 |-----|-------|
 | `child_run_id` | Run ID of the child container workflow; used to locate the `cloche/<run-id>` git branch with extracted results |
-| `child_branch` | Git branch name where the container workspace was extracted (e.g. `cloche/<attemptID>-<containerID>`); set before the sub-workflow runs so merge scripts can reference it before `child_run_id` is available |
+| `child_branch` | Git branch name where the container workspace was extracted (e.g. `cloche/<attemptID>-<containerID>`); set before the sub-workflow runs so merge scripts can reference it before `child_run_id` is available. A step with `repos` sets it only when it succeeds |
 
 All auto-seeded keys are fully writable — scripts can overwrite them with `cloche set`.
 
@@ -1876,8 +1861,6 @@ clo set <key> <value>      Set a key
 clo set <key> -            Read value from stdin (trailing newlines trimmed)
 clo set <key> -f <file>    Set a key from file contents
 clo keys                   List all keys in the current run namespace
-clo ask [--thread <id>] [--option A --option B ...] [--key <ask-key>] [--no-park] "question"
-                           Ask the user a question and block for the reply
 clo -v / --version / version   Print version
 ```
 
@@ -1887,16 +1870,6 @@ from the environment. The Docker adapter sets all four automatically.
 `clo get` uses the same scope fallback as `cloche get`: per-run → attempt-scoped →
 task-scoped. Values written at task scope before a run starts are visible to container
 steps even though they run under a different run ID.
-
-`clo ask` opens (or continues, with `--thread`) a help thread and blocks until the
-user replies from `cloche threads reply` or a configured integration (see
-`cloche threads` and the `[help]` config section below). `--option` may be repeated
-to suggest answers; `--key` sets an idempotency key for replay. If no reply arrives
-within `park_after`, the run is parked (container committed and stopped) and `clo ask`
-exits `3` instead of returning an answer directly; replaying the same call after resume
-returns the answer instantly. `--no-park` disables parking for this ask — it blocks in
-place until replied or the step's own timeout fires instead, for steps that cannot
-replay safely on resume.
 
 ### `cloche tasks`
 
@@ -2001,7 +1974,7 @@ recorded automatically by the orchestration loop and host workflow runs. Output 
 `TIME`, `KIND`, `TASK`, `ATTEMPT`, `WORKFLOW`, `STEP`, `OUTCOME`.
 
 Event kinds: `attempt_started`, `attempt_ended`, `step_started`, `step_completed`,
-`help_asked`, `help_answered`, `help_parked`, `help_resumed`.
+and (in databases written by older versions) the retired `help_*` kinds.
 
 **Activity log subsystem.** Implemented in `internal/activitylog/`. A `Logger` wraps an
 `Appender` (the SQLite `ActivityStore`) and records `Entry` values for each event. Each
@@ -2095,40 +2068,6 @@ container is kept — it does not appear in `cloche list`, but can be deleted wi
 
 Must be run from inside a git repository with a `.cloche/` directory.
 
-### `cloche threads`
-
-List, show, and reply to agent help-request threads. An agent step (via the
-`ask_user` MCP tool or `clo ask`) can open a help thread mid-run and block for a
-reply; threads are addressed by `<channel>/<name>`, where channel defaults to the
-project name.
-
-```
-cloche threads [list] [--all] [--channel <c>]
-cloche threads show <channel>/<name>
-cloche threads reply <channel>/<name> "message"
-```
-
-| Flag (list) | Description |
-|------|-------------|
-| `--all` | Include archived/closed threads (default: open only). |
-| `--channel <c>` | Restrict to one channel (project). |
-
-`threads show` prints the thread's metadata (title, state, task/run/step) followed
-by the full message transcript. `threads reply` appends a user reply, which
-unblocks the agent's waiting `AskHelp` call.
-
-The `ask_user` tool is served at `/mcp` on the daemon's web listener. Each run authenticates
-with a per-run bearer token, `hex(HMAC-SHA256(secret, runID))` (`internal/mcpauth`), injected
-into the container as `CLOCHE_MCP_TOKEN` alongside `CLOCHE_MCP_URL`. The secret is generated
-by the daemon and no tokens are stored: the daemon recomputes and compares on each request.
-
-If no reply arrives within `park_after` (default 5m), the run is parked: its
-container is committed and stopped so it doesn't burn resources indefinitely.
-Replying to a parked thread automatically resumes the run — a prompt-adapter
-agent continues its session with the answer; a generic step replays from the
-start and gets the answer instantly at the same ask site (see `cloche status`
-for a run's parked state).
-
 ### `cloche debug`
 
 Inspect the running daemon via its debug HTTP server. The debug server must be enabled first.
@@ -2216,7 +2155,9 @@ my-project/
 │               ├── full.log                  # Unified log (all steps)
 │               ├── image-build.log           # docker build output (pre-agent pseudo-step)
 │               ├── <workflow>-<step>.log     # Per-step script output
-│               └── <workflow>-llm-<step>.log # Per-step LLM conversation
+│               ├── <workflow>-llm-<step>.log # Per-step LLM conversation
+│               ├── <step>.log                # A host step, or a whole workflow_name call
+│               └── <step>/                   # Logs of the steps that call ran, nested per call
 ├── cloche_init_test/
 │   └── cloche/
 │       └── test_cloche.py    # Validation tests for the Cloche setup
@@ -2322,43 +2263,19 @@ Per-agent config for the Codex agent. See [How to set up Codex](agent-setup-code
 |-----|---------|-------------|
 | `usage_command` | _(unset)_ | Shell command run after each Codex step to capture token usage. Output must be JSON: `{"input_tokens": N, "output_tokens": N}`. |
 
-### `[help]`
+### `[help]` (removed)
 
-Controls the help channel (`clo ask` / `ask_user` MCP tool / `cloche threads`).
+The help channel (the in-container ask command and its MCP tool, the thread commands and
+dashboard panel, Slack delivery, parking a run on a thread) is gone; questions go through
+ask steps. A leftover `[help]` section (including `[[help.channel]]`) in the daemon or
+project config is ignored: the daemon logs a warning naming the file and starts normally.
 
-| Key | Default | Description |
-|-----|---------|-------------|
-| `park_after` | `"5m"` | Duration string. How long an `AskHelp` call blocks in place before parking the run: the container is committed and stopped, and the run's state becomes `parked` until a reply resumes it. Overridable per ask with `--no-park` (`clo ask`) / `no_park` (`ask_user`), which disables parking and blocks in place instead. A blocked `ask_user` call on `/mcp` is answered as an SSE stream (when the client sends `Accept: text/event-stream`) with a keepalive every 15s, so the agent's MCP client does not time out (~60s) before `park_after` fires. |
-| `retention` | `"720h"` | Duration string. How long archived threads (from completed tasks) are kept before the daemon's daily sweep deletes them. |
-
-Questions always flow via `cloche threads`, which needs no configuration. To
-also deliver them to a user-side integration, add one or more `[[help.channel]]`
-tables (daemon config only):
-
-```toml
-# ~/.config/cloche/config
-[[help.channel]]
-type          = "slack"
-channel       = "#cloche"           # default Slack channel
-token_env     = "SLACK_BOT_TOKEN"   # env var holding the bot token (xoxb-...)
-app_token_env = "SLACK_APP_TOKEN"   # env var holding the app-level token (xapp-...)
-
-[help.channel.channel_map]          # optional: route cloche channels to distinct Slack channels
-mazd = "#mazd-cloche"
-```
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `type` | _(required)_ | Channel integration type. `"slack"` is the only supported type so far; an unknown type fails daemon start. |
-| `channel` | _(unset)_ | Default Slack channel to post to. |
-| `token_env` | _(unset)_ | Env var holding the Slack bot token. |
-| `app_token_env` | _(unset)_ | Env var holding the Slack app-level token (Socket Mode). |
-| `channel_map` | _(unset)_ | Table mapping cloche-side channel names (project names) to distinct Slack channels; cloche channels absent from the map fall back to `channel`. |
-
-A channel that fails to initialize (e.g. missing token env var) only logs a
-warning and is skipped — the CLI channel keeps working regardless.
-
-See [`docs/plans/2026-07-17-help-channel-design.md`](plans/2026-07-17-help-channel-design.md) for the full design.
+**Upgrading.** A run an older version had parked on a help thread cannot be resumed.
+At startup the daemon fails it with a message saying to use an ask step (and releases
+its task claim like any other failed run). Threads the old version stored stay in the
+database, unread; `cloche project purge` still deletes a project's rows. Runs parked by
+the daily budget (or `cloche loop stop --hard`) are not touched, and `cloche resume`
+works as before.
 
 ### `[git]`
 
@@ -2398,13 +2315,11 @@ Controls DRA wake-up triggers. See [`docs/dras.md`](dras.md).
 |-----|---------|-------------|
 | `heartbeat` | `"4h"` | Duration string: how long a DRA may go without any wake-up before a heartbeat wakes it. `"0"` or `"off"` disables. An unparsable value falls back to the default. |
 
-### `[questions]`
+### `[questions]` (removed)
 
-In a project's `.cloche/config.toml`.
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `judge` | `true` | Start the judge after `cloche questions ask`. `false` opts the project out, same as passing `--no-judge` every time. |
+`judge = false` here has no effect now that the built-in judge no longer starts, and
+`cloche validate` warns about it. Set `env.SAGA_JUDGE = "off"` on the bind or step instead; see the
+[migration table](modules.md#migrating-from-cloche-questions).
 
 ### `[intent]`
 
@@ -2440,8 +2355,7 @@ All of the above endpoints and the RPC answer from a per-project cache the daemo
 refreshes in the background (see `internal/attention.Cache`) rather than running each
 project's tracker on every request — a project that hasn't been refreshed yet reports
 an empty set with `computed_at` unset rather than blocking. The cache itself recomputes
-on a timer (plus immediately after a run reaches a terminal state or a help thread
-changes), configured daemon-wide in `~/.config/cloche/config` (not a per-project file):
+on a timer (plus immediately after a run reaches a terminal state), configured daemon-wide in `~/.config/cloche/config` (not a per-project file):
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -2468,9 +2382,116 @@ path = "./repos/frontend"
 | `name` | _(required)_ | Identifier used to select this repository: a task's `repos` field or `cloche run --repos`. |
 | `path` | _(required)_ | Path relative to the project root. |
 | `depends_on` | `[]` | Repositories this one needs. A run selecting it also gets them, transitively, in its containers, without result branches unless they're also selected. Unknown names and cycles are errors. |
+| `shared` | `[]` | Repo-relative paths (root build manifests, lockfiles, workspace files) every [component](#components) of this repository gets. Absolute paths and `..` are errors. Ignored for a run that selects the whole repository. |
 | `url` | _(unset)_ | Remote URL (informational; not used by the runtime). |
 
 Repositories appear in `cloche project` output and in `cloche project repos list`.
+
+A `[[repositories]]` entry must be a git checkout of its own. A path that is only a plain
+subdirectory of another git repository is a config error (`cloche validate`, `cloche doctor`)
+that points at `[[components]]`.
+
+### The trimmed wrapper root
+
+When a run's containers don't get the project root repository (the run's repo list leaves
+it out, or the root isn't in `[[repositories]]` at all, and no listed repository
+`depends_on` it), they still get a trimmed copy of it: `.cloche/`, `.claude/`, `AGENTS.md`,
+`CLAUDE.md` and, because the checkout is cone-mode, every root-level tracked file
+(`.gitignore`, `README.md` and so on). The root's other directories, and their blobs, are
+left out. The nested repositories the run copies are delivered separately.
+
+What happens to an edit in that trimmed root depends on how the container run started:
+
+- **Host-dispatched runs** (a host workflow step starts the container workflow) never
+  extract an unselected root. An edit to any of its files, including those under `.cloche/`
+  and `.claude/`, is silently dropped: no error, and no branch holds it. This is a known
+  gap; it should fail loudly instead (CLOCHE-Q367).
+- **Direct runs** (`cloche run` of a container workflow) publish the project root's
+  `cloche/<run-id>` branch whether or not the root is listed. An edit to one of these files
+  lands there, with no landable-set check.
+
+Agents aren't expected to edit the root unless it's selected. If a task has to change it,
+configure it as a repository (`path = "."`) and include it in the task's `repos`.
+
+### `[[components]]`
+
+A component is a named subset of one repository, for a monorepo where a task needs only
+part of the tree:
+
+```toml
+[[repositories]]
+name   = "mono"
+path   = "./repos/mono"
+shared = ["go.mod", "go.sum"]
+
+[[components]]
+name       = "billing"
+repo       = "mono"
+paths      = ["services/billing"]
+depends_on = ["money-lib"]
+
+[[components]]
+name  = "money-lib"
+repo  = "mono"
+paths = ["libs/money"]
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `name` | _(required)_ | Selects the component in a task's `repos`, `cloche run --repos` or a [step's `repos`](workflows.md#step-level-repos). Component and repository names share one namespace; a clash is an error. |
+| `repo` | _(required)_ | The `[[repositories]]` entry the component belongs to. It must sit inside the project root. |
+| `paths` | _(required)_ | Files or directories, relative to the repository, without `..`. Each must exist at the base commit. |
+| `depends_on` | `[]` | Other components of the same repository, resolved transitively. Unknown names, cycles and components of another repository are errors. |
+
+Selecting a component records a **path set** on the attempt: the component's paths, those
+of its transitive `depends_on` components, and the repository's `shared` paths. The set is
+fixed when the attempt is created, and a resumed attempt keeps it even if the config
+changes. Selecting the repository itself, or the repository and one of its components,
+means the whole tree, and no path set is recorded. An unknown name fails before a
+container starts; a component path missing at the base commit fails the step that
+dispatches the container, naming the path.
+
+Component `depends_on` is not repository `depends_on`. A component pulled in by
+`depends_on` is part of the repository's one result branch, and edits to it land. A
+repository pulled in by `depends_on` is only copied as context and gets no result branch.
+
+The path set also limits what the run may change. A result that adds, modifies or deletes
+anything outside it is not published, the run or dispatching step fails naming every such
+path, and the container is kept (see
+[what a subset run may land](workflows.md#repository-declarations)).
+
+`cloche validate` and `cloche doctor` report: an unknown component `repo`, a
+component/repository name clash, an absolute or `..` path, a path missing at HEAD, unknown,
+cyclic or cross-repository `depends_on`, and a component of a repository outside the
+project root.
+
+**Delivery.** A repository with a path set is seeded through a filtered pack: the container
+gets the real base commit (`HEAD` is a commit the host has) and all of its trees, but only
+the blobs of the path set plus the repository's root files, in a cone-mode sparse
+checkout. `git status` is clean, `git ls-files` still lists the paths outside the set
+(so "excluded" is distinguishable from "does not exist"), and they are absent from the tree
+and the object store. A repository without a path set is pushed whole. A file path in a
+component (rather than a directory) brings in its whole parent directory.
+
+**Root files.** Cone-mode checkout always holds the files directly in a repository's root,
+so a components run gets every root-level tracked file of that repository (`README.md`,
+`.gitignore`, lockfiles and so on) whatever `shared` lists. Directories outside the path
+set, and their blobs, are left out. Holding a root file does not make it landable:
+editing or deleting a root file outside the landable set fails the run, naming the file.
+A root file listed in `shared` (or in a selected component's `paths`) is in the set, so the
+edit lands. When the monorepo is the project root, `CLAUDE.md` and `AGENTS.md` land too.
+
+The check happens when the repository's result is extracted. A direct `cloche run` of a
+container workflow without a [base branch](#task-base-branch) extracts only the project
+root, so for a monorepo nested under it nothing is checked and no edit to it is published.
+
+The agent is told what it has: `CLOCHE_REPOS` lists the selected component names (and any
+other repositories), `CLOCHE_SUBSET_PATHS` lists the paths present, relative to their repository (prefixed `<repo>:` when more than one repository is narrowed)
+(comma-separated, `{{ $subset_paths }}` in prompts), and agent prompts of such a run get
+a preamble telling the agent to end the step in `fail` naming the path or component it
+needs, never to recreate or vendor files from outside the set, and not to run
+`git sparse-checkout add`. `CLOCHE_SUBSET_PATHS` is unset, and the preamble absent, when
+no repository is narrowed.
 
 A run's console repo sub-tab (see [Repo sub-tabs](web-dashboard.md#repo-sub-tabs)) is
 decided by `internal/domain.ResolveRunRepositories`, which unions whichever of these
@@ -2480,6 +2501,7 @@ from inside a sub-repo" case, folded back into the parent project; (c) a step's
 `repository` config key, or a repo a container sub-workflow actually extracted results
 into; (d) the workflow declares more than one `repos` entry, in which case it's
 attributed to all of them. A run can therefore belong to more than one repo's sub-tab.
+A selected component counts as its repository; components get no sub-tabs of their own.
 A run matching none of these is "unattributed": it appears only under "all repos" and is
 counted separately there rather than silently vanishing from every repo tab.
 
@@ -2564,3 +2586,8 @@ make docker-build   # Build the cloche-agent Docker image
 make install        # Build, install to ~/.local/bin/, restart daemon
 make clean          # Remove bin/
 ```
+
+The `TestDockerRuntime_*` and DRA container tests are skipped, not failed, without a Docker
+daemon or their image. Run `make docker-base docker-dra` first to build `cloche-base:latest`
+and `cloche-dra:latest`. The BDD scenario that runs all of `go test ./...` from inside the
+`features` package is skipped unless `CLOCHE_TEST_WHOLE_SUITE=1`.

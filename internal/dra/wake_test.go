@@ -187,3 +187,82 @@ func TestWakeWorkflowRunsThroughEngine(t *testing.T) {
 		t.Errorf("both failing must fail the run: %s", state)
 	}
 }
+
+// Both container workflows are wake / ask / answered, and "answered" continues
+// whichever session "wake" used.
+func TestContainerWorkflowsAskAndContinueTheSameSession(t *testing.T) {
+	spec := WakeSpec{Name: "auth", RunID: "r", ResumeID: "old", NewID: "new"}
+	_, containers := spec.Workflows()
+	for name, session := range map[string]string{"dra-wake-auth-resume": "old", "dra-wake-auth-fresh": "new"} {
+		wf := containers[name]
+		if err := wf.Validate(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := wf.Steps["ask"].Config["workflow_name"]; got != "ask" {
+			t.Errorf("%s: ask calls %q", name, got)
+		}
+		answered := wf.Steps["answered"]
+		if args := answered.Config["agent_args"]; !strings.HasSuffix(args, "--resume "+session) {
+			t.Errorf("%s: answered args %q", name, args)
+		}
+		if answered.Config["max_attempts"] != "5" {
+			t.Errorf("%s: max_attempts %q", name, answered.Config["max_attempts"])
+		}
+	}
+}
+
+// The container workflow driven through the engine. A failed run would make
+// the host workflow start a fresh wake-up, so only an agent's own failure may
+// fail it.
+func TestAskRoundsThroughEngine(t *testing.T) {
+	_, containers := (WakeSpec{Name: "auth", RunID: "r", NewID: "n"}).Workflows()
+	wf := containers["dra-wake-auth-fresh"]
+	run := func(results map[string]string) (ran map[string]int, state domain.RunState) {
+		ran = map[string]int{}
+		exec := engine.StepExecutorFunc(func(_ context.Context, step *domain.Step) (domain.StepResult, error) {
+			ran[step.Name]++
+			return domain.StepResult{Result: results[step.Name]}, nil
+		})
+		r, err := engine.New(exec).Run(context.Background(), wf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ran, r.State
+	}
+	for _, askResult := range []string{"success", "fail", "timeout"} {
+		ran, state := run(map[string]string{"wake": "asked", "ask": askResult, "answered": "success"})
+		if ran["ask"] != 1 || ran["answered"] != 1 || state != domain.RunStateSucceeded {
+			t.Errorf("ask %s: %v %s", askResult, ran, state)
+		}
+	}
+	ran, state := run(map[string]string{"wake": "asked", "ask": "success", "answered": "asked"})
+	if ran["answered"] != 5 || ran["ask"] != 6 || state != domain.RunStateSucceeded {
+		t.Errorf("out of rounds: %v %s", ran, state)
+	}
+	ran, state = run(map[string]string{"wake": "success"})
+	if len(ran) != 1 || state != domain.RunStateSucceeded {
+		t.Errorf("never asks: %v %s", ran, state)
+	}
+}
+
+func TestPromptsSayHowToAsk(t *testing.T) {
+	spec := WakeSpec{Name: "auth", RunID: "r"}
+	prompts := []string{spec.Prompt(true), spec.Prompt(false), spec.AnsweredPrompt(true), spec.AnsweredPrompt(false)}
+	for i, p := range prompts {
+		for _, want := range []string{"clo get temp_file_dir", `clo set questions_file`, `result "asked"`, ".cloche/dras/auth/notes.md"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("prompt %d lacks %q:\n%s", i, want, p)
+			}
+		}
+		// "{{" would be run as a prompt template.
+		if strings.Contains(p, "cloche questions") || strings.Contains(p, "{{") {
+			t.Errorf("prompt %d:\n%s", i, p)
+		}
+	}
+	if !strings.Contains(prompts[2], "answers-*.json") || strings.Contains(prompts[2], "No answer came") {
+		t.Errorf("answered:\n%s", prompts[2])
+	}
+	if !strings.Contains(prompts[3], "No answer came") {
+		t.Errorf("unanswered:\n%s", prompts[3])
+	}
+}

@@ -22,7 +22,7 @@ func TestStubModulePassesConformance(t *testing.T) {
 	})
 }
 
-// The stub module loads as a module and `bind qa = stub` resolves all three
+// The stub module loads as a module and `bind qa = stub` resolves all four
 // qa slots to its exports.
 func TestStubModuleResolvesThroughQAGroupBind(t *testing.T) {
 	proj := t.TempDir()
@@ -32,7 +32,7 @@ func TestStubModuleResolvesThroughQAGroupBind(t *testing.T) {
 	reg, err := module.Load(proj)
 	require.NoError(t, err)
 	rs := &module.Resolver{Registry: reg}
-	for _, slot := range []string{"ask", "await-answer", "read-answer"} {
+	for _, slot := range []string{"ask", "ask-async", "await-answer", "read-answer"} {
 		res, err := rs.ResolveSlot(nil, slot)
 		require.NoError(t, err, slot)
 		require.Equal(t, "stub", res.Workflow.Module)

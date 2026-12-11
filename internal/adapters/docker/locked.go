@@ -36,7 +36,7 @@ const (
 
 // DRAProfile builds the locked profile for a DRA: writable notes.md, network
 // to the model API and the daemon. DRAs ask questions through the daemon
-// (`cloche questions`), so there is no other egress route. The daemon is
+// (their wake-up's `ask` step), so there is no other egress route. The daemon is
 // forwarded on both its gRPC port (CLOCHE_ADDR) and its HTTP port
 // (CLOCHE_HTTP): `cloche tasks ...` uses the DRA API on the HTTP listener,
 // at the CLOCHE_DRA_URL draEnvArgs points into the sidecar.

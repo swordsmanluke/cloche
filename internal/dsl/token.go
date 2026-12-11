@@ -18,6 +18,7 @@ const (
 	TokenEquals
 	TokenArrow
 	TokenColon
+	TokenDoubleColon
 	TokenDot
 )
 
@@ -51,6 +52,8 @@ func (t TokenType) String() string {
 		return "EQUALS"
 	case TokenArrow:
 		return "ARROW"
+	case TokenDoubleColon:
+		return "::"
 	case TokenColon:
 		return "COLON"
 	case TokenDot:

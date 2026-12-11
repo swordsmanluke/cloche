@@ -12,15 +12,14 @@ import (
 // apiAttentionItem mirrors attention.Item for the GET
 // .../attention response, with Since rendered as an RFC3339 string.
 type apiAttentionItem struct {
-	Kind          string   `json:"kind"`
-	ProjectDir    string   `json:"project_dir"`
-	TaskID        string   `json:"task_id,omitempty"`
-	RunID         string   `json:"run_id,omitempty"`
-	Reason        string   `json:"reason"`
-	Since         string   `json:"since"`
-	Actions       []string `json:"actions,omitempty"`
-	ThreadAddress string   `json:"thread_address,omitempty"`
-	Key           string   `json:"key,omitempty"`
+	Kind       string   `json:"kind"`
+	ProjectDir string   `json:"project_dir"`
+	TaskID     string   `json:"task_id,omitempty"`
+	RunID      string   `json:"run_id,omitempty"`
+	Reason     string   `json:"reason"`
+	Since      string   `json:"since"`
+	Actions    []string `json:"actions,omitempty"`
+	Key        string   `json:"key,omitempty"`
 }
 
 // apiAttentionResponse is the body for GET /api/projects/{name}/attention.
@@ -47,15 +46,14 @@ func (h *Handler) handleAPIProjectAttention(w http.ResponseWriter, r *http.Reque
 		resp.ComputedAt = apiTimeString(snap.ComputedAt)
 		for _, item := range snap.Items {
 			resp.Items = append(resp.Items, apiAttentionItem{
-				Kind:          string(item.Kind),
-				ProjectDir:    item.ProjectDir,
-				TaskID:        item.TaskID,
-				RunID:         item.RunID,
-				Reason:        item.Reason,
-				Since:         apiTimeString(item.Since),
-				Actions:       item.Actions,
-				ThreadAddress: item.ThreadAddress,
-				Key:           item.Key,
+				Kind:       string(item.Kind),
+				ProjectDir: item.ProjectDir,
+				TaskID:     item.TaskID,
+				RunID:      item.RunID,
+				Reason:     item.Reason,
+				Since:      apiTimeString(item.Since),
+				Actions:    item.Actions,
+				Key:        item.Key,
 			})
 		}
 	}

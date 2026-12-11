@@ -63,5 +63,3 @@ examples/*/.cloche/
 node_modules/
 
 
-# cloche questions: ids returned by ask, read by a bare await
-.cloche/questions.ids

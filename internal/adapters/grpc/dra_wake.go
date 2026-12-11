@@ -16,9 +16,10 @@ import (
 )
 
 // DRA wake-ups (autonomous-loop design, Part 5 "How it lives"). A wake-up is
-// a recorded host run, "dra-wake-<name>", built in Go from dra.WakeSpec: one
-// container prompt step in the DRA image, resuming the DRA's named Claude
-// Code session or, if there is none or resuming fails, starting a new one.
+// a recorded host run, "dra-wake-<name>", built in Go from dra.WakeSpec: a
+// container workflow in the DRA image, resuming the DRA's named Claude Code
+// session or, if there is none or resuming fails, starting a new one. Its
+// agent may ask through the project's "ask" workflow and carry on.
 
 // ErrWakeInProgress is returned when a DRA already has a wake-up running.
 // Wake-ups are refused, not queued: a DRA that is already awake will see the
@@ -88,6 +89,12 @@ func (s *ClocheServer) WakeDRA(ctx context.Context, projectDir, name, message st
 		return "", fmt.Errorf("writing wake-up message: %w", err)
 	}
 	hostWF, containers := spec.Workflows()
+	// The wake-up has no host script step to seed temp_file_dir before its
+	// agent needs it for a question file.
+	if err := s.store.SetContextKey(ctx, taskID, attemptID, runID, "temp_file_dir", spec.TempFileDir()); err != nil {
+		release()
+		return "", fmt.Errorf("seeding temp_file_dir: %w", err)
+	}
 
 	exec, ok := s.daemonExecutorFor(projectDir, taskID, attemptID).(*DaemonExecutor)
 	if !ok {

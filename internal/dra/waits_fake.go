@@ -53,8 +53,8 @@ func (s *FakeWaitStore) All() ([]Wait, error) {
 }
 
 // FakePollRunner is a scripted poll runner: it returns scripted
-// outcomes (keyed by the program in the spec's Argv[0]'s base name or, for the
-// built-in poll, "questions") and records each spec it was given. With nothing
+// outcomes (keyed by the poll script's base name in the spec's Argv[0]) and
+// records each spec it was given. With nothing
 // scripted a poll is "not yet".
 type FakePollRunner struct {
 	mu      sync.Mutex
@@ -90,9 +90,6 @@ func (f *FakePollRunner) Poll(_ context.Context, spec PollSpec) PollOutcome {
 }
 
 func pollKey(spec PollSpec) string {
-	if len(spec.Argv) >= 3 && spec.Argv[0] == "cloche" && spec.Argv[1] == "questions" {
-		return QuestionsPoll
-	}
 	p := spec.Argv[0]
 	for i := len(p) - 1; i >= 0; i-- {
 		if p[i] == '/' {

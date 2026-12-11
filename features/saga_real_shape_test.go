@@ -69,7 +69,7 @@ func initSagaRealShapeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a real-shaped saga question with no answers$`,
 		func() error { return w.fixture(`{"id":"Q1","answers":[]}`) })
 	ctx.Step(`^the saga module reads that question$`, func() error {
-		_, err := w.phase("read.sh", map[string]string{"question_id": "Q1"})
+		_, err := w.phase("read.sh", map[string]string{"question_ids": "Q1"})
 		return err
 	})
 	ctx.Step(`^the read exits 0$`, func() error {
@@ -85,34 +85,23 @@ func initSagaRealShapeScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	answerIs := func(want string) error {
-		if w.rc != nil {
-			return fmt.Errorf("read.sh failed: %v: %s", w.rc, w.out)
-		}
-		kv, err := os.ReadFile(filepath.Join(w.dir, "kv", "answer_path"))
+		e, err := w.readEntry()
 		if err != nil {
 			return err
 		}
-		got, err := os.ReadFile(string(kv))
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(string(got)) != want {
-			return fmt.Errorf("answer = %q, want %q", got, want)
+		if e.Text != want {
+			return fmt.Errorf("answer = %q, want %q", e.Text, want)
 		}
 		return nil
 	}
 	ctx.Step(`^the read prints the human answer's text$`, func() error { return answerIs(w.humanText) })
 	ctx.Step(`^the read does not print the agent answer's text$`, func() error {
-		kv, err := os.ReadFile(filepath.Join(w.dir, "kv", "answer_path"))
+		e, err := w.readEntry()
 		if err != nil {
 			return err
 		}
-		got, err := os.ReadFile(string(kv))
-		if err != nil {
-			return err
-		}
-		if strings.Contains(string(got), w.agentText) {
-			return fmt.Errorf("answer contains agent text: %q", got)
+		if strings.Contains(e.Text, w.agentText) {
+			return fmt.Errorf("answer contains agent text: %q", e.Text)
 		}
 		return nil
 	})

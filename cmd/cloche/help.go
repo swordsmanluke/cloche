@@ -309,9 +309,6 @@ Output (task ID):
   Attempt     Latest attempt ID
   Result      running, succeeded, failed, or cancelled
   Ended       End timestamp (if complete)
-  Parked      Shown when a help-channel ask went unanswered past park_after:
-              "parked — awaiting reply: <title> (<channel>/<name>)". Reply
-              with "cloche threads reply <channel>/<name> ..." to resume.
 
 Output (no ID — daemon overview):
   Daemon version
@@ -775,6 +772,10 @@ A git source is resolved to a commit, vendored into .cloche/modules/<name>/
 and recorded in .cloche/modules.lock (name, source, ref, commit, content
 hash). A local path is recorded as "path:<dir>" and used in place.
 
+An installed module is loaded only if a bind targets it or
+.cloche/project.cloche has a "module <name> { }" block; otherwise it is
+ignored and cannot be referenced.
+
 Nothing in a module runs at install or update time. "update" fetches the
 latest commit for the recorded ref (or <ref>), shows the full diff of the
 module's files, and asks before applying (--yes skips the prompt). "add"
@@ -787,41 +788,6 @@ Examples:
   cloche module list
   cloche module update jira-tasks
   cloche module remove jira-tasks
-`,
-	"questions": `cloche questions — Ask questions through the bound qa backend
-
-Usage:
-  cloche questions ask --file <path> [--no-judge] [--project <dir>]
-  cloche questions await [<id>...] [--project <dir>]
-  cloche questions read <id> [--project <dir>]
-  cloche questions guide [--judge] [--project <dir>]
-
-Subcommands:
-  ask     Post every question in the file; prints one new id per line.
-          After a successful ask the daemon starts one judge run for the new
-          ids; --no-judge (or [questions] judge = false in .cloche/config.toml)
-          skips it. A judge that cannot start never fails the ask.
-  await   One non-blocking check. Prints CLOCHE_RESULT:answered when no
-          question is open, nothing otherwise, so it works as a poll command.
-  read    Print the answer to a question; exit 1 when it has none.
-  guide   Print the bound module's asking.md (--judge: judge.md).
-
-The project must bind a backend: add "bind qa = <module>" to
-.cloche/project.cloche. The question file is YAML or JSON:
-
-  title: Schema choice
-  context: Why we are asking
-  questions:
-    - prompt: Which database?
-      detail: optional longer text
-      options:
-        - {label: postgres, description: ..., recommended: true}
-  backend: {}   # optional, opaque, passed to the module
-
-Examples:
-  cloche questions ask --file questions.yaml
-  cloche questions await Q1 Q2
-  cloche questions read Q1
 `,
 	"intent": `cloche intent — View and curate standing project requirements
 
@@ -909,7 +875,8 @@ Checks performed:
                       config key validation.
   File references     prompt file() paths resolve to .cloche/prompts/,
                       script run paths resolve to .cloche/scripts/.
-  Cross-file          workflow_name references resolve to defined workflows.
+  Cross-file          workflow_name references resolve to defined workflows,
+                      bound slots, or "module::workflow" exports.
 
 Exit codes:
   0    All configuration valid.
@@ -1088,35 +1055,6 @@ Examples:
   cloche complete --index 1 -- cloche st
   cloche complete --index 2 -- cloche run ""
 `,
-
-	"threads": `cloche threads — List, show, and reply to agent help-request threads
-
-An agent step (via the ask_user MCP tool or "clo ask") can open a help
-thread mid-run and block for a reply. Threads are addressed by
-<channel>/<name>, where channel defaults to the project name.
-
-If no reply arrives within park_after (default 5m), the run is parked: its
-container is committed and stopped so it doesn't burn resources indefinitely.
-Replying to a parked thread automatically resumes the run — a prompt-adapter
-agent continues its session with the answer; a generic step replays from the
-start and gets the answer instantly at the same ask site (see "cloche status"
-for a run's parked state).
-
-Usage:
-  cloche threads [list] [--all] [--channel <c>]
-  cloche threads show <channel>/<name>
-  cloche threads reply <channel>/<name> "message"
-
-Flags (list):
-  --all              Include archived/closed threads (default: open only)
-  --channel <c>       Restrict to one channel (project)
-
-Examples:
-  cloche threads
-  cloche threads list --all
-  cloche threads show cloche/schema-choice-1
-  cloche threads reply cloche/schema-choice-1 "Use schema B"
-`,
 }
 
 // printHelp prints the top-level help or subcommand-specific help.
@@ -1178,7 +1116,6 @@ Project Setup:
   signals    Show or rotate the token for the signal-intake endpoint
   dra        List and wake the project's Domain Responsible Agents
   module     Install and manage workflow modules
-  questions  Ask questions through the bound qa backend
 
 Workflow Info:
   workflow   List workflows or show a workflow as an ASCII-art graph
@@ -1201,9 +1138,6 @@ Orchestration:
   loop       Start or stop the orchestration loop
   activity   Show project activity log (attempt/step timestamps and outcomes)
 
-Help Channel:
-  threads    List, show, and reply to agent help-request threads
-
 Context Store (for use inside workflow steps):
   get        Get a value from the run context store
   set        Set a value in the run context store
@@ -1215,7 +1149,7 @@ Daemon:
 
 Global Flags:
   --no-color   Disable ANSI color output on any command that colors its
-              output (status, list, poll, threads, health). Also respects
+              output (status, list, poll, health). Also respects
               the NO_COLOR env var; forced on with CLOCHE_FORCE_COLOR.
 
 Environment Variables:

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,35 +45,6 @@ type AgentConfig struct {
 	Mode string `toml:"mode"` // "prompt" (default) or "mcp"
 }
 
-// HelpConfig controls the help channel: how long an AskHelp call blocks in
-// place before parking (parking itself lands in a later phase), how long
-// archived threads are retained before the daemon's daily sweep deletes them,
-// and which user-side HelpChannel integrations (e.g. Slack) are configured.
-type HelpConfig struct {
-	ParkAfter string              `toml:"park_after"` // duration string, e.g. "5m"; default 5m
-	Retention string              `toml:"retention"`  // duration string, e.g. "720h"; default 720h (30 days)
-	Channels  []HelpChannelConfig `toml:"channel"`    // [[help.channel]] entries; unknown Type fails daemon start
-}
-
-// HelpChannelConfig configures one user-side HelpChannel integration.
-// Corresponds to a `[[help.channel]]` table in the daemon config, e.g.:
-//
-//	[[help.channel]]
-//	type          = "slack"
-//	channel       = "#cloche"
-//	token_env     = "SLACK_BOT_TOKEN"
-//	app_token_env = "SLACK_APP_TOKEN"
-type HelpChannelConfig struct {
-	Type        string `toml:"type"` // "slack" (only supported type so far)
-	Channel     string `toml:"channel"`
-	TokenEnv    string `toml:"token_env"`
-	AppTokenEnv string `toml:"app_token_env"`
-	// ChannelMap optionally routes distinct cloche channels (project names) to
-	// distinct Slack channels, e.g. { mazd = "#mazd-cloche" }. Cloche channels
-	// absent from the map fall back to Channel.
-	ChannelMap map[string]string `toml:"channel_map"`
-}
-
 // GitConfig controls the git identity used for cloche-authored commits
 // (extraction commits and scaffolded merge scripts). When unset, commits
 // fall back to the built-in "cloche <cloche@local>" identity. SSHKey is a
@@ -94,6 +66,24 @@ type RepositoryConfig struct {
 	// DependsOn names repos this one needs to build or run. A run selecting
 	// this repo also gets them in its container; they get no result branch
 	// unless also selected.
+	DependsOn []string `toml:"depends_on"`
+	// Shared lists repo-relative paths every component of this repo gets:
+	// root build manifests, lockfiles, workspace files. Only used when a task
+	// selects a component of the repo.
+	Shared []string `toml:"shared"`
+}
+
+// ComponentConfig is a named subset of one [[repositories]] entry, declared
+// via [[components]]. A task selects it through `repos` like a repository
+// name. Unlike repository depends_on, a component's depends_on components are
+// part of the repo's one result branch and their edits land.
+type ComponentConfig struct {
+	Name string `toml:"name"`
+	// Repo is the [[repositories]] name the component belongs to.
+	Repo string `toml:"repo"`
+	// Paths are repo-relative files or directories.
+	Paths []string `toml:"paths"`
+	// DependsOn names other components of the same repo, resolved transitively.
 	DependsOn []string `toml:"depends_on"`
 }
 
@@ -192,20 +182,12 @@ type Config struct {
 	Agents        AgentsConfig        `toml:"agents"`
 	Agent         AgentConfig         `toml:"agent"`
 	Git           GitConfig           `toml:"git"`
-	Help          HelpConfig          `toml:"help"`
 	Intent        IntentConfig        `toml:"intent"`
 	Attention     AttentionConfig     `toml:"attention"`
 	Budget        BudgetConfig        `toml:"budget"`
 	DRAs          DRAConfig           `toml:"dras"`
 	Repositories  []RepositoryConfig  `toml:"repositories"`
-	Questions     QuestionsConfig     `toml:"questions"`
-}
-
-// QuestionsConfig is the [questions] table in a project's config.toml.
-type QuestionsConfig struct {
-	// Judge starts the built-in judge after `cloche questions ask` (default
-	// true). Set `judge = false` to opt the project out.
-	Judge bool `toml:"judge"`
+	Components    []ComponentConfig   `toml:"components"`
 }
 
 func defaults() Config {
@@ -218,17 +200,12 @@ func defaults() Config {
 			StaggerSeconds:         1.0,
 			MaxConsecutiveFailures: 3,
 		},
-		Help: HelpConfig{
-			ParkAfter: "5m",
-			Retention: "720h",
-		},
 		Intent: IntentConfig{
 			ScanAfterTasks: true,
 		},
 		Budget: BudgetConfig{
 			Grace: "30m",
 		},
-		Questions: QuestionsConfig{Judge: true},
 		Attention: AttentionConfig{
 			RepeatFailureThreshold: 3,
 			LongPollThreshold:      "2h",
@@ -252,10 +229,22 @@ func Load(projectDir string) (*Config, error) {
 		return nil, err
 	}
 
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return nil, err
 	}
+	dropHelpSection(md, path)
 	return &cfg, nil
+}
+
+// dropHelpSection handles a leftover [help] section: the help channel was
+// removed (questions go through ask steps), so the section is ignored with a
+// warning instead of failing startup.
+func dropHelpSection(md toml.MetaData, path string) {
+	if !md.IsDefined("help") {
+		return
+	}
+	log.Printf("warning: %s: the [help] section is no longer supported and is ignored; use ask steps for questions", path)
 }
 
 // UndecodedKeys reports keys in <projectDir>/.cloche/config.toml that match
@@ -299,9 +288,11 @@ func LoadGlobal() (*Config, error) {
 		return nil, err
 	}
 
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return nil, err
 	}
+	dropHelpSection(md, path)
 	return &cfg, nil
 }
 
@@ -414,16 +405,6 @@ http = "localhost:8080"
 # grace = "30m"
 # emergency_overflow = false   # true: emergency tasks may launch past the cap
 #                              # (needs [orchestration] emergency > 0 in the project)
-
-# Help channel: agent questions always flow via "cloche threads"; configuring
-# a channel below also delivers them to it (e.g. Slack via Socket Mode).
-# [[help.channel]]
-# type          = "slack"
-# channel       = "#cloche"           # default Slack channel
-# token_env     = "SLACK_BOT_TOKEN"   # env var holding the bot token (xoxb-...)
-# app_token_env = "SLACK_APP_TOKEN"   # env var holding the app-level token (xapp-...)
-# [help.channel.channel_map]          # optional: route cloche channels to distinct Slack channels
-# mazd = "#mazd-cloche"
 `
 
 // WriteGlobalConfigIfAbsent creates ~/.config/cloche/config with default values

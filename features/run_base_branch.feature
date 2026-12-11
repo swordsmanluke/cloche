@@ -57,7 +57,8 @@ Feature: cloche run --base chooses the branch a run starts from
     When the user runs a container workflow with "--repos api --base feature/a" to completion
     Then the container saw the file from "feature/a" in repository "api"
     And the parent of the result branch in repository "api" is the tip of "feature/a"
-    And repository "web" and the project root were seeded from their current HEAD
+    And repository "web", which "api" depends on, was seeded from the tip of "feature/a"
+    And the project root was seeded from its current HEAD
 
   Scenario: A local branch wins over a differing origin branch, without fetching
     Given a run-base project with "main" checked out

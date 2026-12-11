@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -21,11 +23,12 @@ import (
 // holds no older history and none of another run's objects (G8). If the push
 // fails, the run fails: there is no fallback to copying the live tree.
 //
-// Tracked paths hidden by ExcludePaths or CopyOnly cannot be
-// filtered out of a push, so for a repository that has any, a seed commit is
-// pushed instead of the base: the base tree minus those paths, with the base
-// commit's own parents (cut off by the shallow mark), so the excluded blobs
-// never reach the container. Its HEAD is then that synthetic commit.
+// Tracked paths hidden by ExcludePaths or CopyOnly cannot be filtered out of a
+// push, so a repository that has any is delivered as a filtered pack instead
+// (seedFiltered): the real base commit, all of its trees, and only the blobs
+// inside the kept cone, indexed into a partial clone with cone-mode sparse
+// checkout. HEAD in the container is the host's base commit and the hidden
+// paths' blobs never cross. A repository with nothing hidden is pushed whole.
 
 // workspaceDir is where the project lives in the container.
 const workspaceDir = "/workspace"
@@ -37,6 +40,9 @@ type SeedTransport interface {
 	// Exec runs argv inside the container as user ("" = the image default)
 	// and returns its combined output.
 	Exec(ctx context.Context, user string, argv ...string) ([]byte, error)
+	// ExecStdin is Exec with stdin streamed to the command. The filtered
+	// seed pipes a pack into git index-pack with it.
+	ExecStdin(ctx context.Context, user string, stdin io.Reader, argv ...string) ([]byte, error)
 	// PushURL is the git remote that receives a push into the repository at
 	// dir inside the container, as an ext:: URL. %s stands for the git
 	// service name (receive-pack), filled in by git.
@@ -48,7 +54,14 @@ type SeedTransport interface {
 type dockerSeedTransport struct{ containerID string }
 
 func (t dockerSeedTransport) Exec(ctx context.Context, user string, argv ...string) ([]byte, error) {
+	return t.ExecStdin(ctx, user, nil, argv...)
+}
+
+func (t dockerSeedTransport) ExecStdin(ctx context.Context, user string, stdin io.Reader, argv ...string) ([]byte, error) {
 	args := []string{"exec"}
+	if stdin != nil {
+		args = append(args, "-i")
+	}
 	if user != "" {
 		args = append(args, "-u", user)
 	}
@@ -56,6 +69,7 @@ func (t dockerSeedTransport) Exec(ctx context.Context, user string, argv ...stri
 	args = append(args, argv...)
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdin = stdin
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	return out.Bytes(), err
@@ -91,6 +105,9 @@ func SeedFilter(cfg ports.ContainerConfig) PathFilter {
 		if excludedFromCopy(patterns, rel) {
 			return true
 		}
+		if outsideSubset(cfg.SubsetScopes, cfg.RepoPaths, rel) {
+			return true
+		}
 		if !limited {
 			return false
 		}
@@ -103,10 +120,54 @@ func SeedFilter(cfg ports.ContainerConfig) PathFilter {
 	}
 }
 
+// outsideSubset reports whether rel lies in a repository narrowed to a path set
+// and outside it. The repository owning rel is the one with the longest
+// checkout prefix among the scopes and the nested checkouts (repoPaths), so a
+// narrowed root does not hide another repository's files. Files at the
+// repository's root are never outside: cone-mode checkout always holds them.
+func outsideSubset(scopes map[string][]string, repoPaths []string, rel string) bool {
+	if len(scopes) == 0 {
+		return false
+	}
+	owner, found := "", false
+	for _, p := range append(append([]string(nil), repoPaths...), "") {
+		p = strings.Trim(path.Clean(filepath.ToSlash(p)), "/")
+		if p == "." {
+			p = ""
+		}
+		if (p == "" || strings.HasPrefix(rel, p+"/")) && (!found || len(p) > len(owner)) {
+			owner, found = p, true
+		}
+	}
+	for p := range scopes {
+		if p != "" && strings.HasPrefix(rel, p+"/") && len(p) > len(owner) {
+			owner = p
+		}
+	}
+	paths, ok := scopes[owner]
+	if !ok {
+		return false
+	}
+	inner := rel
+	if owner != "" {
+		inner = strings.TrimPrefix(rel, owner+"/")
+	}
+	if !strings.Contains(inner, "/") {
+		return false
+	}
+	for _, p := range paths {
+		p = strings.Trim(path.Clean(filepath.ToSlash(p)), "/")
+		if inner == p || strings.HasPrefix(inner, p+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 // SeedWorkspace seeds /workspace in a started container from seed: init as the
-// agent user, push the base commit (or a seed commit without the paths filter
-// hides) from a throwaway scoped repo (alternates to the live object store, a
-// shallow file naming the pushed tip), check it out. Each nested repository
+// agent user, push the base commit from a throwaway scoped repo (alternates to the live
+// object store, a shallow file naming the pushed tip), or, when filter hides
+// tracked paths, send a filtered pack of it (seedFiltered), and check it out. Each nested repository
 // gets the same in its own directory. Any failure is returned; the caller
 // fails the run (CLOCHE-A236).
 func SeedWorkspace(ctx context.Context, t SeedTransport, seed ports.PushSeed, filter PathFilter) error {
@@ -174,19 +235,15 @@ func seedOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, fil
 	if err := initScopedRepo(ctx, r.RepoDir, scoped, r.BaseSHA, env); err != nil {
 		return fmt.Errorf("seeding workspace: %w", err)
 	}
-	tip, err := seedTip(ctx, r.RepoDir, scoped, r.BaseSHA, prefix, filter, env)
+	keep, hidden, err := seedCone(ctx, r.RepoDir, r.BaseSHA, prefix, filter)
 	if err != nil {
 		return fmt.Errorf("seeding workspace: %w", err)
 	}
-	// The shallow file makes the push send the tip only: no parents, so no
-	// history reaches the container. A full-history workflow deepens in place
-	// later (see DeepenWorkspace).
-	if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
-		return fmt.Errorf("seeding workspace: writing shallow file: %w", err)
-	}
-	if _, err := gitOutput(ctx, scoped, env,
-		"-c", "protocol.ext.allow=always",
-		"push", "--quiet", t.PushURL(dir), tip+":refs/heads/"+branch); err != nil {
+	if hidden {
+		if err := seedFiltered(ctx, t, r, scoped, dir, branch, keep, env); err != nil {
+			return fmt.Errorf("seeding workspace: %s into the container failed (CLOCHE-A236; the live tree is never copied instead): %w", what, err)
+		}
+	} else if err := seedPush(ctx, t, r.BaseSHA, scoped, dir, branch, env); err != nil {
 		return fmt.Errorf("seeding workspace: %s into the container failed (CLOCHE-A236; the live tree is never copied instead): %w", what, err)
 	}
 	// -f: HEAD may already be the pushed branch (unborn until now), in which
@@ -197,73 +254,157 @@ func seedOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, fil
 	return nil
 }
 
-// seedTip returns the commit to push for baseSHA: the base itself when the
-// filter hides none of its tracked paths, otherwise a seed commit in the scoped
-// repo. prefix is the repository's project-relative directory ("" or "x/"),
-// which the filter's paths are relative to.
-func seedTip(ctx context.Context, repoDir, scoped, baseSHA, prefix string, filter PathFilter, env []string) (string, error) {
+// seedCone lists the tracked files at baseSHA and asks filter about each (paths
+// relative to the project; prefix is the repository's directory in it). hidden
+// reports whether any is hidden; keep is then the cone: the directories to
+// check out, each wholly kept, as slash paths relative to the repository.
+func seedCone(ctx context.Context, repoDir, baseSHA, prefix string, filter PathFilter) (keep []string, hidden bool, err error) {
 	if filter == nil {
-		return baseSHA, nil
+		return nil, false, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", repoDir, "ls-tree", "-r", "-z", "--name-only", baseSHA)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("listing tracked files at %s: %s: %w", shortSHA(baseSHA), strings.TrimSpace(stderr.String()), err)
+		return nil, false, fmt.Errorf("listing tracked files at %s: %s: %w", shortSHA(baseSHA), strings.TrimSpace(stderr.String()), err)
 	}
-	var drop strings.Builder
+	// Per directory: how many files below are kept and how many hidden.
+	type count struct{ kept, hid int }
+	dirs := map[string]*count{"": {}}
 	for _, p := range strings.Split(string(out), "\x00") {
-		if p != "" && filter(prefix+p) {
-			drop.WriteString(p)
-			drop.WriteByte(0)
+		if p == "" {
+			continue
+		}
+		h := filter(prefix + p)
+		hidden = hidden || h
+		for d := path.Dir(p); ; d = path.Dir(d) {
+			if d == "." {
+				d = ""
+			}
+			c := dirs[d]
+			if c == nil {
+				c = &count{}
+				dirs[d] = c
+			}
+			if h {
+				c.hid++
+			} else {
+				c.kept++
+			}
+			if d == "" {
+				break
+			}
 		}
 	}
-	if drop.Len() == 0 {
-		return baseSHA, nil
+	if !hidden {
+		return nil, false, nil
+	}
+	// The cone is the set of topmost directories with nothing hidden below and
+	// something kept. A directory that mixes both is descended into. Cone mode
+	// also checks out the files directly inside the root and inside each cone
+	// directory's ancestors (git's rule; the design accepts it).
+	for d, c := range dirs {
+		if d == "" || c.kept == 0 || c.hid != 0 {
+			continue
+		}
+		covered := false
+		for a := path.Dir(d); a != "."; a = path.Dir(a) {
+			if ac := dirs[a]; ac != nil && ac.hid == 0 {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			keep = append(keep, d)
+		}
+	}
+	sort.Strings(keep)
+	return keep, true, nil
+}
+
+// conePatterns renders the sparse-checkout patterns git's cone mode writes for
+// the directories in keep: the root's files, every ancestor's files, and each
+// directory with everything below it. As a blob it is the oid of a
+// --filter=sparse:oid pack.
+func conePatterns(keep []string) string {
+	var b strings.Builder
+	b.WriteString("/*\n!/*/\n")
+	done := map[string]bool{}
+	for _, k := range keep {
+		parts := strings.Split(k, "/")
+		for i := 1; i < len(parts); i++ {
+			anc := strings.Join(parts[:i], "/")
+			if !done[anc] {
+				done[anc] = true
+				fmt.Fprintf(&b, "/%s/*\n!/%s/*/\n", anc, anc)
+			}
+		}
+		fmt.Fprintf(&b, "/%s/\n", k)
+	}
+	return b.String()
+}
+
+// seedFiltered delivers the base commit of r as a filtered pack: the commit,
+// all its trees and the blobs inside the cone keep, from the scoped repo (no parents) through the transport's stdin into git index-pack. Then, as the
+// agent user, the container repository is made a partial clone of the tip with
+// a cone sparse checkout of keep.
+func seedFiltered(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, scoped, dir, branch string, keep []string, env []string) error {
+	tip := r.BaseSHA
+	blob, err := gitRunStdin(ctx, scoped, env, conePatterns(keep), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return err
+	}
+	// The shallow file stops the traversal at the tip, so no parent is sent.
+	// Excluding the parents with ^rev would also leave out every object the
+	// tip shares with them, and the container has none.
+	if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
+		return fmt.Errorf("writing shallow file: %w", err)
+	}
+	pack := exec.CommandContext(ctx, "git", "pack-objects", "--revs", "--stdout", "--quiet", "--filter=sparse:oid="+blob)
+	pack.Dir, pack.Env = scoped, env
+	pack.Stdin = strings.NewReader(tip + "\n")
+	var packErr bytes.Buffer
+	pack.Stderr = &packErr
+	pipe, err := pack.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := pack.Start(); err != nil {
+		return fmt.Errorf("git pack-objects: %w", err)
+	}
+	out, indexErr := t.ExecStdin(ctx, "agent", pipe, "git", "-C", dir, "index-pack", "--stdin", "--fix-thin", "--promisor")
+	if indexErr != nil {
+		io.Copy(io.Discard, pipe) // let pack-objects finish
+	}
+	if waitErr := pack.Wait(); waitErr != nil {
+		return fmt.Errorf("git pack-objects: %s: %w", strings.TrimSpace(packErr.String()), waitErr)
+	}
+	if indexErr != nil {
+		return seedErr("git index-pack", out, indexErr)
 	}
 
-	// A temporary index: the base tree minus the dropped paths, written as a
-	// tree and committed with the base's own parents.
-	idx, err := os.CreateTemp("", "cloche-seed-index-")
-	if err != nil {
-		return "", err
+	steps := [][]string{
+		{"git", "-C", dir, "update-ref", "refs/heads/" + branch, tip},
+		{"git", "-C", dir, "symbolic-ref", "HEAD", "refs/heads/" + branch},
+		// Partial clone: the promisor pack marks the blobs outside the cone as
+		// expected to be missing. The remote names nothing reachable, so a git
+		// command that needs one fails with a missing-object error instead of
+		// fetching.
+		{"git", "-C", dir, "config", "core.repositoryformatversion", "1"},
+		{"git", "-C", dir, "config", "extensions.partialClone", "origin"},
+		{"git", "-C", dir, "config", "remote.origin.url", "/nonexistent/cloche-no-promisor"},
+		{"git", "-C", dir, "config", "remote.origin.promisor", "true"},
+		{"git", "-C", dir, "config", "remote.origin.partialclonefilter", "sparse:oid=" + blob},
+		{"sh", "-c", `printf '%s\n' "$1" > "$2"`, "sh", tip, dir + "/.git/shallow"},
+		append([]string{"git", "-C", dir, "sparse-checkout", "set", "--cone"}, keep...),
 	}
-	idx.Close()
-	os.Remove(idx.Name()) // git creates it
-	defer os.Remove(idx.Name())
-	// update-index insists on a work tree even though --force-remove touches
-	// none; an empty directory stands in for it.
-	empty, err := os.MkdirTemp("", "cloche-seed-tree-")
-	if err != nil {
-		return "", err
+	for _, argv := range steps {
+		if out, err := t.Exec(ctx, "agent", argv...); err != nil {
+			return seedErr(strings.Join(argv[:min(len(argv), 5)], " "), out, err)
+		}
 	}
-	defer os.RemoveAll(empty)
-	ienv := append(append([]string{}, env...), "GIT_INDEX_FILE="+idx.Name(), "GIT_WORK_TREE="+empty)
-	if _, err := gitRunStdin(ctx, scoped, ienv, "", "read-tree", baseSHA); err != nil {
-		return "", err
-	}
-	if _, err := gitRunStdin(ctx, scoped, ienv, drop.String(), "update-index", "--force-remove", "-z", "--stdin"); err != nil {
-		return "", err
-	}
-	tree, err := gitRunStdin(ctx, scoped, ienv, "", "write-tree")
-	if err != nil {
-		return "", err
-	}
-	line, err := gitRunStdin(ctx, scoped, env, "", "rev-list", "--parents", "-n", "1", baseSHA)
-	if err != nil {
-		return "", err
-	}
-	args := []string{"commit-tree", tree}
-	for _, parent := range strings.Fields(line)[1:] {
-		args = append(args, "-p", parent)
-	}
-	args = append(args, "-m", "cloche seed: "+baseSHA+" without excluded paths")
-	tip, err := gitRunStdin(ctx, scoped, env, "", args...)
-	if err != nil {
-		return "", err
-	}
-	return tip, nil
+	return nil
 }
 
 // gitRunStdin runs git in dir with stdin and returns its trimmed stdout.
@@ -289,4 +430,18 @@ func shortSHA(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// seedPush pushes tip (and nothing older) into the container repository at dir.
+func seedPush(ctx context.Context, t SeedTransport, tip, scoped, dir, branch string, env []string) error {
+	// The shallow file makes the push send the tip only: no parents, so no
+	// history reaches the container. A full-history workflow deepens in place
+	// later (see DeepenWorkspace).
+	if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
+		return fmt.Errorf("writing shallow file: %w", err)
+	}
+	_, err := gitOutput(ctx, scoped, env,
+		"-c", "protocol.ext.allow=always",
+		"push", "--quiet", t.PushURL(dir), tip+":refs/heads/"+branch)
+	return err
 }

@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	// budgetParkTitle marks a run parked by the daily budget cap (as opposed
-	// to one parked on a help thread, which has a ParkedThreadID).
+	// budgetParkTitle marks a run parked by the daily budget cap.
 	budgetParkTitle = "budget"
 	// kvBudgetParkStep records the step that was in flight when a run was
 	// parked, so `cloche resume` knows where to continue from.
@@ -206,5 +205,5 @@ func (s *ClocheServer) budgetResumeStep(ctx context.Context, run *domain.Run) st
 
 // isBudgetParked reports whether the run was parked by the budget cap.
 func isBudgetParked(run *domain.Run) bool {
-	return run.State == domain.RunStateParked && run.ParkedTitle == budgetParkTitle && run.ParkedThreadID == ""
+	return run.State == domain.RunStateParked && run.ParkedTitle == budgetParkTitle
 }

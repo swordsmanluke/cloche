@@ -169,8 +169,8 @@ func CheckOutputs(slot string, c *domain.Contract, hasKV func(string) bool) erro
 }
 
 // MergeEnv overlays env layers, later layers winning. Slot runs use it as
-// MergeEnv(bind settings, step `with` env): the daemon's own environment sits
-// beneath both, and an enclosing call's env beneath those (WithEnv).
+// MergeEnv(Resolved.Env, step `with` env): an enclosing call's env sits beneath
+// both (WithEnv), and the daemon's own environment beneath that.
 func MergeEnv(layers ...map[string]string) map[string]string {
 	var out map[string]string
 	for _, l := range layers {

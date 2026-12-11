@@ -5,8 +5,8 @@
 // the web handler checks the run's state on every request.
 //
 // The signed message carries a domain-separation prefix so a DRA credential
-// can never double as the run's /mcp token (internal/mcpauth), which signs the
-// bare run ID under the same secret.
+// can never be confused with a bare signature of the run ID under the same
+// secret.
 package draauth
 
 import (

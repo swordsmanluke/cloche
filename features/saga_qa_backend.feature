@@ -1,7 +1,7 @@
 Feature: Saga module as a qa backend
-  A project binds the saga module to the qa contract. The cloche questions
-  commands then ask, poll and read answers through Saga, with no judge
-  workflow or blocking wait in the module.
+  A project binds the saga module to the qa contract. Its ask-async,
+  await-answer and read-answer workflows post, check and read answers through
+  Saga. The blocking ask is covered by saga_ask_workflows.feature.
 
   Background:
     Given a project with "bind qa = saga" and SAGA_PROJECT set in the bind settings
@@ -11,31 +11,31 @@ Feature: Saga module as a qa backend
 
   Scenario: Asking through the saga backend returns question ids
     Given a question file whose backend.feature is "cloche/qa-backends"
-    When I run "cloche questions ask --file questions.yaml" against the saga backend
+    When I run "ask-async" against the saga backend
     Then the saga scenario command exits 0
-    And one question id per question is printed
+    And one question id per question is returned
     And the stub saga recorded the questions under the bind's SAGA_PROJECT and that feature
 
   Scenario: Awaiting an unanswered question reports it as still open without blocking
     Given questions asked through the saga backend that nobody has answered
-    When I run "cloche questions await" over those ids against the saga backend
+    When I run "await-answer" over those ids against the saga backend
     Then the command returns promptly
     And the saga backend reports those questions as open
 
   Scenario: Awaiting answered questions reports none open
     Given questions asked through the saga backend that have all been answered
-    When I run "cloche questions await" over those ids against the saga backend
+    When I run "await-answer" over those ids against the saga backend
     Then the saga backend reports no open questions
 
   Scenario: Reading an answer returns the ruling in force
     Given a saga question with a judge ruling
-    When I run "cloche questions read" for that id against the saga backend
-    Then the printed answer path holds the judge ruling
+    When I run "read-answer" for that id against the saga backend
+    Then the answers file holds the judge ruling
 
   Scenario: A human's answer is preferred over the judge's
     Given a saga question with both a judge ruling and a human answer
-    When I run "cloche questions read" for that id against the saga backend
-    Then the printed answer path holds the human answer
+    When I run "read-answer" for that id against the saga backend
+    Then the answers file holds the human answer
 
   Scenario: The saga module passes the shared qa conformance test
     When the shared qa conformance test runs the saga module with the stub saga

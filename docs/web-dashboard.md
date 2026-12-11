@@ -130,7 +130,9 @@ available as the row's tooltip.
 A run waiting at a `poll` step (state `waiting`) stays in **Running** rather than getting
 a group of its own — its row's step label reads `waiting · poll <step> · last poll <n>
 ago · <count> polls` (degrading to `waiting · poll <step>`, or bare `waiting`, if poll
-bookkeeping or the step name isn't available) in place of the usual current-step name.
+bookkeeping or the step name isn't available) in place of the usual current-step name. For a
+wait inside a called workflow, `<step>` is the poll step's
+[call path](workflows.md#call-paths).
 
 It polls every few seconds using conditional GET
 (`ETag`/`If-None-Match`), so a poll with nothing new costs a 304 rather than a re-render;
@@ -217,18 +219,7 @@ Shows the selected task's full detail:
   client also bounds its own in-memory buffer (~5000 lines / ~8MB of content, oldest
   first) so a very long-running attempt can't grow the tab without limit — trimmed lines
   are still fetchable via "Load earlier", which reports how many were trimmed. When the
-  run is parked (see below), the log pane is replaced by the help-thread panel instead.
-
-#### Parked pane
-
-When the selected task's run is parked awaiting a help-thread reply, the step strip freezes
-on the step that parked (a distinct dot color) and the log pane is replaced by the thread
-panel: the agent's question and any prior exchanges (`GET /api/runs/{id}/thread`, resolved
-from the run's parked thread), and a reply box. Submitting the reply box posts to
-`POST /api/runs/{id}/thread/reply`, which the daemon serves through the same `ReplyThread`
-RPC handler `cloche threads reply` uses — including resuming the run if the reply is what
-it was waiting on. The centre pane keeps polling while parked, so once the run resumes the
-step strip, facts, and log pane pick back up automatically.
+  run is parked, the log pane stays as is.
 
 ### Routing
 
@@ -436,10 +427,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` — run detail (steps, child runs,
   container state, per-agent token totals, `container_starts` start-up timings, prompt file/git revision) and live SSE log
   streaming.
-- `GET /api/runs/{id}/steps/{step}/output` — a single step's raw output, for the step strip.
-- `GET /api/runs/{id}/thread`, `POST /api/runs/{id}/thread/reply` — the help thread a parked
-  run is awaiting a reply on, and posting a reply (same path as `cloche threads reply`,
-  including resuming the run). 404 when the run isn't parked.
+- `GET /api/runs/{id}/steps/{step}/output` — a single step's raw output, for the step strip (`{step}` may be a [call path](workflows.md#call-paths)).
 - `GET /api/runs/{id}/branch`, `GET /api/runs/{id}/diff` — the run's extracted result
   branch(es) and their diff against the run's base revision.
 - `GET /api/runs/{id}/console` — the raw (unparsed) container log, for the header's Console

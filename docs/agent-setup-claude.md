@@ -7,29 +7,48 @@ This guide covers configuring Cloche containers to use
 
 - A working Cloche installation ([Installation guide](INSTALL.md))
 - Claude Code installed on the host (`npm install -g @anthropic-ai/claude-code`)
-- An active Claude Code session on the host (run `claude` once to authenticate)
+- A long-lived Claude Code OAuth token (`claude setup-token`, run on the host)
 
 ## How Authentication Works
 
-Cloche copies `~/.claude/.credentials.json` from your host into each container at
-`/home/agent/.claude/`. This reuses your existing Claude Code session so containers
-authenticate without needing an API key.
+Cloche does **not** copy anything from the host's `~/.claude` into containers. Claude
+Code authenticates with `CLAUDE_CODE_OAUTH_TOKEN`, which your image carries like any
+other credential (an SSH key, a `gh` token). Containers therefore never share, rotate
+or invalidate your host login, and no host `settings.json` (hooks, model, permissions,
+plugins) reaches an agent: inside a workflow an agent is driven by its step prompt alone
+(plus `--model` and any flags in `agent_args`).
 
-What else is copied depends on the kind of container:
+1. On the host, run `claude setup-token` and copy the token it prints (it is shown once).
+2. Put it in `.cloche/credentials/claude.env`, mode 600, gitignored:
 
-- **Autonomous (workflow) runs** also get a `settings.json` reduced to its auth and
-  environment keys — `env`, `apiKeyHelper`, `forceLoginMethod`, `forceLoginOrgUUID`,
-  `awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`. Your host hooks,
-  `model`, effort/thinking preferences, `permissions`, plugins and output style are
-  left behind on purpose: hook scripts point at host paths that don't exist in the
-  container, and the rest would change how an agent step behaves from one machine to
-  the next. Inside a workflow, an agent is driven by its step prompt alone (plus
-  `--model` and any flags in `agent_args`). `settings.local.json` is not copied.
-- **Interactive consoles** get the full `settings.json`, `settings.local.json` and
-  `~/.claude.json`, since there you are the one driving.
+   ```
+   CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
+   ```
 
-Files are copied (not bind-mounted) so each container gets its own copy, avoiding
-concurrent write conflicts when multiple runs execute in parallel.
+3. Bake it into the image. The image must export the variable to `claude` even though
+   agent steps run through `docker exec` (no login shell, no profile files), so install
+   a small `claude` shim ahead of the real binary, and a minimal `~/.claude.json` so
+   interactive consoles skip the first-run theme and trust prompts:
+
+   ```dockerfile
+   COPY .cloche/credentials/claude.env /home/agent/.claude.env
+   RUN chown agent:agent /home/agent/.claude.env && chmod 600 /home/agent/.claude.env \
+    && real=$(readlink -f "$(command -v claude)") \
+    && printf '#!/bin/sh\nset -a\n. /home/agent/.claude.env\nset +a\nexec %s "$@"\n' "$real" > /usr/local/bin/claude \
+    && chmod 755 /usr/local/bin/claude \
+    && printf '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true}}}\n' > /home/agent/.claude.json \
+    && chown agent:agent /home/agent/.claude.json
+   ```
+
+   (Place it after the `npm install -g @anthropic-ai/claude-code` line. Cloche's own
+   `.cloche/setup-credentials.sh` does this when it finds `claude.env`.)
+
+Rotate the token by editing `claude.env` and rebuilding the image. `cloche doctor`
+checks that the file exists, holds a token and is not readable by others.
+
+Upgrading from session reuse: containers no longer receive `~/.claude/.credentials.json`,
+`settings.json`, `settings.local.json` or `~/.claude.json`. Add `claude.env` and rebuild
+before upgrading, or Claude steps fail to authenticate.
 
 ## Dockerfile
 
@@ -112,16 +131,13 @@ Default arguments are passed to Claude Code automatically. Some are overridable 
 
 ## Using an API Key Instead
 
-If you prefer to use an API key rather than session reuse, set `ANTHROPIC_API_KEY` in
-the daemon's environment. Cloche passes it into containers automatically:
+If you prefer an API key to an OAuth token, set `ANTHROPIC_API_KEY` in the daemon's
+environment. Cloche passes it into containers automatically:
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
 cloched &
 ```
-
-This works alongside session reuse — Claude Code will use the API key if no session
-is available.
 
 ## Verifying the Setup
 
@@ -142,10 +158,10 @@ cloche logs <run-id>
 **Claude Code not found in container**: Make sure your Dockerfile installs
 `@anthropic-ai/claude-code` via npm and that Node.js is available.
 
-**Authentication errors**: Run `claude` on the host to ensure your session is active.
-Cloche copies `~/.claude/` at container creation time, so a stale or missing session
-on the host means containers won't authenticate.
+**Authentication errors**: Check that `.cloche/credentials/claude.env` holds a current
+token (`cloche doctor`), that the image was rebuilt after you changed it, and that
+`claude auth status` inside a container reports `authMethod: oauth_token`.
 
-**Permission errors on `~/.claude`**: Cloche runs `chown -R agent:agent` on the copied
-auth files at container startup. If you see permission errors, check that your
+**Permission errors on `~/.claude`**: Cloche runs `chown -R agent:agent` on
+`/home/agent/.claude` at container startup. If you see permission errors, check that your
 Dockerfile does not override the entrypoint.

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -11,6 +12,12 @@ import (
 // repo isn't part of its copy: the cloche project files its workflows run from,
 // and the agent instructions that apply to the project.
 var rootSubsetPaths = []string{".claude", ".cloche", "AGENTS.md", "CLAUDE.md"}
+
+// RootSubsetPaths returns the project-root paths every narrowed copy keeps. A
+// subset run may change them in the root repository as any run may.
+func RootSubsetPaths() []string {
+	return append([]string(nil), rootSubsetPaths...)
+}
 
 // RepoSelection is what a run's containers hold and which repos its results
 // are extracted to, resolved from the run's requested repo names.
@@ -21,8 +28,15 @@ type RepoSelection struct {
 	// Copy lists the repos copied into the container: Extract plus the
 	// transitive depends_on of each.
 	Copy []ResolvedRepo
+	// PathSet limits a repo in Extract to the listed repo-relative paths: the
+	// selected components' paths, their transitive depends_on components' and
+	// the repo's shared paths. A repo absent from it is delivered whole,
+	// including one selected by name (alone or with its components). Nil when
+	// no repo is narrowed.
+	PathSet PathSet
 
 	requested bool
+	comps     map[string][]string // repo -> the component names selected in it
 	all       []ResolvedRepo
 	legacy    bool
 }
@@ -54,16 +68,58 @@ func (c *Config) SelectRepositories(projectDir string, names []string) (*RepoSel
 		deps[r.Name] = r.DependsOn
 	}
 
+	if len(c.Components) > 0 {
+		if errs := c.ValidateComponents(); len(errs) > 0 {
+			return nil, errs[0]
+		}
+	}
+
 	sel := &RepoSelection{requested: true, all: all}
 	inExtract := make(map[string]bool, len(names))
+	whole := map[string]bool{}
+	comps := map[string][]string{}
+	var repoNames []string // repos to copy: the named repos and the components' repos
 	for _, name := range names {
-		r, ok := byName[name]
-		if !ok {
-			return nil, fmt.Errorf("unknown repo %q; configured repos: %s", name, strings.Join(c.repositoryNames(), ", "))
+		repoName := name
+		comp := c.component(name)
+		if _, isRepo := byName[name]; !isRepo && comp != nil {
+			repoName = comp.Repo
+			if !slices.Contains(comps[repoName], name) {
+				comps[repoName] = append(comps[repoName], name)
+			}
+		} else if isRepo {
+			whole[name] = true
 		}
-		if !inExtract[name] {
-			inExtract[name] = true
+		r, ok := byName[repoName]
+		if !ok {
+			msg := fmt.Sprintf("unknown repo %q; configured repos: %s", name, strings.Join(c.repositoryNames(), ", "))
+			if len(c.Components) > 0 {
+				msg += "; configured components: " + strings.Join(c.componentNames(), ", ")
+			}
+			return nil, fmt.Errorf("%s", msg)
+		}
+		if !inExtract[repoName] {
+			inExtract[repoName] = true
 			sel.Extract = append(sel.Extract, r)
+			repoNames = append(repoNames, repoName)
+		}
+	}
+	for _, repoName := range repoNames {
+		if whole[repoName] || len(comps[repoName]) == 0 {
+			continue
+		}
+		if sel.PathSet == nil {
+			sel.PathSet = PathSet{}
+		}
+		sel.PathSet[repoName] = c.componentPaths(repoName, comps[repoName])
+	}
+
+	for repoName, list := range comps {
+		if _, narrowed := sel.PathSet[repoName]; narrowed {
+			if sel.comps == nil {
+				sel.comps = map[string][]string{}
+			}
+			sel.comps[repoName] = list
 		}
 	}
 
@@ -79,7 +135,7 @@ func (c *Config) SelectRepositories(projectDir string, names []string) (*RepoSel
 			visit(d)
 		}
 	}
-	for _, name := range names {
+	for _, name := range repoNames {
 		visit(name)
 	}
 	return sel, nil
@@ -141,6 +197,23 @@ func (c *Config) repositoryNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// Seeded returns the repos whose seed commit follows the run's base: Extract,
+// plus the depends_on repos inside the project root (those outside it are
+// never copied). CLOCHE-A328.
+func (s *RepoSelection) Seeded() []ResolvedRepo {
+	out := append([]ResolvedRepo(nil), s.Extract...)
+	in := make(map[string]bool, len(out))
+	for _, r := range out {
+		in[r.Name] = true
+	}
+	for _, r := range s.Copy {
+		if !in[r.Name] && !filepath.IsAbs(r.SubPath) && !strings.HasPrefix(r.SubPath, "..") {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // CopyNames returns the names of the repos in the copy, sorted, or nil when no
@@ -214,4 +287,81 @@ func (s *RepoSelection) CopyOnly() []string {
 // so is part of the workspace copy. Repos elsewhere are never copied.
 func isNestedRepo(r ResolvedRepo) bool {
 	return r.SubPath != "" && !filepath.IsAbs(r.SubPath) && !strings.HasPrefix(r.SubPath, "..")
+}
+
+// WithPathSet replaces the resolved path set with one recorded on an attempt.
+// A resumed attempt keeps the set it was created with, whatever the config now
+// says. It returns s.
+func (s *RepoSelection) WithPathSet(set PathSet) *RepoSelection {
+	s.PathSet = set
+	return s
+}
+
+// EnvNames returns the names CLOCHE_REPOS lists: CopyNames, with a repository
+// narrowed to a path set replaced by the selected components of it. Nil when
+// CopyNames is.
+func (s *RepoSelection) EnvNames() []string {
+	names := s.CopyNames()
+	if names == nil || len(s.PathSet) == 0 {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if _, narrowed := s.PathSet[n]; narrowed {
+			if comps := s.comps[n]; len(comps) > 0 {
+				out = append(out, comps...)
+				continue
+			}
+		}
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SubsetScopes maps the project-relative checkout of each narrowed repository
+// ("" for the project root) to the repo-relative paths it is narrowed to. Nil
+// when no repo is narrowed. A repository outside the project root is never
+// copied, so it has no entry.
+func (s *RepoSelection) SubsetScopes() map[string][]string {
+	var out map[string][]string
+	for _, r := range s.Extract {
+		paths := s.PathSet[r.Name]
+		if len(paths) == 0 || (r.SubPath != "" && !isNestedRepo(r)) {
+			continue
+		}
+		if out == nil {
+			out = map[string][]string{}
+		}
+		out[r.SubPath] = paths
+		if r.SubPath == "" {
+			// The cloche project files and agent instructions stay, as in a
+			// root-less copy.
+			out[""] = append(append([]string(nil), paths...), rootSubsetPaths...)
+		}
+	}
+	return out
+}
+
+// SubsetPaths returns the paths a narrowed container holds, in the order of
+// each repo's path set, for CLOCHE_SUBSET_PATHS. They are relative to their
+// repository; when more than one repository is narrowed each is prefixed
+// "<repo>:" so the entries stay unambiguous. Nil when no repo is narrowed.
+func (s *RepoSelection) SubsetPaths() []string {
+	var narrowed []ResolvedRepo
+	for _, r := range s.Extract {
+		if len(s.PathSet[r.Name]) > 0 && (r.SubPath == "" || isNestedRepo(r)) {
+			narrowed = append(narrowed, r)
+		}
+	}
+	var out []string
+	for _, r := range narrowed {
+		for _, p := range s.PathSet[r.Name] {
+			if len(narrowed) > 1 {
+				p = r.Name + ":" + p
+			}
+			out = append(out, p)
+		}
+	}
+	return out
 }

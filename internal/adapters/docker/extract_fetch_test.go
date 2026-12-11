@@ -613,3 +613,34 @@ func TestExtractFetchParallelIntoOneRepo(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractFetchFallbackKeepsPathsOutsideTheSparseCone(t *testing.T) {
+	repo, _ := setupTestRepo(t)
+	gitIn(t, repo, "config", "commit.gpgsign", "false")
+	writeFile(t, filepath.Join(repo, "keep.txt"), "keep\n")
+	writeFile(t, filepath.Join(repo, "app", "a.txt"), "a\n")
+	writeFile(t, filepath.Join(repo, "sec", "s.txt"), "secret\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "tree")
+	base := gitIn(t, repo, "rev-parse", "HEAD")
+	ws := fakeContainer(t, repo)
+	// The container checked out only app/ (cone mode): sec/ is not on disk.
+	os.RemoveAll(filepath.Join(ws, "sec"))
+	writeFile(t, filepath.Join(ws, ".git", "info", "sparse-checkout"), conePatterns([]string{"app"}))
+	writeFile(t, filepath.Join(ws, "app", "a.txt"), "edited\n")
+	writeFile(t, filepath.Join(ws, ".git", "HEAD"), "garbage\n") // forces the fallback
+	if _, err := PrepareExtractBranch(context.Background(), PrepareOptions{ProjectDir: repo, BaseSHA: base, Branch: "cloche/sp"}); err != nil {
+		t.Fatal(err)
+	}
+	opts := ExtractOptions{ContainerID: "c1", RepoDir: repo, Branch: "cloche/sp", BaseSHA: base, RunID: "r1",
+		Result: "succeeded", ScopedDir: filepath.Join(t.TempDir(), "git", "repo.git")}
+	if _, err := ExtractResults(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := onBranch(t, repo, "cloche/sp", "app/a.txt"); got != "edited" {
+		t.Errorf("app/a.txt = %q", got)
+	}
+	if got, ok := onBranch(t, repo, "cloche/sp", "sec/s.txt"); !ok || got != "secret" {
+		t.Errorf("sec/s.txt = %q (present %v): recorded as deleted", got, ok)
+	}
+}

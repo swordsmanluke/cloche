@@ -141,13 +141,13 @@ func initDRANoSagaScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^docs/dras.md describes asking via cloche questions ask, await and read$`, func() error {
+	ctx.Step(`^docs/dras.md describes asking via the ask step$`, func() error {
 		a, err := os.ReadFile("../docs/dras.md")
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(string(a), "cloche questions ask") || !strings.Contains(string(a), "await") {
-			return fmt.Errorf("docs/dras.md does not describe cloche questions ask/await/read")
+		if !strings.Contains(string(a), "## Asking") || !strings.Contains(string(a), "ends with result `asked`") {
+			return fmt.Errorf("docs/dras.md does not describe asking via the ask step")
 		}
 		return nil
 	})

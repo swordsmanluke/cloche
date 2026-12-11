@@ -165,13 +165,6 @@ func main() {
 		}
 		cmdModule(os.Args[2:])
 		return
-	case "questions":
-		if hasHelpFlag(os.Args[2:]) {
-			printSubcommandHelp("questions")
-			return
-		}
-		cmdQuestions(os.Args[2:])
-		return
 	case "validate":
 		if hasHelpFlag(os.Args[2:]) {
 			printSubcommandHelp("validate")
@@ -199,7 +192,7 @@ func main() {
 	daemonCmds := map[string]bool{
 		"run": true, "resume": true, "status": true, "logs": true, "poll": true,
 		"list": true, "stop": true, "delete": true, "loop": true, "shutdown": true,
-		"console": true, "extract": true, "threads": true,
+		"console": true, "extract": true,
 	}
 	if daemonCmds[os.Args[1]] && hasHelpFlag(os.Args[2:]) {
 		printSubcommandHelp(os.Args[1])
@@ -248,8 +241,6 @@ func main() {
 		cmdConsole(client, os.Args[2:])
 	case "extract":
 		cmdExtract(ctx, client, os.Args[2:])
-	case "threads":
-		cmdThreads(ctx, client, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", os.Args[1])
 		printTopLevelHelp()
@@ -554,9 +545,7 @@ func cmdStatusTaskLatest(ctx context.Context, client pb.ClocheServiceClient, tas
 	}
 
 	// If the task is waiting at a poll step, surface the step name, elapsed
-	// time since last poll, and poll count from the run's status. Also surface
-	// a pending help question, which can occur even while the run is "running"
-	// (blocked in place inside AskHelp).
+	// time since last poll, and poll count from the run's status.
 	if latest.AttemptId != "" {
 		if statusResp, err := client.GetStatus(ctx, &pb.GetStatusRequest{Id: latest.AttemptId}); err == nil {
 			if resp.Status == "waiting" && statusResp.WaitingStep != "" {
@@ -566,12 +555,6 @@ func cmdStatusTaskLatest(ctx context.Context, client pb.ClocheServiceClient, tas
 				} else {
 					fmt.Printf("Waiting: %s (%d polls)\n", statusResp.WaitingStep, statusResp.PollCount)
 				}
-			}
-			if statusResp.PendingHelpAddress != "" {
-				fmt.Printf("Pending question: %s (%s)\n", statusResp.PendingHelpTitle, statusResp.PendingHelpAddress)
-			}
-			if statusResp.ParkedThreadAddress != "" {
-				fmt.Printf("parked — awaiting reply: %s (%s)\n", statusResp.ParkedTitle, statusResp.ParkedThreadAddress)
 			}
 		}
 	}
@@ -875,7 +858,7 @@ func printActiveTasks(ctx context.Context, client pb.ClocheServiceClient, w io.W
 	}
 
 	// Fetch active runs (all time, to include long-running tasks) — running,
-	// waiting, and parked (awaiting a help-channel reply).
+	// waiting, and parked.
 	var allActiveRuns []*pb.RunSummary
 	for _, state := range []string{"running", "waiting", "parked"} {
 		runsResp, err := client.ListRuns(ctx, &pb.ListRunsRequest{
@@ -939,9 +922,6 @@ func printActiveTasks(ctx context.Context, client pb.ClocheServiceClient, w io.W
 				fmt.Fprintf(w, "    Waiting: %s\n", task.WaitingStep)
 			}
 		}
-		if task.ParkedThreadAddress != "" {
-			fmt.Fprintf(w, "    Parked — awaiting reply: %s (%s)\n", task.ParkedTitle, task.ParkedThreadAddress)
-		}
 		attemptID := task.LatestAttemptId
 		if attemptID != "" {
 			fmt.Fprintf(w, "    Attempt %d: %s\n", task.AttemptCount, colorID(attemptID))
@@ -960,9 +940,6 @@ func printActiveTasks(ctx context.Context, client pb.ClocheServiceClient, w io.W
 					}
 				} else if run.State == "parked" {
 					runStatus = " [parked]"
-					if run.ParkedThreadAddress != "" {
-						runStatus = fmt.Sprintf(" [parked — awaiting reply: %s (%s)]", run.ParkedTitle, run.ParkedThreadAddress)
-					}
 				}
 				compositeID := fmt.Sprintf("%s:%s:%s", task.TaskId, attemptID, run.WorkflowName)
 				if run.IsHost {
@@ -1123,9 +1100,6 @@ func cmdList(ctx context.Context, client pb.ClocheServiceClient, args []string) 
 				status = fmt.Sprintf("%s [%s (%d polls)]", task.Status, task.WaitingStep, task.PollCount)
 			}
 		}
-		if task.ParkedThreadAddress != "" {
-			status = fmt.Sprintf("%s [awaiting reply: %s (%s)]", task.Status, task.ParkedTitle, task.ParkedThreadAddress)
-		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n",
 			task.TaskId, taskType, status, task.AttemptCount, latestAttempt, title)
 	}
@@ -1209,12 +1183,6 @@ func cmdListRuns(ctx context.Context, client pb.ClocheServiceClient, all bool, p
 			} else {
 				state = fmt.Sprintf("%s [%q]", run.State, run.WaitingStep)
 			}
-		}
-		if run.PendingHelpAddress != "" {
-			state = fmt.Sprintf("%s [pending question: %s]", state, run.PendingHelpAddress)
-		}
-		if run.ParkedThreadAddress != "" {
-			state = fmt.Sprintf("%s [awaiting reply: %s (%s)]", state, run.ParkedTitle, run.ParkedThreadAddress)
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			run.RunId, run.WorkflowName, state, runType, origin,

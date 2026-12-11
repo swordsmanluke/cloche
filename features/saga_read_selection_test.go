@@ -119,12 +119,18 @@ func initSagaReadSelectionScenarios(ctx *godog.ScenarioContext) {
 		if err := w.fixture(show); err != nil {
 			return err
 		}
-		_, err := w.phase("read.sh", map[string]string{"question_id": "Q1"})
+		_, err := w.phase("read.sh", map[string]string{"question_ids": "Q1"})
 		return err
 	})
-	ctx.Step(`^the read output is exactly "([^"]*)"$`, func(want string) error { return readAnswerIs(want + "\n") })
-	ctx.Step(`^the read output is "([^"]*)" followed by the line "([^"]*)"$`, func(first, second string) error {
-		return readAnswerIs(first + "\n" + second + "\n")
+	ctx.Step(`^the read entry has selected "([^"]*)", other "([^"]*)" and text "([^"]*)"$`, func(selected, other, text string) error {
+		e, err := activeRealShape.readEntry()
+		if err != nil {
+			return err
+		}
+		if got := strings.Join(e.Selected, ", "); got != selected || e.Other != other || e.Text != text {
+			return fmt.Errorf("entry = selected %q, other %q, text %q", got, e.Other, e.Text)
+		}
+		return nil
 	})
 	var row string
 	ctx.Step(`^I read the read-answer row of the saga module README$`, func() error {
@@ -147,26 +153,6 @@ func initSagaReadSelectionScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-}
-
-// readAnswerIs checks the exact file content real read.sh wrote.
-func readAnswerIs(want string) error {
-	w := activeRealShape
-	if w.rc != nil {
-		return fmt.Errorf("read.sh failed: %v: %s", w.rc, w.out)
-	}
-	kv, err := os.ReadFile(filepath.Join(w.dir, "kv", "answer_path"))
-	if err != nil {
-		return err
-	}
-	got, err := os.ReadFile(string(kv))
-	if err != nil {
-		return err
-	}
-	if string(got) != want {
-		return fmt.Errorf("answer = %q, want %q", got, want)
-	}
-	return nil
 }
 
 // selectionShow renders `saga show --json` in the real shape: options carry

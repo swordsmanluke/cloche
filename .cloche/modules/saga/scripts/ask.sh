@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# ask.sh — Contract: kv questions_file -> out question_ids (one id per line, in order).
-# Posts the whole file as one `saga ask` batch. Project: $SAGA_PROJECT (bind
-# settings). Feature: the file's backend.feature, else $SAGA_FEATURE.
+# ask.sh — the post step of ask and ask-async. Contract: kv questions_file ->
+# out question_ids (one id per line, in order). Posts the whole file as one
+# `saga ask` batch. Project: $SAGA_PROJECT (bind settings). Feature: the file's
+# backend.feature, else $SAGA_FEATURE. A bad file is refused before saga runs.
+#
+# --reuse (the blocking ask): a later attempt of the task asking the identical
+# file gets the ids already posted, and nothing is posted.
 set -euo pipefail
+reuse="${1:-}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 
-file="$(cloche get questions_file)"
-[ -f "$file" ] || { echo "error: questions file not found: $file" >&2; exit 1; }
+source_file="$(cloche get questions_file)"
+private="$(mktemp -d)"
+trap 'rm -rf "$private"' EXIT
+file="$private/questions.json"
+copy_question_file "$source_file" "$file"
+validate_question_file "$file"
+
 project="${SAGA_PROJECT:-}"
 feature="$(jq -r '.backend.feature // empty' "$file")"
 feature="${feature:-${SAGA_FEATURE:-}}"
@@ -17,17 +27,31 @@ if [ -z "$project" ]; then
   exit 1
 fi
 if [ -z "$feature" ]; then
-  echo "error: no saga feature: set backend.feature in the questions file" >&2
+  echo "error: no saga feature: set backend.feature in the questions file or SAGA_FEATURE" >&2
   exit 1
 fi
 
 # Saga's batch file is the question file without cloche's opaque backend settings.
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
-jq 'del(.backend)' "$file" > "$tmp"
-want="$(jq '.questions | length' "$tmp")"
+batch="$private/batch.json"
+jq 'del(.backend)' "$file" > "$batch"
+want="$(jq '.questions | length' "$batch")"
 
-out="$("$SAGA_BIN" ask -p "$project" -f "$feature" --file "$tmp" --json)" || {
+record=""
+if [ "$reuse" = --reuse ]; then
+  record="$(asked_record "$file")"
+fi
+if [ -n "$record" ]; then
+  ids="$(recorded_ids "$record" "$want")"
+  if [ -n "$ids" ]; then
+    # Now this attempt's: a second identical ask in it posts anew.
+    record_ids "$record" "$ids" || echo "warning: cannot update the record of the ids" >&2
+    cloche set question_ids "$ids"
+    echo "Reusing $want question(s) an earlier attempt asked; nothing posted"
+    exit 0
+  fi
+fi
+
+out="$("$SAGA_BIN" ask -p "$project" -f "$feature" --file "$batch" --json)" || {
   echo "error: saga ask failed" >&2
   exit 1
 }
@@ -37,6 +61,11 @@ if [ "$got" -ne "$want" ]; then
   echo "error: saga returned $got question ids for $want questions:" >&2
   printf '%s\n' "$out" >&2
   exit 1
+fi
+# Recorded first, so the ids survive anything that fails from here on. The
+# questions are posted either way, so a failed record does not fail the ask.
+if [ -n "$record" ] && ! record_ids "$record" "$ids"; then
+  echo "warning: cannot record the ids; a later attempt will ask again" >&2
 fi
 cloche set question_ids "$ids"
 echo "Asked $got question(s) in $project/$feature"

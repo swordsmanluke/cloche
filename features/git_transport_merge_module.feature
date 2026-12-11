@@ -10,6 +10,7 @@ Feature: Git transport merge module (merge-result, discard-result)
     When the host workflow calls merge-result
     Then the base branch gains exactly one new commit containing all the run's changes
     And merge-result outputs the landed commit SHA as merged_sha
+    And the landed commit message keeps every run commit's subject and body
     And the run branch no longer exists
     And no worktree was created
 

@@ -131,7 +131,7 @@ func validPathElem(parts ...string) error {
 }
 
 // phaseHasEnv reports whether an env var is visible to a phase run: set by
-// the resolved bind or in the daemon's environment.
+// the project settings (module block, bind) or in the daemon's environment.
 func phaseHasEnv(bindEnv map[string]string) func(string) bool {
 	return func(n string) bool {
 		if _, ok := bindEnv[n]; ok {
@@ -160,8 +160,8 @@ func ResolvePhase(projectDir, slot string) (*domain.Workflow, error) {
 	return res.Workflow, nil
 }
 
-// resolvePhase is ResolvePhase keeping the winning bind's env settings, which
-// the phase's run must see.
+// resolvePhase is ResolvePhase keeping the project env settings (module block,
+// bind), which the phase's run must see.
 func resolvePhase(projectDir, slot string) (*module.Resolved, error) {
 	reg, err := module.Load(projectDir)
 	if err != nil {
@@ -375,21 +375,4 @@ func QAModule(projectDir string) (*module.Module, error) {
 		return nil, fmt.Errorf("the %q slot is not provided by a module (%s)", SlotAsk, res.Source)
 	}
 	return m, nil
-}
-
-// QAGuide returns the bound qa module's asking.md, or judge.md when judge.
-func QAGuide(projectDir string, judge bool) (string, error) {
-	m, err := QAModule(projectDir)
-	if err != nil {
-		return "", err
-	}
-	name := "asking.md"
-	if judge {
-		name = "judge.md"
-	}
-	data, err := os.ReadFile(filepath.Join(m.Dir, name))
-	if err != nil {
-		return "", fmt.Errorf("module %q has no %s", m.Name, name)
-	}
-	return string(data), nil
 }

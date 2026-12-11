@@ -130,8 +130,11 @@ func TestLoop_QueuedTasks_ResumingPoll(t *testing.T) {
 
 	done1 := make(chan struct{})
 	done2 := make(chan struct{})
-	go func() { coord.ReacquireSlot("/proj", "run-1", "poll-step"); close(done1) }()
-	go func() { coord.ReacquireSlot("/other", "run-2", "poll-step"); close(done2) }()
+	defer coord.serveSlots("/proj")()
+	defer coord.serveSlots("/other")()
+	loop1, loop2 := coord.ReleaseSlot("/proj"), coord.ReleaseSlot("/other")
+	go func() { coord.ReacquireSlot("/proj", "run-1", "poll-step", loop1); close(done1) }()
+	go func() { coord.ReacquireSlot("/other", "run-2", "poll-step", loop2); close(done2) }()
 
 	require.Eventually(t, func() bool { return coord.PendingResumeCount("/proj") == 1 && coord.PendingResumeCount("/other") == 1 }, time.Second, 10*time.Millisecond)
 

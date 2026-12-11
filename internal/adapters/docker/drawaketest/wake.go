@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,7 @@ type Wake struct {
 	Tracker     *FakeTracker
 	ContainerID string
 
+	cfg     ports.ContainerConfig
 	project string
 	rt      *docker.Runtime
 	srv     *http.Server
@@ -86,14 +88,20 @@ func freePort() (string, error) {
 // for domain (DRA profile, egress sidecar, DRA credential) whose tracker
 // holds tasks (task ID -> labels). The container idles until Close.
 func Start(ctx context.Context, domainName string, tasks map[string][]string) (*Wake, error) {
-	return start(ctx, domainName, tasks, false)
+	return start(ctx, domainName, tasks, nil, false)
+}
+
+// StartSeeded is Start with files (relative path -> content) committed in the
+// wake's project, so the container's workspace is seeded with them.
+func StartSeeded(ctx context.Context, domainName string, files map[string]string) (*Wake, error) {
+	return start(ctx, domainName, nil, files, false)
 }
 
 // StartFailing is Start with a container config docker rejects after the
 // egress sidecar and network are up, so it exercises Start's failure branch
 // (which calls Close). It always returns an error.
 func StartFailing(ctx context.Context, domainName string) error {
-	w, err := start(ctx, domainName, nil, true)
+	w, err := start(ctx, domainName, nil, nil, true)
 	if err == nil {
 		w.Close()
 		return errors.New("StartFailing: wake started despite the invalid config")
@@ -101,7 +109,7 @@ func StartFailing(ctx context.Context, domainName string) error {
 	return err
 }
 
-func start(ctx context.Context, domainName string, tasks map[string][]string, failAfterEgress bool) (*Wake, error) {
+func start(ctx context.Context, domainName string, tasks map[string][]string, files map[string]string, failAfterEgress bool) (*Wake, error) {
 	w := &Wake{Domain: domainName, Tracker: NewFakeTracker(tasks), status: map[string]int{}}
 	ok := false
 	defer func() {
@@ -116,9 +124,9 @@ func start(ctx context.Context, domainName string, tasks map[string][]string, fa
 		return nil, err
 	}
 	w.project = project
-	runID := "drawake-" + randomID()
+	runID := runIDPrefix + randomID()
 	// A container is seeded from a committed base, never from the live tree.
-	baseSHA, err := commitEmptyProject(project)
+	baseSHA, err := commitProject(project, files)
 	if err != nil {
 		return nil, err
 	}
@@ -166,15 +174,26 @@ func start(ctx context.Context, domainName string, tasks map[string][]string, fa
 	if err != nil {
 		return nil, fmt.Errorf("starting DRA wake container: %w", err)
 	}
+	w.cfg = cfg
 	ok = true
 	return w, nil
 }
 
-// commitEmptyProject makes dir a git repository with one empty commit and
-// returns its SHA.
-func commitEmptyProject(dir string) (string, error) {
+// commitProject writes files into dir, makes it a git repository with one
+// commit of them (empty if there are none) and returns its SHA.
+func commitProject(dir string, files map[string]string) (string, error) {
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return "", err
+		}
+	}
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "master"},
+		{"add", "-A"},
 		{"-c", "user.name=drawaketest", "-c", "user.email=drawaketest@localhost", "commit", "-q", "--allow-empty", "-m", "base"},
 	} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
@@ -235,6 +254,46 @@ func (w *Wake) Exec(ctx context.Context, argv ...string) (string, int, error) {
 		return out.String(), -1, err
 	}
 	return out.String(), 0, nil
+}
+
+// ProjectDir is the wake's project on the host. Close removes it.
+func (w *Wake) ProjectDir() string { return w.project }
+
+// NotesPath is the wake's one writable path, relative to the project.
+func (w *Wake) NotesPath() string { return w.cfg.Locked.WritablePaths[0] }
+
+// adoptedRuntime lets a ContainerPool take over a container that is already
+// running: its Start returns that container instead of creating one.
+type adoptedRuntime struct {
+	*docker.Runtime
+	containerID string
+}
+
+func (a adoptedRuntime) Start(context.Context, ports.ContainerConfig) (string, error) {
+	return a.containerID, nil
+}
+
+// Finish ends the wake the way a run does, through the container pool's
+// cleanup: the container is stopped, notes.md is copied back to the host
+// project and the container, sidecar and network are removed. It returns the
+// container's logs, read before the removal. The project stays until Close.
+func (w *Wake) Finish(ctx context.Context) (string, error) {
+	pool := docker.NewContainerPool(adoptedRuntime{w.rt, w.ContainerID})
+	// The container idles instead of running cloche-agent, so report it ready
+	// on the agent's behalf.
+	pool.NotifyReady(w.ContainerID)
+	if _, err := pool.SessionFor(ctx, w.cfg.RunID, w.cfg); err != nil {
+		return "", err
+	}
+	logs, err := w.rt.Logs(ctx, w.ContainerID)
+	if err != nil {
+		return "", err
+	}
+	if err := pool.CleanupAttempt(ctx, w.cfg.RunID, false, true); err != nil {
+		return logs, err
+	}
+	w.ContainerID = ""
+	return logs, nil
 }
 
 // UpdateTask runs `cloche tasks update <taskID> --add-label <label>` inside

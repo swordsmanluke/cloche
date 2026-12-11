@@ -72,9 +72,6 @@ func setupDRA(t *testing.T) *draEnv {
 	require.NoError(t, err)
 	t.Cleanup(func() { store.Close() })
 	h, err := NewHandler(store, store, WithDRAAccess(draSecret),
-		WithHelpMCP(draSecret, func(context.Context, string, string, string, string, []string, string) (string, string, bool, error) {
-			return "", "", false, nil
-		}),
 		WithSignalIntake(signal.NewTokenStore(t.TempDir()), &signal.Dispatcher{Store: store}))
 	require.NoError(t, err)
 	tr := &fakeTracker{labels: map[string][]string{
@@ -267,7 +264,7 @@ func TestDRA_BadCredentialsRefused(t *testing.T) {
 }
 
 // A DRA credential does not pass for another route's credential: the
-// project signal token or a run's MCP token. The rest of the dashboard has no
+// project signal token. The rest of the dashboard has no
 // auth at all for now (cloche runs locally; auth is a later story), so those
 // routes do not refuse a DRA.
 func TestDRA_CredentialIsNotAnotherRoutesCredential(t *testing.T) {
@@ -277,7 +274,6 @@ func TestDRA_CredentialIsNotAnotherRoutesCredential(t *testing.T) {
 		{"POST", "/api/projects/" + url.PathEscape(draProject) + "/tasks/update"},
 		{"POST", "/api/projects/" + url.PathEscape(draProject) + "/signals"},
 		{"POST", "/api/projects/other/tasks/create"},
-		{"POST", "/mcp?run_id=wake-1"},
 	} {
 		assert.Equal(t, http.StatusUnauthorized, e.call(c[0], c[1], e.token, "{}").Code, "%s %s", c[0], c[1])
 	}

@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -23,7 +24,80 @@ func (d *DaemonExecutor) attemptRepoSelection(ctx context.Context) (*config.Repo
 		log.Printf("daemon executor: config.Load(%s): %v — treating as no [[repositories]] declared", d.projectDir, err)
 		cfg = nil
 	}
-	return cfg.SelectRepositories(d.projectDir, attemptRepos(ctx, d.store, d.attemptID))
+	// A failed read is an error: treating it as "nothing selected" would drop
+	// the path set, and with it the landing check.
+	attempt, err := readAttempt(ctx, d.store, d.attemptID)
+	if err != nil {
+		return nil, err
+	}
+	sel, err := cfg.SelectRepositories(d.projectDir, attempt.Repos)
+	if err != nil {
+		return nil, err
+	}
+	// The set recorded at creation wins over what the config says now.
+	return sel.WithPathSet(attempt.PathSet), nil
+}
+
+// readAttempt returns attemptID's record, or an empty one when it has none.
+func readAttempt(ctx context.Context, store ports.RunStore, attemptID string) (*domain.Attempt, error) {
+	if store == nil || attemptID == "" {
+		return &domain.Attempt{}, nil
+	}
+	attempt, err := store.GetAttempt(ctx, attemptID)
+	if errors.Is(err, ports.ErrAttemptNotFound) || (err == nil && attempt == nil) {
+		return &domain.Attempt{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading attempt %s: %w", attemptID, err)
+	}
+	return attempt, nil
+}
+
+// rootLandablePaths returns the paths a result of run's project-root repository
+// is limited to: the root's entry in the path set recorded on the attempt, or
+// nil when the root was delivered whole.
+func (s *ClocheServer) rootLandablePaths(ctx context.Context, run *domain.Run) ([]string, error) {
+	attempt, err := readAttempt(ctx, s.store, run.AttemptID)
+	if err != nil || len(attempt.PathSet) == 0 {
+		return nil, err
+	}
+	cfg, err := config.Load(run.ProjectDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading config to check the run's landable paths: %w", err)
+	}
+	for _, r := range cfg.ResolveRepositories(run.ProjectDir) {
+		if r.SubPath == "" {
+			return attempt.PathSet[r.Name], nil
+		}
+	}
+	return nil, nil
+}
+
+// checkPathSetAtBase fails when a component path of sel's path set is absent
+// at the commit its repository is seeded from, naming the path.
+func checkPathSetAtBase(sel *config.RepoSelection, root RepoSeed, children []ChildRepoSeed) error {
+	for _, r := range sel.Extract {
+		paths := sel.PathSet[r.Name]
+		if len(paths) == 0 {
+			continue
+		}
+		sha := root.SHA
+		if r.SubPath != "" {
+			sha = ""
+			for _, c := range children {
+				if c.Name == r.Name {
+					sha = c.Seed.SHA
+				}
+			}
+		}
+		if sha == "" {
+			continue
+		}
+		if missing := config.MissingPathsAt(r.Path, sha, paths); len(missing) > 0 {
+			return fmt.Errorf("component path %q does not exist at the base commit %s of repository %q", missing[0], sha[:min(12, len(sha))], r.Name)
+		}
+	}
+	return nil
 }
 
 // attemptRepos returns the repos attemptID selected, or nil when it selected
@@ -43,18 +117,9 @@ func attemptRepos(ctx context.Context, store ports.RunStore, attemptID string) [
 // when it has none or no record. A failed read is an error: treating it as ""
 // would seed the run from HEAD.
 func attemptBaseBranch(ctx context.Context, store ports.RunStore, attemptID string) (string, error) {
-	if store == nil || attemptID == "" {
-		return "", nil
-	}
-	attempt, err := store.GetAttempt(ctx, attemptID)
-	if errors.Is(err, ports.ErrAttemptNotFound) {
-		return "", nil
-	}
+	attempt, err := readAttempt(ctx, store, attemptID)
 	if err != nil {
-		return "", fmt.Errorf("reading the base branch of attempt %s: %w", attemptID, err)
-	}
-	if attempt == nil {
-		return "", nil
+		return "", err
 	}
 	return attempt.BaseBranch, nil
 }

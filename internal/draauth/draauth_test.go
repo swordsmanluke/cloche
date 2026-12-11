@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/swordsmanluke/cloche/internal/draauth"
-	"github.com/swordsmanluke/cloche/internal/mcpauth"
 )
 
 func TestRoundTrip(t *testing.T) {
@@ -35,9 +34,6 @@ func TestRejects(t *testing.T) {
 	forged := other[:len(other)-65] + tok[len(tok)-65:]
 	_, ok = draauth.Parse(secret, forged)
 	assert.False(t, ok, "signature from another credential")
-	// The run's MCP token is not a DRA credential.
-	_, ok = draauth.Parse(secret, mcpauth.Token(secret, "r1"))
-	assert.False(t, ok)
 	assert.Equal(t, "", draauth.Token(nil, c))
 	assert.Equal(t, "", draauth.Token(secret, draauth.Claims{RunID: "r1"}))
 }

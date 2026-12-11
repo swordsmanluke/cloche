@@ -1,5 +1,5 @@
-// Package module discovers Cloche modules and loads them into a namespaced
-// registry. Module workflows are reachable only through binds, so they are
+// Package module discovers installed Cloche modules and loads the ones the
+// project uses into a namespaced registry. Module workflows are reachable only through binds, so they are
 // never merged into the project's workflow map.
 package module
 
@@ -31,6 +31,7 @@ const (
 type Manifest struct {
 	Name        string   `toml:"name"`
 	Description string   `toml:"description"`
+	Interface   string   `toml:"interface"` // the interface the module implements, "" for none
 	Exports     []string `toml:"exports"`
 	Requires    []string `toml:"requires"`
 	Credentials []string `toml:"credentials"`
@@ -84,7 +85,14 @@ func (m *Module) Exported(name string) bool {
 
 // Registry is the set of modules for a project plus the root bind scope.
 type Registry struct {
+	// Modules holds the loaded modules: installed, and either named by a
+	// module block or the target of a bind (see selectLoaded).
 	Modules map[string]*Module
+	// Ignored holds the other installed modules. They cannot be referenced and
+	// are not checked.
+	Ignored map[string]*Module
+	// Blocks are the module blocks of .cloche/project.cloche, in order.
+	Blocks []domain.ModuleBlock
 	// Root holds the binds at the top level of .cloche/project.cloche.
 	Root []domain.Bind
 	// FileBinds are the top-level binds of each project .cloche file, keyed by
@@ -107,6 +115,9 @@ func (r *Registry) Names() []string {
 func (r *Registry) Export(modName, wfName string) (*domain.Workflow, error) {
 	m, ok := r.Modules[modName]
 	if !ok {
+		if _, installed := r.Ignored[modName]; installed {
+			return nil, &NotLoadedError{Module: modName}
+		}
 		return nil, fmt.Errorf("module %q is not installed", modName)
 	}
 	if !m.Exported(wfName) {
@@ -121,8 +132,10 @@ func (r *Registry) Export(modName, wfName string) (*domain.Workflow, error) {
 
 // Load builds the registry for projectDir: vendored modules from
 // .cloche/modules/*/, local-path modules from .cloche/modules.lock, and the
-// root bind scope from .cloche/project.cloche. A project with none of these
-// yields an empty registry.
+// root bind scope and module blocks from .cloche/project.cloche. Installed
+// modules that no module block or bind names end up in Ignored. A project with
+// none of these yields an empty registry. Every installed module must parse,
+// ignored or not.
 func Load(projectDir string) (*Registry, error) {
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	reg := &Registry{Modules: make(map[string]*Module), FileBinds: make(map[string][]domain.Bind)}
@@ -170,7 +183,9 @@ func Load(projectDir string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	reg.Root = root
+	reg.Root, reg.Blocks = root.Binds, root.Modules
+	// projectBinds collects every scope's binds, to decide what is loaded.
+	projectBinds := allBinds(root)
 
 	files, err := filepath.Glob(filepath.Join(clocheDir, "*.cloche"))
 	if err != nil {
@@ -187,11 +202,15 @@ func Load(projectDir string) (*Registry, error) {
 		}
 		// Unparseable files are reported by workflow discovery; skip here.
 		f, err := dsl.ParseFile(string(data), dsl.WithSourceFile(path), dsl.WithAllowEmpty())
-		if err != nil || len(f.Binds) == 0 {
+		if err != nil {
 			continue
 		}
-		reg.FileBinds[path] = f.Binds
+		projectBinds = append(projectBinds, allBinds(f)...)
+		if len(f.Binds) > 0 {
+			reg.FileBinds[path] = f.Binds
+		}
 	}
+	reg.selectLoaded(projectBinds)
 	return reg, nil
 }
 
@@ -218,10 +237,10 @@ func readLock(path string) ([]LockEntry, error) {
 	return lf.Modules, nil
 }
 
-func loadRoot(path string) ([]domain.Bind, error) {
+func loadRoot(path string) (*dsl.File, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return &dsl.File{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -230,7 +249,7 @@ func loadRoot(path string) ([]domain.Bind, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return f.Binds, nil
+	return f, nil
 }
 
 func loadModule(dir string, local bool) (*Module, error) {

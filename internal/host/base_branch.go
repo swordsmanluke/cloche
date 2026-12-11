@@ -93,7 +93,8 @@ func DefaultBaseCommit(dir string) (string, error) {
 }
 
 // ResolveBaseCommits returns the commit branch names in every repository the
-// task selects: repos by name, all configured [[repositories]] when empty, or
+// task selects and every depends_on repository copied with them
+// (CLOCHE-A328): repos by name, all configured [[repositories]] when empty, or
 // the project directory when none are configured. In each, the local branch
 // wins over origin/<branch>; nothing is fetched. A repository with neither is
 // an error.
@@ -106,8 +107,8 @@ func ResolveBaseCommits(projectDir, branch string, repos []string) ([]BaseCommit
 	if err != nil {
 		return nil, fmt.Errorf("checking base branch %q: %w", branch, err)
 	}
-	commits := make([]BaseCommit, 0, len(selection.Extract))
-	for _, repo := range selection.Extract {
+	commits := make([]BaseCommit, 0, len(selection.Copy))
+	for _, repo := range selection.Seeded() {
 		where := fmt.Sprintf("the project directory %s", repo.Path)
 		if repo.Name != "" {
 			where = fmt.Sprintf("repository %q (%s)", repo.Name, repo.Path)

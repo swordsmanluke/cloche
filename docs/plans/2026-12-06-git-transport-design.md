@@ -316,7 +316,7 @@ Findings:
 
 - **A run always starts from a commit.** Uncommitted or untracked host files no
   longer reach the container; a failed seed push fails the run (CLOCHE-A236).
-- **Images need git** recent enough to receive a shallow push (1.9 or newer).
+- **Images need git** recent enough to receive a shallow push (1.9 or newer); 2.27 or newer for a run that hides paths (cone sparse checkout, `sparse:oid` filters), checked by `cloche doctor`.
 - **Container `HEAD` may be a synthetic commit** when tracked paths are excluded.
 - **`git_history = full` deepens in place** when the workflow starts, instead of
   shipping history in the initial copy (§2.6).

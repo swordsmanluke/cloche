@@ -48,6 +48,10 @@ type ContainerSession struct {
 	mu      sync.Mutex
 	send    func(*pb.DaemonMessage) error
 	pending map[string]chan *pb.StepResult
+	stepIDs map[string]string // step name → call path it was last sent under
+	// polling signals, per pending poll step name, that the agent has begun
+	// polling (see ContainerPool.NotifyPolling).
+	polling map[string]chan struct{}
 
 	// exitedCh is closed once the container has exited on its own (not
 	// through CleanupAttempt); exitErr then says how, with its last output.
@@ -108,7 +112,11 @@ func (cs *ContainerSession) ExitErr() error {
 // until the StepResult is received or the context is cancelled. When resume is
 // true, the ExecuteStep message carries the resume flag so the agent continues
 // an existing LLM conversation rather than starting a fresh one.
-func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, resume bool) (domain.StepResult, error) {
+//
+// onPolling, if not nil, is called at most once, on this goroutine, when the
+// agent reports that a poll step has begun polling: its skip command, if any,
+// is over by then.
+func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, resume bool, onPolling func()) (domain.StepResult, error) {
 	reqID := generateRequestID()
 	ch := make(chan *pb.StepResult, 1)
 
@@ -117,11 +125,32 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 		cs.pending = make(map[string]chan *pb.StepResult)
 	}
 	cs.pending[reqID] = ch
+	if cs.stepIDs == nil {
+		cs.stepIDs = make(map[string]string)
+	}
+	// Kept after the step returns: a cancelled step's last messages arrive
+	// later and still belong to it.
+	cs.stepIDs[step.Name] = step.Name
+	if calls := step.Config[domain.StepCallPathKey]; calls != "" {
+		cs.stepIDs[step.Name] = calls + domain.CallPathSep + step.Name
+	}
+	var polling chan struct{}
+	waitsForPolling := onPolling != nil
+	if waitsForPolling {
+		polling = make(chan struct{}, 1)
+		if cs.polling == nil {
+			cs.polling = make(map[string]chan struct{})
+		}
+		cs.polling[step.Name] = polling
+	}
 	cs.mu.Unlock()
 
 	defer func() {
 		cs.mu.Lock()
 		delete(cs.pending, reqID)
+		if waitsForPolling {
+			delete(cs.polling, step.Name)
+		}
 		cs.mu.Unlock()
 	}()
 
@@ -154,21 +183,26 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 		return domain.StepResult{}, fmt.Errorf("sending ExecuteStep for step %q: %w", step.Name, err)
 	}
 
-	select {
-	case <-ctx.Done():
-		return domain.StepResult{}, ctx.Err()
-	case <-exited:
-		// A result the agent sent just before exiting wins.
+	for {
 		select {
-		case result := <-ch:
-			if result.Result != "fail" {
-				return cs.stepResult(step, result), nil
+		case <-polling:
+			polling = nil
+			onPolling()
+		case <-ctx.Done():
+			return domain.StepResult{}, ctx.Err()
+		case <-exited:
+			// A result the agent sent just before exiting wins.
+			select {
+			case result := <-ch:
+				if result.Result != "fail" {
+					return cs.stepResult(step, result), nil
+				}
+			default:
 			}
-		default:
+			return domain.StepResult{Result: "fail"}, nil
+		case result := <-ch:
+			return cs.stepResult(step, result), nil
 		}
-		return domain.StepResult{Result: "fail"}, nil
-	case result := <-ch:
-		return cs.stepResult(step, result), nil
 	}
 }
 
@@ -226,26 +260,6 @@ func (cs *ContainerSession) deliverResult(result *pb.StepResult) {
 		default:
 		}
 	}
-}
-
-// ParkStep sends a ParkStep message to the in-container agent, telling it to
-// terminate the in-progress step subprocess and reply with
-// StepResult{result: "parked"} instead of the step's normal result. The reply
-// arrives through the normal deliverResult path, unblocking whichever
-// ExecuteStep call is pending.
-func (cs *ContainerSession) ParkStep(stepName string) error {
-	cs.mu.Lock()
-	sendFn := cs.send
-	cs.mu.Unlock()
-
-	if sendFn == nil {
-		return fmt.Errorf("container session %s: send function not registered (agent not ready)", cs.ContainerID)
-	}
-	return sendFn(&pb.DaemonMessage{
-		Payload: &pb.DaemonMessage_ParkStep{
-			ParkStep: &pb.ParkStep{StepName: stepName},
-		},
-	})
 }
 
 // Shutdown sends a Shutdown message to the in-container agent.
@@ -848,24 +862,6 @@ type containerResumer interface {
 	RemoveImage(ctx context.Context, imageTag string) error
 }
 
-// taggedCommitter is an optional runtime capability for committing a
-// container to an image under a caller-chosen tag (as opposed to
-// containerResumer's derived naming). Implemented by docker.Runtime for the
-// help-channel park mechanism.
-type taggedCommitter interface {
-	CommitContainerAs(ctx context.Context, containerID, tag string) (string, error)
-}
-
-// CommitContainerAs commits a single container (identified by containerID) to
-// an image under the exact tag given, for the help-channel park mechanism.
-func (p *ContainerPool) CommitContainerAs(ctx context.Context, containerID, tag string) (string, error) {
-	committer, ok := p.runtime.(taggedCommitter)
-	if !ok {
-		return "", fmt.Errorf("container runtime does not support tagged image commit")
-	}
-	return committer.CommitContainerAs(ctx, containerID, tag)
-}
-
 // AttemptKeyForContainer returns the pool key (attemptID/poolKey) a container
 // was registered under, or "" if the container is not known to the pool.
 func (p *ContainerPool) AttemptKeyForContainer(containerID string) string {
@@ -1234,4 +1230,35 @@ func runLogFunc(dir string) func(string) {
 		defer w.Close()
 		w.Log(logstream.TypeStatus, line)
 	}
+}
+
+// NotifyPolling records that the agent in containerID has begun polling for
+// the poll step stepName, for a pending ExecuteStep that asked to know.
+func (p *ContainerPool) NotifyPolling(containerID, stepName string) {
+	session := p.GetSession(p.AttemptKeyForContainer(containerID))
+	if session == nil {
+		return
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	select {
+	case session.polling[stepName] <- struct{}{}:
+	default: // nothing is waiting to hear it
+	}
+}
+
+// StepID returns the identity (call path, see domain.CallPathSep) of the step
+// that containerID's agent knows as stepName, or stepName itself when no such
+// step was dispatched to it.
+func (p *ContainerPool) StepID(containerID, stepName string) string {
+	session := p.GetSession(p.AttemptKeyForContainer(containerID))
+	if session == nil {
+		return stepName
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if id, ok := session.stepIDs[stepName]; ok {
+		return id
+	}
+	return stepName
 }

@@ -65,15 +65,19 @@ Unknown profile names fail the step; they never fall back to an unrestricted con
 `docker/cloche-dra/Dockerfile` builds `cloche-dra:latest`. `make install` builds it next
 to the agent image. `make docker-dra` builds it alone.
 
-It contains `cloche-agent`, `cloche`, `clo` and the model CLI. It has no `go`,
-`gcc`, `make`, `git`, no tracker CLI (`bd`, `gh`), no git push credentials and no
-tracker data. A DRA reaches the tracker only through the daemon, and asks
-questions with `cloche questions ask`, `await` and `read`.
+It contains `cloche-agent`, `cloche`, `clo`, the model CLI and `git`. `git` is
+present for the workspace seed only: every container receives its project by a
+git push. The image has no `go`, `gcc`, `make` or other compiler, no tracker CLI
+(`bd`, `gh`), no git push credentials and no tracker data. A DRA reaches the
+tracker only through the daemon, and asks questions through its wake-up's `ask`
+step (see [Asking](#asking)). An image built before `git` was added cannot be
+seeded; `cloche doctor` fails on one in a project with a DRA. Rebuild it with
+`make docker-dra`.
 
 ### Read-only project
 
 The project is copied in as usual, then made root-owned and non-writable for the agent
-user. The one writable project path is the DRA's `notes.md`: created if missing, and
+user, its `.git` included. The one writable project path is the DRA's `notes.md`: created if missing, and
 copied back to the same path in the host project when the attempt ends. The file can be
 edited in place but not replaced, and nothing else in its directory is writable. (The
 run's own `.cloche/runs` and `.cloche/output` state stays writable, as for any run.)
@@ -91,7 +95,7 @@ the only way out:
 |---|---|
 | Model API (`api.anthropic.com:443`) | HTTPS CONNECT proxy (`HTTPS_PROXY`), allowlist enforced |
 | Daemon gRPC port | TCP forward, `host.docker.internal` resolves to the sidecar |
-| Daemon HTTP API (DRA API, `/api/dra/...`) | TCP forward on the daemon's HTTP port (`[daemon] http`); `CLOCHE_DRA_URL` points at it. Used by `cloche tasks`, `cloche questions` and the other DRA commands under the DRA credential (`CLOCHE_DRA_TOKEN`), scoped to the DRA's own domain |
+| Daemon HTTP API (DRA API, `/api/dra/...`) | TCP forward on the daemon's HTTP port (`[daemon] http`); `CLOCHE_DRA_URL` points at it. Used by `cloche tasks` and the other DRA commands under the DRA credential (`CLOCHE_DRA_TOKEN`), scoped to the DRA's own domain |
 
 Anything else gets `403 egress denied` from the proxy, or no route. The container runs
 unprivileged (no `--privileged`, no `NET_ADMIN`) with `no-new-privileges`. The daemon
@@ -137,8 +141,9 @@ DRA's domain. On another domain's task it is refused with 403, and the refusal n
 domain. A CONNECT to a host outside the allowlist is refused by the sidecar. Only the task tracker
 behind the API is fake (`drawaketest.FakeTracker`). The `features/dra_http_reach.feature`
 scenarios run the same harness (`internal/adapters/docker/drawaketest`).
-`features/dra_wake_network_cleanup.feature` asserts no `cloche-dra-drawake-*` network survives a
-wake's close, a failed start, a stopped container, or two wakes in a row.
+`features/dra_wake_network_cleanup.feature` asserts no `cloche-dra-drawake-<pid>-*` network (those
+of its own test process) survives a wake's close, a failed start, a stopped container, or two wakes
+in a row.
 
 ## Daemon access (the wake-up credential)
 
@@ -147,13 +152,13 @@ on the dashboard listener), with a credential the daemon mints for each wake-up
 (`CLOCHE_DRA_TOKEN`, with `CLOCHE_DRA_URL` and `CLOCHE_DRA_NAME`). The credential
 names the wake-up's run, the project and the DRA, and stops working the moment
 that run leaves an active state (finished, failed, cancelled or parked). It is
-not a project signal token or the run's `/mcp` token, and neither accepts it.
+not a project signal token, and the signal endpoint does not accept it.
 
 The credential is `base64url(claims JSON) + "." + hex(HMAC-SHA256(secret, "cloche-dra-v1\0" + payload))`
 (`internal/draauth`), signed with the daemon-lifetime secret, so the daemon keeps no
 token store: it recomputes the signature on each request and then checks that the run
 is still active. The `cloche-dra-v1` prefix keeps a DRA credential from ever being
-valid as the run's `/mcp` token, which signs the bare run ID under the same secret.
+valid as a bare signature of the run ID under the same secret.
 The rest of the dashboard listener and the daemon's gRPC port have no
 authentication yet, so today these limits hold only for a DRA that uses the CLI
 it is given; enforcing them against a DRA that goes around it is future auth work. Rulings: CLOCHE-A118, A119, A128.
@@ -164,9 +169,7 @@ set `dra` get none of them.
 
 A DRA may: list its project's tasks and runs, read a run's status and step
 output (runs of its own project only), create a task, update or close a task,
-ask, await and read questions (`cloche questions ask|await|read`, routes
-`/api/dra/questions/...`, the same qa module slots the project routes use), and
-register, list and cancel **its own** waits (`/api/dra/waits...`). The DRA's name
+and register, list and cancel **its own** waits (`/api/dra/waits...`). The DRA's name
 and project always come from the credential, never from the request body.
 
 - A created task **always carries the DRA's domain label** (the DRA's name).
@@ -178,9 +181,12 @@ and project always come from the credential, never from the request body.
   project purge, signal tokens, another project.
 
 Inside the container `cloche tasks [create|update|find|close]`, `cloche list`,
-`cloche status <run>`, `cloche logs <run> --step <s>`, `cloche questions
-ask|await|read` and `cloche dra wait|waits` use the credential; other commands
-are refused (`questions guide` and `dra list|wake|heartbeat` included).
+`cloche status <run>`, `cloche logs <run> --step <s>` and `cloche dra wait|waits` use the
+credential; other commands are refused (`dra list|wake|heartbeat` included, and
+the removed `cloche questions`).
+
+Wake-up agents ask as described under [Asking](#asking). `cloche questions` was removed
+along with `/api/dra/questions/...` (see [modules.md](modules.md#migrating-from-cloche-questions)).
 
 **Ready (ruling CLOCHE-A160).** A DRA may mark any task in its own domain `ready`,
 on create and on update; a person need not promote it. The daily budget cap is the
@@ -199,7 +205,7 @@ This change covers the HTTP API and the CLI.
 
 A wake-up is an ordinary recorded run (`dra-wake-<name>`, with token usage like any
 other) that the daemon builds in Go: a host workflow dispatching container workflows
-in the DRA image, each with one prompt step. The message saying what happened is
+in the DRA image (see [Asking](#asking) for their steps). The message saying what happened is
 written to `.cloche/runs/<run-id>/wake-message.md`, which the container sees; it is a
 file so a message containing `{{` is never read as a prompt template. Design:
 `docs/plans/2026-11-10-autonomous-loop-design.md`, Part 5; rulings CLOCHE-A117, A130.
@@ -235,7 +241,7 @@ fresh  --success--> done
   in `dra-sessions.json` shows `last_result` `cancelled` (or `parked`), keeps the
   previous session id and has no `last_mode`. A late end of the old run never
   touches a newer wake-up's slot or record.
-- **Notes.** Both prompts tell the agent to read `notes.md` first and update it
+- **Notes.** The prompts tell the agent to read `notes.md` first and update it
   before stopping. The container is seeded with the base commit like any run; since an untracked
   `notes.md` is not in it, the daemon copies the host's `notes.md` in as a named file
   (symlinks refused) before the project is locked read-only. `notes.md` is copied back to
@@ -257,6 +263,60 @@ fresh  --success--> done
   cap is exceeded. `cloche dra wake` is hand-started, so it still runs, with the
   usual warning.
 
+## Asking
+
+A DRA that needs a ruling asks inside its wake-up and stays awake until the answer
+arrives (design `docs/plans/2026-12-06-module-workflows-design.md` §5-§6). Both
+container workflows, resume and fresh, are:
+
+```
+wake     --success--> done    --asked--> ask    --fail--> abort
+ask      --success, fail, timeout--> answered
+answered --success--> done    --asked--> ask    --fail--> abort
+answered --give-up--> done
+```
+
+- The agent writes a question file in the run's `temp_file_dir`, runs
+  `clo set questions_file <path>` and ends with result `asked`. The format is in
+  [modules.md](modules.md#questions-the-qa-contract).
+- `ask` calls the workflow named `ask` as the project resolves it: a bind
+  (`bind qa = <module>`) or a project workflow. It runs on the host while the DRA
+  container idles, and writes the answers file named by the KV key `answers_path`.
+  Without one, the step fails and the DRA is told no answer came.
+- `answered` continues the session `wake` used. It reads the `answers-*.json` files, or,
+  if `ask` failed or timed out, is told that no answer came. A failed ask therefore does
+  not fail the wake-up or start a fresh one.
+- `answered` runs at most 5 times (`max_attempts`). A question asked in the last round
+  still goes to `ask`, but nothing reads the reply back, and the wake-up ends successfully.
+- `answered` ending `fail` counts like `wake` failing: a resumed wake-up falls back to a
+  fresh one, which may ask again.
+- Stopping a waiting wake-up starts no further agent.
+- **The wait.** While `ask` waits (an answer may take up to 72 hours), the wake-up's
+  run is `waiting`, which counts as active: its credential (`CLOCHE_DRA_TOKEN`) keeps working,
+  so the DRA's container can still use `cloche tasks` and the other DRA commands. Time spent
+  at a poll step does not count against the wake-up's own step limits. Events that arrive
+  meanwhile (task results, signals, heartbeats) queue in the DRA's inbox and no second
+  wake-up starts; they are delivered together in one wake-up after this one ends. A daemon
+  restart fails a waiting run, and the wake-up with it.
+- A DRA's own `ask` workflow reads a file a container wrote: it must refuse a symlink, a
+  non-regular file or a path outside `temp_file_dir`.
+
+**What the project must provide.** A project with at least one DRA needs an `ask`
+workflow that resolves at the project root: `bind qa = <module>` in `.cloche/project.cloche`
+(a module that is only loaded does not count), or a project workflow named `ask`. It must
+need no `kv:` beyond `questions_file` and must declare `out: answers_path`, because the
+wake-up prompts tell the DRA to read that file. `cloche validate` fails otherwise:
+
+```
+error: DRAs are defined (.cloche/dras/performance) but no "ask" workflow is: add `bind qa = <module>` to .cloche/project.cloche
+```
+
+A DRA's question file names no backend settings, so put any the backend module needs on the bind (see the backend module's section in [modules.md](modules.md)).
+
+**Writing a charter.** Say which decisions need a ruling, and leave how to ask to the
+wake-up prompt. Instructions to use the removed `cloche questions ask` or
+the removed `cloche dra wait questions` are obsolete: delete them from existing charters.
+
 ## Triggers
 
 A DRA is woken by events, never kept running. Design:
@@ -274,8 +334,8 @@ used and the daemon logs the ones it ignored.
 | Heartbeat | `cloche dra heartbeat <name>`: wakes the DRA if it has not been woken, for any reason, for the heartbeat interval |
 
 The `ruling` event kind is gone: `cloche dra ruling` was removed and the daemon
-refuses `ruling` as a notification kind. A DRA that wants a ruling asks with
-`cloche questions ask` and waits on it with `cloche dra wait questions --ids ...`.
+refuses `ruling` as a notification kind. A DRA that wants a ruling asks from inside its
+wake-up (see [Asking](#asking)).
 
 ### Heartbeat
 
@@ -308,24 +368,23 @@ A DRA that has nothing to do until something happens ends its wake-up and regist
 a **wait**. It names a poll; it never supplies script text. Polls are written by the
 project's owner, run on the host, and live at
 `.cloche/dras/<name>/polls/<poll>.sh` (the file must be executable; it is run
-directly, so it needs a shebang). There is also one built-in poll, `questions`, which runs
-`cloche questions await <ids>` and is ready (`answered`) once none is open.
+directly, so it needs a shebang). The built-in `questions` poll and
+`cloche dra wait questions` were removed, so use an `ask` step to wait for answers. A questions wait still pending at
+upgrade ends with a failed wait event that says to use `ask`.
 
 ```
 cloche dra wait build-done --arg branch=main --interval 5m --note "main build"
-cloche dra wait questions --ids Q14,Q15 --note "rulings"
 cloche dra waits
 cloche dra wait --cancel w-3
 ```
 
 - **Resolution.** The name must match a script the owner wrote (a plain lowercase
-  name, never a path) or `questions`. Anything else is refused:
+  name, never a path). Anything else, `questions` included, is refused:
   `unknown poll no-such-poll; this DRA has: build-done, deploy-ready`.
 - **Arguments** reach the script as `CLOCHE_WAIT_ARG_<KEY>` environment variables
   (key upper-cased; names are letters, digits and `_`, values text under 4 KiB). The
   script is executed as an argument vector, never through a shell, so a value like
-  `main; touch x` is just that text. For `questions` the ids become arguments of
-  `cloche questions await`; an id must be a plain word.
+  `main; touch x` is just that text.
 - **Result.** The poll-step protocol applies: a `CLOCHE_RESULT:<name>` marker is the
   result (ready), exit 0 without a marker is "not yet" (poll again after the
   interval), non-zero without a marker is a failure. The first poll is immediate.

@@ -12,7 +12,41 @@ const (
 	stepTriggerKey contextKey = iota
 	workflowKey
 	shutdownKey
+	callPathKey
+	clockKey
 )
+
+// WithCall returns ctx for the steps of a workflow called by the step named
+// step: their call path is the caller's plus step.
+func WithCall(ctx context.Context, step string) context.Context {
+	return withCallPath(ctx, append(append([]string(nil), CallPath(ctx)...), step))
+}
+
+func withCallPath(ctx context.Context, path []string) context.Context {
+	return context.WithValue(ctx, callPathKey, path)
+}
+
+// CallPath lists the calling steps that led to the running workflow, outermost
+// first; empty for a run's own steps. The caller must not modify it.
+func CallPath(ctx context.Context) []string {
+	path, _ := ctx.Value(callPathKey).([]string)
+	return path
+}
+
+// CarryCallPath copies from's call path onto ctx, for work that must outlive
+// from but still belongs to the same call.
+func CarryCallPath(ctx, from context.Context) context.Context {
+	if path := CallPath(from); len(path) > 0 {
+		return withCallPath(ctx, path)
+	}
+	return ctx
+}
+
+// StepID is the identity of the step named name in the running workflow (see
+// domain.CallPathSep).
+func StepID(ctx context.Context, name string) string {
+	return domain.QualifiedStepName(CallPath(ctx), name)
+}
 
 // WithShutdownSignal attaches the daemon's shutdown signal to ctx. Once done
 // is closed, an engine running under ctx (or under any step context derived

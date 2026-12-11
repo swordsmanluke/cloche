@@ -5,7 +5,6 @@ go 1.25.3
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/cucumber/godog v0.15.1
-	github.com/slack-go/slack v0.27.0
 	github.com/stretchr/testify v1.11.1
 	github.com/yalue/onnxruntime_go v1.30.0
 	golang.org/x/term v0.41.0
@@ -23,7 +22,6 @@ require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/gofrs/uuid v4.3.1+incompatible // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/hashicorp/go-immutable-radix v1.3.1 // indirect
 	github.com/hashicorp/go-memdb v1.3.4 // indirect
 	github.com/hashicorp/golang-lru v0.5.4 // indirect

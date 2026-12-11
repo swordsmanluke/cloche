@@ -92,7 +92,7 @@ func (r *runBaseRuntime) Start(ctx context.Context, cfg ports.ContainerConfig) (
 	}
 	id := fmt.Sprintf("run-base-%d", len(r.starts)+1)
 	ws := filepath.Join(r.dir, id)
-	if err := docker.SeedWorkspace(ctx, runBaseTransport{localSeedTransport{ws}}, *cfg.SeedPush, nil); err != nil {
+	if err := docker.SeedWorkspace(ctx, runBaseTransport{localSeedTransport{ws}}, *cfg.SeedPush, docker.SeedFilter(cfg)); err != nil {
 		return "", err
 	}
 	r.starts = append(r.starts, cfg)
@@ -436,22 +436,25 @@ func initRunBaseSeedingSteps(ctx *godog.ScenarioContext, w *runBaseWorld) {
 		}
 		return nil
 	})
-	ctx.Step(`^repository "([^"]*)" and the project root were seeded from their current HEAD$`, func(repo string) error {
+	// seededFrom checks the commit pushed into the container for dir ("" is the
+	// project root) against rev in that repository.
+	seededFrom := func(dir, rev string) error {
 		if len(w.fake.starts) != 1 {
 			return fmt.Errorf("%d containers started, want 1", len(w.fake.starts))
 		}
-		seed := w.fake.starts[0].SeedPush
-		for _, dir := range []string{"", repo} {
-			head, err := simgGit(filepath.Join(w.project, dir), "rev-parse", "HEAD")
-			if err != nil {
-				return err
-			}
-			if got := seed.CommitFor(dir); got != strings.TrimSpace(head) {
-				return fmt.Errorf("%q seeded from %s, want HEAD %s", dir, got, head)
-			}
+		want, err := simgGit(filepath.Join(w.project, dir), "rev-parse", rev)
+		if err != nil {
+			return err
+		}
+		if got := w.fake.starts[0].SeedPush.CommitFor(dir); got != strings.TrimSpace(want) {
+			return fmt.Errorf("%q seeded from %s, want %s (%s)", dir, got, rev, strings.TrimSpace(want))
 		}
 		return nil
-	})
+	}
+	// A depends_on repository follows the run's base branch, like a selected
+	// one (CLOCHE-A328); an unselected project root keeps its HEAD.
+	ctx.Step(`^repository "([^"]*)", which "[^"]*" depends on, was seeded from the tip of "([^"]*)"$`, seededFrom)
+	ctx.Step(`^the project root was seeded from its current HEAD$`, func() error { return seededFrom("", "HEAD") })
 	ctx.Step(`^the run-base run fails with an error naming "([^"]*)"$`, func(branch string) error {
 		run, err := w.store.GetRun(context.Background(), w.runID)
 		if err != nil {

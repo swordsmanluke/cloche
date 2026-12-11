@@ -9,7 +9,7 @@ const (
 	TaskStatusPending   TaskStatus = "pending"
 	TaskStatusRunning   TaskStatus = "running"
 	TaskStatusWaiting   TaskStatus = "waiting" // blocked at a poll step
-	TaskStatusParked    TaskStatus = "parked"  // parked awaiting a help-channel reply
+	TaskStatusParked    TaskStatus = "parked"  // parked (daily budget cap or operator quiesce)
 	TaskStatusSucceeded TaskStatus = "succeeded"
 	TaskStatusFailed    TaskStatus = "failed"
 	TaskStatusCancelled TaskStatus = "cancelled"

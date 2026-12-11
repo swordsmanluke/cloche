@@ -11,7 +11,6 @@ import (
 
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/draauth"
-	"github.com/swordsmanluke/cloche/internal/host"
 )
 
 // scopeRecorder records the project and DRA the handler passed on: they must
@@ -81,27 +80,14 @@ func TestDRA_WaitRoutesNeedAnActiveRun(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, e.call("GET", "/api/dra/waits", tok, "").Code)
 }
 
-func TestDRA_QuestionsRoutes(t *testing.T) {
+func TestDRA_QuestionsRoutesAreGone(t *testing.T) {
 	e := setupDRA(t)
-	tp := &qaProvider{}
-	e.h.taskProvider = tp
-
-	for _, p := range []string{"ask", "await", "read"} {
-		assert.Equal(t, http.StatusUnauthorized, e.call("POST", "/api/dra/questions/"+p, "", `{}`).Code, p)
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/dra/questions/ask"},
+		{"POST", "/api/dra/questions/await"},
+		{"POST", "/api/dra/questions/read"},
+		{"GET", "/api/dra/questions/guide"},
+	} {
+		assert.Equal(t, http.StatusNotFound, e.call(c.method, c.path, e.token, `{}`).Code, c.path)
 	}
-	assert.Empty(t, tp.slot, "no slot may run without a credential")
-
-	tp.out = map[string]string{"question_ids": "Q1\nQ2"}
-	w := e.post("/api/dra/questions/ask", `{"file":{"title":"T","questions":[{"prompt":"p"}]}}`)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"ids":["Q1","Q2"]}`, w.Body.String())
-	assert.Equal(t, host.SlotAsk, tp.slot)
-
-	tp.out = map[string]string{"questions_open": "Q2"}
-	w = e.post("/api/dra/questions/await", `{"ids":["Q1","Q2"]}`)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.JSONEq(t, `{"open":["Q2"]}`, w.Body.String())
-
-	// The guide is not part of what a DRA may call.
-	assert.Equal(t, http.StatusNotFound, e.call("GET", "/api/dra/questions/guide", e.token, "").Code)
 }

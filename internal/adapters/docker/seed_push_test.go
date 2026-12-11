@@ -3,6 +3,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,10 @@ type fakeExecTransport struct {
 }
 
 func (f *fakeExecTransport) Exec(ctx context.Context, user string, argv ...string) ([]byte, error) {
+	return f.ExecStdin(ctx, user, nil, argv...)
+}
+
+func (f *fakeExecTransport) ExecStdin(ctx context.Context, user string, stdin io.Reader, argv ...string) ([]byte, error) {
 	f.calls = append(f.calls, user+": "+strings.Join(argv, " "))
 	if user == "root" { // chown and rm have nothing to do in a local dir
 		return nil, nil
@@ -61,6 +66,7 @@ func (f *fakeExecTransport) Exec(ctx context.Context, user string, argv ...strin
 	}
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, mapped[0], mapped[1:]...)
+	cmd.Stdin = stdin
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	return out.Bytes(), err
@@ -195,29 +201,96 @@ func excludedRepo(t *testing.T) (repo, tip, parent string) {
 	return repo, git(t, repo, "rev-parse", "HEAD"), git(t, repo, "rev-parse", "HEAD~1")
 }
 
-func TestSeedWorkspace_SeedCommitDropsExcludedPaths(t *testing.T) {
+func TestSeedWorkspace_FilteredPackKeepsTheRealBase(t *testing.T) {
 	repo, tip, parent := excludedRepo(t)
 	filter := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"secrets", "vendor"}})
 
 	root := filepath.Join(t.TempDir(), "workspace")
 	require.NoError(t, os.MkdirAll(root, 0o755))
-	require.NoError(t, SeedWorkspace(context.Background(), &fakeExecTransport{root: root}, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
+	tr := &fakeExecTransport{root: root}
+	require.NoError(t, SeedWorkspace(context.Background(), tr, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
 
-	assert.FileExists(t, filepath.Join(root, "src/main.go"))
+	assert.Equal(t, "package main\n", mustRead(t, filepath.Join(root, "src/main.go")))
 	assert.NoFileExists(t, filepath.Join(root, "secrets/key.pem"))
 	assert.NoFileExists(t, filepath.Join(root, "vendor/lib.go"))
 
-	head := git(t, root, "rev-parse", "HEAD")
-	assert.NotEqual(t, tip, head, "HEAD is a synthetic seed commit")
+	assert.Equal(t, tip, git(t, root, "rev-parse", "HEAD"), "HEAD is the host's base commit, not a synthetic one")
+	assert.Equal(t, "master", git(t, root, "branch", "--show-current"))
+	assert.Empty(t, git(t, root, "status", "--porcelain"), "git status is clean")
+	assert.Equal(t, "secrets/key.pem\nsrc/main.go\nvendor/lib.go", git(t, root, "ls-files"), "hidden paths stay listed (skip-worktree)")
 	assert.Equal(t, "1", git(t, root, "rev-list", "--count", "--all"), "the parent is cut off by the shallow mark")
-	// The seed commit carries the base's own parent, which the container cannot read.
-	assert.Equal(t, parent, git(t, repo, "rev-parse", tip+"~1"))
-	for _, sha := range []string{parent, tip} {
-		assert.Error(t, exec.Command("git", "-C", root, "cat-file", "-e", sha).Run(), "%s must not be readable", sha[:8])
+	assert.Contains(t, git(t, root, "config", "extensions.partialClone"), "origin")
+	assert.Equal(t, "src", git(t, root, "sparse-checkout", "list"))
+	// The parent's objects are not readable; the tip's trees are, its hidden blobs are not.
+	assert.Error(t, exec.Command("git", "-C", root, "cat-file", "-e", parent).Run(), "parent commit must not be readable")
+	assert.NoError(t, exec.Command("git", "-C", root, "cat-file", "-e", tip).Run())
+	for _, blob := range []string{
+		git(t, repo, "rev-parse", tip+":secrets/key.pem"), git(t, repo, "rev-parse", parent+":secrets/key.pem"),
+		git(t, repo, "rev-parse", tip+":vendor/lib.go"),
+	} {
+		assert.Error(t, exec.Command("git", "-C", root, "-c", "core.repositoryformatversion=1", "cat-file", "-e", blob).Run(), "hidden blob %s reached the container", blob[:8])
 	}
-	// No blob of an excluded path reached the container.
-	for _, blob := range []string{git(t, repo, "rev-parse", tip+":secrets/key.pem"), git(t, repo, "rev-parse", parent+":secrets/key.pem")} {
-		assert.Error(t, exec.Command("git", "-C", root, "cat-file", "-e", blob).Run(), "excluded blob %s reached the container", blob[:8])
+	for _, c := range tr.calls {
+		assert.Contains(t, []string{"root", "agent"}, strings.SplitN(c, ":", 2)[0], c)
+	}
+}
+
+func TestSeedWorkspace_FilteredCommitKeepsHiddenEntries(t *testing.T) {
+	repo, tip, _ := excludedRepo(t)
+	filter := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"secrets", "vendor"}})
+	root := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, SeedWorkspace(context.Background(), &fakeExecTransport{root: root}, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "src/main.go"), []byte("package main // edited\n"), 0o644))
+	git(t, root, "commit", "-q", "-am", "edit")
+	assert.Equal(t, tip, git(t, root, "rev-parse", "HEAD~1"), "a container commit is a child of the real base")
+	assert.Equal(t, "", git(t, root, "diff", "--name-only", "HEAD~1", "--", "secrets", "vendor"), "the hidden tree entries are unchanged")
+	assert.Equal(t, git(t, repo, "rev-parse", tip+":secrets"), git(t, root, "rev-parse", "HEAD:secrets"))
+}
+
+func TestSeedCone(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "master")
+	for _, f := range []string{"README.md", "app/a.go", "app/sub/b.go", "libs/core/c.go", "libs/util/d.go", "libs/e.go", "secrets/k"} {
+		full := filepath.Join(repo, f)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(f), 0o644))
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "x")
+	sha := git(t, repo, "rev-parse", "HEAD")
+	filter := SeedFilter(ports.ContainerConfig{ExcludePaths: []string{"secrets", "libs/core"}})
+
+	keep, hidden, err := seedCone(context.Background(), repo, sha, "", filter)
+	require.NoError(t, err)
+	assert.True(t, hidden)
+	assert.Equal(t, []string{"app", "libs/util"}, keep, "topmost wholly-kept directories; libs mixes kept and hidden")
+
+	keep, hidden, err = seedCone(context.Background(), repo, sha, "", SeedFilter(ports.ContainerConfig{}))
+	require.NoError(t, err)
+	assert.False(t, hidden)
+	assert.Empty(t, keep)
+
+	assert.Equal(t, "/*\n!/*/\n/app/\n/libs/*\n!/libs/*/\n/libs/util/\n", conePatterns(keep2(keep, "app", "libs/util")))
+}
+
+func keep2(_ []string, k ...string) []string { return k }
+
+func TestSeedWorkspace_NothingHiddenIsPushedWhole(t *testing.T) {
+	repo, tip := seedRepo(t)
+	root := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	tr := &fakeExecTransport{root: root}
+	filter := SeedFilter(ports.ContainerConfig{ProjectDir: repo, ExcludePaths: []string{"nowhere"}})
+	require.NoError(t, SeedWorkspace(context.Background(), tr, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
+	assert.Equal(t, tip, git(t, root, "rev-parse", "HEAD"))
+	out, _ := exec.Command("git", "-C", root, "config", "extensions.partialClone").Output()
+	assert.Empty(t, strings.TrimSpace(string(out)), "no partial clone")
+	out, _ = exec.Command("git", "-C", root, "sparse-checkout", "list").CombinedOutput()
+	assert.NotContains(t, string(out), "master")
+	for _, c := range tr.calls {
+		assert.NotContains(t, c, "index-pack")
 	}
 }
 
@@ -235,15 +308,18 @@ func TestSeedWorkspace_NestedRepositoriesEachInTheirOwnPlace(t *testing.T) {
 	require.NoError(t, os.MkdirAll(child, 0o755))
 	git(t, child, "init", "-q", "-b", "trunk")
 	require.NoError(t, os.WriteFile(filepath.Join(child, "core.go"), []byte("package core\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(child, "private.txt"), []byte("hidden\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(child, "private"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "private", "p.txt"), []byte("hidden\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(child, "pub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(child, "pub", "q.txt"), []byte("public\n"), 0o644))
 	git(t, child, "add", "-A")
 	git(t, child, "commit", "-q", "-m", "core one")
 	require.NoError(t, os.WriteFile(filepath.Join(child, "core.go"), []byte("package core // v2\n"), 0o644))
 	git(t, child, "commit", "-q", "-am", "core two")
 	childTip := git(t, child, "rev-parse", "HEAD")
 
-	// A filter hiding one tracked file of the nested repo, by its project path.
-	filter := func(rel string) bool { return rel == "libs/core/private.txt" }
+	// A filter hiding one tracked directory of the nested repo, by its project path.
+	filter := func(rel string) bool { return strings.HasPrefix(rel, "libs/core/private/") }
 	root := filepath.Join(t.TempDir(), "workspace")
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	tr := &fakeExecTransport{root: root}
@@ -255,13 +331,15 @@ func TestSeedWorkspace_NestedRepositoriesEachInTheirOwnPlace(t *testing.T) {
 	assert.Equal(t, outerTip, git(t, root, "rev-parse", "HEAD"), "the outer repository is at its base")
 	nested := filepath.Join(root, "libs", "core")
 	assert.Equal(t, "package core // v2\n", mustRead(t, filepath.Join(nested, "core.go")))
-	assert.NoFileExists(t, filepath.Join(nested, "private.txt"))
+	assert.NoFileExists(t, filepath.Join(nested, "private", "p.txt"))
+	assert.FileExists(t, filepath.Join(nested, "pub", "q.txt"))
+	assert.Equal(t, childTip, git(t, nested, "rev-parse", "HEAD"), "the nested repo is at its real base")
 	assert.Equal(t, "trunk", git(t, nested, "branch", "--show-current"))
 	assert.Equal(t, "1", git(t, nested, "rev-list", "--count", "--all"), "the nested repo is shallow too")
 	assert.Equal(t, git(t, nested, "rev-parse", "--show-toplevel"), nested, "its own repository, not the outer one")
 	for _, c := range tr.calls {
 		if !strings.HasPrefix(c, "root:") {
-			assert.True(t, strings.HasPrefix(c, "agent: git"), c)
+			assert.True(t, strings.HasPrefix(c, "agent: git") || strings.HasPrefix(c, "agent: sh -c"), c)
 		}
 	}
 }
@@ -387,7 +465,7 @@ func TestRuntimeStart_WithoutASeedFailsRatherThanCopyTheLiveTree(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(ws, "a.txt"))
 }
 
-func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsASeedCommit(t *testing.T) {
+func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsAFilteredPack(t *testing.T) {
 	repo, tip, _ := excludedRepo(t)
 	ws, _, _, err := seededStart(t, repo, tip, func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
 		c.ExcludePaths = []string{"vendor"}
@@ -395,9 +473,11 @@ func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsASeedCommit(t *testing.T) 
 	})
 	require.NoError(t, err)
 	// CopyOnly leaves secrets/ out, and ExcludePaths hides vendor/ although
-	// CopyOnly names it; only src/ remains.
-	assert.Equal(t, "src/main.go", git(t, ws, "ls-files"))
-	assert.NotEqual(t, tip, git(t, ws, "rev-parse", "HEAD"))
+	// CopyOnly names it; only src/ is checked out, and git still lists the rest.
+	assert.FileExists(t, filepath.Join(ws, "src/main.go"))
+	assert.NoFileExists(t, filepath.Join(ws, "secrets/key.pem"))
+	assert.NoFileExists(t, filepath.Join(ws, "vendor/lib.go"))
+	assert.Equal(t, tip, git(t, ws, "rev-parse", "HEAD"), "HEAD is the host's base commit")
 }
 
 func TestRuntimeStart_LockedContainerIsSeededBeforeTheLockDown(t *testing.T) {
@@ -456,4 +536,55 @@ func TestRuntimeStart_InteractiveConsoleIsReleasedWhenAttached(t *testing.T) {
 	for _, c := range calls {
 		assert.NotContains(t, strings.Join(c, " "), "touch "+workspaceReadyFile, "the console's agent starts only once it is attached")
 	}
+}
+
+func TestSeedFilter_SubsetScopes(t *testing.T) {
+	filter := SeedFilter(ports.ContainerConfig{SubsetScopes: map[string][]string{
+		"repos/mono": {"services/billing", "libs/money", "go.mod", "tools/gen.sh"},
+		"":           {"app"},
+	}})
+	for rel, hidden := range map[string]bool{
+		"repos/mono/go.mod":                      false,
+		"repos/mono/README.md":                   false, // root files are always checked out
+		"repos/mono/services/billing/main.go":    false,
+		"repos/mono/services/billing/x/y.go":     false,
+		"repos/mono/libs/money/m.go":             false,
+		"repos/mono/tools/gen.sh":                false,
+		"repos/mono/services/ledger/main.go":     true,
+		"repos/mono/services/billingx/main.go":   true,
+		"repos/mono/libs/other/o.go":             true,
+		"app/a.go":                               false,
+		"docs/a.md":                              true,
+		"repos/monolith/services/ledger/main.go": true, // a different checkout under the root scope
+	} {
+		assert.Equal(t, hidden, filter(rel), rel)
+	}
+}
+
+func TestSeedWorkspace_SubsetPathSetIsAFilteredPackOfTheRealBase(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "master")
+	for _, f := range []string{"go.mod", "services/billing/b.go", "libs/money/m.go", "services/ledger/l.go"} {
+		full := filepath.Join(repo, f)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte("content of "+f+"\n"), 0o644))
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "x")
+	tip := git(t, repo, "rev-parse", "HEAD")
+	filter := SeedFilter(ports.ContainerConfig{SubsetScopes: map[string][]string{"": {"services/billing", "libs/money", "go.mod"}}})
+
+	root := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, SeedWorkspace(context.Background(), &fakeExecTransport{root: root}, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Branch: "master"}, filter))
+
+	assert.FileExists(t, filepath.Join(root, "services/billing/b.go"))
+	assert.FileExists(t, filepath.Join(root, "libs/money/m.go"))
+	assert.FileExists(t, filepath.Join(root, "go.mod"))
+	assert.NoFileExists(t, filepath.Join(root, "services/ledger/l.go"))
+	assert.Equal(t, tip, git(t, root, "rev-parse", "HEAD"))
+	assert.Empty(t, git(t, root, "status", "--porcelain"))
+	assert.Contains(t, git(t, root, "ls-files"), "services/ledger/l.go")
+	blob := git(t, repo, "rev-parse", tip+":services/ledger/l.go")
+	assert.Error(t, exec.Command("git", "-C", root, "-c", "core.repositoryformatversion=1", "cat-file", "-e", blob).Run())
 }

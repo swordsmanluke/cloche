@@ -6,13 +6,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 
-open=""
-for id in $(cloche get question_ids); do
-  json="$(saga_show "$id")" || { echo "error: saga show $id failed" >&2; exit 1; }
-  n="$(printf '%s' "$json" | jq '(.answers // []) | length')" || { echo "error: unparseable saga show output for $id" >&2; exit 1; }
-  if [ "$n" -eq 0 ]; then
-    open="${open:+$open
-}$id"
-  fi
-done
+ids="$(question_ids)"
+open="$(open_questions "$ids")"
 cloche set questions_open "$open"

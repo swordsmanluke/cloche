@@ -80,7 +80,7 @@ func TestAddListUpdateRemove_Git(t *testing.T) {
 
 	reg, err := module.Load(proj)
 	require.NoError(t, err)
-	assert.Contains(t, reg.Modules, "jira-tasks")
+	assert.Contains(t, reg.Ignored, "jira-tasks", "installing alone does not load")
 
 	_, err = module.Add(proj, module.Spec{URL: repo})
 	assert.ErrorContains(t, err, "already installed")
@@ -140,7 +140,7 @@ func TestAdd_LocalPathUsedInPlace(t *testing.T) {
 
 	reg, err := module.Load(proj)
 	require.NoError(t, err)
-	assert.True(t, reg.Modules["my-review"].Local)
+	assert.True(t, reg.Ignored["my-review"].Local)
 
 	_, err = module.PlanUpdate(proj, "my-review", "")
 	assert.ErrorContains(t, err, "nothing to update")

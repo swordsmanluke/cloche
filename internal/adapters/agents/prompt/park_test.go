@@ -81,28 +81,15 @@ func TestBuildResumePrompt_NoSessionRecorded_FallsBackToRetry(t *testing.T) {
 	assert.Equal(t, "retry", prompt)
 }
 
-func TestBuildResumePrompt_SessionButNoPendingAnswer_FallsBackToRetry(t *testing.T) {
+func TestBuildResumePrompt_SessionRecorded_ResumesItWithRetry(t *testing.T) {
 	kv := newMapKV()
 	kv.data[kvAgentSessionID] = "sess-abc"
 	a := New()
 	a.KV = kv
 
 	sessionID, prompt := a.buildResumePrompt(context.Background())
-	assert.Equal(t, "sess-abc", sessionID, "session id is still surfaced for --resume even without a pending answer")
+	assert.Equal(t, "sess-abc", sessionID, "session id is still surfaced for --resume")
 	assert.Equal(t, "retry", prompt)
-}
-
-func TestBuildResumePrompt_ParkedAnswerPending_DeliversAsPrompt(t *testing.T) {
-	kv := newMapKV()
-	kv.data[kvAgentSessionID] = "sess-abc"
-	kv.data[kvPendingAnswer] = "Use schema B"
-	kv.data[kvPendingThreadID] = "thread-1"
-	a := New()
-	a.KV = kv
-
-	sessionID, prompt := a.buildResumePrompt(context.Background())
-	assert.Equal(t, "sess-abc", sessionID)
-	assert.Equal(t, "Answer to your question in thread `thread-1`: Use schema B", prompt)
 }
 
 func TestBuildResumePrompt_NilKV_FallsBackToRetry(t *testing.T) {

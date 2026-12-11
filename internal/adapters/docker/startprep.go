@@ -3,22 +3,18 @@ package docker
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
-	"path/filepath"
 
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // hostPrep is the part of a start that happens on the host and needs no
-// container: the copy filter, the staged overrides with their manifest, and the
-// staged auth files. A locked start does it while its egress is being set up.
+// container: the copy filter and the staged overrides with their manifest. A locked start does it while its egress is being set up.
 type hostPrep struct {
 	patterns     []ignorePattern
 	seedFilter   PathFilter // nil when the workspace is not seeded
 	overridesDir string     // staged .cloche/overrides; "" without a project dir
 	manifest     overridesManifest
-	authDir      string // staged ~/.claude auth files; "" when there is no home
 }
 
 // remove deletes the staging directories. Safe on a nil or partial prep.
@@ -26,7 +22,7 @@ func (p *hostPrep) remove() {
 	if p == nil {
 		return
 	}
-	for _, d := range []string{p.overridesDir, p.authDir} {
+	for _, d := range []string{p.overridesDir} {
 		if d != "" {
 			os.RemoveAll(d)
 		}
@@ -63,48 +59,7 @@ func prepareHost(cfg ports.ContainerConfig, seeded bool, label string) (_ *hostP
 			return nil, fmt.Errorf("writing overrides manifest: %w", err)
 		}
 	}
-	p.authDir = stageAuthFiles(cfg.Interactive, label)
 	return p, nil
-}
-
-// stageAuthFiles copies the auth-relevant files of ~/.claude (not the whole
-// directory, which holds large history, session and debug data) into a temp
-// dir, so one docker cp also creates the target directory. Best effort: a
-// failure is logged, not returned, and "" means nothing was staged.
-func stageAuthFiles(interactive bool, label string) string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		log.Printf("runtime.Start: no auth files for %s: %v", label, err)
-		return ""
-	}
-	dir, err := os.MkdirTemp("", "cloche-auth")
-	if err != nil {
-		log.Printf("runtime.Start: no auth files for %s: %v", label, err)
-		return ""
-	}
-	// Autonomous runs get credentials plus the auth/env keys of settings.json
-	// only (see filterAgentSettings); settings.local.json is host permissions
-	// and is not copied. Interactive consoles get all three files unchanged.
-	for _, name := range []string{".credentials.json", "settings.json", "settings.local.json"} {
-		data, err := os.ReadFile(filepath.Join(home, ".claude", name))
-		if err != nil {
-			continue
-		}
-		if !interactive {
-			if name == "settings.local.json" {
-				continue
-			}
-			if name == "settings.json" {
-				var kept []string
-				data, kept = filterAgentSettings(data)
-				log.Printf("runtime.Start: settings.json for %s reduced to auth keys %v (autonomous run)", label, kept)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0644); err != nil {
-			log.Printf("runtime.Start: staging %s for %s: %v", name, label, err)
-		}
-	}
-	return dir
 }
 
 // prepareWithEgress sets up a locked start's egress sidecar and network while

@@ -20,13 +20,12 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/draauth"
-	"github.com/swordsmanluke/cloche/internal/mcpauth"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 type Runtime struct {
-	// mcpSecret is the daemon-generated HMAC key used to mint per-run bearer
-	// tokens for the /mcp ask_user tool. Empty disables MCP config injection.
+	// mcpSecret is the daemon-generated HMAC key used to mint DRA wake-up
+	// credentials. Empty disables them. (Name kept from the removed /mcp tool.)
 	mcpSecret []byte
 }
 
@@ -37,28 +36,11 @@ func NewRuntime() (*Runtime, error) {
 	return &Runtime{}, nil
 }
 
-// SetMCPSecret configures the HMAC key used to mint per-run bearer tokens
-// (CLOCHE_MCP_TOKEN) for containers started by this runtime. Must match the
-// secret the daemon's web handler validates against (see web.WithHelpMCP).
+// SetMCPSecret configures the HMAC key used to mint DRA credentials for
+// containers started by this runtime. Must match the secret the daemon's web
+// handler validates against (see web.WithDRAAccess).
 func (r *Runtime) SetMCPSecret(secret []byte) {
 	r.mcpSecret = secret
-}
-
-// mcpEnvArgs returns the "-e KEY=VALUE" docker create flags exposing the
-// ask_user MCP endpoint to a container, or nil if the help channel isn't
-// configured (no secret) or the web dashboard isn't enabled (no httpAddr).
-func mcpEnvArgs(mcpSecret []byte, httpAddr, runID string) []string {
-	if runID == "" || len(mcpSecret) == 0 || httpAddr == "" {
-		return nil
-	}
-	containerHTTPAddr := httpAddr
-	containerHTTPAddr = strings.Replace(containerHTTPAddr, "127.0.0.1:", "host.docker.internal:", 1)
-	containerHTTPAddr = strings.Replace(containerHTTPAddr, "0.0.0.0:", "host.docker.internal:", 1)
-	mcpURL := fmt.Sprintf("http://%s/mcp?run_id=%s", containerHTTPAddr, runID)
-	return []string{
-		"-e", "CLOCHE_MCP_URL=" + mcpURL,
-		"-e", "CLOCHE_MCP_TOKEN=" + mcpauth.Token(mcpSecret, runID),
-	}
 }
 
 // draEnvArgs returns the docker create flags giving a DRA wake-up container
@@ -213,10 +195,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	containerAddr = strings.Replace(containerAddr, "0.0.0.0:", "host.docker.internal:", 1)
 	args = append(args, "-e", "CLOCHE_ADDR="+containerAddr)
 
-	// Pass the ask_user MCP endpoint + a per-run bearer token so the prompt
-	// adapter can wire --mcp-config. Only available when both the web
-	// dashboard (CLOCHE_HTTP) and the help channel (r.mcpSecret) are enabled.
-	args = append(args, mcpEnvArgs(r.mcpSecret, os.Getenv("CLOCHE_HTTP"), cfg.RunID)...)
 	args = append(args, draEnvArgs(r.mcpSecret, os.Getenv("CLOCHE_HTTP"), cfg)...)
 
 	// Claude auth files are copied (not mounted) after docker create so each
@@ -567,30 +545,8 @@ func (r *Runtime) copySmallFiles(ctx context.Context, cfg ports.ContainerConfig,
 		log.Printf("runtime.Start: prompt done for %s", containerID)
 	}
 
-	// 4. Copy Claude auth files into container (each gets its own copy), as
-	// staged by stageAuthFiles.
-	timer.Begin(domain.PhaseOverrides)
-	log.Printf("runtime.Start: copying auth files for %s", containerID)
-	if prep.authDir != "" {
-		if _, err := dockerRun(ctx, "cp", prep.authDir+"/.", containerID+":/home/agent/.claude/"); err != nil {
-			log.Printf("runtime.Start: copying auth files into %s: %v", containerID, err) // best effort
-		}
-		ownedTree = append(ownedTree, "/home/agent/.claude")
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		// ~/.claude.json contains UI state needed by interactive Claude Code
-		// sessions (e.g. "already set up" flag). Copy it for interactive
-		// containers; skip for autonomous runs where it causes cached
-		// rate-limit info to leak between containers.
-		if cfg.Interactive {
-			claudeJSON := home + "/.claude.json"
-			if _, statErr := os.Stat(claudeJSON); statErr == nil {
-				exec.CommandContext(ctx, "docker", "cp", claudeJSON, containerID+":/home/agent/.claude.json").Run()
-				owned = append(owned, "/home/agent/.claude.json")
-			}
-		}
-	}
-	log.Printf("runtime.Start: auth copy done for %s", containerID)
+	// Claude auth is not copied from the host: the image carries it (see
+	// .cloche/setup-credentials.sh, claude.env), like every other credential.
 	return chownCopied(ctx, containerID, owned, ownedTree)
 }
 
@@ -958,20 +914,6 @@ func (r *Runtime) Commit(ctx context.Context, containerID string) (string, error
 // "cloche-resume:<attemptID>-<containerID>" for traceability.
 func (r *Runtime) CommitContainer(ctx context.Context, containerID, attemptID string) (string, error) {
 	tag := "cloche-resume:" + attemptID + "-" + containerID
-	cmd := exec.CommandContext(ctx, "docker", "commit", containerID, tag)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("committing container: %s: %w", stderr.String(), err)
-	}
-	return tag, nil
-}
-
-// CommitContainerAs creates a Docker image from the given container tagged
-// exactly as given (no derived naming), used by the help-channel park
-// mechanism ("cloche-park-<run-id>").
-func (r *Runtime) CommitContainerAs(ctx context.Context, containerID, tag string) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", "commit", containerID, tag)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

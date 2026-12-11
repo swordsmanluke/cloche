@@ -1174,23 +1174,23 @@ func TestWorkflow_ValidateRejectsDeclaredParkedResult(t *testing.T) {
 }
 
 // resolverExecutor implements both engine.StepExecutor and
-// engine.WorkflowStepTimeoutResolver, capturing the deadline seen by Execute
+// engine.WorkflowStepTimeoutResolver, capturing the time limit seen by Execute
 // so tests can assert what timeout the engine actually applied.
 type resolverExecutor struct {
-	timeout          time.Duration
-	resolved         bool
-	capturedDeadline time.Time
-	result           string
+	timeout       time.Duration
+	resolved      bool
+	capturedLimit time.Duration
+	result        string
 }
 
 func (r *resolverExecutor) Execute(ctx context.Context, step *domain.Step) (domain.StepResult, error) {
-	if dl, ok := ctx.Deadline(); ok {
-		r.capturedDeadline = dl
+	if limit, ok := engine.ClockLimit(ctx); ok {
+		r.capturedLimit = limit
 	}
 	return domain.StepResult{Result: r.result}, nil
 }
 
-func (r *resolverExecutor) WorkflowStepTimeout(step *domain.Step) (time.Duration, bool) {
+func (r *resolverExecutor) WorkflowStepTimeout(_ context.Context, step *domain.Step) (time.Duration, bool) {
 	return r.timeout, r.resolved
 }
 
@@ -1219,8 +1219,8 @@ func TestStepTimeout_WorkflowStep_UsesResolverDefault(t *testing.T) {
 	_, err := eng.Run(context.Background(), wf)
 	require.NoError(t, err)
 
-	require.False(t, exec.capturedDeadline.IsZero())
-	remaining := time.Until(exec.capturedDeadline)
+	remaining := exec.capturedLimit
+	require.NotZero(t, remaining)
 	assert.Greater(t, remaining, 90*time.Minute, "should use the resolver's 2h default, not the engine's 30m default")
 	assert.Less(t, remaining, 3*time.Hour)
 }
@@ -1236,8 +1236,8 @@ func TestStepTimeout_WorkflowStep_ExplicitOverridesResolver(t *testing.T) {
 	_, err := eng.Run(context.Background(), wf)
 	require.NoError(t, err)
 
-	require.False(t, exec.capturedDeadline.IsZero())
-	remaining := time.Until(exec.capturedDeadline)
+	remaining := exec.capturedLimit
+	require.NotZero(t, remaining)
 	assert.Greater(t, remaining, 5*time.Minute)
 	assert.Less(t, remaining, 15*time.Minute, "explicit step timeout should override the resolver default")
 }
@@ -1253,8 +1253,8 @@ func TestStepTimeout_WorkflowStep_ResolverUnresolvedFallsBack(t *testing.T) {
 	_, err := eng.Run(context.Background(), wf)
 	require.NoError(t, err)
 
-	require.False(t, exec.capturedDeadline.IsZero())
-	remaining := time.Until(exec.capturedDeadline)
+	remaining := exec.capturedLimit
+	require.NotZero(t, remaining)
 	assert.Greater(t, remaining, 25*time.Minute)
 	assert.Less(t, remaining, 35*time.Minute, "unresolved resolver should fall back to the engine's 30m default")
 }

@@ -55,8 +55,14 @@ func (l *Lexer) NextToken() Token {
 		tok.Literal = "="
 		l.advance()
 	case ':':
-		tok.Type = TokenColon
-		tok.Literal = ":"
+		if l.peek() == ':' {
+			tok.Type = TokenDoubleColon
+			tok.Literal = "::"
+			l.advance()
+		} else {
+			tok.Type = TokenColon
+			tok.Literal = ":"
+		}
 		l.advance()
 	case '.':
 		tok.Type = TokenDot

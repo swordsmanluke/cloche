@@ -34,3 +34,34 @@ func TestAssemblePrompt_NoNoticeWithoutASelection(t *testing.T) {
 
 	assert.NotContains(t, assembleForRepoScope(t), "## Repositories in this container")
 }
+
+func assembleForSubset(t *testing.T) string {
+	t.Helper()
+	a := &Adapter{}
+	step := &domain.Step{Name: "implement", Config: map[string]string{"prompt": "paths={{ $subset_paths }}"}}
+	got, err := a.assemblePrompt(context.Background(), step, t.TempDir(), "nonce")
+	require.NoError(t, err)
+	return got
+}
+
+func TestAssemblePrompt_SubsetPreambleAndVariable(t *testing.T) {
+	t.Setenv(domain.SubsetPathsEnvVar, "services/billing,libs/money,go.mod")
+
+	got := assembleForSubset(t)
+
+	assert.Contains(t, got, "paths=services/billing,libs/money,go.mod")
+	assert.Contains(t, got, "## Paths in this container")
+	assert.Contains(t, got, "services/billing, libs/money, go.mod")
+	assert.Contains(t, got, "end the step with the fail result and name the path or component you need")
+	assert.Contains(t, got, "Never recreate, stub or vendor files")
+	assert.Contains(t, got, "git sparse-checkout add")
+}
+
+func TestAssemblePrompt_NoSubsetPreambleForWholeRepoRuns(t *testing.T) {
+	t.Setenv(domain.SubsetPathsEnvVar, "")
+
+	got := assembleForSubset(t)
+
+	assert.NotContains(t, got, "## Paths in this container")
+	assert.NotContains(t, got, "sparse-checkout")
+}

@@ -11,11 +11,6 @@ Feature: DRA waits on owner-written host poll scripts
     Then the command succeeds and prints a wait id
     And "cloche dra waits" lists that wait with its poll name and note
 
-  Scenario: Registering a wait on the built-in questions poll
-    When the DRA runs "cloche dra wait questions --ids Q14,Q15 --note 'rulings'"
-    Then the command succeeds and prints a wait id
-    And "cloche dra waits" lists that wait as a questions wait on Q14 and Q15
-
   Scenario: An unknown poll name is refused with the DRA's available polls
     When the DRA runs "cloche dra wait no-such-poll --note 'x'"
     Then the command fails with "unknown poll no-such-poll"

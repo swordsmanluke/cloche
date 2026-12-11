@@ -16,9 +16,9 @@ const (
 	StepStatusSkipped = "skipped"
 
 	// StepParked is a reserved step result (like done/abort) produced when a
-	// step's help-channel ask goes unanswered past park_after and the step is
-	// torn down. Workflows cannot declare or wire it; the engine treats it as
-	// a graceful suspension of the run rather than a completion or failure.
+	// step is parked and torn down. Workflows cannot declare or wire it; the
+	// engine treats it as a graceful suspension of the run rather than a
+	// completion or failure.
 	StepParked = "parked"
 )
 
@@ -62,6 +62,11 @@ type Step struct {
 	Results []string
 	Config  map[string]string
 
+	// Repos is a workflow step's `repos` list: the repositories and components
+	// its sub-workflow's containers hold, instead of the dispatching run's
+	// selection. Nil means inherit that selection.
+	Repos []string
+
 	// With remaps inputs and outputs at a `workflow = <slot>` call site.
 	With []WithEntry
 	// Binds are step-scoped slot binds; they apply to this step's call only.
@@ -72,16 +77,22 @@ type Step struct {
 // workflow. Target is the raw right-hand side: "name" or "module:workflow".
 // Force marks a `bind!`, which wins over every bind beneath it.
 //
-// A group bind (`bind qa = saga`) has Group set and Slot naming the group; it
-// stands for one per-slot bind to the module's same-named export for every
-// slot in BindGroups[Slot]. Env holds the literal settings from the bind's
-// `{ env.X = "..." }` block.
+// An interface bind (`bind qa = saga`) is written the same way: when the target
+// module declares Slot as its interface, the bind covers every export of that
+// module. Only the module registry can tell (see internal/module). Env holds
+// the literal settings from the bind's `{ env.X = "..." }` block.
 type Bind struct {
 	Slot   string
 	Target string
 	Force  bool
-	Group  bool
 	Env    map[string]string
+}
+
+// ModuleBlock is a top-level `module <name> { env.X = "literal" }` statement of
+// .cloche/project.cloche. It loads the installed module Name.
+type ModuleBlock struct {
+	Name string
+	Env  map[string]string
 }
 
 // DefaultImageName is the implicit image built from .cloche/Dockerfile. An
@@ -120,23 +131,6 @@ type Service struct {
 	Env          map[string]string
 	Ready        string
 	ReadyTimeout time.Duration
-}
-
-// BindGroups lists the slots each built-in bind group expands to. The group
-// names are reserved: no workflow may be called qa or tasks.
-var BindGroups = map[string][]string{
-	"qa":    {"ask", "await-answer", "read-answer"},
-	"tasks": {"list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"},
-}
-
-// InBindGroup reports whether slot is a member of the named bind group.
-func InBindGroup(group, slot string) bool {
-	for _, s := range BindGroups[group] {
-		if s == slot {
-			return true
-		}
-	}
-	return false
 }
 
 // Contract is a workflow's declared signature: the KV keys and env vars it
@@ -282,13 +276,20 @@ func (w *Workflow) ContainerID() string {
 // explicit timeout otherwise falls back to a single leaf-step default,
 // applied to the entire sub-workflow run).
 //
-// Not recursive: a nested workflow_name step among these steps contributes
-// only its own EffectiveTimeout (defaultTimeout when it has no explicit
-// timeout), not a further-derived sum of its own target workflow.
-func (w *Workflow) SumStepTimeouts(defaultTimeout time.Duration) time.Duration {
+// nested, when non-nil, supplies the default for a workflow_name step among
+// these steps (derived from that step's own target); without it, or when it
+// reports false, such a step counts as defaultTimeout. An explicit timeout
+// always wins.
+func (w *Workflow) SumStepTimeouts(defaultTimeout time.Duration, nested func(*Step) (time.Duration, bool)) time.Duration {
 	var total time.Duration
 	for _, s := range w.Steps {
-		total += s.EffectiveTimeout(defaultTimeout)
+		fallback := defaultTimeout
+		if _, explicit := s.Config["timeout"]; !explicit && s.Type == StepTypeWorkflow && nested != nil {
+			if d, ok := nested(s); ok {
+				fallback = d
+			}
+		}
+		total += s.EffectiveTimeout(fallback)
 	}
 	return total
 }
@@ -351,7 +352,7 @@ func (w *Workflow) Validate() error {
 	for name, step := range w.Steps {
 		for _, result := range step.Results {
 			if result == StepParked {
-				return fmt.Errorf("workflow %q: step %q declares reserved result %q; it is produced by the help-channel park mechanism and cannot be declared or wired", w.Name, name, result)
+				return fmt.Errorf("workflow %q: step %q declares reserved result %q; it is reserved for parked steps and cannot be declared or wired", w.Name, name, result)
 			}
 			if !wired[name][result] {
 				return fmt.Errorf("workflow %q: step %q result %q is not wired", w.Name, name, result)

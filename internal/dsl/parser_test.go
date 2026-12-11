@@ -1319,10 +1319,8 @@ bind ask = other
 workflow w { host {} step a { run = "true" results = [success] } a:success -> done }`)
 	require.NoError(t, err)
 	require.Len(t, f.Binds, 3)
-	assert.Equal(t, domain.Bind{Slot: "qa", Target: "saga", Group: true}, f.Binds[0])
-	assert.True(t, f.Binds[1].Group)
+	assert.Equal(t, domain.Bind{Slot: "qa", Target: "saga"}, f.Binds[0])
 	assert.Equal(t, map[string]string{"PROJECT": "cloche", "X": "y"}, f.Binds[1].Env)
-	assert.False(t, f.Binds[2].Group)
 }
 
 func TestParseBindSettings_Errors(t *testing.T) {
@@ -1367,4 +1365,21 @@ func TestParser_GitHistoryInvalid(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "build"`)
 	assert.Contains(t, err.Error(), `"shallow" or "full"`)
+}
+
+// A step may be named "collect": `collect:result -> x` is a wire, not a join.
+func TestParse_WiresFromAStepNamedCollect(t *testing.T) {
+	wf, err := dsl.Parse(`workflow w {
+  step collect {
+    run     = "true"
+    results = [success, fail]
+  }
+  collect:success -> done
+  collect:fail    -> abort
+}`)
+	require.NoError(t, err)
+	next, err := wf.NextSteps("collect", "success")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"done"}, next)
+	assert.Empty(t, wf.Collects)
 }

@@ -2417,6 +2417,7 @@ func TestExecutor_PollStep_ReleasesSlotAndRestoresRunningState(t *testing.T) {
 	require.NoError(t, store.CreateRun(context.Background(), run))
 
 	coord := NewPollCoordinator()
+	defer coord.serveSlots(tmpDir)() // stands in for the orchestration loop
 	executor := &Executor{
 		ProjectDir: tmpDir,
 		OutputDir:  outputDir,
@@ -2882,4 +2883,37 @@ func TestHostStatusHandler_RewrittenLogShorter(t *testing.T) {
 	require.NoError(t, os.WriteFile(logPath, []byte("retry\n"), 0644))
 	assert.NotPanics(t, func() { handler.OnStepComplete(nil, step, "fail", nil) })
 	assert.Equal(t, int64(len("retry\n")), handler.stepLogOffsets["room-run"])
+}
+
+// A silent run that fails is persisted after the fact, with its logs kept
+// where log readers look; a silent run that succeeds leaves nothing.
+func TestRunListTasksWorkflow_FailurePersistsRun(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".cloche"), 0755))
+	hostCloche := `workflow list-tasks {
+  host {}
+
+  step fetch {
+    run     = "echo tracker-down; exit 1"
+    results = [success, fail]
+  }
+  fetch:success -> done
+  fetch:fail    -> abort
+}`
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, ".cloche", "host.cloche"), []byte(hostCloche), 0644))
+
+	store := &fakeStore{runs: map[string]*domain.Run{}}
+	_, result, err := RunListTasksWorkflow(context.Background(), &Runner{Store: store}, tmpDir)
+	require.Error(t, err)
+
+	require.Len(t, store.runs, 1)
+	run := store.runs[result.RunID]
+	require.NotNil(t, run)
+	assert.Equal(t, domain.RunStateFailed, run.State)
+	assert.Equal(t, "list-tasks", run.WorkflowName)
+	assert.NotEmpty(t, run.ErrorMessage)
+
+	data, err := os.ReadFile(filepath.Join(tmpDir, ".cloche", result.RunID, "output", "full.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "tracker-down")
 }

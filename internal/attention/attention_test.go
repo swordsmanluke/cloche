@@ -11,7 +11,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-// --- fakes (minimal RunStore/HelpStore/PollStore/TaskStore implementations
+// --- fakes (minimal RunStore/PollStore/TaskStore implementations
 // for this package's tests only, following the codebase convention of a
 // per-test-file fake rather than a shared testutil package) ---
 
@@ -88,47 +88,6 @@ func (f *fakeRunStore) AttemptTokenTotals(context.Context, string) (map[string]i
 	return nil, nil
 }
 
-type fakeHelpStore struct {
-	threads map[string]*domain.HelpThread
-}
-
-func (f *fakeHelpStore) CreateThread(context.Context, *domain.HelpThread) error   { return nil }
-func (f *fakeHelpStore) AppendMessage(context.Context, *domain.HelpMessage) error { return nil }
-func (f *fakeHelpStore) GetThread(_ context.Context, threadID string) (*domain.HelpThread, []domain.HelpMessage, error) {
-	t, ok := f.threads[threadID]
-	if !ok {
-		return nil, nil, nil
-	}
-	return t, nil, nil
-}
-func (f *fakeHelpStore) ResolveThread(context.Context, string) (*domain.HelpThread, error) {
-	return nil, nil
-}
-func (f *fakeHelpStore) ListThreads(context.Context, ports.HelpThreadFilter) ([]*domain.HelpThread, error) {
-	return nil, nil
-}
-func (f *fakeHelpStore) ListOpenThreadsByRun(context.Context, string) ([]*domain.HelpThread, error) {
-	return nil, nil
-}
-func (f *fakeHelpStore) SetThreadState(context.Context, string, domain.ThreadState) error { return nil }
-func (f *fakeHelpStore) CountThreadsWithNamePrefix(context.Context, string, string) (int, error) {
-	return 0, nil
-}
-func (f *fakeHelpStore) ArchiveThreadsByTask(context.Context, string) (int64, error) { return 0, nil }
-func (f *fakeHelpStore) DeleteArchivedThreadsOlderThan(context.Context, time.Time) (int64, error) {
-	return 0, nil
-}
-func (f *fakeHelpStore) BindExternal(context.Context, string, string, string) error { return nil }
-func (f *fakeHelpStore) ResolveExternal(context.Context, string, string) (string, error) {
-	return "", nil
-}
-func (f *fakeHelpStore) GetExternalID(context.Context, string, string) (string, error) {
-	return "", nil
-}
-func (f *fakeHelpStore) FindAskAnswer(context.Context, string, string) (string, string, bool, error) {
-	return "", "", false, nil
-}
-
 type fakePollStore struct {
 	polls map[string][]*ports.PollRecord // runID -> records
 }
@@ -167,48 +126,12 @@ func (f *fakeTaskStore) ListTasksByIDs(_ context.Context, ids []string) ([]*doma
 
 const testProject = "/proj"
 
-func TestCompute_Parked(t *testing.T) {
-	askedAt := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	runStore := &fakeRunStore{runs: []*domain.Run{
-		{
-			ID:             "run-1",
-			ProjectDir:     testProject,
-			State:          domain.RunStateParked,
-			TaskID:         "task-1",
-			ParkedThreadID: "thread-1",
-			ParkedTitle:    "which branch?",
-		},
-	}}
-	helpStore := &fakeHelpStore{threads: map[string]*domain.HelpThread{
-		"thread-1": {ID: "thread-1", Channel: "cloche", Name: "ask-1", UpdatedAt: askedAt},
-	}}
-
-	items, err := Compute(context.Background(), Deps{RunStore: runStore, HelpStore: helpStore}, testProject)
-	if err != nil {
-		t.Fatalf("Compute: %v", err)
-	}
-	if len(items) != 1 {
-		t.Fatalf("expected 1 item, got %d: %+v", len(items), items)
-	}
-	got := items[0]
-	if got.Kind != KindParked {
-		t.Errorf("Kind = %q, want %q", got.Kind, KindParked)
-	}
-	if got.ThreadAddress != "cloche/ask-1" {
-		t.Errorf("ThreadAddress = %q, want cloche/ask-1", got.ThreadAddress)
-	}
-	if !got.Since.Equal(askedAt) {
-		t.Errorf("Since = %v, want %v", got.Since, askedAt)
-	}
-	if got.RunID != "run-1" || got.TaskID != "task-1" {
-		t.Errorf("unexpected RunID/TaskID: %+v", got)
-	}
-}
-
-func TestCompute_Parked_IgnoresQuiescedRuns(t *testing.T) {
-	// A quiesced (operator-parked) run has State == parked but no ParkedThreadID.
+// Parked runs (quiesced, budget-parked, or left over from the removed help
+// channel) never "need you": nothing is waiting on an answer.
+func TestCompute_ParkedRunsAreNotNeedsYou(t *testing.T) {
 	runStore := &fakeRunStore{runs: []*domain.Run{
 		{ID: "run-1", ProjectDir: testProject, State: domain.RunStateParked},
+		{ID: "run-2", ProjectDir: testProject, State: domain.RunStateParked, ParkedThreadID: "thread-1"},
 	}}
 
 	items, err := Compute(context.Background(), Deps{RunStore: runStore}, testProject)
@@ -216,7 +139,7 @@ func TestCompute_Parked_IgnoresQuiescedRuns(t *testing.T) {
 		t.Fatalf("Compute: %v", err)
 	}
 	if len(items) != 0 {
-		t.Fatalf("expected no items for a quiesced run, got %+v", items)
+		t.Fatalf("expected no items for parked runs, got %+v", items)
 	}
 }
 
@@ -469,26 +392,24 @@ func TestCompute_Empty(t *testing.T) {
 
 func TestCompute_SortedBySinceAscending(t *testing.T) {
 	older := time.Now().Add(-5 * time.Hour)
-	newer := time.Now().Add(-1 * time.Hour)
+	newer := time.Now().Add(-3 * time.Hour)
 	runStore := &fakeRunStore{runs: []*domain.Run{
-		{ID: "run-1", ProjectDir: testProject, State: domain.RunStateParked, ParkedThreadID: "thread-1"},
+		{ID: "run-1", ProjectDir: testProject, State: domain.RunStateWaiting},
 		{ID: "run-2", ProjectDir: testProject, State: domain.RunStateWaiting},
 	}}
-	helpStore := &fakeHelpStore{threads: map[string]*domain.HelpThread{
-		"thread-1": {ID: "thread-1", Channel: "cloche", Name: "ask-1", UpdatedAt: newer},
-	}}
 	pollStore := &fakePollStore{polls: map[string][]*ports.PollRecord{
+		"run-1": {{RunID: "run-1", StepName: "wait", StartedAt: newer}},
 		"run-2": {{RunID: "run-2", StepName: "wait", StartedAt: older}},
 	}}
 
-	items, err := Compute(context.Background(), Deps{RunStore: runStore, HelpStore: helpStore, PollStore: pollStore}, testProject)
+	items, err := Compute(context.Background(), Deps{RunStore: runStore, PollStore: pollStore}, testProject)
 	if err != nil {
 		t.Fatalf("Compute: %v", err)
 	}
 	if len(items) != 2 {
 		t.Fatalf("expected 2 items, got %+v", items)
 	}
-	if items[0].Kind != KindLongPoll || items[1].Kind != KindParked {
-		t.Errorf("expected long-poll (older) before parked (newer), got %+v", items)
+	if items[0].RunID != "run-2" || items[1].RunID != "run-1" {
+		t.Errorf("expected the older long poll before the newer one, got %+v", items)
 	}
 }
