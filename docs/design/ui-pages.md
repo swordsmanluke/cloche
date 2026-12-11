@@ -8,10 +8,41 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none; see below); step performance, tokens by agent, capacity and host not built |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
-| `/system` | System: daemon, projects, workflows, modules, containers, host | Placeholder |
+| `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop (see below); the rest not yet shown |
 | `/{project}[/{task}]` | The project console (task stack, task detail and logs) | Built; unchanged apart from colours |
 
 The URLs were settled in CLOCHE-Q308.
+
+## System page
+
+`/system` (`handler_system.go`, `templates/system.html`, `static/system.js`) shows the title with a
+"Daemon running" pill and a `vX · up N · dashboard on host:port` line, then a **Projects N** panel:
+columns Project (name, mono dir), Loop (pill: Running ok, Stopped warn), Right now, Concurrency
+("N of M"), Task tracker, Workflows, and a 44px "Stop loop" / "Start loop" button whose aria-label
+names the project. Idle projects (no work running) are hidden behind a "Show N idle projects"
+button (`aria-expanded`); it is a GET form (`/system?idle=1`) that the script upgrades to an
+in-place toggle. The loop buttons are POST forms (`POST /system/projects/{slug}/loop`, field
+`action=start|stop`) that the script upgrades to a fetch and an in-place pill/label flip. The table
+scrolls inside its panel (`--row-min: 920px`), so the page never overflows.
+
+The data is read per request (`handler_system_source.go`):
+
+| Cell | Source |
+|------|--------|
+| header | Version, uptime and listen address the daemon passes with `WithDaemonInfo` |
+| Project | Every project the run store has runs for, named by its console slug; the directory is shown under `~` when it is in the daemon user's home |
+| Loop | The daemon's loop status |
+| Right now | "N running" (top-level pending or running runs, not counting `list-tasks`), "N queued" (loop occupancy, while the loop runs), "N parked" (top-level runs that are, or have a child that is, waiting or parked); else "idle", or "not picking up tasks" when the loop is stopped |
+| Concurrency | Top-level host runs pending or running, of the running loop's cap, else of `[orchestration] concurrency` (default 1) |
+| Task tracker | The module bound to `list-tasks`: "beads", "GitHub Issues", another module's name, "custom" (a project workflow) or "none" |
+| Workflows | Workflows defined in the project's own `.cloche/*.cloche` files (no built-ins or module workflows) |
+
+Projects with work running sort first, then by name. The buttons use the daemon calls behind
+`cloche loop` and `cloche loop stop`, without a confirmation: stopping halts new pickups only, and
+runs in progress finish. Starting a loop that is already running does nothing. A failed toggle shows
+the reason and the command to run; a store read failure shows the error with `cloche doctor` and a
+reload link; with no projects the panel says how to add one (`cloche init`, then `cloche loop`).
+Workflows, Modules, Retained containers and Host sections are not built.
 
 ## Shared header
 

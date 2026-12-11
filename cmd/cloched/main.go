@@ -40,6 +40,7 @@ import (
 )
 
 func main() {
+	daemonStarted := time.Now()
 	if len(os.Args) >= 2 && (os.Args[1] == "-v" || os.Args[1] == "--version" || os.Args[1] == "version") {
 		fmt.Printf("cloched %s\n", version.Version())
 		return
@@ -285,6 +286,7 @@ func main() {
 			}),
 			web.WithLoopStatusFunc(srv.LoopRunning),
 			web.WithStopLoopFunc(srv.StopLoop),
+			web.WithDaemonInfo(web.DaemonInfo{StartedAt: daemonStarted, Addr: httpAddr}),
 			web.WithPurgeProjectFunc(func(ctx context.Context, projectDir string) (int64, error) {
 				resp, err := srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: projectDir})
 				if err != nil {

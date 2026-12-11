@@ -290,6 +290,7 @@ type OccupancyProvider interface {
 }
 
 type Handler struct {
+	daemonInfo        DaemonInfo // System page header; see WithDaemonInfo
 	store             ports.RunStore
 	captures          ports.CaptureStore
 	logStore          ports.LogStore
@@ -343,7 +344,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console", "placeholder", "status", "task", "trends", "run"} {
+	for _, page := range []string{"console", "status", "system", "task", "trends", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -365,6 +366,9 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	for _, opt := range opts {
 		opt(h)
 	}
+	if h.daemonInfo.StartedAt.IsZero() {
+		h.daemonInfo.StartedAt = time.Now()
+	}
 	if h.hostProbe == nil {
 		h.hostProbe = &procHostProbe{}
 	}
@@ -379,7 +383,8 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 
 	h.route("GET /{$}", h.handleStatus)
 	h.route("GET /trends", h.handleTrends)
-	h.route("GET /system", h.mockRedesignPage("System"))
+	h.route("GET /system", h.handleSystem)
+	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
 	h.route("GET /projects/{name}/runs", h.handleLegacyProjectRedirect)
 	h.route("GET /runs", h.handleLegacyRunsRedirect)
 	h.route("GET /runs/{id}", h.handleLegacyRunRedirect)

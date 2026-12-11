@@ -543,12 +543,8 @@ func (w *webRedesignWorld) addressStillShowsNewPage(path, page string) error {
 	if err := w.open(path); err != nil {
 		return err
 	}
-	// Status and Trends are built; the other pages are still placeholders.
-	marker := "The " + page + " page is not built yet."
-	if page == "Status" || page == "Trends" {
-		marker = "<h1>" + page + "</h1>"
-	}
-	if !strings.Contains(w.page, marker) {
+	// Each page renders its own <h1> under the shared header.
+	if !strings.Contains(w.page, "<h1>"+page+"</h1>") {
 		return fmt.Errorf("%s is not the %s page", path, page)
 	}
 	return nil

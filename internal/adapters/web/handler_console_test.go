@@ -71,18 +71,13 @@ func TestRedesignPages_CurrentNavItem(t *testing.T) {
 	// A registered project must not turn "/" back into a console.
 	seedRunWithProject(t, store, "rd-1", "develop", domain.RunStateSucceeded, "/home/user/alpha")
 
-	for path, title := range map[string]string{"/trends": "Trends", "/system": "System"} {
+	for path, title := range map[string]string{"/": "Status", "/trends": "Trends", "/system": "System"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()
 
 		assert.Equal(t, http.StatusOK, w.Code, path)
-		if title == "Status" || title == "Trends" {
-			// Built in UI refactors 4 and 13; System is still a placeholder.
-			assert.Contains(t, body, "<h1>"+title+"</h1>", path)
-		} else {
-			assert.Contains(t, body, "The "+title+" page is not built yet.", path)
-		}
+		assert.Contains(t, body, "<h1>"+title+"</h1>", path)
 		assert.Contains(t, body, `aria-current="page">`+title+`</a>`, path)
 		assert.Equal(t, 1, strings.Count(body, `aria-current=`), path)
 		assert.NotContains(t, body, `id="console-app"`, path)
@@ -97,7 +92,6 @@ func TestStatusPage_RecentPanelMarkup(t *testing.T) {
 	body := w.Body.String()
 
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.NotContains(t, body, "The Status page is not built yet.")
 	assert.Contains(t, body, `id="recent-title"`)
 	for _, col := range []string{"Task", "Workflow", "Outcome", "Attempts", "Duration", "Tokens", "Finished"} {
 		assert.Contains(t, body, `role="columnheader"`+classAttr(col)+`>`+col+`</span>`, col)

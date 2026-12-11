@@ -1,5 +1,5 @@
 // Layout regression test for the redesign pages (templates/header.html,
-// templates/placeholder.html, and the ".rd" section of static/style.css):
+// templates/status.html, and the ".rd" section of static/style.css):
 // no page-level horizontal overflow from 375px to 1440px, a visible focus ring
 // on Tab, nav items at least 44px tall, wide tables scrolling inside their
 // panel, the shared classes working, and the console's controls keeping their
@@ -21,9 +21,12 @@ const { chromium } = require('playwright');
 const read = (p) => fs.readFileSync(path.join(__dirname, p));
 const LAYOUT = read('templates/layout.html').toString();
 const HEADER = read('templates/header.html').toString();
-const PLACEHOLDER = read('templates/placeholder.html').toString();
 const STATUS = read('templates/status.html').toString();
 const CONSOLE = read('templates/console.html').toString();
+
+// A bare page under the shared header, standing in for the Trends and System
+// bodies.
+const SHELL = '{{define "content"}}<div class="rd">\n{{template "header" .}}\n<main class="rd-main">\n<h1>{{.Title}}</h1>\n</main>\n</div>\n{{end}}';
 
 const body = (src, name) => src.slice(src.indexOf('{{define "' + name + '"}}') + name.length + 12, src.lastIndexOf('{{end}}'));
 
@@ -36,7 +39,7 @@ function pageHTML(title, extraMain) {
             (_, inner) => (title === 'Status' ? inner.replace(/^.*\{\{\$(sel|g) :=.*$/gm, '<option value="">All</option>').replace(/\{\{if not \.Project\}\} selected\{\{end\}\}/, '') : '') + '</header>')
         .replace(/\{\{if eq \.Title "(\w+)"\}\}(.*?)\{\{end\}\}/g,
         (_, t, attr) => (t === title ? attr : ''));
-    const content = body(title === 'Status' ? STATUS : PLACEHOLDER, 'content')
+    const content = body(title === 'Status' ? STATUS : SHELL, 'content')
         .replace(/\{\{\/\*.*?\*\/\}\}/g, '')
         // The Needs attention section is a template loop; the fixture rows (ATTN_ROWS) stand in for it.
         .replace(/<section aria-labelledby="attn-title">.*?<\/section>/s, '')
