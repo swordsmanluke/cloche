@@ -205,12 +205,15 @@ func TestDRATrigger_NoSelfWake(t *testing.T) {
 func TestDRATrigger_WaitEventBatchedWithOthers(t *testing.T) {
 	srv, root := wakeServer(t)
 	ctx := context.Background()
-	_, err := srv.RegisterDRAWait(ctx, root, "nope", dra.WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q1"}, Note: "x"})
+	polls := dra.PollsDir(root, "auth")
+	require.NoError(t, os.MkdirAll(polls, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(polls, "rulings-ready.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	_, err := srv.RegisterDRAWait(ctx, root, "nope", dra.WaitRequest{Poll: "rulings-ready", Note: "x"})
 	require.Error(t, err, "a wait for an undefined DRA is refused")
 	_, err = srv.RegisterDRAWait(ctx, root, "auth", dra.WaitRequest{Poll: "no-such-poll", Note: "x"})
 	require.ErrorContains(t, err, "unknown poll no-such-poll")
 
-	id, err := srv.RegisterDRAWait(ctx, root, "auth", dra.WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q7"}, Note: "ruling on Q7", Timeout: time.Millisecond})
+	id, err := srv.RegisterDRAWait(ctx, root, "auth", dra.WaitRequest{Poll: "rulings-ready", Note: "ruling on Q7", Timeout: time.Millisecond})
 	require.NoError(t, err)
 	waits, err := srv.ListDRAWaits(ctx, root, "auth")
 	require.NoError(t, err)

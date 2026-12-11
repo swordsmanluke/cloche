@@ -76,9 +76,9 @@ func TestStatusPage_RealAttentionFromAllProjects(t *testing.T) {
 			Actions: []string{"release", "close", "run-once"}, Key: "repeat-failure:alpha-1",
 		}},
 		"/work/beta": {{
-			Kind: attention.KindParked, ProjectDir: "/work/beta", TaskID: "beta-9", RunID: "r2",
-			Reason: `run parked awaiting a reply to "q"`, Since: now().Add(-18 * 24 * time.Hour),
-			Actions: []string{"reply", "resume"}, Key: "parked:r2",
+			Kind: attention.KindLongPoll, ProjectDir: "/work/beta", TaskID: "beta-9", RunID: "r2",
+			Reason: `poll step "await-answer" waiting 432h0m0s (threshold 1h0m0s)`, Since: now().Add(-18 * 24 * time.Hour),
+			Actions: []string{"logs", "cancel"},
 		}},
 	}, "")
 
@@ -97,8 +97,7 @@ func TestStatusPage_RealAttentionFromAllProjects(t *testing.T) {
 	waiting := rowFor(t, body, `data-kind="waiting"`)
 	assert.Contains(t, waiting, ">Waiting for you</span>")
 	assert.Contains(t, waiting, `<span class="attn-age">18 days</span>`)
-	assert.Equal(t, []string{"Reply", "Cancel run"}, actionLabels(waiting))
-	assert.Contains(t, waiting, `data-url="/api/runs/r2/thread/reply"`)
+	assert.Equal(t, []string{"Cancel run"}, actionLabels(waiting))
 	assert.Contains(t, waiting, `data-url="/api/runs/r2/stop"`)
 
 	// Longest-waiting first.

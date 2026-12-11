@@ -53,15 +53,15 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
 - **Base branch** (`cloche run --base`, the stored base of the task `cloche run --issue`
   names, or the task's `base_branch` field or `base:` label under the task loop). It is recorded on the attempt (`Attempt.BaseBranch`,
   inherited by resume attempts), and `applyBaseBranch` (`repo_seed.go`) moves the
-  repositories in the `--repos` selection from HEAD to its tip, resolved by
-  `host.ResolveBaseCommits`: local branch, else `origin/<branch>`, never fetched. Other
-  repositories, `depends_on` dependencies included, keep HEAD. An unresolvable branch
-  fails the run. A standalone run with a base branch also gets a result branch
+  repositories in the `--repos` selection and their `depends_on` from HEAD to its tip,
+  resolved by `host.ResolveBaseCommits`: local branch, else `origin/<branch>`, never
+  fetched. A project root that is not among them keeps HEAD. An unresolvable branch,
+  in a dependency too, fails the run. A standalone run with a base branch also gets a result branch
   in each selected nested repository; without one it gets one in the project root only.
   A host workflow run also publishes the branch as the `run_base_branch` KV key, which the
   `merge` module lands on.
 - **Default.** With no base branch, `applyDefaultBase` (`repo_seed.go`) moves each selected
-  repository that has a local `main` to its tip; one without keeps HEAD. The `merge` module
+  or depended-on repository that has a local `main` to its tip; one without keeps HEAD. The `merge` module
   applies the same rule when `run_base_branch` is unset. DRA wake-ups keep HEAD.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
@@ -70,10 +70,24 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   `git checkout -f`. Each selected nested repo gets the same in its own directory.
   The container holds the tip only: no older history, no other run's objects (G8).
 - **Exclusions.** A push cannot filter paths. When `ExcludePaths` or
-  `CopyOnly` hide tracked paths, the host builds a *seed commit* in the scoped repo
-  (the base tree minus those paths, the base commit's own parents, the shallow mark on
-  it) and pushes that. The excluded blobs never reach the container; its `HEAD` is the
-  synthetic commit.
+  `CopyOnly` hide tracked paths, `seedOneRepo` does not push. It computes the cone (the
+  topmost directories with nothing hidden below), writes git's cone-mode patterns as a
+  blob in the scoped repo and streams
+  `git pack-objects --revs --stdout --filter=sparse:oid=<blob>` for the base commit
+  (a `shallow` file stops the walk at it, so no parent is sent) through the transport's
+  stdin into `git index-pack --stdin --fix-thin --promisor` in the container. As the
+  agent user it then points the branch at the tip, writes `.git/shallow`, makes the
+  repository a partial clone (`extensions.partialClone` and a promisor remote with an
+  unreachable URL, so a missing blob is an error, never a fetch), runs
+  `git sparse-checkout set --cone <dirs>` and checks the branch out. The container's
+  `HEAD` is the host's real base commit and every tree is present, so `git ls-files`
+  still lists the hidden paths (skip-worktree) while their blobs are absent. A commit
+  made there is a child of the base with the hidden tree entries unchanged. Cone mode
+  always checks out the files directly in the repository root and in the ancestors of
+  a kept directory, so a hidden *file* there is still delivered; hide directories.
+  A repository with nothing hidden is pushed whole, as above. The images need a git
+  with cone sparse checkout and `sparse:oid` filters (2.27 or newer); `cloche doctor`
+  checks the project image.
 - **Start order.** create, start, running check, seed, then the small copies
   (`.clocheinclude` files, overrides and their manifest, external-module dirs, the
   prompt, auth), each handed to the agent user, and last the ready marker. The start

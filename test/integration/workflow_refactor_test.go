@@ -273,7 +273,7 @@ func (s *fakeRunStore) NextAttemptID(context.Context) (string, error) {
 }
 
 func (s *fakeRunStore) GetAttempt(_ context.Context, _ string) (*domain.Attempt, error) {
-	return nil, fmt.Errorf("not found")
+	return nil, ports.ErrAttemptNotFound
 }
 func (s *fakeRunStore) ListAttempts(_ context.Context, _ string) ([]*domain.Attempt, error) {
 	return nil, nil
@@ -868,7 +868,7 @@ func TestWorkflowRefactor_AgentDisconnect(t *testing.T) {
 	}
 	ch := make(chan stepOutcome, 1)
 	go func() {
-		result, err := sess.ExecuteStep(ctx, step, false)
+		result, err := sess.ExecuteStep(ctx, step, false, nil)
 		ch <- stepOutcome{result, err}
 	}()
 

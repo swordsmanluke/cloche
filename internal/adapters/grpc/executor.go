@@ -3,8 +3,11 @@ package grpc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +53,15 @@ type DaemonExecutor struct {
 
 	// image is the container image to use when starting new containers.
 	image string
+
+	// prompt is the `cloche run --prompt` text, written into each container
+	// this executor starts. Set only for a directly started container run.
+	prompt string
+
+	// poolScope, when set, replaces attemptID in pool keys. A directly
+	// started container run that inherited its attempt uses it, so it never
+	// shares (or removes) the containers of the run that started it.
+	poolScope string
 
 	// allWFs is the full set of workflows (host and container) for the project,
 	// keyed by name. Used to resolve workflow_name step targets.
@@ -144,6 +156,19 @@ type DaemonExecutor struct {
 	// alongside containerSeed): the parent repo cannot see inside nested
 	// repos, so each selected one is pushed on its own.
 	containerSeedChildren []ChildRepoSeed
+
+	// capturedSeed and capturedSeedChildren are containerSeed as captured,
+	// before pinBaseSeed moved it; a step's `repos` may name repositories the
+	// attempt's pin did not move.
+	capturedSeed         RepoSeed
+	capturedSeedChildren []ChildRepoSeed
+
+	// For steps with `repos` (step_seed.go). stepSeedMu guards stepBases (the
+	// base commits of each selection digest) and resumedSteps.
+	stepSeedMu   sync.Mutex
+	stepBases    map[string]stepSeed
+	resumedSteps map[string]bool
+	publishMu    sync.Mutex // serialises publishStepResult
 
 	// baseBranch is the attempt's base branch, "" for none. pinBaseSeed moves
 	// the seed onto it, or onto the default, the first time a container needs
@@ -308,6 +333,8 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		modules:               cfg.Modules,
 		containerSeed:         cfg.ContainerSeed,
 		containerSeedChildren: cfg.ContainerSeedChildren,
+		capturedSeed:          cfg.ContainerSeed,
+		capturedSeedChildren:  cfg.ContainerSeedChildren,
 		baseBranch:            cfg.BaseBranch,
 		baseErr:               cfg.BaseBranchErr,
 		resumeMode:            cfg.ResumeMode,
@@ -344,6 +371,13 @@ func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sel, err := d.attemptRepoSelection(ctx)
+	if err != nil {
+		return err
+	}
+	if err := checkPathSetAtBase(sel, root, children); err != nil {
+		return err
+	}
 	d.containerSeed, d.containerSeedChildren, d.basePinned = root, children, true
 	return nil
 }
@@ -352,7 +386,7 @@ func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 // the executor was constructed at, plus each nested [[repositories]] checkout
 // the attempt selected at its own pinned state. Tracked paths hidden by
 // ExcludePaths or CopyOnly are filtered by the runtime, which
-// pushes a seed commit without them. Nil when no base was pinned: the runtime
+// sends a filtered pack of the base commit (see docker.SeedWorkspace). Nil when no base was pinned: the runtime
 // fails the start (CLOCHE-A236) instead of copying the live tree.
 func (d *DaemonExecutor) pushSeedFor(_ *domain.Workflow, sel *config.RepoSelection) *ports.PushSeed {
 	return buildPushSeed(d.projectDir, d.containerSeed, filterChildSeeds(d.containerSeedChildren, sel.CopyNames()))
@@ -451,6 +485,14 @@ func (d *DaemonExecutor) imageSpecFor(ctx context.Context, wf *domain.Workflow, 
 	return images.ResolveProject(d.projectDir, d.image, ref), nil
 }
 
+// poolAttempt is the attempt part of this executor's pool keys.
+func (d *DaemonExecutor) poolAttempt() string {
+	if d.poolScope != "" {
+		return d.poolScope
+	}
+	return d.attemptID
+}
+
 // workflowPoolKey is the pool key of wf's workflow-level image. When that
 // image is templated on an unset KV key, the key names the unresolved value
 // instead: no container is ever started under it, because every step that
@@ -458,9 +500,9 @@ func (d *DaemonExecutor) imageSpecFor(ctx context.Context, wf *domain.Workflow, 
 func (d *DaemonExecutor) workflowPoolKey(ctx context.Context, wf *domain.Workflow) string {
 	spec, err := d.imageSpecFor(ctx, wf, nil)
 	if err != nil {
-		return containerPoolKey(d.attemptID, wf.ContainerID(), stepImageRef(wf, nil, d.allWFs))
+		return containerPoolKey(d.poolAttempt(), d.containerIDFor(ctx, wf), stepImageRef(wf, nil, d.allWFs))
 	}
-	return containerPoolKey(d.attemptID, wf.ContainerID(), poolImageName(spec))
+	return containerPoolKey(d.poolAttempt(), d.containerIDFor(ctx, wf), poolImageName(spec))
 }
 
 // workspaceSlot names containerID's workspace within this attempt:
@@ -473,7 +515,7 @@ func (d *DaemonExecutor) workspaceSlot(containerID string) string {
 // workspace owner (the container that ran its latest step), or the
 // workflow-level key before any step ran.
 func (d *DaemonExecutor) extractionKey(ctx context.Context, wf *domain.Workflow) string {
-	if key, ok := d.workspaceOwners[d.workspaceSlot(wf.ContainerID())]; ok {
+	if key, ok := d.workspaceOwners[d.workspaceSlot(d.containerIDFor(ctx, wf))]; ok {
 		return key
 	}
 	return d.workflowPoolKey(ctx, wf)
@@ -499,7 +541,7 @@ func (d *DaemonExecutor) trackPoolKey(key string) {
 func (d *DaemonExecutor) containerPoolKeys(containerID string) []string {
 	var keys []string
 	for key := range d.poolKeys {
-		if att, cid, _ := splitPoolKey(key); att == d.attemptID && cid == containerID {
+		if att, cid, _ := splitPoolKey(key); att == d.poolAttempt() && cid == containerID {
 			keys = append(keys, key)
 		}
 	}
@@ -556,6 +598,9 @@ type repoWorktree struct {
 	Repo     resolvedRepo
 	Worktree docker.ExtractWorktree
 	BaseSHA  string
+	// LandablePaths is the attempt's path set for Repo; nil when it was
+	// delivered whole.
+	LandablePaths []string
 }
 
 // WorkflowStepTimeout implements engine.WorkflowStepTimeoutResolver. It
@@ -564,12 +609,38 @@ type repoWorktree struct {
 // timeouts (domain.Workflow.SumStepTimeouts, a worst-case-sequential upper
 // bound) plus a fixed dispatch overhead, instead of the single leaf-step
 // default the engine would otherwise apply to the whole sub-workflow run.
-func (d *DaemonExecutor) WorkflowStepTimeout(step *domain.Step) (time.Duration, bool) {
-	targetWF, ok := d.allWFs[step.Config["workflow_name"]]
-	if !ok {
+// The target is resolved as the call itself resolves it (project, bound or
+// "m::w" module workflow), and nested calls are summed the same way.
+func (d *DaemonExecutor) WorkflowStepTimeout(ctx context.Context, step *domain.Step) (time.Duration, bool) {
+	parent, _ := engine.WorkflowFromContext(ctx)
+	return d.derivedTimeout(module.StackFromContext(ctx), parent, step, map[*domain.Workflow]bool{})
+}
+
+// derivedTimeout is WorkflowStepTimeout for step of parent, called with
+// stack. calling holds the workflows already on this call chain: a call back
+// into one of them is not followed again.
+func (d *DaemonExecutor) derivedTimeout(stack module.CallStack, parent *domain.Workflow, step *domain.Step, calling map[*domain.Workflow]bool) (time.Duration, bool) {
+	stack = d.pushFrame(stack, parent, step)
+	resolved, err := d.resolver().ResolveSlot(stack, step.Config["workflow_name"])
+	if err != nil || calling[resolved.Workflow] {
 		return 0, false
 	}
-	return targetWF.SumStepTimeouts(engine.DefaultStepTimeout) + domain.WorkflowStepTimeoutOverhead, true
+	target := resolved.Workflow
+	calling[target] = true
+	defer delete(calling, target)
+	total := target.SumStepTimeouts(engine.DefaultStepTimeout, func(s *domain.Step) (time.Duration, bool) {
+		return d.derivedTimeout(stack, target, s, calling)
+	})
+	return total + domain.WorkflowStepTimeoutOverhead, true
+}
+
+// pushFrame returns stack with the bind scopes of a call made by step of
+// parent (nil when unknown).
+func (d *DaemonExecutor) pushFrame(stack module.CallStack, parent *domain.Workflow, step *domain.Step) module.CallStack {
+	if parent == nil {
+		return stack.Push(module.Frame{Step: step.Name})
+	}
+	return stack.Push(d.modules.FrameFor(parent, step))
 }
 
 func (d *DaemonExecutor) resolver() *module.Resolver {
@@ -587,7 +658,7 @@ func (d *DaemonExecutor) SetHostExecutor(exec engine.StepExecutor) {
 // Execute routes the step to the appropriate executor based on workflow location.
 func (d *DaemonExecutor) Execute(ctx context.Context, step *domain.Step) (domain.StepResult, error) {
 	if err := d.publishRunBaseBranch(ctx); err != nil {
-		d.appendStepLog(step.Name, err.Error())
+		d.appendStepLog(engine.StepID(ctx, step.Name), err.Error())
 		return domain.StepResult{}, err
 	}
 
@@ -785,11 +856,12 @@ func (d *DaemonExecutor) envIsSet(ctx context.Context, callEnv map[string]string
 // startCall seeds the child's KV and env from the step's `with` block, then
 // checks the callee's contract inputs. A non-nil error is a contract error
 // and the child must not start. The returned env is the env to hand to the
-// child run: the resolved bind's settings overlaid by the `with` env.
-func (d *DaemonExecutor) startCall(ctx context.Context, step *domain.Step, slot string, callee *domain.Workflow, bindEnv map[string]string) (map[string]string, error) {
+// child run: the resolved settings (module block and bind) overlaid by the
+// `with` env.
+func (d *DaemonExecutor) startCall(ctx context.Context, step *domain.Step, slot string, callee *domain.Workflow, settings map[string]string) (map[string]string, error) {
 	kv, withEnv := module.SeedWith(step.With, func(key string) (string, bool) { return d.kvGet(ctx, key) })
-	// Bind settings sit under the step's own `with` env.
-	env := module.MergeEnv(bindEnv, withEnv)
+	// Project settings sit under the step's own `with` env.
+	env := module.MergeEnv(settings, withEnv)
 	if d.store != nil && d.taskID != "" {
 		for k, v := range kv {
 			if err := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), k, v); err != nil {
@@ -839,6 +911,24 @@ func (d *DaemonExecutor) contractFailed(ctx context.Context, step *domain.Step, 
 	return domain.StepResult{Result: "fail"}
 }
 
+// hostLogDir is the attempt's log directory on the host.
+func (d *DaemonExecutor) hostLogDir() string {
+	return filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+}
+
+// stepLogPath returns <step>.log for the step identified by stepID (see
+// domain.CallPathSep), creating its directory.
+func (d *DaemonExecutor) stepLogPath(stepID string) (string, error) {
+	dir, name, ok := domain.StepLogDir(d.hostLogDir(), stepID)
+	if !ok {
+		return "", fmt.Errorf("step %q does not name a log file", stepID)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name+".log"), nil
+}
+
 // executeWorkflowStep looks up the target workflow by name, then runs it as a
 // sub-workflow using this same executor, mapping the final state to a step result.
 // For container sub-workflows, it pre-creates a shared extraction worktree and
@@ -861,19 +951,32 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// ctx, then push this call's frame so the child run (host or container)
 	// and everything it calls resolve beneath it.
 	parentWF, _ := engine.WorkflowFromContext(ctx)
-	var frame module.Frame
-	if parentWF != nil {
-		frame = d.modules.FrameFor(parentWF, step)
-	} else {
-		frame = module.Frame{Step: step.Name}
+	stack := d.pushFrame(module.StackFromContext(ctx), parentWF, step)
+	// The calling step's own identity, and the context its callee runs in.
+	stepID := engine.StepID(ctx, step.Name)
+	// TODO(wrapped_cloche-0hi): dispatch these from container workflows too.
+	if step.Repos != nil && parentWF != nil && parentWF.Location == domain.LocationContainer {
+		return d.repoFailed(ctx, step, fmt.Errorf("step %q: repos is only supported on a workflow step in a host workflow", step.Name)), nil
 	}
-	stack := module.StackFromContext(ctx).Push(frame)
 	resolved, err := d.resolver().ResolveSlot(stack, targetName)
 	if err != nil {
+		var notLoaded *module.NotLoadedError
+		if errors.As(err, &notLoaded) {
+			d.appendStepLog(stepID, "error: "+err.Error())
+		}
 		return domain.StepResult{}, fmt.Errorf("workflow step %q: %w", step.Name, err)
 	}
 	targetWF := resolved.Workflow
 	ctx = module.WithStack(ctx, stack)
+
+	// A step with `repos` replaces the selection its sub-workflow inherits.
+	if step.Repos != nil {
+		scope, err := d.newStepScope(step.Repos)
+		if err != nil {
+			return d.repoFailed(ctx, step, err), nil
+		}
+		ctx = withStepScope(ctx, scope)
+	}
 
 	// Seed the child's KV/env from `with` and enforce contract inputs before
 	// anything starts.
@@ -883,8 +986,13 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	}
 	ctx = module.WithEnv(ctx, callEnv)
 
-	// Generate a run ID for the child workflow.
-	childRunID := domain.GenerateRunID(targetName, d.attemptID)
+	// Generate a run ID for the child workflow. Only the workflow part of a
+	// "m::w" reference goes in: ":" separates the parts of composite ids.
+	_, childName, err := domain.SplitWorkflowRef(targetName)
+	if err != nil {
+		return domain.StepResult{}, fmt.Errorf("workflow step %q: %w", step.Name, err)
+	}
+	childRunID := domain.GenerateRunID(childName, d.attemptID)
 
 	log.Printf("daemon executor: running sub-workflow %q for step %q (childRunID=%s)", targetName, step.Name, childRunID)
 
@@ -894,21 +1002,50 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// so subsequent sub-workflows sharing the same container.id can reuse it.
 	// Final cleanup of successful containers happens in Close().
 	succeeded := false
+	parked := false
 	var slot string
+	// A host sub-workflow publishes as its own sub-workflows succeed, so a
+	// failed step with `repos` puts the earlier result back.
+	if step.Repos != nil && targetWF.Location == domain.LocationHost {
+		before, err := d.publishedKeys(ctx)
+		if err != nil {
+			return d.repoFailed(ctx, step, err), nil
+		}
+		defer func() {
+			if succeeded || parked {
+				return
+			}
+			if err := d.restoreKeys(d.cleanupCtx(), before); err != nil {
+				log.Printf("ERROR daemon executor: step %q: %v", step.Name, err)
+			}
+		}()
+	}
+	// The seed is per dispatch: it follows the result published so far.
+	if scope := stepScopeFrom(ctx); scope != nil && targetWF.Location == domain.LocationContainer && d.pool != nil {
+		seeded, err := d.seedStepScope(ctx, scope, targetName)
+		if err != nil {
+			return d.repoFailed(ctx, step, err), nil
+		}
+		ctx = withStepScope(ctx, seeded)
+	}
+	// Context for lookups made after ctx may have been cancelled.
+	cleanupCtx := withStepScope(d.cleanupCtx(), stepScopeFrom(ctx))
+
 	if targetWF.Location == domain.LocationContainer && d.pool != nil {
 		// Extraction worktrees belong to the container id, not to one of its
 		// per-image containers: every image's steps edit the same
 		// workspace, and extraction reads whichever container owns it last
 		// (see extractionKey and executeContainerStep).
-		slot = d.workspaceSlot(targetWF.ContainerID())
+		containerID := d.containerIDFor(ctx, targetWF)
+		slot = d.workspaceSlot(containerID)
 		d.trackPoolKey(d.workflowPoolKey(ctx, targetWF))
-		for _, key := range d.containerPoolKeys(targetWF.ContainerID()) {
+		for _, key := range d.containerPoolKeys(containerID) {
 			delete(d.sessionErrs, key)
 		}
 		defer func() {
 			if !succeeded {
 				// Not ctx: the original ctx may already be cancelled.
-				for _, key := range d.containerPoolKeys(targetWF.ContainerID()) {
+				for _, key := range d.containerPoolKeys(containerID) {
 					d.cleanupPoolKey(d.cleanupCtx(), key, false)
 				}
 			}
@@ -917,19 +1054,12 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// A bad repo list, or a --base branch that can no longer be resolved
 		// (no HEAD fallback), fails the step before anything starts, through
 		// the workflow's own fail wiring, so the user can correct the task.
-		_, err := d.attemptRepoSelection(ctx)
+		_, err := d.repoSelectionFor(ctx)
 		if err == nil {
 			err = d.pinBaseSeed(ctx)
 		}
 		if err != nil {
-			log.Printf("daemon executor: step %q: %v", step.Name, err)
-			if d.store != nil && d.taskID != "" {
-				if kvErr := d.store.SetContextKey(ctx, d.taskID, d.attemptID, d.kvRunID(), domain.RepoErrorKey, err.Error()); kvErr != nil {
-					log.Printf("daemon executor: step %q: recording the failure reason: %v", step.Name, kvErr)
-				}
-			}
-			d.appendStepLog(step.Name, err.Error())
-			return domain.StepResult{Result: "fail"}, nil
+			return d.repoFailed(ctx, step, err), nil
 		}
 
 		// Pre-create the extraction worktree+branch for this container id on
@@ -939,12 +1069,18 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// A DRA never changes code, so a DRA container has nothing to extract.
 		if _, exists := d.worktrees[slot]; !exists && targetWF.Config["container.profile"] != "dra" {
 			if err := d.prepareExtractWorktrees(ctx, slot, targetWF); err != nil {
+				// With nowhere to extract to, the step's fixes would be lost.
+				// Without a seed the container start fails on its own.
+				if scope := stepScopeFrom(ctx); scope != nil && scope.seed.root.SHA != "" {
+					return d.repoFailed(ctx, step, err), nil
+				}
 				log.Printf("daemon executor: prepare extract worktrees: %v", err)
 			}
 		}
 	}
 
-	eng := engine.New(d)
+	childCtx := engine.WithCall(ctx, step.Name)
+	eng := engine.New(d.subWorkflowExecutor(ctx))
 	// For host sub-workflows attach a lightweight status handler so the inner
 	// steps' events (start, output, completion) are broadcast live to the
 	// parent run's log stream, can be read back from full.log, and — same as
@@ -957,7 +1093,8 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			logBroadcast: d.logBroadcast,
 			captures:     d.captures,
 			hostRunID:    d.hostExec.HostRunID,
-			outputDir:    filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID),
+			outputDir:    d.hostLogDir(),
+			calls:        engine.CallPath(childCtx),
 		})
 	}
 
@@ -967,16 +1104,16 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// every inner step against the host run ID regardless of nesting level),
 	// so the engine fast-forwards to the parked step and re-dispatches only
 	// that one (resume=true is set executor-wide, see resumeMode).
-	if d.parkedImage != "" && d.parkedContainerID == targetWF.ContainerID() && d.store != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
+	if d.parkedImage != "" && d.parkedContainerID == d.containerIDFor(ctx, targetWF) && d.store != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
 		if hostRun, err := d.store.GetRun(ctx, d.hostExec.HostRunID); err == nil {
 			innerStep, _, _ := d.store.GetContextKey(ctx, d.taskID, d.attemptID, d.hostExec.HostRunID, "_help.park_inner_step")
 			if innerStep != "" {
-				eng.SetPreloadedResults(host.BuildPreloadedResults(hostRun, targetWF, innerStep))
+				eng.SetPreloadedResults(host.BuildPreloadedResults(host.CallExecutions(hostRun, engine.CallPath(childCtx)), targetWF, innerStep))
 			}
 		}
 	}
 
-	run, err := eng.Run(ctx, targetWF)
+	run, err := eng.Run(childCtx, targetWF)
 	if err != nil {
 		// eng.Run wraps any ctx.Done() cause (deadline or explicit
 		// cancellation) uniformly as "workflow cancelled", so the returned
@@ -1000,26 +1137,26 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// extraction if a session actually exists (i.e. the container started
 		// before the failure).
 		if targetWF.Location == domain.LocationContainer && d.pool != nil {
-			if session := d.pool.GetSession(d.extractionKey(d.cleanupCtx(), targetWF)); session != nil {
+			if session := d.pool.GetSession(d.extractionKey(cleanupCtx, targetWF)); session != nil {
 				bgCtx := context.Background()
-				d.extractContainerLogs(bgCtx, session.ContainerID, step.Name)
+				d.extractContainerLogs(bgCtx, session.ContainerID, stepID)
 				// A stopped or timed-out run's container did not exit on its
 				// own; asking would wait out exitRecordWait and delay the stop.
 				if ctx.Err() == nil {
-					d.appendContainerExitLog(bgCtx, session, step.Name)
+					d.appendContainerExitLog(bgCtx, session, stepID)
 				}
 				if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
-					subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
-					d.indexSubworkflowLogs(bgCtx, d.hostExec.HostRunID, subDir)
+					d.indexSubworkflowLogs(bgCtx, d.hostExec.HostRunID, stepID)
 				}
 			} else {
-				d.writeSessionErrLog(d.extractionKey(d.cleanupCtx(), targetWF), step.Name)
+				d.writeSessionErrLog(d.extractionKey(cleanupCtx, targetWF), stepID)
 			}
 		}
 		return domain.StepResult{Result: result}, nil
 	}
 
 	if run.State == domain.RunStateParked {
+		parked = true
 		// Propagate the suspension up to whatever engine is driving this
 		// step (the top-level engine for a host workflow, or another nested
 		// one). The container was already committed/stopped/cleaned up by
@@ -1039,7 +1176,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	// the outer hostStatusHandler.OnStepComplete can read them and append them
 	// to the parent run's full.log.
 	if targetWF.Location == domain.LocationHost {
-		d.aggregateHostSubWorkflowLogs(step.Name, run)
+		d.aggregateHostSubWorkflowLogs(stepID, run)
 	}
 
 	// For container sub-workflows, extract the workspace into the pre-created
@@ -1057,21 +1194,22 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		}
 		if session == nil {
 			log.Printf("daemon executor: no container session for %s to extract from", ownerKey)
-			d.writeSessionErrLog(ownerKey, step.Name)
+			d.writeSessionErrLog(ownerKey, stepID)
 		}
 
 		prepared, hasWorktrees := d.worktrees[slot]
-		var seedErrs []string
+		var refusals []string // why a repo's result was not published
 		if hasWorktrees && session != nil {
 			authorName, authorEmail := resolveGitIdentity(d.projectDir)
 			var touchedRepos []string
 			for _, p := range prepared {
 				if err := checkSeededBase(session, p.Repo, p.BaseSHA); err != nil {
 					log.Printf("ERROR daemon executor: %v", err)
-					seedErrs = append(seedErrs, err.Error())
+					refusals = append(refusals, err.Error())
 					continue
 				}
 				log.Printf("daemon executor: extracting results for repo %q to branch %s", p.Repo.Name, p.Worktree.Branch)
+				treeBefore := gitRev(ctx, p.Repo.Path, "refs/heads/"+p.Worktree.Branch+"^{tree}")
 				if _, err := d.extractResults(ctx, docker.ExtractOptions{
 					ContainerID:      session.ContainerID,
 					RepoDir:          p.Repo.Path,
@@ -1082,12 +1220,24 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 					WorkflowName:     targetName,
 					Result:           resultLabel,
 					ContainerSubPath: p.Repo.SubPath,
+					LandablePaths:    p.LandablePaths,
 					AuthorName:       authorName,
 					AuthorEmail:      authorEmail,
 				}); err != nil {
 					log.Printf("daemon executor: failed to extract results for repo %q: %v", p.Repo.Name, err)
+					var outside *docker.OutsideLandableError
+					// Under `repos` any lost extraction must fail the step, or
+					// child_branch would be taken to hold the fixes.
+					if errors.As(err, &outside) || stepScopeFrom(ctx) != nil {
+						refusals = append(refusals, err.Error())
+					}
 				} else {
 					log.Printf("daemon executor: branch %s in %s updated", p.Worktree.Branch, p.Repo.Path)
+					if stepScopeFrom(ctx) == nil {
+						if err := d.strandedWork(ctx, p, treeBefore); err != nil {
+							refusals = append(refusals, err.Error())
+						}
+					}
 					if p.Repo.Name != "" {
 						touchedRepos = append(touchedRepos, p.Repo.Name)
 					}
@@ -1105,13 +1255,12 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// the host status handler can read them (it looks for <step>.log)
 		// and they survive container cleanup.
 		if session != nil {
-			d.extractContainerLogs(ctx, session.ContainerID, step.Name)
+			d.extractContainerLogs(ctx, session.ContainerID, stepID)
 			if !succeeded {
-				d.appendContainerExitLog(ctx, session, step.Name)
+				d.appendContainerExitLog(ctx, session, stepID)
 			}
 			if d.logStore != nil && d.hostExec != nil && d.hostExec.HostRunID != "" {
-				subDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID, step.Name)
-				d.indexSubworkflowLogs(ctx, d.hostExec.HostRunID, subDir)
+				d.indexSubworkflowLogs(ctx, d.hostExec.HostRunID, stepID)
 			}
 		}
 
@@ -1129,9 +1278,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// on as if its branch held the run's work. succeeded = false also keeps
 		// the container, which still holds that work. Written after
 		// extractContainerLogs, which creates the step log.
-		if len(seedErrs) > 0 {
+		if len(refusals) > 0 {
 			succeeded = false
-			d.appendStepLog(step.Name, strings.Join(seedErrs, "\n"))
+			d.appendStepLog(stepID, strings.Join(refusals, "\n"))
 		}
 
 		// Note: CleanupAttempt is called by the deferred function above.
@@ -1139,7 +1288,15 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 
 	if succeeded {
 		if err := d.finishCall(ctx, step, targetName, targetWF); err != nil {
+			succeeded = false
 			return d.contractFailed(ctx, step, err), nil
+		}
+		if scope := stepScopeFrom(ctx); scope != nil && targetWF.Location == domain.LocationContainer {
+			if err := d.publishStepResult(ctx, scope, d.worktrees[slot]); err != nil {
+				succeeded = false // keeps the container
+				d.appendStepLog(step.Name, err.Error())
+				return domain.StepResult{Result: "fail"}, nil
+			}
 		}
 		return domain.StepResult{Result: "success"}, nil
 	}
@@ -1213,39 +1370,55 @@ func scopedRepoDir(projectDir, runID, repoName string) string {
 // child_branch:<repo> and child_repo_path:<repo> to the KV store so host-
 // workflow scripts can iterate the branches. Also writes a comma-separated
 // child_repos list and, for compatibility with single-repo / legacy scripts,
-// the bare child_branch key when exactly one worktree was prepared.
+// the bare child_branch key when exactly one worktree was prepared. Under a
+// step with `repos` the branches start at the step's seed and the keys wait for
+// publishStepResult.
 func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string, wf *domain.Workflow) error {
-	sel, err := d.attemptRepoSelection(ctx)
+	sel, err := d.repoSelectionFor(ctx)
 	if err != nil {
 		return err
 	}
 	repos := sel.Extract
 
-	branchSuffix := d.attemptID + "-" + wf.ContainerID()
+	branchSuffix := d.attemptID + "-" + d.containerIDFor(ctx, wf)
 	branchName := "cloche/" + branchSuffix
 
-	seed := d.pushSeedFor(wf, sel)
-	var prepared []repoWorktree
+	seed := d.seedFor(ctx, wf, sel)
+	scoped := stepScopeFrom(ctx) != nil
+	var prepared, created []repoWorktree
 	for _, r := range repos {
 		baseSHA := repoBaseSHA(seed, r)
 		if baseSHA == "" {
-			rollbackBranches(ctx, prepared)
+			rollbackBranches(ctx, created)
 			return fmt.Errorf("no seeded commit for repo %q at %s: could not resolve base SHA", r.Name, r.Path)
 		}
-		wt, prepErr := prepareExtractWorktreeFn(ctx, docker.PrepareOptions{
-			ProjectDir: r.Path,
-			BaseSHA:    baseSHA,
-			Branch:     branchName,
-		})
-		if prepErr != nil {
-			rollbackBranches(ctx, prepared)
-			return fmt.Errorf("preparing worktree for repo %q: %w", r.Name, prepErr)
+		// A park resume finds the branch its first dispatch made at this seed.
+		wt := docker.ExtractWorktree{Branch: branchName}
+		reused := scoped && gitIsAncestor(ctx, r.Path, baseSHA, "refs/heads/"+branchName)
+		if !reused {
+			var prepErr error
+			wt, prepErr = prepareExtractWorktreeFn(ctx, docker.PrepareOptions{
+				ProjectDir: r.Path,
+				BaseSHA:    baseSHA,
+				Branch:     branchName,
+			})
+			if prepErr != nil {
+				rollbackBranches(ctx, created)
+				return fmt.Errorf("preparing worktree for repo %q: %w", r.Name, prepErr)
+			}
+			log.Printf("daemon executor: created extract branch %s at %s in %s (repo=%q, no worktree)", wt.Branch, baseSHA, r.Path, r.Name)
 		}
-		log.Printf("daemon executor: created extract branch %s at %s in %s (repo=%q, no worktree)", wt.Branch, baseSHA, r.Path, r.Name)
-		prepared = append(prepared, repoWorktree{Repo: r, Worktree: wt, BaseSHA: baseSHA})
+		p := repoWorktree{Repo: r, Worktree: wt, BaseSHA: baseSHA, LandablePaths: sel.PathSet[r.Name]}
+		prepared = append(prepared, p)
+		if !reused {
+			created = append(created, p)
+		}
 	}
 	d.worktrees[key] = prepared
-	d.writeRepoBranchKV(ctx, prepared)
+	// Under `repos` the branches are published only on success.
+	if !scoped {
+		d.writeRepoBranchKV(ctx, prepared)
+	}
 	return nil
 }
 
@@ -1411,6 +1584,13 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	if d.pool == nil {
 		return domain.StepResult{}, fmt.Errorf("daemon executor: no container pool configured")
 	}
+	// A stopped wake-up starts no further agent: the engine walks a cancelled
+	// "ask" step's fail wire, which leads to "answered".
+	if d.haltDispatch != nil {
+		if err := d.haltDispatch.Err(); err != nil {
+			return domain.StepResult{}, fmt.Errorf("container step %q: run stopped: %w", step.Name, err)
+		}
+	}
 	if d.attemptID == "" {
 		return domain.StepResult{}, fmt.Errorf("daemon executor: attemptID not set for container step %q", step.Name)
 	}
@@ -1430,7 +1610,8 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	// The pool key holds the workflow's container ID and the image, so
 	// workflows sharing a container ID and image reuse one session within
 	// an attempt, and each image of a container ID gets its own container.
-	poolKey := containerPoolKey(d.attemptID, wf.ContainerID(), imageName)
+	containerID := d.containerIDFor(ctx, wf)
+	poolKey := containerPoolKey(d.poolAttempt(), containerID, imageName)
 	d.trackPoolKey(poolKey)
 
 	var hostRunID string
@@ -1454,7 +1635,8 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		GitHistory:     wf.ResolveGitHistory(),
 		// Start agent in session mode (no workflow file argument) so it
 		// connects to the daemon via gRPC and waits for ExecuteStep commands.
-		Cmd: []string{"cloche-agent"},
+		Cmd:    []string{"cloche-agent"},
+		Prompt: d.prompt,
 	}
 	if err := docker.ApplyProfile(&cfg, wf.Name, wf.Config); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
@@ -1481,12 +1663,13 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		// wake-up can resume the named session.
 		cfg.Volumes = append(cfg.Volumes, dra.VolumeName(d.projectDir, cfg.DRA)+":"+dra.SessionHome)
 	}
-	sel, selErr := d.attemptRepoSelection(ctx)
+	sel, selErr := d.repoSelectionFor(ctx)
 	if selErr != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, selErr)
 	}
 	cfg.ExcludePaths = sel.ExcludePaths()
 	cfg.CopyOnly = sel.CopyOnly()
+	cfg.SubsetScopes = sel.SubsetScopes()
 	cfg.RepoPaths = sel.NestedRepoPaths()
 	// /workspace is seeded by pushing the base commit; the project dir is the
 	// live root, read only for overrides and .clocheinclude.
@@ -1494,9 +1677,15 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	if err := d.pinBaseSeed(ctx); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
 	}
-	cfg.SeedPush = d.pushSeedFor(wf, sel)
-	if names := sel.CopyNames(); names != nil {
+	cfg.SeedPush = d.seedFor(ctx, wf, sel)
+	if cfg.SeedPush != nil {
+		cfg.SeedPush.Hidden = docker.SeedFilter(cfg)
+	}
+	if names := sel.EnvNames(); names != nil {
 		cfg.Env = append(cfg.Env, domain.ReposEnvVar+"="+strings.Join(names, ","))
+	}
+	if paths := sel.SubsetPaths(); len(paths) > 0 {
+		cfg.Env = append(cfg.Env, domain.SubsetPathsEnvVar+"="+strings.Join(paths, ","))
 	}
 	// Local-path modules outside the project are not in the copied project
 	// root; copy them in where ContainerDir expects them.
@@ -1531,7 +1720,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	}
 
 	var session *docker.ContainerSession
-	if d.parkedImage != "" && d.parkedContainerID == wf.ContainerID() && (d.parkedImageName == "" || d.parkedImageName == imageName) {
+	if d.parkedImage != "" && d.parkedContainerID == containerID && (d.parkedImageName == "" || d.parkedImageName == imageName) {
 		session, err = d.pool.StartFromImage(ctx, poolKey, d.parkedImage, cfg)
 		if err != nil {
 			return domain.StepResult{}, fmt.Errorf("daemon executor: starting parked container for step %q: %w", step.Name, err)
@@ -1554,13 +1743,13 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 
 	// A full-history workflow deepens a still-shallow workspace before its
 	// first step; shallow workflows skip this entirely.
-	if _, err := d.deepen.BeforeFirstStep(ctx, d.workspaceSlot(wf.ContainerID()), session.ContainerID, wf.ResolveGitHistory(), cfg.SeedPush); err != nil {
+	if _, err := d.deepen.BeforeFirstStep(ctx, d.workspaceSlot(containerID), session.ContainerID, wf.ResolveGitHistory(), cfg.SeedPush); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
 	}
 
 	// Hand the workspace over when this step runs in a different container
 	// of the same container ID than the previous step (an image switch).
-	switched, err := d.syncWorkspace(ctx, wf.ContainerID(), poolKey, session.ContainerID)
+	switched, err := d.syncWorkspace(ctx, containerID, poolKey, session.ContainerID)
 	if err != nil {
 		return domain.StepResult{}, fmt.Errorf("daemon executor: workspace sync before step %q: %w", step.Name, err)
 	}
@@ -1573,12 +1762,39 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	// An agent session does not follow a step into another container: a
 	// step that just switched containers starts a fresh session even when
 	// this executor resumes a previous conversation.
-	result, err := session.ExecuteStep(ctx, step, d.resumeMode && !switched)
+	// A copy: the call path is this call's alone, not the workflow's step's.
+	sent := *step
+	sent.Config = maps.Clone(step.Config)
+	sent.Config[domain.StepCallPathKey] = strings.Join(engine.CallPath(ctx), domain.CallPathSep)
+	// A DRA's "answered" step is told when its ask brought no answer.
+	if noAnswer, ok := sent.Config[dra.NoAnswerPromptKey]; ok && wf.Builtin && cfg.DRA != "" {
+		delete(sent.Config, dra.NoAnswerPromptKey)
+		if t, _ := engine.GetStepTrigger(ctx); t.PrevResult != "success" {
+			sent.Config["prompt"] = noAnswer
+		}
+	}
+	// A poll step's wait in the container does not count against enclosing
+	// workflow_name steps, as on the host (host.Executor.executePollStep). Its
+	// skip command is script time, so with one the pause waits for the agent
+	// to say it is polling.
+	var onPolling func()
+	if step.Type == domain.StepTypePoll {
+		resumeClocks := func() {}
+		defer func() { resumeClocks() }()
+		pause := func() { resumeClocks = engine.PauseClocks(ctx) }
+		if step.Config["skip"] == "" {
+			pause()
+		} else {
+			// Counted until then, so a poll step waiting beside this one
+			// does not pause the clocks over the skip command.
+			skipDone := sync.OnceFunc(engine.CountWork(ctx))
+			defer skipDone()
+			onPolling = func() { pause(); skipDone() }
+		}
+	}
+	result, err := session.ExecuteStep(ctx, &sent, d.resumeMode && !switched, onPolling)
 	if err != nil {
 		return result, err
-	}
-	if result.Result == domain.StepParked {
-		d.handleStepParked(ctx, session.ContainerID, poolKey, step.Name)
 	}
 	return result, nil
 }
@@ -1605,83 +1821,63 @@ func (d *DaemonExecutor) syncWorkspace(ctx context.Context, containerID, poolKey
 	return true, nil
 }
 
-// handleStepParked commits the parked container to an image tagged
-// cloche-park-<run-id>, stops and removes the (now-committed) container, and
-// records enough KV bookkeeping for a later resume to restart the exact
-// container workflow the parked step belongs to. Best-effort: errors are
-// logged, not returned — the step result is already "parked" and propagates
-// to the engine regardless of whether teardown succeeds.
-func (d *DaemonExecutor) handleStepParked(ctx context.Context, containerID, poolKey, stepName string) {
-	var hostRunID string
-	if d.hostExec != nil {
-		hostRunID = d.hostExec.HostRunID
-	}
-	if hostRunID == "" {
-		log.Printf("daemon executor: parked container %s has no host run id; cannot record resume bookkeeping", containerID)
-		return
-	}
-
-	tag := "cloche-park-" + hostRunID
-	if _, err := d.pool.CommitContainerAs(ctx, containerID, tag); err != nil {
-		log.Printf("daemon executor: failed to commit parked container %s: %v", containerID, err)
-	} else {
-		log.Printf("daemon executor: committed parked container %s to image %s", containerID, tag)
-	}
-
-	// Stop + remove the container now that its filesystem state is preserved
-	// in the image. succeeded=true here means "safe to remove", not "workflow
-	// succeeded" — CleanupAttempt also drops the pool's bookkeeping for
-	// poolKey so a later resume starts a fresh session from the image.
-	if err := d.pool.CleanupAttempt(ctx, poolKey, false, true); err != nil {
-		log.Printf("daemon executor: failed to clean up parked container %s: %v", containerID, err)
-	}
-	delete(d.sessionContainers, poolKey)
-
-	if d.store != nil && d.taskID != "" {
-		_, containerWFID, imageName := splitPoolKey(poolKey)
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkImage, tag)
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkContainerID, containerWFID)
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, kvParkImageName, imageName)
-		_ = d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "_help.park_inner_step", stepName)
-	}
-}
-
-// extractContainerLogs copies output log files from the container to the host
-// log directory. The container's full.log is written as <stepName>.log so the
-// host status handler (which reads <outputDir>/<step>.log on step completion)
-// can pick it up and append it to the host workflow's full.log. Individual
-// container step logs are placed in a <stepName>/ subdirectory.
-func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, stepName string) {
+// extractContainerLogs copies the output logs of the call made by stepID from
+// the container to the host log directory: the call's full.log becomes the
+// calling step's <step>.log, which the host status handler reads on step
+// completion and appends to the run's full.log, and the individual step logs
+// go in a <step>/ directory beside it.
+func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, stepID string) {
 	if d.pool == nil || d.taskID == "" || d.attemptID == "" {
 		return
 	}
-
-	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
-
-	// Extract container output to a step-specific subdirectory so individual
-	// container step logs (implement.log, test.log, etc.) are preserved
-	// without colliding with the host workflow's own log files.
-	subDir := filepath.Join(hostLogDir, stepName)
+	parentDir, name, ok := domain.StepLogDir(d.hostLogDir(), stepID)
+	if !ok {
+		log.Printf("daemon executor: step %q does not name a log directory", stepID)
+		return
+	}
+	subDir := filepath.Join(parentDir, name)
 	if err := os.MkdirAll(subDir, 0755); err != nil {
 		log.Printf("daemon executor: failed to create log subdir %s: %v", subDir, err)
 		return
 	}
 
-	if err := d.pool.CopyFrom(ctx, containerID, "/workspace/.cloche/output/.", subDir); err != nil {
+	tmp, err := os.MkdirTemp("", "cloche-output-*")
+	if err != nil {
 		log.Printf("daemon executor: failed to extract container logs: %v", err)
 		return
 	}
+	defer os.RemoveAll(tmp)
+	if err := d.pool.CopyFrom(ctx, containerID, "/workspace/.cloche/output/.", tmp); err != nil {
+		log.Printf("daemon executor: failed to extract container logs: %v", err)
+		return
+	}
+	// The container chose what it handed back.
+	if err := removeNonRegularFiles(tmp); err != nil {
+		log.Printf("daemon executor: not copying logs from unsafe output dir: %v", err)
+		return
+	}
 
-	// Copy the container's full.log as <stepName>.log in the host log dir.
-	// The host status handler reads this file on step completion and appends
-	// its content to the host workflow's full.log.
-	containerFullLog := filepath.Join(subDir, "full.log")
-	data, err := os.ReadFile(containerFullLog)
+	if err := logstream.FinishPendingCallLogs(tmp); err != nil {
+		log.Printf("daemon executor: finishing the logs of a running step: %v", err)
+	}
+
+	// The agent keeps a log tree per call, so calls sharing a container stay
+	// apart. An agent from an older image keeps none: take all its output.
+	src := tmp
+	calls := filepath.Join(tmp, domain.CallLogsDir)
+	if info, err := os.Stat(calls); err == nil && info.IsDir() {
+		src = filepath.Join(append([]string{calls}, strings.Split(stepID, domain.CallPathSep)...)...)
+	}
+	if err := host.CopyRegularFiles(src, subDir, true, domain.CallLogsDir); err != nil {
+		log.Printf("daemon executor: failed to copy container logs: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(src, "full.log"))
 	if err != nil {
 		log.Printf("daemon executor: no full.log in container output: %v", err)
 		return
 	}
-	stepLog := filepath.Join(hostLogDir, stepName+".log")
+	stepLog := subDir + ".log"
 	if err := os.WriteFile(stepLog, data, 0644); err != nil {
 		log.Printf("daemon executor: failed to write %s: %v", stepLog, err)
 	}
@@ -1691,29 +1887,29 @@ func (d *DaemonExecutor) extractContainerLogs(ctx context.Context, containerID, 
 // why the session's container exited on its own mid-step, with its last
 // output, if it did. extractContainerLogs has just written the agent's own
 // full.log there; an agent that crashed may not have logged the reason.
-func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *docker.ContainerSession, stepName string) {
+func (d *DaemonExecutor) appendContainerExitLog(ctx context.Context, session *docker.ContainerSession, stepID string) {
 	if d.taskID == "" || d.attemptID == "" {
 		return
 	}
 	if exitErr := d.pool.ExitErr(ctx, session); exitErr != nil {
-		d.appendStepLog(stepName, exitErr.Error())
+		d.appendStepLog(stepID, exitErr.Error())
 	}
 }
 
-// appendStepLog appends msg to <stepName>.log in the host log directory, which
+// appendStepLog appends msg to the step's log in the host log directory, which
 // the host runner appends to the run log on step completion.
-func (d *DaemonExecutor) appendStepLog(stepName, msg string) {
+func (d *DaemonExecutor) appendStepLog(stepID, msg string) {
 	if d.taskID == "" || d.attemptID == "" {
 		return
 	}
-	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
-	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
-		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
+	path, err := d.stepLogPath(stepID)
+	if err != nil {
+		log.Printf("daemon executor: step %q: %v", stepID, err)
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(hostLogDir, stepName+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		log.Printf("daemon executor: failed to open %s.log: %v", stepName, err)
+		log.Printf("daemon executor: failed to open %s: %v", path, err)
 		return
 	}
 	_, err = fmt.Fprintf(f, "\n%s\n", msg)
@@ -1721,64 +1917,71 @@ func (d *DaemonExecutor) appendStepLog(stepName, msg string) {
 		err = cerr
 	}
 	if err != nil {
-		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
+		log.Printf("daemon executor: failed to write %s: %v", path, err)
 	}
 }
 
 // writeSessionErrLog writes why a container sub-workflow got no agent session
-// (see sessionErrs) to <stepName>.log in the host log directory, which the
-// host runner appends to the run log on step completion. Without it the
+// (see sessionErrs) to the calling step's log in the host log directory, which
+// the host runner appends to the run log on step completion. Without it the
 // container's last output only reached the daemon's own log.
-func (d *DaemonExecutor) writeSessionErrLog(poolKey, stepName string) {
+func (d *DaemonExecutor) writeSessionErrLog(poolKey, stepID string) {
 	sessErr := d.sessionErrs[poolKey]
 	if sessErr == nil || d.taskID == "" || d.attemptID == "" {
 		return
 	}
-	hostLogDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
-	if err := os.MkdirAll(hostLogDir, 0755); err != nil {
-		log.Printf("daemon executor: failed to create log dir %s: %v", hostLogDir, err)
-		return
+	path, err := d.stepLogPath(stepID)
+	if err == nil {
+		err = os.WriteFile(path, []byte("container did not start an agent: "+sessErr.Error()+"\n"), 0644)
 	}
-	msg := "container did not start an agent: " + sessErr.Error() + "\n"
-	if err := os.WriteFile(filepath.Join(hostLogDir, stepName+".log"), []byte(msg), 0644); err != nil {
-		log.Printf("daemon executor: failed to write %s.log: %v", stepName, err)
+	if err != nil {
+		log.Printf("daemon executor: step %q: writing step log: %v", stepID, err)
 	}
 }
 
-// indexSubworkflowLogs scans the sub-workflow log directory (e.g. develop/) and
-// registers each .log file in the log_files table under hostRunID so the web UI
-// can serve individual container step logs (implement, compile, test, etc.).
-func (d *DaemonExecutor) indexSubworkflowLogs(ctx context.Context, hostRunID, subDir string) {
-	entries, err := os.ReadDir(subDir)
-	if err != nil {
-		log.Printf("daemon executor: failed to read subdir %s for log indexing: %v", subDir, err)
+// indexSubworkflowLogs registers each .log file of the call made by stepID in
+// the log_files table under hostRunID, named by call path, so the web UI and
+// `cloche logs` can serve individual steps' logs.
+func (d *DaemonExecutor) indexSubworkflowLogs(ctx context.Context, hostRunID, stepID string) {
+	parentDir, name, ok := domain.StepLogDir(d.hostLogDir(), stepID)
+	if !ok {
 		return
 	}
-
+	subDir := filepath.Join(parentDir, name)
 	now := time.Now()
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	err := filepath.WalkDir(subDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
 		}
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".log") {
-			continue
+		file := entry.Name()
+		if !strings.HasSuffix(file, ".log") || !entry.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(subDir, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		prefix := stepID
+		if rel != "." {
+			prefix += domain.CallPathSep + strings.ReplaceAll(filepath.ToSlash(rel), "/", domain.CallPathSep)
 		}
 
 		var fileType, stepName string
-		base := strings.TrimSuffix(name, ".log")
-
+		base := strings.TrimSuffix(file, ".log")
 		switch {
-		case name == "full.log":
+		case file == "full.log":
+			if rel != "." {
+				return nil
+			}
 			fileType = "full"
-		case name == "container.log":
-			continue
-		case strings.HasPrefix(name, "llm-"):
+		case file == "container.log":
+			return nil
+		case strings.HasPrefix(file, "llm-"):
 			fileType = "llm"
-			stepName = strings.TrimPrefix(base, "llm-")
+			stepName = prefix + domain.CallPathSep + strings.TrimPrefix(base, "llm-")
 		default:
 			fileType = "script"
-			stepName = base
+			stepName = prefix + domain.CallPathSep + base
 		}
 
 		info, _ := entry.Info()
@@ -1791,29 +1994,36 @@ func (d *DaemonExecutor) indexSubworkflowLogs(ctx context.Context, hostRunID, su
 			RunID:     hostRunID,
 			StepName:  stepName,
 			FileType:  fileType,
-			FilePath:  filepath.Join(subDir, name),
+			FilePath:  path,
 			FileSize:  fileSize,
 			CreatedAt: now,
 		}
 		if err := d.logStore.SaveLogFile(ctx, logEntry); err != nil {
-			log.Printf("daemon executor: failed to index log file %s for run %s: %v", name, hostRunID, err)
+			log.Printf("daemon executor: failed to index log file %s for run %s: %v", file, hostRunID, err)
 		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("daemon executor: failed to read %s for log indexing: %v", subDir, err)
 	}
 }
 
 // aggregateHostSubWorkflowLogs concatenates the log files written by a host
-// sub-workflow's individual steps into a single file named <workflowStepName>.log
-// in the shared output directory. This file is then picked up by the outer
+// sub-workflow's individual steps (in the calling step's own directory) into
+// the calling step's log beside it. This file is then picked up by the outer
 // hostStatusHandler.OnStepComplete so the sub-workflow's content is included
 // in the parent run's full.log.
-func (d *DaemonExecutor) aggregateHostSubWorkflowLogs(workflowStepName string, run *domain.Run) {
+func (d *DaemonExecutor) aggregateHostSubWorkflowLogs(stepID string, run *domain.Run) {
 	if d.taskID == "" || d.attemptID == "" || run == nil {
 		return
 	}
-	outputDir := filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
+	parentDir, name, ok := domain.StepLogDir(d.hostLogDir(), stepID)
+	if !ok {
+		return
+	}
 	var sb strings.Builder
 	for _, exec := range run.StepExecutions {
-		logPath := filepath.Join(outputDir, exec.StepName+".log")
+		logPath := filepath.Join(parentDir, name, exec.StepName+".log")
 		data, err := os.ReadFile(logPath)
 		if err != nil || len(data) == 0 {
 			continue
@@ -1823,9 +2033,9 @@ func (d *DaemonExecutor) aggregateHostSubWorkflowLogs(workflowStepName string, r
 	if sb.Len() == 0 {
 		return
 	}
-	aggregatedPath := filepath.Join(outputDir, workflowStepName+".log")
+	aggregatedPath := filepath.Join(parentDir, name+".log")
 	if err := os.WriteFile(aggregatedPath, []byte(sb.String()), 0644); err != nil {
-		log.Printf("daemon executor: failed to write aggregated log for %s: %v", workflowStepName, err)
+		log.Printf("daemon executor: failed to write aggregated log for %s: %v", stepID, err)
 	}
 }
 
@@ -1840,13 +2050,19 @@ type innerHostStatusHandler struct {
 	logBroadcast *logstream.Broadcaster
 	captures     ports.CaptureStore
 	hostRunID    string
-	outputDir    string
+	outputDir    string   // the attempt's log directory
+	calls        []string // the call path of the sub-workflow's steps
+}
+
+// stepID is the identity step is recorded under (see domain.CallPathSep).
+func (h *innerHostStatusHandler) stepID(step *domain.Step) string {
+	return domain.QualifiedStepName(h.calls, step.Name)
 }
 
 func (h *innerHostStatusHandler) OnStepStart(_ *domain.Run, step *domain.Step) {
 	if h.captures != nil {
 		_ = h.captures.SaveCapture(context.Background(), h.hostRunID, &domain.StepExecution{
-			StepName:  step.Name,
+			StepName:  h.stepID(step),
 			StartedAt: time.Now(),
 		})
 	}
@@ -1856,8 +2072,8 @@ func (h *innerHostStatusHandler) OnStepStart(_ *domain.Run, step *domain.Step) {
 	h.logBroadcast.Publish(h.hostRunID, logstream.LogLine{
 		Timestamp: time.Now().Format(time.RFC3339),
 		Type:      "status",
-		Content:   "step_started: " + step.Name,
-		StepName:  step.Name,
+		Content:   "step_started: " + h.stepID(step),
+		StepName:  h.stepID(step),
 		RunID:     h.hostRunID,
 	})
 }
@@ -1866,7 +2082,7 @@ func (h *innerHostStatusHandler) OnStepComplete(_ *domain.Run, step *domain.Step
 	now := time.Now()
 	if h.captures != nil {
 		_ = h.captures.SaveCapture(context.Background(), h.hostRunID, &domain.StepExecution{
-			StepName:    step.Name,
+			StepName:    h.stepID(step),
 			Result:      result,
 			CompletedAt: now,
 			Usage:       usage,
@@ -1875,21 +2091,21 @@ func (h *innerHostStatusHandler) OnStepComplete(_ *domain.Run, step *domain.Step
 	if h.logBroadcast == nil {
 		return
 	}
-	logPath := filepath.Join(h.outputDir, step.Name+".log")
+	logPath := filepath.Join(append(append([]string{h.outputDir}, h.calls...), step.Name+".log")...)
 	if data, err := os.ReadFile(logPath); err == nil && len(data) > 0 {
 		h.logBroadcast.Publish(h.hostRunID, logstream.LogLine{
 			Timestamp: now.Format(time.RFC3339),
 			Type:      "script",
 			Content:   string(data),
-			StepName:  step.Name,
+			StepName:  h.stepID(step),
 			RunID:     h.hostRunID,
 		})
 	}
 	h.logBroadcast.Publish(h.hostRunID, logstream.LogLine{
 		Timestamp: now.Format(time.RFC3339),
 		Type:      "status",
-		Content:   "step_completed: " + step.Name + " -> " + result,
-		StepName:  step.Name,
+		Content:   "step_completed: " + h.stepID(step) + " -> " + result,
+		StepName:  h.stepID(step),
 		RunID:     h.hostRunID,
 	})
 }
@@ -1901,8 +2117,8 @@ func (h *innerHostStatusHandler) OnStepSkipped(_ *domain.Run, step *domain.Step,
 	h.logBroadcast.Publish(h.hostRunID, logstream.LogLine{
 		Timestamp: time.Now().Format(time.RFC3339),
 		Type:      "status",
-		Content:   "step_skipped: " + step.Name + " -> " + wire,
-		StepName:  step.Name,
+		Content:   "step_skipped: " + h.stepID(step) + " -> " + wire,
+		StepName:  h.stepID(step),
 		RunID:     h.hostRunID,
 	})
 }

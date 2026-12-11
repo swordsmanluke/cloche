@@ -65,6 +65,7 @@ func RunSignalHandler(ctx context.Context, runner *Runner, projectDir string, si
 	// is the only place it shows.
 	r := *runner
 	r.KVTaskID, r.KVAttemptID = kvTask, kvAttempt
+	ctx = withRootEnv(ctx, projectDir, signal.WorkflowName)
 	result, err := r.RunWorkflowDef(ctx, projectDir, wf, domain.GenerateRunID(signal.WorkflowName, kvAttempt))
 	if result != nil && result.tmpOutputDir != "" {
 		defer os.RemoveAll(result.tmpOutputDir)

@@ -173,9 +173,14 @@ func TestFrameFor(t *testing.T) {
 	assert.Len(t, nilReg.FrameFor(wf, step).Scopes, 2)
 }
 
+var (
+	qaSlots   = []string{"ask", "await-answer", "read-answer"}
+	taskSlots = []string{"list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"}
+)
+
 func groupResolver() *module.Resolver {
-	mod := func(name string, exports ...string) *module.Module {
-		m := &module.Module{Manifest: module.Manifest{Name: name, Exports: exports}, Workflows: map[string]*domain.Workflow{}}
+	mod := func(name, iface string, exports ...string) *module.Module {
+		m := &module.Module{Manifest: module.Manifest{Name: name, Interface: iface, Exports: exports}, Workflows: map[string]*domain.Workflow{}}
 		for _, e := range exports {
 			m.Workflows[e] = wfn(e, name)
 		}
@@ -183,20 +188,20 @@ func groupResolver() *module.Resolver {
 	}
 	return &module.Resolver{
 		Registry: &module.Registry{Modules: map[string]*module.Module{
-			"saga":  mod("saga", "ask", "await-answer", "read-answer"),
-			"other": mod("other", "ask"),
-			"beads": mod("beads", "list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"),
+			"saga":  mod("saga", "qa", qaSlots...),
+			"other": mod("other", "", "ask"),
+			"beads": mod("beads", "tasks", taskSlots...),
 		}},
 		Project: map[string]*domain.Workflow{"some-wf": wfn("some-wf", "")},
 	}
 }
 
-func TestResolveSlot_GroupBind(t *testing.T) {
+func TestResolveSlot_InterfaceBind(t *testing.T) {
 	r := groupResolver()
 	env := map[string]string{"P": "x"}
 	stack := module.CallStack{fr("main", sc(module.ScopeWorkflow, "",
-		domain.Bind{Slot: "qa", Target: "saga", Group: true, Env: env}))}
-	for _, slot := range domain.BindGroups["qa"] {
+		domain.Bind{Slot: "qa", Target: "saga", Env: env}))}
+	for _, slot := range qaSlots {
 		got, err := r.ResolveSlot(stack, slot)
 		require.NoError(t, err, slot)
 		assert.Equal(t, "saga", got.Workflow.Module)
@@ -207,15 +212,15 @@ func TestResolveSlot_GroupBind(t *testing.T) {
 	assert.ErrorIs(t, err, module.ErrSlotNotFound)
 }
 
-func TestResolveSlot_GroupEqualsSixLines(t *testing.T) {
+func TestResolveSlot_InterfaceEqualsSixLines(t *testing.T) {
 	r := groupResolver()
-	group := module.CallStack{fr("main", sc(module.ScopeFile, "", domain.Bind{Slot: "tasks", Target: "beads", Group: true}))}
+	group := module.CallStack{fr("main", sc(module.ScopeFile, "", domain.Bind{Slot: "tasks", Target: "beads"}))}
 	var six []domain.Bind
-	for _, s := range domain.BindGroups["tasks"] {
+	for _, s := range taskSlots {
 		six = append(six, bind(s, "beads", false))
 	}
 	lines := module.CallStack{fr("main", sc(module.ScopeFile, "", six...))}
-	for _, s := range domain.BindGroups["tasks"] {
+	for _, s := range taskSlots {
 		a, err := r.ResolveSlot(group, s)
 		require.NoError(t, err)
 		b, err := r.ResolveSlot(lines, s)
@@ -224,11 +229,11 @@ func TestResolveSlot_GroupEqualsSixLines(t *testing.T) {
 	}
 }
 
-func TestResolveSlot_PerSlotBeatsGroupInSameScope(t *testing.T) {
+func TestResolveSlot_PerSlotBeatsInterfaceInSameScope(t *testing.T) {
 	r := groupResolver()
-	// Order must not matter: the group bind comes last here.
+	// Order must not matter: the interface bind comes last here.
 	stack := module.CallStack{fr("main", sc(module.ScopeWorkflow, "",
-		bind("ask", "other", false), domain.Bind{Slot: "qa", Target: "saga", Group: true}))}
+		bind("ask", "other", false), domain.Bind{Slot: "qa", Target: "saga"}))}
 	got, err := r.ResolveSlot(stack, "ask")
 	require.NoError(t, err)
 	assert.Equal(t, "other", got.Workflow.Module)
@@ -237,25 +242,42 @@ func TestResolveSlot_PerSlotBeatsGroupInSameScope(t *testing.T) {
 	assert.Equal(t, "saga", got.Workflow.Module)
 }
 
-func TestResolveSlot_InnerGroupBeatsOuterPerSlot(t *testing.T) {
+func TestResolveSlot_InnerInterfaceBeatsOuterPerSlot(t *testing.T) {
 	r := groupResolver()
 	stack := module.CallStack{fr("main",
-		sc(module.ScopeStep, "", domain.Bind{Slot: "qa", Target: "saga", Group: true}),
+		sc(module.ScopeStep, "", domain.Bind{Slot: "qa", Target: "saga"}),
 		sc(module.ScopeFile, "", bind("ask", "other", false)))}
 	got, err := r.ResolveSlot(stack, "ask")
 	require.NoError(t, err)
 	assert.Equal(t, "saga", got.Workflow.Module)
 }
 
-func TestResolveSlot_GroupBindErrors(t *testing.T) {
+func TestResolveSlot_InterfaceBindErrors(t *testing.T) {
 	r := groupResolver()
-	st := func(target string) module.CallStack {
-		return module.CallStack{fr("main", sc(module.ScopeWorkflow, "", domain.Bind{Slot: "qa", Target: target, Group: true}))}
+	st := func(slot, target string) module.CallStack {
+		return module.CallStack{fr("main", sc(module.ScopeWorkflow, "", bind(slot, target, false)))}
 	}
-	_, err := r.ResolveSlot(st("some-wf"), "ask")
-	assert.ErrorContains(t, err, "must be an installed module")
-	_, err = r.ResolveSlot(st("saga:ask"), "ask")
-	assert.ErrorContains(t, err, "must be a module name")
-	_, err = r.ResolveSlot(st("other"), "await-answer")
-	assert.ErrorContains(t, err, "does not export")
+	var undeclared *module.UndeclaredInterfaceError
+	// "other" has no interface line; "beads" declares another one.
+	_, err := r.ResolveSlot(st("qa", "other"), "ask")
+	require.ErrorAs(t, err, &undeclared)
+	assert.ErrorContains(t, err, "update the module")
+	_, err = r.ResolveSlot(st("qa", "beads"), "list-tasks")
+	require.ErrorAs(t, err, &undeclared)
+	assert.ErrorContains(t, err, `does not declare interface "qa" (it declares "tasks")`)
+	// An interface bind covers its module's exports only.
+	_, err = r.ResolveSlot(st("tasks", "beads"), "ask")
+	assert.ErrorIs(t, err, module.ErrSlotNotFound)
+}
+
+// A bind lacking its declaration is an error only when nothing else covers the
+// slot: it does not override an outer bind that works.
+func TestResolveSlot_UndeclaredDoesNotHideAWorkingBind(t *testing.T) {
+	r := groupResolver()
+	stack := module.CallStack{fr("main",
+		sc(module.ScopeStep, "", bind("qa", "other", false)),
+		sc(module.ScopeFile, "", bind("qa", "saga", false)))}
+	got, err := r.ResolveSlot(stack, "ask")
+	require.NoError(t, err)
+	assert.Equal(t, "saga", got.Workflow.Module)
 }

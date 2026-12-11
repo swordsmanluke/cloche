@@ -127,6 +127,10 @@ func cmdDoctor(args []string) {
 		}
 		if r, ok := dr.checkDRAImage(); ok {
 			results = append(results, r)
+			// A missing image has nothing to probe.
+			if r.status != checkFail {
+				results = append(results, dr.checkDRAImageGit())
+			}
 		}
 		if r, ok := dr.checkDRAHTTPReach(resolveHTTPAddr()); ok {
 			results = append(results, r)
@@ -141,6 +145,7 @@ func cmdDoctor(args []string) {
 		// Only check the agent binary if the image build succeeded.
 		if imageResult.status != checkFail {
 			results = append(results, dr.checkAgentBinary())
+			results = append(results, dr.checkImageGit())
 		}
 	}
 
@@ -286,6 +291,23 @@ func (dr *doctorRunner) checkDRAImage() (checkResult, bool) {
 	return checkResult{label: label, status: checkOK, detail: docker.DRAImage}, true
 }
 
+// checkDRAImageGit runs the image git probe in cloche-dra:latest: an image
+// built before git was added (CLOCHE-A366) exists but cannot be seeded. The
+// caller has already established that a DRA is in use and the image is there.
+func (dr *doctorRunner) checkDRAImageGit() checkResult {
+	ctx, cancel := context.WithTimeout(context.Background(), dr.timeout)
+	defer cancel()
+	out, runErr := runImageGitProbe(ctx, docker.DRAImage)
+	r := imageGitResult("Checking DRA image git", docker.DRAImage, out, runErr)
+	if r.status == checkFail {
+		r.remediation = "A DRA container's workspace is seeded by a git push, and " + docker.DRAImage + " has no usable git\n" +
+			"(an image built before git was added to it, for one).\n" +
+			"Rebuild it with: make docker-dra\n" +
+			"Probe output:\n" + probeTail(out)
+	}
+	return r
+}
+
 // checkDRAHTTPReach warns when a project uses the "dra" container profile but
 // the daemon's HTTP listener (the DRA API behind `cloche tasks ...`) cannot be
 // reached from a DRA container: it is disabled, or bound to loopback only. The
@@ -367,13 +389,41 @@ func (dr *doctorRunner) checkDaemon() checkResult {
 	}
 }
 
-// checkAuth verifies that agent authentication credentials are present.
-// This is a soft check (warning, not fatal) since auth mechanisms vary by agent.
+// checkAuth verifies that Claude Code can authenticate inside containers.
+// Containers do not receive the host's ~/.claude: the image carries
+// CLAUDE_CODE_OAUTH_TOKEN, baked from .cloche/credentials/claude.env by
+// setup-credentials.sh (create the token with `claude setup-token`). This is a
+// soft check (warning, not fatal) since auth mechanisms vary by agent.
 func (dr *doctorRunner) checkAuth() checkResult {
 	label := "Checking agent auth"
+	path := filepath.Join(dr.projectDir, ".cloche", "credentials", "claude.env")
 
-	// Check ANTHROPIC_API_KEY env var first.
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
+	if data, err := os.ReadFile(path); err == nil {
+		if !regexp.MustCompile(`(?m)^\s*(export\s+)?CLAUDE_CODE_OAUTH_TOKEN=\S`).Match(data) {
+			return checkResult{
+				label:       label,
+				status:      checkWarning,
+				detail:      ".cloche/credentials/claude.env has no CLAUDE_CODE_OAUTH_TOKEN",
+				remediation: "Add a line CLAUDE_CODE_OAUTH_TOKEN=<token> (from `claude setup-token`), then rebuild the image.",
+			}
+		}
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
+			return checkResult{
+				label:       label,
+				status:      checkWarning,
+				detail:      fmt.Sprintf(".cloche/credentials/claude.env is mode %o, readable by others", info.Mode().Perm()),
+				remediation: "chmod 600 .cloche/credentials/claude.env",
+			}
+		}
+		return checkResult{
+			label:  label,
+			status: checkOK,
+			detail: "claude.env token present (baked into the image: rebuild it after changing the token)",
+		}
+	}
+
+	// Still forwarded into containers by the daemon.
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
 		return checkResult{
 			label:  label,
 			status: checkOK,
@@ -381,38 +431,12 @@ func (dr *doctorRunner) checkAuth() checkResult {
 		}
 	}
 
-	// Check for Claude Code session data in ~/.claude/
-	home, err := os.UserHomeDir()
-	if err == nil {
-		claudeDir := filepath.Join(home, ".claude")
-		if info, err := os.Stat(claudeDir); err == nil && info.IsDir() {
-			// Check for any session-related files.
-			entries, _ := os.ReadDir(claudeDir)
-			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), ".json") || e.Name() == "credentials" || e.Name() == "session" {
-					return checkResult{
-						label:  label,
-						status: checkOK,
-						detail: "~/.claude/ session data found",
-					}
-				}
-			}
-			// Directory exists but no session files.
-			if len(entries) > 0 {
-				return checkResult{
-					label:  label,
-					status: checkOK,
-					detail: "~/.claude/ directory found",
-				}
-			}
-		}
-	}
-
 	return checkResult{
 		label:  label,
 		status: checkWarning,
-		detail: "no credentials found",
-		remediation: "Set ANTHROPIC_API_KEY for API key auth, or run 'claude' to authenticate interactively.\n" +
+		detail: "no .cloche/credentials/claude.env and no ANTHROPIC_API_KEY",
+		remediation: "Run `claude setup-token` and put CLAUDE_CODE_OAUTH_TOKEN=<token> in .cloche/credentials/claude.env, then rebuild the image.\n" +
+			"The host's ~/.claude is no longer copied into containers.\n" +
 			"If using a different agent, ensure its credentials are configured.",
 	}
 }
@@ -547,6 +571,15 @@ func (dr *doctorRunner) checkProjectConfig() checkResult {
 			status:      checkFail,
 			detail:      err.Error(),
 			remediation: "Fix the parse error in .cloche/config.toml",
+		}
+	}
+
+	if errs := componentConfigErrors(cfg, dr.projectDir); len(errs) > 0 {
+		return checkResult{
+			label:       label,
+			status:      checkFail,
+			detail:      strings.Join(errs, "; "),
+			remediation: strings.Join(errs, "\n"),
 		}
 	}
 
@@ -828,7 +861,7 @@ func (dr *doctorRunner) checkAgentBinary() checkResult {
 	}
 }
 
-// checkModules verifies that each installed module's required binaries are
+// checkModules verifies that each loaded module's required binaries are
 // on PATH (a failure) and its credentials are set (a warning).
 func (dr *doctorRunner) checkModules() []checkResult {
 	reg, err := module.Load(dr.projectDir)
@@ -836,6 +869,14 @@ func (dr *doctorRunner) checkModules() []checkResult {
 		return []checkResult{{label: "Checking modules", status: checkFail, detail: err.Error(), remediation: err.Error()}}
 	}
 	var results []checkResult
+	for _, name := range reg.UninstalledBlocks() {
+		results = append(results, checkResult{
+			label:       fmt.Sprintf("Checking module %s", name),
+			status:      checkFail,
+			detail:      module.UninstalledBlock(name),
+			remediation: "Install it with `cloche module add`, or delete the block",
+		})
+	}
 	for _, name := range reg.Names() {
 		m := reg.Modules[name]
 		label := fmt.Sprintf("Checking module %s", name)
@@ -895,4 +936,57 @@ func warningResult(label string, warns []string) checkResult {
 		detail:      strings.Join(warns, "; "),
 		remediation: strings.Join(warns, "\n"),
 	}
+}
+
+// runImageGitProbe runs the probe in a throwaway container of image. A
+// variable so tests can fake an image.
+var runImageGitProbe = func(ctx context.Context, image string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "sh", image, "-c", docker.ImageGitProbeScript)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// checkImageGit verifies the project image's git can receive the filtered seed
+// (cone sparse checkout, sparse:oid filters, promisor packs; git 2.27 or newer).
+func (dr *doctorRunner) checkImageGit() checkResult {
+	label := "Checking image git (sparse checkout)"
+	cfg, err := config.Load(dr.projectDir)
+	if err != nil {
+		return checkResult{label: label, status: checkFail, detail: "cannot load config: " + err.Error()}
+	}
+	image := cfg.Daemon.Image
+	if image == "" {
+		image = strings.ToLower(filepath.Base(dr.projectDir)) + "-cloche-agent:latest"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dr.timeout)
+	defer cancel()
+	out, runErr := runImageGitProbe(ctx, image)
+	return imageGitResult(label, image, out, runErr)
+}
+
+func imageGitResult(label, image, out string, runErr error) checkResult {
+	missing := docker.ImageGitMissing(out, runErr)
+	if len(missing) == 0 {
+		return checkResult{label: label, status: checkOK, detail: image}
+	}
+	return checkResult{
+		label:  label,
+		status: checkFail,
+		detail: "the image's git does not support " + strings.Join(missing, ", "),
+		remediation: "A run that hides paths (a trimmed wrapper root, a component run) seeds the container with a filtered pack,\n" +
+			"which needs git 2.27 or newer in " + image + " (cone sparse checkout and --filter=sparse:oid).\n" +
+			"Install a newer git in the image (a Debian 12 / Ubuntu 22.04 base has one).\n" +
+			"Probe output:\n" + probeTail(out),
+	}
+}
+
+// probeTail is the end of the git probe's output, for a remediation message.
+func probeTail(out string) string {
+	logs := strings.TrimSpace(out)
+	if len(logs) > 800 {
+		logs = logs[len(logs)-800:]
+	}
+	return logs
 }

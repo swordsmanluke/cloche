@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,19 +49,32 @@ func TestDeepenWorkspace_AttachesHistoryAndKeepsWork(t *testing.T) {
 	git(t, root, "fsck", "--strict")
 }
 
-func TestDeepenWorkspace_SeedCommitAttachesThroughItsParents(t *testing.T) {
+func TestDeepenWorkspace_FilteredHistoryNeverSendsHiddenBlobs(t *testing.T) {
 	repo, tip := seedRepo(t)
-	filter := func(rel string) bool { return rel == "a.txt" }
+	// Cone mode cannot hide a root file, so the hidden path is a directory.
+	filter := func(rel string) bool { return strings.HasPrefix(rel, "sec/") }
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "sec"), 0o755))
+	// An older commit holds a secret the tip no longer has.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "sec", "old.txt"), []byte("old secret"), 0o644))
+	git(t, repo, "add", "sec")
+	git(t, repo, "commit", "-q", "-m", "old secret")
+	oldBlob := git(t, repo, "rev-parse", "HEAD:sec/old.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "sec", "s.txt"), []byte("s0"), 0o644))
+	git(t, repo, "add", "sec")
+	git(t, repo, "rm", "-q", "sec/old.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "sec", "s.txt"), []byte("s"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "keep.txt"), []byte("k"), 0o644))
-	git(t, repo, "add", "keep.txt")
+	git(t, repo, "add", "keep.txt", "sec")
 	git(t, repo, "commit", "-q", "-m", "four")
 	tip = git(t, repo, "rev-parse", "HEAD")
 	tr, root := seededWorkspace(t, repo, tip, filter)
-	assert.NoFileExists(t, filepath.Join(root, "a.txt"))
+	assert.NoFileExists(t, filepath.Join(root, "sec", "s.txt"))
 
-	require.NoError(t, DeepenWorkspace(context.Background(), tr, ports.PushSeed{RepoDir: repo, BaseSHA: tip}))
-	assert.Equal(t, "4", git(t, root, "rev-list", "--count", "HEAD"))
-	assert.NoFileExists(t, filepath.Join(root, "a.txt"), "the tip checkout still hides the excluded path")
+	require.NoError(t, DeepenWorkspace(context.Background(), tr, ports.PushSeed{RepoDir: repo, BaseSHA: tip, Hidden: filter}))
+	assert.Equal(t, "5", git(t, root, "rev-list", "--count", "HEAD"))
+	_, err := exec.Command("git", "-C", root, "cat-file", "-e", oldBlob).CombinedOutput()
+	assert.Error(t, err, "a hidden blob of an older commit must not reach the container")
+	assert.NoFileExists(t, filepath.Join(root, "sec", "s.txt"), "the tip checkout still hides the excluded path")
 	git(t, root, "fsck", "--strict")
 }
 

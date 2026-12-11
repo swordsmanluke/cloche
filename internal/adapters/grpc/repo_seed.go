@@ -87,8 +87,8 @@ func childRepoSeeds(projectDir string) ([]ChildRepoSeed, error) {
 }
 
 // applyBaseBranch moves the repositories a --base run selects (repos by name,
-// all configured when empty) from their captured HEAD to the tip of branch.
-// The others, a project root that is not selected included, keep HEAD. See
+// all configured when empty) and their depends_on from their captured HEAD to
+// the tip of branch. A project root that is not among them keeps HEAD. See
 // host.ResolveBaseBranch for how the branch is resolved. children is not
 // modified.
 func applyBaseBranch(projectDir, branch string, repos []string, root RepoSeed, children []ChildRepoSeed) (RepoSeed, []ChildRepoSeed, error) {
@@ -122,15 +122,16 @@ func applyRunBase(projectDir, branch string, repos []string, root RepoSeed, chil
 }
 
 // applyDefaultBase is applyBaseBranch for a run with no base branch: each
-// selected repository that has a local default branch (main) moves to its tip.
+// selected or depended-on repository that has a local default branch (main) moves to its tip.
 // A repository without one keeps its captured HEAD, and one captured on main
 // keeps the commit captured then, whatever lands on main later in the run.
 // children is not modified.
 func applyDefaultBase(projectDir string, repos []string, root RepoSeed, children []ChildRepoSeed) (RepoSeed, []ChildRepoSeed, error) {
-	selected, err := selectedRepos(projectDir, repos)
+	sel, err := repoSelection(projectDir, repos)
 	if err != nil {
 		return RepoSeed{}, nil, err
 	}
+	selected := sel.Seeded()
 	children = slices.Clone(children)
 	captured := map[string]string{"": root.Branch}
 	for _, c := range children {
@@ -172,15 +173,19 @@ func applyDefaultBase(projectDir string, repos []string, root RepoSeed, children
 // selectedRepos returns the repositories an attempt that selected repos lands
 // results in. An unreadable config counts as no [[repositories]].
 func selectedRepos(projectDir string, repos []string) ([]resolvedRepo, error) {
-	cfg, err := config.Load(projectDir)
-	if err != nil {
-		cfg = nil
-	}
-	sel, err := cfg.SelectRepositories(projectDir, repos)
+	sel, err := repoSelection(projectDir, repos)
 	if err != nil {
 		return nil, err
 	}
 	return sel.Extract, nil
+}
+
+func repoSelection(projectDir string, repos []string) (*config.RepoSelection, error) {
+	cfg, err := config.Load(projectDir)
+	if err != nil {
+		cfg = nil
+	}
+	return cfg.SelectRepositories(projectDir, repos)
 }
 
 func hasDotGit(dir string) bool {

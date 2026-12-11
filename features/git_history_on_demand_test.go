@@ -3,6 +3,7 @@ package features_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,10 @@ type localTransport struct {
 }
 
 func (l *localTransport) Exec(ctx context.Context, user string, argv ...string) ([]byte, error) {
+	return l.ExecStdin(ctx, user, nil, argv...)
+}
+
+func (l *localTransport) ExecStdin(ctx context.Context, user string, stdin io.Reader, argv ...string) ([]byte, error) {
 	if user == "root" {
 		return nil, nil // chown/rm -rf of root-owned paths: nothing to do locally
 	}
@@ -32,7 +37,9 @@ func (l *localTransport) Exec(ctx context.Context, user string, argv ...string) 
 	for i, a := range argv {
 		mapped[i] = strings.Replace(a, "/workspace", l.root, 1)
 	}
-	return exec.CommandContext(ctx, mapped[0], mapped[1:]...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, mapped[0], mapped[1:]...)
+	cmd.Stdin = stdin
+	return cmd.CombinedOutput()
 }
 
 func (l *localTransport) PushURL(dir string) string {
@@ -59,7 +66,7 @@ type deepenWorld struct {
 	commits  []string
 	culprit  string // the commit that broke bug.txt
 	other    string // another run's commit in the same object store
-	hidden   bool   // base is delivered as a seed commit hiding secret.txt
+	hidden   bool   // base is delivered as a seed commit hiding secret/
 	dir      string // the workspace
 	tr       *localTransport
 	slot     string
@@ -93,7 +100,7 @@ func (w *deepenWorld) git(dir string, args ...string) (string, error) {
 
 // project makes a host repository with five commits; bug.txt says "good" until
 // the third commit breaks it. otherRun adds a commit of another run in the same
-// object store; seedCommit hides secret.txt so the base arrives as a seed commit.
+// object store; seedCommit hides secret/ so the base arrives as a seed commit.
 func (w *deepenWorld) project(otherRun, seedCommit bool) error {
 	dir, err := os.MkdirTemp("", "deepen-repo-")
 	if err != nil {
@@ -108,11 +115,16 @@ func (w *deepenWorld) project(otherRun, seedCommit bool) error {
 		if i >= 3 {
 			bug = "bad\n"
 		}
-		files := map[string]string{"bug.txt": bug, "n.txt": fmt.Sprint(i)}
+		// work/ exists in the base so a sparse checkout (hidden paths) keeps it as a
+		// cone directory the dev commit can add to.
+		files := map[string]string{"bug.txt": bug, "n.txt": fmt.Sprint(i), "work/base.txt": "base\n"}
 		if i == 5 {
-			files["secret.txt"] = "classified\n"
+			files["secret/s.txt"] = "classified\n"
 		}
 		for f, c := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755); err != nil {
+				return err
+			}
 			if err := os.WriteFile(filepath.Join(dir, f), []byte(c), 0o644); err != nil {
 				return err
 			}
@@ -176,7 +188,8 @@ func (w *deepenWorld) newWorkspace(attempt string) error {
 	w.tr = &localTransport{root: w.dir}
 	var filter docker.PathFilter
 	if w.hidden {
-		filter = func(rel string) bool { return rel == "secret.txt" }
+		// Cone mode hides directories, not root files.
+		filter = func(rel string) bool { return strings.HasPrefix(rel, "secret/") }
 	}
 	if err := docker.SeedWorkspace(context.Background(), w.tr, *w.seed(), filter); err != nil {
 		return err
@@ -499,7 +512,7 @@ func step27() error {
 }
 
 func step28() error {
-	if _, err := os.Stat(filepath.Join(dw.dir, "secret.txt")); err == nil {
+	if _, err := os.Stat(filepath.Join(dw.dir, "secret", "s.txt")); err == nil {
 		return fmt.Errorf("the hidden path is in the checkout: base was not a seed commit")
 	}
 	return dw.fullLog()

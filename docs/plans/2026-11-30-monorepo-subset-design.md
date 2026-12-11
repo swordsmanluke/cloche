@@ -6,6 +6,18 @@ CLOCHE-B43, CLOCHE-A193 and CLOCHE-A194) and round 4 (batch CLOCHE-B44, CLOCHE-A
 applied, and each is cited by its id. No questions are open. Everything else is settled
 by the current code and docs, with references.
 
+Revised 2026-12-09 for the git push seed (rounds 5 and 6, batches CLOCHE-B86 and
+CLOCHE-B87, CLOCHE-A328 to CLOCHE-A335). Containers are no longer seeded by `docker cp`
+of a host clone: the host pushes the base commit into a repository created in the
+container (`docker.SeedWorkspace`, `internal/adapters/docker/seed_push.go`), and
+`.clocheignore` is gone. "Delivery mechanism" and "The object store" below are rewritten
+for that. Where another section still names the copy path (`writeTarFromProject`,
+`materializeCleanSnapshot`, `cloneAt`, `copyOnlyPatterns` as a tar filter,
+`guardStagedDeletions`, `.clocheignore`), read it as the matching step of the push seed
+and of fetch-based extraction (`extract_fetch.go`, `extract_tree.go`); the rules it
+states are unchanged. The work is built in two rounds (CLOCHE-A333): the core first,
+"Checking the rest of the monorepo (wider scope)" as a follow-up.
+
 ## Problem
 
 Every container a run starts gets a full copy of each repository it selects. The copy is
@@ -143,48 +155,83 @@ paths = ["libs/money"]
 
 ## Delivery mechanism
 
-The subset is delivered on the existing copy path. Two things change: which files go
-into the tar stream, and the state of the container's git.
+Revised for the git push seed (CLOCHE-A332). The container gets the **real base commit**
+of the repository, all of its trees, and only the blobs inside the path set and of the
+[root-level files](#root-level-files). Its
+repository is a partial clone with cone-mode sparse checkout. No synthetic commit is
+made: `HEAD` in the container is a commit the host has.
 
 1. **Resolve.** `SelectRepositories` expands component names into a per-repository path
-   set: component paths + transitive component `depends_on` + the repo's `shared`. It
-   records the set on the attempt (as the repo list is today: fixed at attempt creation,
-   inherited by resume), and `CopyOnly`/`ExcludePaths` take it into account.
-2. **Seed with sparse checkout.** In the clean snapshot clone (`cloneAt`), set cone-mode
-   sparse checkout to the path set before checkout:
-   `git clone --no-checkout`, then `git sparse-checkout set --cone <paths>`, then
-   `git checkout`. The working tree then holds only the subset. Files outside it are in
-   the index with the skip-worktree bit, so the container's `git status` is clean and
-   `git add -A` cannot stage their deletion. `.git/info/sparse-checkout` and
-   `core.sparseCheckout` travel into the container with `.git`.
-3. **Copy only the subset.** Copy patterns are `rootSubsetPaths` plus the repo's `.git`
-   plus the path set, built with `copyOnlyPatterns`, so the tar walk never enters
-   excluded directories. `.clocheignore` still applies inside.
-4. **Live-tree seeds.** Projects that list their root repo (`listsRootRepo`) seed from
-   the live tree, not a snapshot, because they rely on gitignored files. Sparse checkout
-   cannot be set there without mutating the shared tree. Instead the copy is filtered the
-   same way, and the container's git is made sparse inside the container before the first
-   step: the root wrapper command (`runtime.go`, the `chown … ; exec gosu` line) runs, as the `agent` user,
-   `git sparse-checkout set --cone --no-checkout`-equivalent (write
-   `info/sparse-checkout`, set `core.sparseCheckout`, then `git sparse-checkout reapply`)
-   against the copied `.git`. Same end state, same failure mode: if it fails, the
-   container start fails.
-5. **Agent notice.** `CLOCHE_REPOS` lists the selected component names. A new
+   set: component paths + transitive component `depends_on` + the repo's `shared`. It is
+   recorded on the attempt (as the repo list is today: fixed at attempt creation,
+   inherited by resume).
+2. **Send a filtered pack.** For a repository with a path set, `seedOneRepo` does not
+   `git push`. From the scoped repo it writes the cone patterns for the path set as a
+   blob and streams `git pack-objects --revs --filter=sparse:oid=<blob>` for the tip
+   (parents excluded, as the shallow push does today) into `git index-pack --stdin` in
+   the container, over the same `docker exec` transport. Then, as the `agent` user, it
+   writes `.git/shallow`, points the branch at the tip, marks the repository a partial
+   clone (`extensions.partialClone` and a promisor remote that names no reachable URL),
+   runs `git sparse-checkout set --cone <paths>` and checks the branch out.
+3. **Resulting state** (checked by hand with git 2.43 on 2026-12-09; the agent image has
+   git 2.39.5): the working tree holds only the path set plus the repository's root
+   files; `git status` is clean; `git ls-files` still lists paths outside the set
+   (skip-worktree), so the agent can tell "excluded" from "does not exist"; their blobs
+   are not in the object store; a commit made in the container is a child of the real
+   base and its tree is unchanged outside the set. A git command that needs a blob
+   outside the set fails with a missing-object error. Images need a git with cone-mode
+   sparse checkout and `sparse:oid` filters; `cloche doctor` checks it.
+4. **A repository without a path set** is pushed whole, as today.
+5. **The trimmed wrapper root uses the same mechanism.** The seed commit that
+   the former synthetic-commit builder made (the base tree minus the paths `ExcludePaths`/`CopyOnly` hide)
+   is replaced by a filtered pack of the real base with the kept paths as the cone
+   (CLOCHE-A330, CLOCHE-A332). That builder and the extraction code that puts the removed
+   paths back go away.
+6. **`git_history = "full"`.** Deepening sends the parents' history through the same
+   filter, so older blobs of paths outside the set never arrive (the leak found in
+   CLOCHE-Q327).
+7. **Agent notice.** `CLOCHE_REPOS` lists the selected component names. A new
    `CLOCHE_SUBSET_PATHS` (and `{{ $subset_paths }}` in prompts) lists the paths present,
    so the agent knows what it has.
 
+To verify while building, not yet checked: extraction fetches the container's commits
+from this partial repository. The host already has the base, so only new objects should
+cross; a scenario must cover it, and the fallback that commits `/workspace` with a
+throwaway git dir (`commitWithThrowawayGitDir`) must not record paths outside the set as
+deleted.
+
 ### The object store
 
-The container's `.git` is unchanged: full history, from the same cheap hardlinked local
-clone as today (CLOCHE-A178). Every git command works in the container. The saving in v1
-is the working tree only. For a large monorepo the object store can be the bigger half
-of the copy, so this is the first thing to revisit. Another branch is adding shallow-clone
-support to cloche, and when that lands the subset copy should be reconsidered against it
-(CLOCHE-A178). That work is the container-speed design's step 2: shallow by default, with
-full history per step through `git_history` (its CLOCHE-A170). Sparse checkout and a
-shallow clone compose, so a subset container then simply follows the attempt's history
-setting. See the dependency section. Extraction needs only commits and trees, so a later shallow or blobless
-`.git` does not change the landing rules below.
+The container holds the tip commit, its trees and the blobs of the path set and the
+root-level files: shallow by default, full history per step through `git_history`, both
+filtered. CLOCHE-A178
+(copy full history) is superseded by the push seed and CLOCHE-A332.
+
+### Root-level files
+
+Cone-mode sparse checkout always holds the files directly in a repository's root, and
+they are always delivered (CLOCHE-A365). A components run gets every root-level tracked
+file of that repository, whatever `shared` lists. The trimmed wrapper root gets every
+root-level tracked file besides `.cloche/`, `.claude/`, `AGENTS.md` and `CLAUDE.md`. In
+both, the other directories, and their blobs, are left out.
+
+What happens to an edit of a root file:
+
+- **Components run.** Holding the file does not make it landable: editing or deleting a
+  root file outside the landable set fails the run, naming the file. A root file listed
+  in `shared` or in a selected component's `paths` lands, as do `CLAUDE.md` and
+  `AGENTS.md` when the monorepo is the project root. The check happens at extraction, so
+  a direct `cloche run` of a container workflow without a base branch, which extracts
+  only the project root, checks and publishes nothing for a monorepo nested under it.
+- **Trimmed wrapper root, host-dispatched run.** The unselected root is never extracted,
+  so an edit to any of its files, including those under `.cloche/` and `.claude/`, is
+  silently dropped: no error, and no branch holds it. This is a known gap; it should fail
+  loudly instead (CLOCHE-Q367).
+- **Trimmed wrapper root, direct run.** The project root's `cloche/<run-id>` branch is
+  published whether or not the root is listed, so the edit lands there, with no
+  landable-set check.
+
+Agents aren't expected to edit the root unless it's selected (CLOCHE-Q367).
 
 ## Paths outside the subset
 
@@ -210,6 +257,12 @@ design rejects mounted worktrees, so it does not make this cheaper (see the depe
 section).
 
 ## Landing changes on the full repo
+
+Revised 2026-12-09: with the real base commit and skip-worktree entries (CLOCHE-A332), a
+commit made in the container already carries the base's entries outside the path set, so
+item 1 below needs no restore step. The landing check (items 2 and 3) is a diff of the
+base tree against the result tree in `extract_tree.go`: any changed path outside the
+landable set fails the extraction.
 
 The result must be a full-tree commit on `baseSHA` whose only differences are inside the
 subset. Extraction (`extractGit`) changes as follows:
@@ -242,6 +295,22 @@ subset. Extraction (`extractGit`) changes as follows:
    (`ResolveRunRepositories` rule (c)). Component names are not new console tabs.
 
 ## Checking the rest of the monorepo (wider scope)
+
+Revised 2026-12-10 for the git push seed and staged in two (CLOCHE-A367). The rulings
+below (CLOCHE-A190 to CLOCHE-A194, CLOCHE-A202) stand; only the mechanics changed:
+
+- **Stage 1, host placement.** `repos` on a `workflow` step in a host workflow. Until
+  stage 2 lands, `cloche validate` rejects `repos` on a `workflow` step inside a
+  container workflow, and the run-time dispatch fails such a step the same way.
+- **Stage 2, container placement.** Checkpoint, copy-back, widening the parent and the
+  resume markers. Not started until Lucas says so.
+- **Seeding.** There is no clean snapshot any more. The wider container is seeded like
+  any other ("Delivery mechanism"): a `PushSeed` whose base is the seed commit (the
+  `child_branch` tip, or the checkpoint), sent whole or as a filtered pack for the
+  child's path set. The seed commit is a host commit, so nothing else is needed.
+- **Widening a parent** (stage 2). The parent is a partial clone, so it does not hold
+  the added unit's blobs. Before the sparse checkout grows, the host sends a filtered
+  pack of the parent's base commit for the added unit's paths.
 
 Because dependency and shared edits land (CLOCHE-A177), a subset run can break
 components it never had. A billing task that changes `libs/money` passes its own tests
@@ -298,9 +367,8 @@ step ledger-check {
 
 A step with `repos` may sit in a host workflow or in a container workflow (CLOCHE-A193).
 Either way its container is seeded with the changes the run has made so far, not with
-bare `baseSHA`. The seed is always a **commit**, so the existing clean-snapshot path
-(`materializeCleanSnapshot`/`cloneAt`, which clones at a given SHA) seeds it, with the
-child's sparse path set.
+bare `baseSHA`. The seed is always a **commit**, so the push seed delivers it as it
+delivers a run's base, with the child's path set.
 
 ```d2
 direction: right
@@ -309,7 +377,7 @@ seed: "seed commit"
 child: "wider container (test, fix)"
 land: "fixes land"
 parent -> seed: "host: child_branch tip\ncontainer: checkpoint"
-seed -> child: "clean snapshot, child's paths"
+seed -> child: "push seed, child's paths"
 child -> land: "host: repoint child_branch\ncontainer: copy back into parent"
 ```
 
@@ -336,7 +404,7 @@ child -> land: "host: repoint child_branch\ncontainer: copy back into parent"
    step runs, because the step blocks, so the checkpoint is consistent. If the landing
    check fails (a change outside the parent's set), the step fails and names the paths,
    as extraction would (CLOCHE-A180). The parent container is kept.
-2. **Seed.** The child container is seeded from a clean snapshot of the checkpoint, with
+2. **Seed.** The child container is seeded by a push of the checkpoint commit, with
    the child's path set.
 3. **Run and extract.** The child's sub-workflow runs. Its extraction worktree branches
    from the checkpoint, so the child's own diff is "checkpoint → child result". This
@@ -394,8 +462,9 @@ had. Copied in as it is, the change would fail the parent's later extraction
 3. **Widen the sparse checkout.** Inside the parent, as the `agent` user, the daemon runs
    `git sparse-checkout add <unit paths>` without re-checking out files it has just
    copied (write `info/sparse-checkout`, then `git sparse-checkout reapply`, as for the
-   live-tree setup in "Delivery mechanism"). The parent has full history (CLOCHE-A178),
-   so this needs no fetch. Afterwards `git status` in the parent shows exactly the
+   live-tree setup in "Delivery mechanism"). The parent is a partial clone, so the host
+   first sends a filtered pack of the parent's base for the unit's paths; without it
+   `git status` would hit missing objects. Afterwards `git status` in the parent shows exactly the
    child's fixes as changes. If this fails, the `workflow` step fails with the error and
    the parent is kept.
 4. **Grow the sets and record them.** The parent's path set and landable set grow by the
@@ -427,6 +496,9 @@ repository is expressed by naming it. A reverse-dependents scope is expressed by
 the components. There is no computed reverse-dependents scope in v1 (see Non-goals).
 
 ## Dependency on the container-speed design
+
+Revised 2026-12-09: this section predates the git push seed and is kept for the record.
+Its "v1, copy path" column no longer exists.
 
 The container-speed design is now written:
 `docs/plans/2026-11-30-container-startup-speed-design.md` (task `wrapped_cloche-5ap`,
@@ -542,5 +614,22 @@ Round 4 (Saga batch CLOCHE-B44, raised by CLOCHE-A193), answered:
 | Question | Ruling |
 |---|---|
 | H1 What happens to fixes a wider container makes outside the dispatching container's subset? | CLOCHE-A202: widen the parent. The fix is copied in with the rest of its component (or `shared` path, or top-level directory), and the parent's path and landable sets grow and are recorded for resume |
+
+Round 5 (Saga batch CLOCHE-B86, from a check of the push seed on 3.41.0), answered:
+
+| Question | Ruling |
+|---|---|
+| S1 Which commit does a `depends_on` repository get? | CLOCHE-A328: the same rule as a selected one, strict: the `--base` branch (missing fails the run), else local `main`, else HEAD. Implemented |
+| S2 Which commit does an unlisted wrapper root get? | CLOCHE-A329: the checked-out HEAD, as today |
+| S3 Excluded paths' history arrives with `git_history = "full"` | CLOCHE-A330: no falsified commits. Restated as S5 |
+| S4 A `[[repositories]]` path that is a plain subdirectory fails every start | CLOCHE-A331: implement `[[components]]` now |
+
+Round 6 (Saga batch CLOCHE-B87), answered:
+
+| Question | Ruling |
+|---|---|
+| S5 How does a container receive a subset of tracked files? | CLOCHE-A332: the real base commit, a partial pack, sparse checkout. Also replaces the wrapper root's seed commit |
+| S6 How much is built now? | CLOCHE-A333: the core first, wider scope as a follow-up |
+| S7 Who implements it? | CLOCHE-A334: beads tasks through the cloche loop |
 
 No questions are open.

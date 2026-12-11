@@ -27,10 +27,11 @@ three workflow phases for orchestration:
 Each phase name (and `release-task` / `close-task`) resolves through the root binds in
 `project.cloche`, so a tracker module can provide it. See [`docs/modules.md`](modules.md)
 for modules, contracts and binds, and for the `beads-tasks` / `github-tasks` trackers.
-A group bind (`bind tasks = beads-tasks`) fills every tracker phase at once, and
-`{ env.X = "..." }` bind settings reach the phase's run (daemon env < bind settings <
-a step's `with`); see *Group binds* and *Bind settings* there. The reserved group names
-are `qa` and `tasks`.
+An interface bind (`bind tasks = beads-tasks`, for a module declaring `interface = "tasks"`)
+fills every tracker phase the module exports, and `{ env.X = "..." }` settings on a `module`
+block or bind reach the phase's run (daemon env < module block < bind settings < a step's
+`with`); see *Interfaces* and *Env settings* there. If the bound module does not declare the
+interface, the loop reports the error and does not run `main`.
 
 Additionally, a **`release-task`** host workflow may be defined. This is not part of the
 automatic orchestration loop — it is invoked on demand (e.g. from the web dashboard) to
@@ -77,8 +78,9 @@ rather than parsed from a project's `.cloche` files, so they work in any project
 setup. The registry (`internal/builtin`) holds `intent-scan` (see
 [`docs/intent.md`](intent.md)), its per-repository sub-workflow `intent-scan-repo` (not
 meant to be run on its own), `handle-notification` (the default handler for
-[feedback signals](USAGE.md#handle-notification--receiving-feedback-signals)), and `judge`
-(started by `cloche questions ask`; see [modules.md](modules.md#the-judge)).
+[feedback signals](USAGE.md#handle-notification--receiving-feedback-signals)).
+The built-in `judge` workflow was removed with `cloche questions`; see
+[modules.md](modules.md#migrating-from-cloche-questions).
 The daemon labels automatically dispatched runs of a built-in with a fixed task title,
 e.g. "Incremental intent scan (post-task)" for the post-task `intent-scan`.
 
@@ -113,19 +115,35 @@ any deterministic check. Available in both host and container workflows. Default
 
 **workflow** (has `workflow_name`) — Triggers a named workflow run and blocks until it
 completes. Available in both host and container workflows. Dispatch is always handled by
-the daemon orchestrator, which resolves the target workflow by name across all `.cloche`
-files and routes it to the host executor or container pool as appropriate. This timeout
+the daemon orchestrator, which [resolves the target](modules.md#calling-a-module-directly)
+(binds, then project workflows, then built-ins for a bare name) and routes it to the host
+executor or container pool as appropriate. This timeout
 applies to the *entire* dispatched sub-workflow run, not a single step, so when no explicit
 `timeout` is set the default is derived from the target workflow instead of the flat 30m
-leaf-step default: the sum of the target's own step timeouts, plus a fixed dispatch
+leaf-step default: the sum of the target's own step timeouts (a nested `workflow_name`
+step without a `timeout` counts as its own target's sum), plus a fixed dispatch
 overhead (container/worktree setup) — so a child workflow with genuinely long step
 timeouts (e.g. a 45m step followed by a 1h step) isn't silently capped by an unrelated
 30m outer limit. `cloche validate` warns if an *explicit* `timeout` you set is shorter
-than that sum. If the applied timeout (explicit or derived) does fire, it produces a
+than that sum. Time spent
+[waiting at a poll step](#waiting-inside-a-called-workflow) does not count against this
+timeout. If the applied timeout (explicit or derived) does fire, it produces a
 `"timeout"` result like any other step, and the daemon logs which step was killed and
 what timeout applied, so it isn't mistaken for a hung agent.
+`workflow_name` may also be `"module::workflow"`, which calls a module's workflow
+without a bind (see [modules.md](modules.md#calling-a-module-directly)). The module must be
+[loaded](modules.md#loaded-and-ignored-modules): without a bind, that takes a
+`module <name> { }` block in `.cloche/project.cloche`. The derived
+timeout resolves the target as the call does, so it covers bound and `"module::workflow"`
+targets; the `validate` timeout warning covers only project workflows named directly and
+does not follow nested calls.
+A called workflow's environment is, lowest to highest: the daemon's environment, an enclosing
+call's env, the module's `module` block, bind settings, then the step's `with { env.X ... }`
+(see [Env settings](modules.md#env-settings), including which steps see it).
 Optional: `prompt_step` — the name of a preceding step whose output is passed as the
 prompt to the dispatched workflow, overriding the default prompt selection.
+Optional, in host workflows: `repos` — see
+[Step-level `repos`](#step-level-repos).
 
 **poll** (has `poll`) — Polls a script at a fixed interval until a decision is available.
 Requires `poll` (the polling script/command) and `interval` (poll frequency, e.g. `"5m"`).
@@ -165,11 +183,9 @@ token-limit -> handle-limit
 ```
 
 `parked` is a reserved result name, like `done`/`abort`: steps cannot declare or wire
-it. It is produced by the help-channel park mechanism when a step's `clo ask` /
-`ask_user` call goes unanswered past `park_after` — the run suspends (state `parked`)
-instead of completing or failing, and resumes from that step when the pending help
-thread receives a reply. See
-[`docs/plans/2026-07-17-help-channel-design.md`](plans/2026-07-17-help-channel-design.md).
+it. It is produced when the daily budget cap parks an in-flight run — the run suspends
+(state `parked`) instead of completing or failing, and `cloche resume` continues it from
+the interrupted step.
 
 A step with more than one of `prompt`, `run`, `workflow_name`, or `poll`, or none of them,
 is a parse error.
@@ -302,6 +318,8 @@ File contents and shell stdout are **not** re-templated.
 | `$workdir` | Working directory for the step |
 | `$prev_output` | Preceding step's output. For an agent predecessor on the host this is only its final message, not the stream-json transcript; script output is passed verbatim |
 | `$task_description` | Content of the user prompt (`--prompt` flag) |
+| `$repos` | The `CLOCHE_REPOS` list: the repositories (or components) the container holds; empty when the run did not select any |
+| `$subset_paths` | The `CLOCHE_SUBSET_PATHS` list: the paths present, relative to their repository when the run selected [components](USAGE.md#components); empty otherwise |
 | `$result_nonce` | Per-step random nonce that frames this step's `CLOCHE_RESULT` marker (`CLOCHE_RESULT:{{ $result_nonce }}:<name>`) — see [Result Protocol](USAGE.md#result-protocol) |
 
 Built-ins shadow any KV key with the same name. All other `{{ $name }}` lookups go to
@@ -381,7 +399,8 @@ Repositories are configured in `.cloche/config.toml` as `[[repositories]]` entri
 in `.cloche` workflow files. There is no `repository` DSL block.
 
 A task chooses the repositories it needs. Workflows don't declare them, so one
-workflow can serve every repository in a project.
+workflow can serve every repository in a project. The exception is a `workflow` step that
+asks for a [different set](#step-level-repos).
 
 - **`list-tasks`** — a task's optional `repos` field (see the table above).
 - **`cloche run --repos a,b`** — for runs with no task. The list applies to every
@@ -391,15 +410,52 @@ A run's list is fixed when its attempt is created, and a resumed attempt inherit
 decides three things:
 
 - **Container copy** — only the listed repositories, plus their `depends_on`, are copied
-  in. All containers in an attempt use the same list.
+  in. All containers in an attempt use the same list, except those of a step with its own
+  [`repos`](#step-level-repos).
 - **Extraction** — result branches are created only for the listed
   repositories, not for those that came in through `depends_on`. A container workflow
   started directly by `cloche run` publishes a branch in the project root, and in listed
   nested repositories only with a [base branch](USAGE.md#task-base-branch).
 - **The project root** — a root repository (`path = "."`) is an ordinary repository: it
   is copied whole and extracted only when it's listed. Otherwise only `.cloche/`,
-  `CLAUDE.md`, `AGENTS.md` and `.claude/` come from the root. A project that doesn't configure its root as a
-  repository never gets all of it, with or without a list.
+  `CLAUDE.md`, `AGENTS.md`, `.claude/` and the root-level tracked files come from the root
+  (see [the trimmed wrapper root](USAGE.md#the-trimmed-wrapper-root), including what happens
+  to edits there). A project that doesn't configure its root as a repository never gets all
+  of it, with or without a list.
+
+**Components.** `repos` also accepts the names of `[[components]]` (named path subsets of
+one repository, see [USAGE.md](USAGE.md#components)). Selecting a component narrows that
+repository to a path set: the component's paths, its transitive `depends_on` components'
+paths and the repository's `shared` paths. Selecting the repository, or the repository and
+one of its components, is the whole tree. The set is recorded on the attempt when it is
+created and a resumed attempt inherits it. A component path missing at the base commit
+fails the dispatching step, naming the path.
+
+**What a subset run may land.** The path set is also the landable set. Extraction compares
+the result with the base commit, and any added, modified or deleted path outside the set
+(a new top-level directory, or a file fetched with `git sparse-checkout add` and edited)
+fails it. The error names every such path, nothing is published for that repository, and
+the container is kept. Widen the task's `repos` and run again. In a root repository,
+`.cloche/`, `CLAUDE.md`, `AGENTS.md` and `.claude/` land as they do in any run. Other
+root-level files are in the container but land only if the set names them (see
+[components](USAGE.md#components)).
+The check uses the set recorded on the attempt, so editing `config.toml` during a run or
+before a resume does not change it. `cloche extract` applies it to the project-root
+repository's set (`--no-git` copies the files unchecked). The console files a component run
+under the component's repository.
+
+A dependency or shared edit that lands can break components the container never had. A
+global check is opt-in per workflow (CLOCHE-A192): Cloche does not detect or block a run
+that changes `shared` or dependency paths. To run such a check, give a host workflow
+[step `repos`](#step-level-repos) that hold more of the repository; it starts from the
+run's earlier results.
+
+Two `depends_on` rules sit side by side:
+
+- **Component `depends_on`** — the dependency is part of the same repository, so its edits
+  land on the repository's one result branch.
+- **Repository `depends_on`** — the dependency is copied as context and gets no result
+  branch, so its edits do not land.
 
 A run with no list gets every configured repository. A name not in `config.toml` fails
 before any container starts: `cloche run` rejects the request, and a task's run fails the
@@ -408,6 +464,62 @@ step that dispatches the container, through that step's `fail` wiring.
 A container whose list narrows the copy has `CLOCHE_REPOS` set to the repositories it
 holds, available in prompts as `{{ $repos }}`. Agent steps are told to report failure and
 name the repository they need rather than work around a missing one.
+
+A container narrowed to [components](USAGE.md#components) also has `CLOCHE_SUBSET_PATHS`
+(`{{ $subset_paths }}`), the paths it holds, and `CLOCHE_REPOS` lists the component
+names. The container's git has the real base commit, but blobs outside those paths are not
+present. Agent steps get a preamble telling them to end the step in `fail` naming the path
+or component they need when something is missing, not to recreate or vendor files, and not
+to use `git sparse-checkout add`.
+
+### Step-level `repos`
+
+A `workflow` step in a **host** workflow may list the repositories and components its
+sub-workflow needs, with the same names and meaning as a task's `repos`:
+
+```
+step global-check {
+  workflow_name = "global-check"
+  repos         = ["mono"]               // or ["billing", "ledger"]
+  results       = [success, fail]
+}
+```
+
+- The list is exact. It is not merged with the run's list, so a step can widen, change or
+  narrow what its sub-workflow holds. Containers, extraction, `CLOCHE_REPOS` and
+  `CLOCHE_SUBSET_PATHS` all follow it; naming only whole repositories sets no
+  `CLOCHE_SUBSET_PATHS`. It applies to everything the sub-workflow dispatches.
+- The step gets its own container, shared only with steps that have the same selection
+  and `container.id`.
+- A step without `repos` keeps the dispatching run's list.
+- `cloche validate` rejects a name that is not in `config.toml`. At run time such a name,
+  or a component path missing at the base commit, fails the step through its `fail`
+  wiring.
+- Only host workflows support it for now. `cloche validate` rejects `repos` on a
+  `workflow` step in a container workflow, and dispatching one fails the step.
+- Naming repositories or components ties the workflow to one project's `config.toml`.
+  That is why there is no workflow-wide `repos` field: leave the list off a workflow meant
+  to be shared.
+
+**Where such a step starts and lands.** Its containers start from the result published so
+far: per repository, the tip of `child_branch:<repo>` (or `child_branch`), else the run's
+base commit. So `develop -> check -> merge` tests and fixes what `develop` produced. A
+published branch that no longer exists fails the step.
+
+- When the step succeeds, `child_branch` and `child_branch:<repo>` are repointed at its
+  branch, which holds the earlier work plus its changes. Repositories it did not select
+  keep their keys and stay in `child_repos`.
+- When it fails, the keys keep the earlier result. Unlike other sub-workflows, the keys do
+  not name its branch while it runs.
+- Changes outside its set fail it; earlier changes outside its set are left as they were.
+- The published result only moves forward. A step is refused if it lacks commits published
+  since it started (for example two such steps in parallel).
+- After such a step, give later container work its own `container.id`. Reusing a container
+  from before it fails that step if it changes anything, as `merge` would not see the
+  changes.
+- `cloche resume` of a failed step rebuilds its container with the same selection and seed
+  commit, whatever `config.toml` and `child_branch` say by then. If the published branch
+  has gained commits since, the resumed step is refused: resume from an earlier step.
 
 The `repos` workflow field is no longer supported: it's accepted, ignored, and reported
 as a warning by `cloche validate` and in the daemon log.
@@ -647,7 +759,7 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to; see `docs/dras.md`.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to. The generated wake-up workflows call the project's `ask` workflow when their agent ends `asked`; see `docs/dras.md`.
 
 > **Note:** `network_allow` and `memory` are parsed and stored but have no effect at runtime —
 > containers currently run with unrestricted network access and no memory limit.
@@ -1032,10 +1144,10 @@ signal that tells the orchestrator to keep polling.
 
 ### Polling cadence
 
-The first poll fires immediately when the step starts (in a host workflow, on the next
-orchestration loop tick). After each pending result the next poll is scheduled on its own
+The first poll fires immediately when the step starts. After each pending result the next poll is scheduled on its own
 timer for `interval` after the previous poll completed, so the cadence is the configured
-`interval` regardless of the orchestration loop's tick rate. The executor goroutine is
+`interval` regardless of the orchestration loop's tick rate, and a waiting run is still
+polled, and can finish, after the loop is stopped. The executor goroutine is
 parked on a result channel and does not consume a process or thread between polls. In a
 container workflow the standalone loop sleeps until the next poll is due, likewise.
 
@@ -1052,12 +1164,80 @@ wire.
 duration of the poll, so the orchestration loop can use it to launch other work. When
 the poll resolves (decision or timeout), the run reacquires a slot — ahead of any
 brand-new task launches — before the workflow continues, and its state moves back from
-`waiting` to `running`.
+`waiting` to `running`. If the loop that launched the run has been stopped, the run
+continues without waiting for a slot.
+
+### Waiting inside a called workflow
+
+A container workflow cannot wait for the host by itself, but it can call a host workflow
+(a project or [module](modules.md) one) that has a poll step:
+
+```
+step ask {
+  workflow_name = "mymodule::ask"
+  timeout       = "72h"
+  results       = [success, fail]
+}
+```
+
+This works both when a host workflow dispatched the container workflow and when it was
+started with `cloche run`. While the called workflow waits, the calling run is `waiting`,
+the poll script runs on the host, and the calling container stays running and idle with
+its workspace intact. Waiting containers do not count against `concurrency`, so several
+can accumulate and use memory; the task stays claimed. The call returns `success` or
+`fail`.
+
+**Time spent waiting at a poll step does not count against the `timeout` of any enclosing
+`workflow_name` step**, so `timeout = "100m"` on a call does not cut off a wait for a human
+answer:
+
+- It applies to every poll step, on the host or in a container, at any depth of calls, and
+  to both explicit and derived timeouts.
+- Agent and script time is limited as before, and adds up across the waits. A step's
+  `skip` command counts too. A container image built with a `cloche-agent` that does not
+  report [step input](USAGE.md#cloche-status) cannot say when `skip` ends, so for a
+  container poll step with `skip` the whole step counts until the image is rebuilt.
+- In a host workflow, the time spent getting a [concurrency slot](#polling-cadence) back
+  after the poll resolves does not count either.
+- With parallel branches, the caller's clock stops only while no agent or script step is
+  running anywhere under the call.
+- The poll step's own `timeout` (72h unless it sets one) still applies. When it expires
+  the poll step reports `timeout`, and the called workflow's wiring decides what follows.
+
+`cloche validate` still counts poll step timeouts when it
+[compares an explicit `timeout` with the target workflow](USAGE.md#cloche-validate), so it
+can warn about a call whose only long step is a poll.
+
+Each wait and step log belongs to its [call path](#call-paths), so a workflow can be
+called more than once in a run, and its step names may match the caller's.
+
+### Call paths
+
+A step run by a `workflow_name` step is identified by the calling steps' names and its
+own, joined with `:` — `consult:wait-for-answer`, or `develop:consult:wait-for-answer`
+when a host workflow's `develop` step started the workflow that has `consult`. A run's own
+steps keep their bare names. `cloche status`, the console and the poll records show these
+names, and `cloche logs <attempt>:<workflow>:<call path>` reads one step's log. Logs nest
+one directory per calling step:
+
+```
+.cloche/logs/<task>/<attempt>/develop.log                          # the whole call
+.cloche/logs/<task>/<attempt>/develop/consult/wait-for-answer.log  # one step of it
+```
+
+A bare name that only called workflows ran (`cloche logs <attempt>:<workflow>:implement`)
+shows that step from every call. Inside a container, step logs stay at
+`.cloche/output/<step>.log`, shared by the calls using that container; each call's own
+share is also kept under `.cloche/output/calls/`. A container image built with an older
+`cloche-agent` keeps no per-call copy, so calls sharing its container see each other's
+container step logs until the image is rebuilt.
 
 ### Timeout
 
 The default step timeout is 72 hours. Override it with the `timeout` field, same as any
-other step type. When the timeout expires the step produces a `"timeout"` result.
+other step type. When the timeout expires the step produces a `"timeout"` result. The wait
+does not count against the timeout of any `workflow_name` step that
+[called this workflow](#waiting-inside-a-called-workflow).
 
 A `timeout` wire and an implicit `timeout` result are added automatically if you
 don't declare them explicitly — the implicit wire routes to `abort`. Declaring an
@@ -1120,8 +1300,8 @@ fi
 
 While a `poll` step is active, its run's state is set to `waiting`, which `cloche list`
 and `cloche status` surface distinctly from `running`. The daemon also records
-`last_poll_at` and the step name in the `PollStore` so you can see how long the
-step has been waiting and when it last polled.
+`last_poll_at`, the poll count and the step's [call path](#call-paths) in the `PollStore`
+so you can see how long the step has been waiting and when it last polled.
 
 ### Complete example
 
@@ -1267,7 +1447,8 @@ Set before each step of a host workflow run, depending on its [base branch](USAG
 | `vertical_base_branch`, `current_base_branch` | branch name | Seeded with the run's base branch for [workflow scripts](design/vertical-workflow.md#configuration). Only an absent key is written, so scripts and `cloche set` own the value afterwards. Not set without a base branch. If a key cannot be read or written, the step fails. |
 
 Published after a container sub-workflow (a `workflow_name` step) completes,
-under the host run's scope so host steps can read them:
+under the host run's scope so host steps can read them. For a step with
+[`repos`](#repository-declarations) the branch keys are written only when it succeeds:
 
 | Key | Value | Description |
 |-----|-------|-------------|
@@ -1335,9 +1516,10 @@ repository initialised in the container (see
 [run-isolation/architecture.md](run-isolation/architecture.md)). The seed push sends
 only that commit's tree; deepening then pushes the base's parents (and their
 ancestors) from a per-run scoped repository, so the container sees the base's
-history and no other run's objects. When the base was delivered as a seed commit
-(hidden paths), history attaches through the seed commit's parents; older commits
-still contain the hidden files, so their blobs are sent with the history. Commits an
+history and no other run's objects. When the base was delivered as a filtered pack
+(hidden paths), history attaches to the real base commit, and deepening sends the parents' history
+through the same `sparse:oid` filter, so older blobs of hidden paths never reach the
+container either. Commits an
 agent makes in a shallow repository work normally. Extraction never uses the
 container's history: it fetches the container's tree and commits it on top of the
 base commit, so shallow and full containers extract the same way. During

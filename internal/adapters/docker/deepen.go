@@ -1,9 +1,12 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
 
@@ -18,8 +21,10 @@ import (
 // host object store, never another run's objects (G8), and then the shallow
 // marker is removed so the container's git follows the new parent links. The
 // working tree, the index and the commits made in the container are untouched.
-// With a seed commit (unselected or non-copy-only paths) the pushed parents
-// are the seed commit's own parents, so history attaches to it as well.
+// With a filtered seed (unselected or non-copy-only paths) the tip is the real
+// base commit, so its parents attach to it as well. The parents' history goes
+// through the same sparse:oid filter as the seed, so blobs of paths outside the
+// kept set never arrive in any commit.
 
 // historyRef is the ref the first parent's history is pushed to. Extra parents
 // of a merge base go to historyRef-2, historyRef-3, ... (a ref cannot be both a
@@ -51,7 +56,7 @@ func DeepenWorkspace(ctx context.Context, t SeedTransport, seed ports.PushSeed) 
 		}
 	}
 	for _, r := range repos {
-		if err := deepenOneRepo(ctx, t, r); err != nil {
+		if err := deepenOneRepo(ctx, t, r, seed.Hidden); err != nil {
 			return err
 		}
 	}
@@ -65,11 +70,12 @@ func hideRefsForPush(url string) string {
 	return strings.Replace(url, " %s ", " -c receive.hideRefs=refs/heads -c receive.hideRefs=refs/tags %s ", 1)
 }
 
-func deepenOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo) error {
+func deepenOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, filter PathFilter) error {
 	dir := workspaceDir
+	prefix := ""
 	label := shortSHA(r.BaseSHA)
 	if p := strings.Trim(path.Clean(r.Path), "/"); p != "" && p != "." {
-		dir = workspaceDir + "/" + p
+		dir, prefix = workspaceDir+"/"+p, p+"/"
 		label = p + " at " + label
 	}
 	env := hostGitEnv("cloche", "cloche@localhost")
@@ -93,14 +99,18 @@ func deepenOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo) e
 	} else {
 		parents = nil // a root commit: nothing older to bring in
 	}
-	if len(parents) > 0 {
+	keep, hidden, err := seedCone(ctx, r.RepoDir, r.BaseSHA, prefix, filter)
+	if err != nil {
+		return fmt.Errorf("deepening workspace: %w", err)
+	}
+	if len(parents) > 0 && hidden {
+		if err := deepenFiltered(ctx, t, scoped, dir, parents, keep, env); err != nil {
+			return fmt.Errorf("deepening workspace: sending the filtered history of %s into the container failed: %w", label, err)
+		}
+	} else if len(parents) > 0 {
 		args := []string{"-c", "protocol.ext.allow=always", "push", "--quiet", hideRefsForPush(t.PushURL(dir))}
 		for i, p := range parents {
-			ref := historyRef
-			if i > 0 {
-				ref = fmt.Sprintf("%s-%d", historyRef, i+1)
-			}
-			args = append(args, p+":"+ref)
+			args = append(args, p+":"+historyRefName(i))
 		}
 		if _, err := gitOutput(ctx, scoped, env, args...); err != nil {
 			return fmt.Errorf("deepening workspace: pushing the history of %s into the container failed: %w", label, err)
@@ -108,6 +118,51 @@ func deepenOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo) e
 	}
 	if o, err := t.Exec(ctx, "agent", "rm", "-f", dir+"/.git/shallow"); err != nil {
 		return seedErr("removing .git/shallow of "+label, o, err)
+	}
+	return nil
+}
+
+func historyRefName(i int) string {
+	if i == 0 {
+		return historyRef
+	}
+	return fmt.Sprintf("%s-%d", historyRef, i+1)
+}
+
+// deepenFiltered sends the history behind parents as a pack filtered by the
+// same cone as the seed (sparse:oid), so blobs outside keep never arrive, and
+// indexes it as a promisor pack in the container repository at dir.
+func deepenFiltered(ctx context.Context, t SeedTransport, scoped, dir string, parents, keep, env []string) error {
+	blob, err := gitRunStdin(ctx, scoped, env, conePatterns(keep), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return err
+	}
+	pack := exec.CommandContext(ctx, "git", "pack-objects", "--revs", "--stdout", "--quiet", "--filter=sparse:oid="+blob)
+	pack.Dir, pack.Env = scoped, env
+	pack.Stdin = strings.NewReader(strings.Join(parents, "\n") + "\n")
+	var packErr bytes.Buffer
+	pack.Stderr = &packErr
+	pipe, err := pack.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := pack.Start(); err != nil {
+		return fmt.Errorf("git pack-objects: %w", err)
+	}
+	out, indexErr := t.ExecStdin(ctx, "agent", pipe, "git", "-C", dir, "index-pack", "--stdin", "--fix-thin", "--promisor")
+	if indexErr != nil {
+		io.Copy(io.Discard, pipe)
+	}
+	if waitErr := pack.Wait(); waitErr != nil {
+		return fmt.Errorf("git pack-objects: %s: %w", strings.TrimSpace(packErr.String()), waitErr)
+	}
+	if indexErr != nil {
+		return seedErr("git index-pack", out, indexErr)
+	}
+	for i, p := range parents {
+		if o, err := t.Exec(ctx, "agent", "git", "-C", dir, "update-ref", historyRefName(i), p); err != nil {
+			return seedErr("update-ref "+historyRefName(i), o, err)
+		}
 	}
 	return nil
 }

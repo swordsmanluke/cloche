@@ -42,7 +42,9 @@ type StepExecutor interface {
 // The bool return reports whether a target workflow was resolved at all;
 // false falls back to the engine's normal default.
 type WorkflowStepTimeoutResolver interface {
-	WorkflowStepTimeout(step *domain.Step) (time.Duration, bool)
+	// ctx carries the workflow containing step (see WorkflowFromContext) and
+	// whatever else the executor needs to resolve the target.
+	WorkflowStepTimeout(ctx context.Context, step *domain.Step) (time.Duration, bool)
 }
 
 // HostExecutorConfigurer is optionally implemented by composite executors
@@ -250,20 +252,35 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 			return nil
 		}
 
+		// Counted before the goroutine starts, so a poll step launched beside
+		// this one cannot pause the enclosing clocks first.
+		workDone := func() {}
+		if step.Type == domain.StepTypeScript || step.Type == domain.StepTypeAgent {
+			workDone = CountWork(ctx)
+		}
+
 		go func(s *domain.Step, t StepTrigger, baseCtx context.Context) {
 			stepCtx := baseCtx
 			defaultTimeout := e.defaultTimeout
 			if s.Type == domain.StepTypeWorkflow {
 				if resolver, ok := e.executor.(WorkflowStepTimeoutResolver); ok {
-					if d, resolved := resolver.WorkflowStepTimeout(s); resolved {
+					if d, resolved := resolver.WorkflowStepTimeout(WithWorkflow(baseCtx, wf), s); resolved {
 						defaultTimeout = d
+						if _, explicit := s.Config["timeout"]; !explicit {
+							log.Printf("engine: workflow_name step %q has a derived time limit of %s", StepID(baseCtx, s.Name), d)
+						}
 					}
 				}
 			}
 			appliedTimeout := stepTimeout(s, defaultTimeout)
 			if appliedTimeout > 0 {
 				var cancel context.CancelFunc
-				stepCtx, cancel = context.WithTimeout(baseCtx, appliedTimeout)
+				if s.Type == domain.StepTypeWorkflow {
+					// Poll waits in the called workflow do not count.
+					stepCtx, cancel = withStepClock(baseCtx, appliedTimeout)
+				} else {
+					stepCtx, cancel = context.WithTimeout(baseCtx, appliedTimeout)
+				}
 				defer cancel()
 			}
 			stepCtx = WithStepTrigger(stepCtx, t)
@@ -281,6 +298,7 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 				log.Printf("engine: %s %q killed by timeout (%s%s)", kind, s.Name, appliedTimeout.Round(time.Second), defaultTimeoutNote(s))
 			}
 			timedOut := appliedTimeout > 0 && stepCtx.Err() == context.DeadlineExceeded
+			workDone()
 			results <- stepResult{stepName: s.Name, result: sr.Result, usage: sr.Usage, err: err, skipped: sr.Skipped, timedOut: timedOut}
 		}(step, trigger, ctx)
 
@@ -363,7 +381,7 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 			if shutdownCh != nil {
 				gctx = WithShutdownSignal(gctx, shutdownCh)
 			}
-			ctx = gctx
+			ctx = CarryCallPath(gctx, ctx)
 
 		case sr := <-results:
 			activeCount--
@@ -416,12 +434,11 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 					}
 				}
 
-				// Parked: a help-channel ask on this step went unanswered past
-				// park_after. This is a reserved, unwireable result (like
-				// done/abort) — the run suspends rather than completing or
-				// failing. The run's persisted parked-thread details are
-				// written directly by whatever triggered the park (outside the
-				// engine); here we only need to stop dispatching and surface
+				// Parked: the step was torn down by a park. This is a reserved,
+				// unwireable result (like done/abort) — the run suspends rather
+				// than completing or failing. Whatever triggered the park
+				// records its own details (outside the engine); here we only
+				// need to stop dispatching and surface
 				// the suspension via run.State so callers (e.g.
 				// executeWorkflowStep, host.Runner) can propagate it instead of
 				// treating the run as failed.

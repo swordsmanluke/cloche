@@ -313,14 +313,6 @@ func formatActivityText(e activitylog.Entry) string {
 		default:
 			return wf + ": " + e.StepName + " " + e.Result
 		}
-	case activitylog.KindHelpAsked:
-		return wf + " asked for help"
-	case activitylog.KindHelpAnswered:
-		return wf + " help answered"
-	case activitylog.KindHelpParked:
-		return wf + " parked (no answer)"
-	case activitylog.KindHelpResumed:
-		return wf + " resumed"
 	default:
 		return string(e.Kind)
 	}

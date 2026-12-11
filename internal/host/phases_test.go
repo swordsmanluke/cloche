@@ -133,6 +133,26 @@ func TestResolvePhase_RootBindToModule(t *testing.T) {
 	assert.Equal(t, "tracker", wf.Module)
 }
 
+func TestRunNamed_RootBoundNameSeesModuleSettings(t *testing.T) {
+	dir := t.TempDir()
+	mod := filepath.Join(dir, ".cloche", "modules", "tracker")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"tracker\"\nexports = [\"list-tasks\"]\n")
+	writeFile(t, filepath.Join(mod, "tasks.cloche"), `workflow list-tasks {
+  host {}
+  step list { run = "echo \"{\\\"id\\\":\\\"$TRACKER_BLOCK-$TRACKER_BIND\\\"}\"" results = [success, fail] }
+  list:success -> done
+  list:fail -> abort
+}
+`)
+	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"),
+		"module tracker { env.TRACKER_BLOCK = \"block\" }\nbind list-tasks = tracker { env.TRACKER_BIND = \"bind\" }\n")
+
+	tasks, _, err := RunListTasksWorkflow(context.Background(), &Runner{Store: newSQLiteStore(t)}, dir)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "block-bind", tasks[0].ID)
+}
+
 func TestRunListTasksWorkflow_TasksPathPreferredOverStdout(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "tasks.jsonl"), `{"id":"from-file","status":"open","title":"F"}`+"\n")
@@ -310,7 +330,7 @@ const trackerEnvWF = `workflow create-task {
 func TestResolvePhase_BindEnvReachesRunAndSatisfiesContract(t *testing.T) {
 	dir := t.TempDir()
 	mod := filepath.Join(dir, ".cloche", "modules", "tracker")
-	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"tracker\"\ndescription = \"t\"\nexports = [\"create-task\"]\n")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"tracker\"\ndescription = \"t\"\nexports = [\"create-task\"]\ninterface = \"tasks\"\n")
 	writeFile(t, filepath.Join(mod, "tasks.cloche"), trackerEnvWF)
 	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), "bind tasks = tracker { env.BIND_PROJECT = \"cloche\" }\n")
 
@@ -328,7 +348,7 @@ func TestRunClaimTask_BindEnvVisibleToRun(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(t.TempDir(), "env.txt")
 	mod := filepath.Join(dir, ".cloche", "modules", "tracker")
-	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"tracker\"\ndescription = \"t\"\nexports = [\"claim-task\"]\n")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"tracker\"\ndescription = \"t\"\nexports = [\"claim-task\"]\ninterface = \"tasks\"\n")
 	writeFile(t, filepath.Join(mod, "tasks.cloche"), fmt.Sprintf(`workflow claim-task {
   host {}
   contract {

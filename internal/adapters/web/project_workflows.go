@@ -164,7 +164,7 @@ func projectModuleCount(dir string) int {
 		log.Printf("web: project page: loading modules of %s: %v", dir, err)
 		return 0
 	}
-	return len(reg.Modules)
+	return len(reg.Modules) + len(reg.Ignored)
 }
 
 // modulesProblem says why the modules could not be loaded, and what to do.
@@ -264,8 +264,9 @@ func (r *workflowReader) addModules(data *projectWorkflowData) {
 		data.Notices = append(data.Notices, data.NoModules)
 		return
 	}
-	for _, name := range reg.Names() {
-		mod := reg.Modules[name]
+	names, mods := installedModules(reg)
+	for _, name := range names {
+		mod := mods[name]
 		for _, export := range mod.Exports {
 			w := projectWorkflow{Name: export, Kind: kindModule, Module: name, File: r.display(mod.Dir)}
 			wf := mod.Workflows[export]
@@ -478,7 +479,7 @@ func (r *workflowReader) timeout(s *domain.Step) string {
 	}
 	def := engine.DefaultStepTimeout
 	if target := r.project[s.Config["workflow_name"]]; s.Type == domain.StepTypeWorkflow && target != nil {
-		def = target.SumStepTimeouts(def) + domain.WorkflowStepTimeoutOverhead
+		def = target.SumStepTimeouts(def, nil) + domain.WorkflowStepTimeoutOverhead
 	}
 	d := s.EffectiveTimeout(def)
 	switch {

@@ -1,4 +1,5 @@
 name        = "merge"
 description = "Lands a finished run's branch on the base branch as one squashed commit"
+interface   = "merge"
 exports     = ["merge-result", "discard-result"]
 requires    = ["git"]

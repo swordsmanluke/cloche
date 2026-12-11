@@ -45,6 +45,14 @@ type ExtractOptions struct {
 	// /workspace (single-repo or legacy behavior).
 	ContainerSubPath string
 
+	// LandablePaths, when non-empty, limits what the result may change to these
+	// repo-relative files and directories: a subset run's selected component
+	// paths, their depends_on components' paths and the repository's shared
+	// paths. Any other added, modified or deleted path fails extraction with an
+	// *OutsideLandableError and nothing is published. Empty = no limit. Git
+	// mode only.
+	LandablePaths []string
+
 	// AuthorName / AuthorEmail configure the identity used for the extraction
 	// commit. Empty strings fall back to the built-in "cloche <cloche@local>".
 	AuthorName  string

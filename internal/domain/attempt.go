@@ -20,6 +20,11 @@ const (
 // comma-separated. It is set only when the run selected specific repos.
 const ReposEnvVar = "CLOCHE_REPOS"
 
+// SubsetPathsEnvVar carries the paths (relative to their repository) a narrowed (component)
+// container holds, comma-separated. It is set only when the run's selection
+// narrowed a repository to a path set; prompts read it as {{ $subset_paths }}.
+const SubsetPathsEnvVar = "CLOCHE_SUBSET_PATHS"
+
 // RepoErrorKey is the KV key holding why a run's repo list or base branch
 // couldn't be resolved, which the host run reports as its error.
 const RepoErrorKey = "repo_error"
@@ -36,6 +41,12 @@ type Attempt struct {
 	// Repos names the [[repositories]] this attempt's containers need. Empty
 	// means every configured repo. Fixed when the attempt is created.
 	Repos []string
+	// PathSet limits a repository to the listed repo-relative paths when
+	// Repos names components (config.RepoSelection.PathSet at creation).
+	// Nil means every selected repository is whole. Fixed when the attempt
+	// is created and inherited by resume, so a config edit does not change
+	// what a running task holds.
+	PathSet map[string][]string
 	// BaseBranch is the branch this attempt's containers are seeded from and
 	// its results land on: `cloche run --base`, the stored base of the task
 	// `cloche run --issue` names, or for a task-loop dispatch the task's

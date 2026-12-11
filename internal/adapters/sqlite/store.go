@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -276,6 +277,9 @@ func migrate(db *sql.DB) error {
 	// Idempotent — ignored if column already exists.
 	db.Exec(`ALTER TABLE attempts ADD COLUMN repos TEXT NOT NULL DEFAULT ''`)
 	db.Exec(`ALTER TABLE attempts ADD COLUMN base_branch TEXT NOT NULL DEFAULT ''`)
+	// JSON object repo -> paths when the attempt selected components; empty
+	// means every selected repo is whole.
+	db.Exec(`ALTER TABLE attempts ADD COLUMN path_set TEXT NOT NULL DEFAULT ''`)
 
 	// Base branch a task's work is based on; empty means unset.
 	// Idempotent — ignored if column already exists.
@@ -304,6 +308,15 @@ func migrate(db *sql.DB) error {
 	)`)
 	if errAL != nil {
 		return errAL
+	}
+
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS step_seeds (
+		run_id TEXT NOT NULL,
+		key    TEXT NOT NULL,
+		record TEXT NOT NULL,
+		PRIMARY KEY (run_id, key)
+	)`); err != nil {
+		return err
 	}
 
 	_, errKV := db.Exec(`CREATE TABLE IF NOT EXISTS context_kv (
@@ -415,8 +428,10 @@ func migrate(db *sql.DB) error {
 	}
 	db.Exec(`CREATE INDEX IF NOT EXISTS repositories_project_dir ON repositories(project_dir)`)
 
-	// v8: Help channel tables — HelpThread/HelpMessage persistence (see
-	// internal/domain/help.go), plus external channel bindings (Slack thread_ts, etc).
+	// v8: Help channel tables. The help channel is gone and nothing reads or
+	// writes them any more; they are still created so existing databases and
+	// new ones keep one schema, and a project purge still clears their rows.
+	// Threads an older version stored are left in place, unread.
 	_, errHelpThreads := db.Exec(`CREATE TABLE IF NOT EXISTS help_threads (
 		id          TEXT PRIMARY KEY,
 		channel     TEXT NOT NULL,
@@ -1382,12 +1397,12 @@ func (s *Store) NextAttemptID(ctx context.Context) (string, error) {
 // SaveAttempt inserts an attempt or updates the existing row with the same ID.
 // An attempt never moves between tasks: saving an ID that already belongs to a
 // different task returns an error and leaves that task's history untouched.
-// Repos and BaseBranch are set on insert only: they are fixed for the attempt's
+// Repos, PathSet and BaseBranch are set on insert only: they are fixed for the attempt's
 // life, and not every read that later re-saves an attempt loads them.
 func (s *Store) SaveAttempt(ctx context.Context, attempt *domain.Attempt) error {
 	res, err := s.write.ExecContext(ctx,
-		`INSERT INTO attempts (id, task_id, started_at, ended_at, result, project_dir, previous_attempt_id, repos, base_branch)
-		 VALUES (?, ?, ?, ?, ?, COALESCE((SELECT project_dir FROM tasks WHERE id = ?), ''), ?, ?, ?)
+		`INSERT INTO attempts (id, task_id, started_at, ended_at, result, project_dir, previous_attempt_id, repos, base_branch, path_set)
+		 VALUES (?, ?, ?, ?, ?, COALESCE((SELECT project_dir FROM tasks WHERE id = ?), ''), ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 			started_at = excluded.started_at,
 			ended_at = excluded.ended_at,
@@ -1398,6 +1413,7 @@ func (s *Store) SaveAttempt(ctx context.Context, attempt *domain.Attempt) error 
 		attempt.ID, attempt.TaskID, formatTime(attempt.StartedAt),
 		nullIfEmptyTime(attempt.EndedAt), string(attempt.Result), attempt.TaskID,
 		attempt.PreviousAttemptID, strings.Join(attempt.Repos, ","), attempt.BaseBranch,
+		encodePathSet(attempt.PathSet),
 	)
 	if err != nil {
 		return err
@@ -1414,11 +1430,11 @@ func (s *Store) SaveAttempt(ctx context.Context, attempt *domain.Attempt) error 
 
 func (s *Store) GetAttempt(ctx context.Context, id string) (*domain.Attempt, error) {
 	row := s.read.QueryRowContext(ctx,
-		`SELECT id, task_id, started_at, COALESCE(ended_at,''), result, COALESCE(previous_attempt_id,''), repos, base_branch FROM attempts WHERE id = ?`, id)
+		`SELECT id, task_id, started_at, COALESCE(ended_at,''), result, COALESCE(previous_attempt_id,''), repos, base_branch, path_set FROM attempts WHERE id = ?`, id)
 
 	attempt := &domain.Attempt{}
-	var startedAt, endedAt, repos string
-	err := row.Scan(&attempt.ID, &attempt.TaskID, &startedAt, &endedAt, &attempt.Result, &attempt.PreviousAttemptID, &repos, &attempt.BaseBranch)
+	var startedAt, endedAt, repos, pathSet string
+	err := row.Scan(&attempt.ID, &attempt.TaskID, &startedAt, &endedAt, &attempt.Result, &attempt.PreviousAttemptID, &repos, &attempt.BaseBranch, &pathSet)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("attempt %q not found: %w", id, ports.ErrAttemptNotFound)
 	}
@@ -1430,6 +1446,7 @@ func (s *Store) GetAttempt(ctx context.Context, id string) (*domain.Attempt, err
 	if repos != "" {
 		attempt.Repos = strings.Split(repos, ",")
 	}
+	attempt.PathSet = decodePathSet(pathSet)
 	return attempt, nil
 }
 
@@ -1512,6 +1529,30 @@ func (s *Store) FailStaleRuns(ctx context.Context) ([]*domain.Run, error) {
 		 WHERE state IN ('pending', 'running', 'waiting')
 		 RETURNING `+runSelectCols,
 		now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRuns(rows)
+}
+
+// ThreadParkedFailure is the error message of a run that an older version had
+// parked on a help thread and that the upgrade sweep failed.
+const ThreadParkedFailure = "this run was parked waiting on a help thread, and the help channel was removed; use an ask step to ask questions"
+
+// FailThreadParkedRuns fails every run an older version parked on a help
+// thread (state parked with a parked_thread_id) and returns those runs as they
+// are after the update. Such a run can no longer be resumed: nothing delivers
+// or reads thread replies. Budget-parked and quiesced runs have no thread id
+// and are not touched. The stored help_* tables are neither read nor changed.
+func (s *Store) FailThreadParkedRuns(ctx context.Context) ([]*domain.Run, error) {
+	now := formatTime(time.Now())
+	rows, err := s.write.QueryContext(ctx,
+		`UPDATE runs SET state = 'failed', completed_at = ?, error_message = ?
+		 WHERE state = 'parked' AND parked_thread_id != ''
+		 RETURNING `+runSelectCols,
+		now, ThreadParkedFailure,
 	)
 	if err != nil {
 		return nil, err
@@ -1940,4 +1981,27 @@ func truncateErrorMessage(s string) string {
 		return s
 	}
 	return s[:maxErrorMessageLen] + "... (truncated)"
+}
+
+// encodePathSet stores an attempt's path set as JSON, or "" when it has none.
+func encodePathSet(set map[string][]string) string {
+	if len(set) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(set)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodePathSet(s string) map[string][]string {
+	if s == "" {
+		return nil
+	}
+	var set map[string][]string
+	if err := json.Unmarshal([]byte(s), &set); err != nil {
+		return nil
+	}
+	return set
 }

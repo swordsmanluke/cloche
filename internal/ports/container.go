@@ -26,6 +26,11 @@ type PushSeed struct {
 	// into its own repository at /workspace/<Path>. The outer repository cannot
 	// see them: their paths are untracked or ignored there.
 	Nested []PushSeedRepo
+	// Hidden reports whether a project-relative tracked path is withheld from
+	// the container (the run's exclude/copy-only filter). A later deepen sends
+	// the history through the same filter. Nil = nothing hidden. Host-side
+	// only; never serialised.
+	Hidden func(rel string) bool
 }
 
 // CommitFor returns the base commit of the repository at the project-relative
@@ -77,7 +82,7 @@ type ContainerConfig struct {
 	// container; ProjectDir is then the live project root, read only for
 	// overrides and .clocheinclude files. Tracked paths hidden
 	// by ExcludePaths or CopyOnly are left out of the pushed
-	// tree (a seed commit). Required whenever ProjectDir is set: the runtime
+	// tree (a filtered pack of the base commit, sparse-checked out). Required whenever ProjectDir is set: the runtime
 	// fails such a start without it rather than copy the live tree. Resumed
 	// containers (no ProjectDir) already hold their workspace.
 	SeedPush     *PushSeed
@@ -100,6 +105,11 @@ type ContainerConfig struct {
 	// paths: the run's repos and the project's cloche files, for a run that
 	// doesn't include the root repo.
 	CopyOnly []string
+	// SubsetScopes narrows a repository to a path set: the key is the repo's
+	// project-relative checkout ("" = the project root), the value the
+	// repo-relative paths it keeps. Other tracked paths of it, apart from files
+	// at its root, are left out of the pushed tree like ExcludePaths.
+	SubsetScopes map[string][]string
 	// RepoPaths are the project-relative nested [[repositories]] checkouts,
 	// where .clocheinclude looks for untracked and ignored files in addition
 	// to the project root repo.

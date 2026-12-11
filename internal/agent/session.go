@@ -245,7 +245,7 @@ func (s *Session) Run(ctx context.Context) error {
 			stepParked.Store(true)
 			stepMu.Lock()
 			if stepCancel != nil {
-				log.Printf("agent: parking step %q (help-channel ask unanswered)", payload.ParkStep.StepName)
+				log.Printf("agent: parking step %q (park requested)", payload.ParkStep.StepName)
 				stepCancel()
 			}
 			stepMu.Unlock()
@@ -293,6 +293,9 @@ func (s *Session) executeStep(
 		Type:   domain.StepType(cmd.StepType),
 		Config: cmd.Config,
 	}
+	// Step logs stay where steps and prompts expect them; each call's share is
+	// also kept apart, and must be in place before the result is sent.
+	keepCallLogs := logstream.StartCallLogs(filepath.Join(s.cfg.WorkDir, ".cloche", "output"), cmd.Config, cmd.StepName)
 
 	// Apply per-step agent overrides from config.
 	if agentCmd := cmd.Config["agent_command"]; agentCmd != "" {
@@ -313,6 +316,7 @@ func (s *Session) executeStep(
 	if skipCmd, hasSkip := cmd.Config["skip"]; hasSkip && skipCmd != "" {
 		if wire, skipped := s.runSkipScript(ctx, skipCmd, cmd.StepName, ulog); skipped {
 			var tokenUsage *pb.TokenUsage
+			keepCallLogs()
 			_ = send(&pb.AgentMessage{
 				Payload: &pb.AgentMessage_StepResult{
 					StepResult: &pb.StepResult{
@@ -393,6 +397,7 @@ func (s *Session) executeStep(
 		}
 	}
 
+	keepCallLogs()
 	_ = send(&pb.AgentMessage{
 		Payload: &pb.AgentMessage_StepResult{
 			StepResult: &pb.StepResult{

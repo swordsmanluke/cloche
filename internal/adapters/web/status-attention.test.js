@@ -21,7 +21,6 @@ const ROW = `<div class="row attn-row" data-kind="failed-repeat"><div class="att
   <button type="button" class="lnk" data-do="Compare attempts" disabled data-note="not built">Compare attempts</button>
   <button type="button" class="btn" data-do="Run once" data-act="run-once" data-url="/api/projects/p/tasks/t-1/run-once">Run once</button>
   <button type="button" class="btn" data-do="Release claim" data-act="post" data-url="/api/projects/p/tasks/t-1/release" data-confirm="Release?">Release claim</button>
-  <button type="button" class="btn" data-do="Reply" data-act="reply" data-url="/api/runs/r1/thread/reply">Reply</button>
   <button type="button" class="btn" data-do="Mute" data-act="mute" data-url="/api/projects/p/attention/mute" data-key="k:1">Mute</button>
   </div></div>`;
 
@@ -83,17 +82,6 @@ test('Run once asks for a workflow, then posts it', async () => {
     await t.settle();
     assert.equal(t.calls[0].url, '/api/projects/p/tasks/t-1/run-once');
     assert.deepEqual(JSON.parse(t.calls[0].opts.body), { workflow: 'develop' });
-});
-
-test('Reply posts the typed text', async () => {
-    const t = setup(() => res(204, ''));
-    t.btn('Reply').click();
-    const form = t.w.document.querySelector('.attn-form');
-    form.querySelector('textarea').value = 'go ahead';
-    form.querySelector('button').click();
-    await t.settle();
-    assert.equal(t.calls[0].url, '/api/runs/r1/thread/reply');
-    assert.deepEqual(JSON.parse(t.calls[0].opts.body), { body: 'go ahead' });
 });
 
 test('a 501 shows "Not available" on the row and the buttons come back', async () => {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/activitylog"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
@@ -137,7 +138,6 @@ type Loop struct {
 	assigner            TaskAssigner                    // optional; feeds listTasks in NewLoop-created loops
 	pollCoord           *PollCoordinator                // optional; drives poll step polling on each tick
 	pollStore           ports.PollStore                 // optional; persists poll step poll state
-	helpArchiver        HelpArchiver                    // optional; archives a task's help threads on success
 	postTaskScanner     PostTaskScanner                 // optional; enqueues an intent-scan after a task succeeds
 	onAttemptComplete   func(projectDir string)         // optional; notified whenever an attempt reaches a terminal state
 	onAttemptFailed     func(projectDir, taskID string) // optional; notified when a task's attempt fails
@@ -317,18 +317,6 @@ func (l *Loop) SetPollStore(store ports.PollStore) {
 	l.pollStore = store
 }
 
-// HelpArchiver archives a task's help threads once its attempt succeeds.
-// Satisfied by *help.Router.
-type HelpArchiver interface {
-	ArchiveTaskThreads(ctx context.Context, taskID string) (int64, error)
-}
-
-// SetHelpArchiver configures the HelpArchiver used to archive a task's help
-// threads when its attempt completes successfully.
-func (l *Loop) SetHelpArchiver(archiver HelpArchiver) {
-	l.helpArchiver = archiver
-}
-
 // PostTaskScanner enqueues an incremental intent-scan run after a task's
 // attempt succeeds (config intent.scan_after_tasks). Satisfied by an
 // adapter that dispatches the intent-scan host workflow.
@@ -394,7 +382,16 @@ func (l *Loop) Start() {
 	}
 	l.running = true
 	l.stopCh = make(chan struct{})
-	go l.run()
+	// Registered here, not in run, so a loop is serving slots as soon as
+	// Start returns.
+	stopSlots := func() {}
+	if l.pollCoord != nil {
+		stopSlots = l.pollCoord.serveSlots(l.config.ProjectDir)
+	}
+	go func() {
+		defer stopSlots()
+		l.run()
+	}()
 	log.Printf("orchestration loop: started for %s (max_concurrent=%d, stagger=%s)", l.config.ProjectDir, l.config.MaxConcurrent, l.config.StaggerDelay)
 }
 
@@ -537,6 +534,7 @@ func (l *Loop) runPhased() {
 			// because the phase's KV is namespaced by it.
 			attempt := l.newAttempt(taskID)
 			attempt.Repos = taskRepos
+			attempt.PathSet = config.PathSetFor(l.config.ProjectDir, taskRepos)
 			// A task whose base branch is unusable is not claimed and runs no
 			// workflow; it is recorded below as a failed attempt.
 			baseBranch, tracked, baseErr := l.baseBranchFor(taskID, taskRepos)
@@ -1009,6 +1007,7 @@ func (l *Loop) recordDispatchFailure(taskID, taskTitle, attemptID string, repos 
 	run.TaskID = taskID
 	run.TaskTitle = taskTitle
 	run.AttemptID = attemptID
+	repos = config.RepositoryNamesFor(l.config.ProjectDir, repos)
 	run.Repository = domain.SingleRepo(repos)
 	run.Repositories = domain.ResolveRunRepositories(run.Repository, "", nil, repos)
 	run.Start()
@@ -1112,14 +1111,6 @@ func (l *Loop) completeAttempt(attemptID string, state domain.RunState) {
 		})
 	}
 
-	if result == domain.AttemptResultSucceeded && l.helpArchiver != nil && attempt.TaskID != "" {
-		if n, err := l.helpArchiver.ArchiveTaskThreads(ctx, attempt.TaskID); err != nil {
-			log.Printf("orchestration loop: failed to archive help threads for task %s: %v", attempt.TaskID, err)
-		} else if n > 0 {
-			log.Printf("orchestration loop: archived %d help thread(s) for task %s", n, attempt.TaskID)
-		}
-	}
-
 	if result == domain.AttemptResultSucceeded && l.postTaskScanner != nil && attempt.TaskID != "" {
 		if err := l.postTaskScanner.EnqueueScan(ctx, l.config.ProjectDir, attempt.TaskID); err != nil {
 			log.Printf("orchestration loop: failed to enqueue intent-scan for task %s: %v", attempt.TaskID, err)
@@ -1195,7 +1186,8 @@ func ReadListTasksOutput(outputDir string) ([]Task, error) {
 	var latest string
 	var latestMod time.Time
 	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".log" {
+		// full.log is the run's unified log, not a step's output.
+		if e.IsDir() || filepath.Ext(e.Name()) != ".log" || e.Name() == "full.log" {
 			continue
 		}
 		info, err := e.Info()

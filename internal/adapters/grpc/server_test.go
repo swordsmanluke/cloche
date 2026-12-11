@@ -5722,39 +5722,35 @@ func TestEnableLoop_StopsNestedLoopWhenParentEnabled(t *testing.T) {
 	assert.Equal(t, []string{parentDir}, dirs)
 }
 
-func TestAttentionItems_Parked(t *testing.T) {
+// seedLongPollRun stores a waiting run whose poll step has been waiting for
+// two days, so the project's attention list holds one long-poll item.
+func seedLongPollRun(t *testing.T, store *sqlite.Store, projectDir string) {
+	t.Helper()
+	ctx := context.Background()
+	run := domain.NewRun("run-1", "main")
+	run.ProjectDir = projectDir
+	run.State = domain.RunStateWaiting
+	require.NoError(t, store.CreateRun(ctx, run))
+	started := time.Now().Add(-48 * time.Hour)
+	require.NoError(t, store.UpsertPoll(ctx, &ports.PollRecord{
+		RunID: "run-1", StepName: "wait", StartedAt: started, LastPollAt: started, PollCount: 1,
+	}))
+}
+
+func TestAttentionItems_LongPoll(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
 	defer store.Close()
 
 	ctx := context.Background()
 	projectDir := "/home/user/projects/myapp"
-
-	run := domain.NewRun("run-1", "main")
-	run.ProjectDir = projectDir
-	run.State = domain.RunStateParked
-	run.ParkedThreadID = "thread-1"
-	run.ParkedTitle = "which branch?"
-	require.NoError(t, store.CreateRun(ctx, run))
-
-	thread := &domain.HelpThread{
-		ID:        "thread-1",
-		Channel:   "myapp",
-		Name:      "ask-1",
-		RunID:     "run-1",
-		Title:     "which branch?",
-		State:     domain.ThreadStateAwaitingUser,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-	require.NoError(t, store.CreateThread(ctx, thread))
+	seedLongPollRun(t, store, projectDir)
 
 	srv := server.NewClocheServer(store, nil)
 	items, err := srv.AttentionItems(ctx, projectDir)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	assert.EqualValues(t, "parked", items[0].Kind)
-	assert.Equal(t, "myapp/ask-1", items[0].ThreadAddress)
+	assert.EqualValues(t, "long-poll", items[0].Kind)
 	assert.Equal(t, "run-1", items[0].RunID)
 }
 
@@ -5765,16 +5761,7 @@ func TestGetAttention_RPC(t *testing.T) {
 
 	ctx := context.Background()
 	projectDir := "/home/user/projects/myapp"
-
-	run := domain.NewRun("run-1", "main")
-	run.ProjectDir = projectDir
-	run.State = domain.RunStateParked
-	run.ParkedThreadID = "thread-1"
-	require.NoError(t, store.CreateRun(ctx, run))
-	require.NoError(t, store.CreateThread(ctx, &domain.HelpThread{
-		ID: "thread-1", Channel: "myapp", Name: "ask-1", RunID: "run-1",
-		State: domain.ThreadStateAwaitingUser, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	seedLongPollRun(t, store, projectDir)
 
 	srv := server.NewClocheServer(store, nil)
 
@@ -5791,8 +5778,7 @@ func TestGetAttention_RPC(t *testing.T) {
 	resp, err := srv.GetAttention(ctx, &pb.GetAttentionRequest{ProjectDir: projectDir})
 	require.NoError(t, err)
 	require.Len(t, resp.Items, 1)
-	assert.Equal(t, "parked", resp.Items[0].Kind)
-	assert.Equal(t, "myapp/ask-1", resp.Items[0].ThreadAddress)
+	assert.Equal(t, "long-poll", resp.Items[0].Kind)
 
 	// All=true aggregates across every project.
 	allResp, err := srv.GetAttention(ctx, &pb.GetAttentionRequest{All: true})

@@ -499,7 +499,7 @@ func TestContainerPool_FailPendingRequests_UnblocksCallers(t *testing.T) {
 	// Start an ExecuteStep in a goroutine — it will block waiting for a result.
 	done := make(chan error, 1)
 	go func() {
-		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, false)
+		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, false, nil)
 		done <- execErr
 	}()
 

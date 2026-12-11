@@ -38,7 +38,7 @@ type Adapter struct {
 	ExtraEnv           []string                      // additional KEY=VALUE env vars injected into the agent process
 	KV                 KVReader                      // optional: KV store for {{ $var }} lookups; nil disables non-builtin vars
 	OnInput            func(stepName, prompt string) // optional: receives the fully assembled prompt just before the agent is launched (see domain.StepInput)
-	KVWriter           KVWriter                      // optional: persists Claude's session_id so a later park+resume can `claude --resume`
+	KVWriter           KVWriter                      // optional: persists Claude's session_id so a later resume can `claude --resume`
 	OutputDir          string                        // directory for step output logs and history. Empty = derive <workDir>/.cloche/logs/<TaskID>/<AttemptID> when both IDs are set (the per-attempt layout every host-side reader uses), else <workDir>/.cloche/output. In-container callers MUST pin this to the workspace's .cloche/output: that path is the container's public surface (daemon extraction, feedback flag, session streaming), and the container adapter has task/attempt IDs set too, so the derived default would move logs where nothing looks.
 }
 
@@ -48,17 +48,11 @@ func New() *Adapter {
 	}
 }
 
-// KV keys used to hand a park+resume off between the daemon and the
-// in-container prompt adapter. kvAgentSessionID is written by this adapter as
-// soon as Claude's session_id is observed (before any step might park);
-// kvPendingAnswer/kvPendingThreadID are written by the daemon (see
-// internal/adapters/grpc/park.go) right before re-dispatching the parked step
-// with resume=true.
-const (
-	kvAgentSessionID  = "_help.agent_session_id"
-	kvPendingAnswer   = "_help.pending_answer"
-	kvPendingThreadID = "_help.pending_thread_id"
-)
+// kvAgentSessionID is written by this adapter as soon as Claude's session_id
+// is observed, so a resumed step can continue the same conversation. The key
+// keeps its historical "_help." prefix so sessions recorded by older versions
+// still resume.
+const kvAgentSessionID = "_help.agent_session_id"
 
 func (a *Adapter) Name() string {
 	return "prompt"
@@ -95,52 +89,6 @@ func (a *Adapter) argsFor(command string) []string {
 		return args
 	}
 	return nil
-}
-
-// mcpConfigArgs returns extra CLI args wiring the ask_user MCP tool for
-// "claude", when the container was started with a help-channel MCP endpoint
-// (CLOCHE_MCP_URL/CLOCHE_MCP_TOKEN env vars, set by docker.Runtime.Start).
-// Other commands are left alone; a missing endpoint or write failure is
-// non-fatal — the step just proceeds without the ask_user tool.
-func mcpConfigArgs(command string) []string {
-	if command != "claude" {
-		return nil
-	}
-	url := os.Getenv("CLOCHE_MCP_URL")
-	token := os.Getenv("CLOCHE_MCP_TOKEN")
-	if url == "" || token == "" {
-		return nil
-	}
-
-	cfg := map[string]any{
-		"mcpServers": map[string]any{
-			"cloche-help": map[string]any{
-				"type": "http",
-				"url":  url,
-				"headers": map[string]any{
-					"Authorization": "Bearer " + token,
-				},
-			},
-		},
-	}
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		log.Printf("prompt: failed to marshal mcp config: %v", err)
-		return nil
-	}
-
-	f, err := os.CreateTemp("", "cloche-mcp-*.json")
-	if err != nil {
-		log.Printf("prompt: failed to create mcp config file: %v", err)
-		return nil
-	}
-	defer f.Close()
-	if _, err := f.Write(data); err != nil {
-		log.Printf("prompt: failed to write mcp config file: %v", err)
-		return nil
-	}
-
-	return []string{"--mcp-config", f.Name()}
 }
 
 // containsArg checks if an argument list contains a specific flag.
@@ -312,31 +260,19 @@ func (a *Adapter) resolveOutputDir(workDir string) (dir string, legacyLayout boo
 }
 
 // buildResumePrompt returns the Claude session id to resume (empty if none
-// was captured) and the prompt to deliver as the next turn. When a park+resume
-// answer is pending (KV handoff from the daemon, see
-// internal/adapters/grpc/park.go), the prompt delivers it directly so the
-// agent picks up exactly where it left off. Falls back to the older bare
-// "retry" resume (no specific session, via `-c`) when no session id was
-// captured — e.g. the pre-existing resume-after-failure flow, which predates
-// the help channel and has no session_id/pending-answer KV to read.
+// was captured) and the prompt to deliver as the next turn. Without a captured
+// session id the resume falls back to a bare "retry" (no specific session, via
+// `-c`).
 func (a *Adapter) buildResumePrompt(ctx context.Context) (sessionID, prompt string) {
 	if a.KV == nil {
 		return "", "retry"
 	}
 	sessionID, _, _ = a.KV.Get(ctx, kvAgentSessionID)
-	answer, foundAnswer, _ := a.KV.Get(ctx, kvPendingAnswer)
-	if sessionID == "" || !foundAnswer {
-		return sessionID, "retry"
-	}
-	threadID, _, _ := a.KV.Get(ctx, kvPendingThreadID)
-	if threadID != "" {
-		return sessionID, fmt.Sprintf("Answer to your question in thread `%s`: %s", threadID, answer)
-	}
-	return sessionID, "Answer to your question: " + answer
+	return sessionID, "retry"
 }
 
 // captureSessionID persists Claude's session_id to KV the first time it's
-// observed in a step's output, so a later park+resume can `claude --resume`
+// observed in a step's output, so a later resume can `claude --resume`
 // this exact conversation. No-op when no KVWriter is configured, the command
 // isn't claude, or no session_id is found.
 func (a *Adapter) captureSessionID(ctx context.Context, command string, output []byte) {
@@ -407,7 +343,6 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 			args = append([]string{"-c"}, args...)
 		}
 	}
-	args = append(args, mcpConfigArgs(command)...)
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
 	cmd.Stdin = strings.NewReader(prompt)
@@ -670,7 +605,6 @@ func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepNam
 	} else {
 		args = append([]string{"-c"}, args...)
 	}
-	args = append(args, mcpConfigArgs(command)...)
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
@@ -1051,6 +985,12 @@ func toolInputSummary(input json.RawMessage) string {
 	return ""
 }
 
+// AssemblePrompt returns the full prompt Execute would send for step: template
+// resolved, scope notices and result protocol added. It runs no agent.
+func (a *Adapter) AssemblePrompt(ctx context.Context, step *domain.Step, workDir, nonce string) (string, error) {
+	return a.assemblePrompt(ctx, step, workDir, nonce)
+}
+
 func (a *Adapter) assemblePrompt(ctx context.Context, step *domain.Step, workDir string, nonce string) (string, error) {
 	var parts []string
 
@@ -1080,6 +1020,7 @@ func (a *Adapter) assemblePrompt(ctx context.Context, step *domain.Step, workDir
 				"task_description": userPrompt,
 				"result_nonce":     nonce,
 				"repos":            os.Getenv(domain.ReposEnvVar),
+				"subset_paths":     os.Getenv(domain.SubsetPathsEnvVar),
 			},
 			KV:      a.KV,
 			WorkDir: workDir,
@@ -1147,6 +1088,9 @@ func (a *Adapter) assemblePrompt(ctx context.Context, step *domain.Step, workDir
 	if repos := os.Getenv(domain.ReposEnvVar); repos != "" {
 		parts = append(parts, repoScopeNotice(repos))
 	}
+	if paths := os.Getenv(domain.SubsetPathsEnvVar); paths != "" {
+		parts = append(parts, subsetScopeNotice(paths))
+	}
 
 	joined := strings.Join(parts, "\n\n")
 	if !strings.Contains(joined, protocol.ResultPrefix) {
@@ -1163,6 +1107,17 @@ func repoScopeNotice(repos string) string {
 		"This run has only these repositories: " + strings.ReplaceAll(repos, ",", ", ") + ". " +
 		"The project's other repositories are not in this container. If the task needs one of them, " +
 		"don't work around its absence: report failure and name the repository you need, so the task can be corrected."
+}
+
+// subsetScopeNotice is the preamble of a run whose container holds only a
+// subset of a repository's tree (CLOCHE_SUBSET_PATHS).
+func subsetScopeNotice(paths string) string {
+	return "## Paths in this container\n\n" +
+		"This run holds only part of the repository's tree: " + strings.ReplaceAll(paths, ",", ", ") + ", plus the repository's root files. " +
+		"`git ls-files` still lists other paths, but they are not checked out and their contents are not in this container. " +
+		"If the task needs a path or component that is not listed, end the step with the fail result and name the path or component you need, so the task can be corrected. " +
+		"Never recreate, stub or vendor files from outside the listed paths. " +
+		"Do not run `git sparse-checkout add` (or `set`, or `disable`) to fetch more of the tree; it cannot work here."
 }
 
 // markerProtocolReminder is appended to the assembled prompt when nothing in

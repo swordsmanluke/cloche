@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/activitylog"
 	"github.com/swordsmanluke/cloche/internal/adapters/agents/prompt"
 	"github.com/swordsmanluke/cloche/internal/builtin"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
@@ -96,7 +98,7 @@ func (r *Runner) runNamedWorkflow(ctx context.Context, projectDir string, workfl
 	if err != nil {
 		return nil, err
 	}
-	return r.runWorkflow(ctx, projectDir, wf, orchRunID)
+	return r.runWorkflow(withRootEnv(ctx, projectDir, workflowName), projectDir, wf, orchRunID)
 }
 
 // RunWorkflowDef executes an already-resolved host workflow (e.g. one a bind
@@ -163,8 +165,9 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		hostRun.ParentRunID = r.ParentRunID
 		hostRun.IsBuiltin = wf.Builtin
 		hostRun.UserInitiated = r.UserInitiated
-		hostRun.Repository = domain.SingleRepo(attemptRepos)
-		hostRun.Repositories = domain.ResolveRunRepositories(hostRun.Repository, r.SubRepo, nil, attemptRepos)
+		selected := config.RepositoryNamesFor(projectDir, attemptRepos)
+		hostRun.Repository = domain.SingleRepo(selected)
+		hostRun.Repositories = domain.ResolveRunRepositories(hostRun.Repository, r.SubRepo, nil, selected)
 		if err := r.Store.CreateRun(ctx, hostRun); err != nil {
 			return nil, fmt.Errorf("creating host run record: %w", err)
 		}
@@ -179,6 +182,7 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		ProjectDir:        projectDir,
 		MainDir:           MainWorktreeDir(projectDir),
 		Store:             r.Store,
+		PollStore:         pollStoreOf(r.Store),
 		PollCoord:         r.PollCoord,
 		OutputDir:         outputDir,
 		Wires:             wf.Wiring,
@@ -187,6 +191,7 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		AttemptID:         firstNonEmpty(r.AttemptID, r.KVAttemptID),
 		WorkflowName:      wf.Name,
 		Repos:             attemptRepos,
+		Silent:            r.SkipRunRecord,
 		IntentTrackingOff: wf.Config["intent_tracking"] == "false",
 		ExtraEnv:          r.ExtraEnv,
 	}
@@ -213,8 +218,10 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 
 	// Create a logstream.Writer so host runs persist logs to full.log,
 	// matching container-side behavior where the agent writes full.log.
+	// Silent runs (SkipRunRecord) also write it: it lands in the ephemeral
+	// output dir and is only kept if the run fails (persistSilentFailure).
 	var ulog *logstream.Writer
-	if !r.SkipRunRecord {
+	{
 		w, err := logstream.NewAtDir(outputDir)
 		if err != nil {
 			log.Printf("host workflow [%s]: failed to create log writer: %v", orchRunID, err)
@@ -228,16 +235,22 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		r.LogBroadcast.Start(orchRunID)
 	}
 
+	// A silent run writes no step captures or activity entries as it goes;
+	// a failure is persisted afterwards (persistSilentFailure).
+	captures, activityLog := r.Captures, r.ActivityLog
+	if r.SkipRunRecord {
+		captures, activityLog = nil, nil
+	}
 	eng := engine.New(stepExec)
 	eng.SetStatusHandler(&hostStatusHandler{
 		projectDir:   projectDir,
 		orchRunID:    orchRunID,
 		store:        r.Store,
-		captures:     r.Captures,
+		captures:     captures,
 		logBroadcast: r.LogBroadcast,
 		outputDir:    outputDir,
 		logWriter:    ulog,
-		activityLog:  r.ActivityLog,
+		activityLog:  activityLog,
 		taskID:       r.TaskID,
 		attemptID:    r.AttemptID,
 		workflowName: wf.Name,
@@ -287,6 +300,11 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		}
 	}
 
+	// A silent run that failed must stay visible: persist it after the fact.
+	if r.SkipRunRecord && (runErr != nil || result.State != domain.RunStateSucceeded) {
+		r.persistSilentFailure(ctx, projectDir, wf, orchRunID, run, runErr, outputDir, attemptRepos, hostExec.SilentInputs())
+	}
+
 	// Signal live-stream subscribers that this run is done (after state update
 	// so subscribers see the final state when their channel closes).
 	if r.LogBroadcast != nil {
@@ -308,6 +326,104 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 	return result, nil
 }
 
+// pollStoreOf returns store as a PollStore, or nil when it keeps no polls.
+func pollStoreOf(store ports.RunStore) ports.PollStore {
+	polls, _ := store.(ports.PollStore)
+	return polls
+}
+
+// persistSilentFailure records a failed silent run (SkipRunRecord) that left
+// no store rows while it ran: the run, its step executions and its logs, so
+// the failure is as visible as any other host run. Successful silent runs
+// never reach here and leave nothing behind.
+func (r *Runner) persistSilentFailure(ctx context.Context, projectDir string, wf *domain.Workflow, runID string, run *domain.Run, runErr error, outputDir string, attemptRepos []string, inputs []*domain.StepInput) {
+	if r.Store == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+
+	// Keep the logs where the log readers look for a run with no task/attempt.
+	logDir := outputDir
+	if r.TaskID == "" || r.AttemptID == "" {
+		logDir = filepath.Join(projectDir, ".cloche", runID, "output")
+		if err := copyDirFiles(outputDir, logDir); err != nil {
+			log.Printf("host workflow [%s]: keeping logs of failed silent run: %v", runID, err)
+		}
+	}
+
+	hostRun := domain.NewRun(runID, wf.Name)
+	hostRun.ProjectDir = projectDir
+	hostRun.IsHost = true
+	hostRun.TaskID = r.TaskID
+	hostRun.TaskTitle = r.TaskTitle
+	hostRun.AttemptID = r.AttemptID
+	hostRun.ParentRunID = r.ParentRunID
+	hostRun.IsBuiltin = wf.Builtin
+	hostRun.UserInitiated = r.UserInitiated
+	selected := config.RepositoryNamesFor(projectDir, attemptRepos)
+	hostRun.Repository = domain.SingleRepo(selected)
+	hostRun.Repositories = domain.ResolveRunRepositories(hostRun.Repository, r.SubRepo, nil, selected)
+	if err := r.Store.CreateRun(ctx, hostRun); err != nil {
+		log.Printf("host workflow [%s]: persisting failed silent run: %v", runID, err)
+		return
+	}
+	hostRun.Start()
+	if runErr != nil {
+		hostRun.Fail(runErr.Error())
+	} else {
+		hostRun.Fail(r.describeFailure(ctx, run, runID))
+	}
+	hostRun.ActiveSteps = nil
+	_ = r.Store.UpdateRun(ctx, hostRun)
+
+	if sis, ok := r.Store.(ports.StepInputStore); ok {
+		for _, in := range inputs {
+			_ = sis.SaveStepInput(ctx, in)
+		}
+	}
+
+	caps := r.Captures
+	if caps == nil {
+		caps, _ = r.Store.(ports.CaptureStore)
+	}
+	if caps == nil || run == nil {
+		return
+	}
+	for _, se := range run.StepExecutions {
+		_ = caps.SaveCapture(ctx, runID, &domain.StepExecution{StepName: se.StepName, StartedAt: se.StartedAt})
+		if !se.CompletedAt.IsZero() {
+			_ = caps.SaveCapture(ctx, runID, &domain.StepExecution{
+				StepName: se.StepName, Result: se.Result, Skipped: se.Skipped,
+				CompletedAt: se.CompletedAt, Usage: se.Usage,
+			})
+		}
+	}
+}
+
+// copyDirFiles copies the regular files directly inside src into dst.
+func copyDirFiles(src, dst string) error {
+	if err := os.MkdirAll(dst, 0755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dst, e.Name()), data, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ResumeRun resumes a failed host workflow run from a specific step.
 // Steps before resumeFrom are replayed from their stored results.
 func (r *Runner) ResumeRun(ctx context.Context, run *domain.Run, resumeFrom string) (*RunResult, error) {
@@ -320,6 +436,7 @@ func (r *Runner) ResumeRun(ctx context.Context, run *domain.Run, resumeFrom stri
 	if _, ok := wf.Steps[resumeFrom]; !ok {
 		return nil, fmt.Errorf("step %q not found in workflow %q", resumeFrom, run.WorkflowName)
 	}
+	ctx = withRootEnv(ctx, run.ProjectDir, run.WorkflowName)
 
 	// Use v2 log paths when task/attempt IDs are available, matching the
 	// normal run path. Fall back to legacy .cloche/<runID>/output/ otherwise.
@@ -374,6 +491,7 @@ func (r *Runner) ResumeRun(ctx context.Context, run *domain.Run, resumeFrom stri
 		ProjectDir:        run.ProjectDir,
 		MainDir:           MainWorktreeDir(run.ProjectDir),
 		Store:             r.Store,
+		PollStore:         pollStoreOf(r.Store),
 		OutputDir:         outputDir,
 		Wires:             wf.Wiring,
 		HostRunID:         run.ID,
@@ -509,6 +627,7 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 	if _, ok := wf.Steps[resumeFrom]; !ok {
 		return nil, fmt.Errorf("step %q not found in workflow %q", resumeFrom, oldRun.WorkflowName)
 	}
+	ctx = withRootEnv(ctx, oldRun.ProjectDir, oldRun.WorkflowName)
 
 	// New attempt uses its own output directory.
 	newOutputDir := filepath.Join(oldRun.ProjectDir, ".cloche", "logs", oldRun.TaskID, r.AttemptID)
@@ -567,7 +686,11 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 
 	preloaded := buildPreloadedResults(oldRun, wf, resumeFrom)
 	if replaysWorkflowStep(wf, preloaded) {
-		if err := r.carryChildKeys(ctx, oldRun, newRunID); err != nil {
+		err := r.carryChildKeys(ctx, oldRun, newRunID)
+		if err == nil {
+			err = r.carryCallResults(ctx, wf, preloaded, oldRun, newRunID)
+		}
+		if err != nil {
 			hostRun.Fail(err.Error())
 			_ = r.Store.UpdateRun(context.Background(), hostRun)
 			return nil, err
@@ -581,6 +704,7 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 		ProjectDir:        oldRun.ProjectDir,
 		MainDir:           MainWorktreeDir(oldRun.ProjectDir),
 		Store:             r.Store,
+		PollStore:         pollStoreOf(r.Store),
 		OutputDir:         newOutputDir,
 		Wires:             wf.Wiring,
 		HostRunID:         newRunID,
@@ -734,12 +858,130 @@ func (r *Runner) carryChildKeys(ctx context.Context, oldRun *domain.Run, newRunI
 	return nil
 }
 
+// carryCallResults gives the resumed run what the workflow_name steps it
+// replays handed back: the files in the old run's temp_file_dir (answers and
+// the like), copied into the new run's, and the KV keys each call declares as
+// out: or copies with `from out.<key>`. Values naming a file in the old
+// directory are repointed at the copy.
+func (r *Runner) carryCallResults(ctx context.Context, wf *domain.Workflow, preloaded map[string]string, oldRun *domain.Run, newRunID string) error {
+	if oldRun.TaskID == "" {
+		return nil
+	}
+	oldTemp := filepath.Join(".cloche", "runs", oldRun.ID)
+	newTemp := filepath.Join(".cloche", "runs", newRunID)
+	if err := CopyRegularFiles(filepath.Join(oldRun.ProjectDir, oldTemp), filepath.Join(oldRun.ProjectDir, newTemp), false, ""); err != nil {
+		return fmt.Errorf("copying the files of run %s: %w", oldRun.ID, err)
+	}
+
+	keys, err := callOutputKeys(oldRun.ProjectDir, wf, preloaded)
+	if err != nil {
+		return err
+	}
+	sep := string(filepath.Separator)
+	for _, key := range keys {
+		value, ok, err := r.Store.GetContextKey(ctx, oldRun.TaskID, oldRun.AttemptID, oldRun.ID, key)
+		if err != nil {
+			return fmt.Errorf("reading %s of run %s: %w", key, oldRun.ID, err)
+		}
+		if !ok {
+			continue
+		}
+		value = strings.ReplaceAll(value, oldTemp+sep, newTemp+sep)
+		if err := r.Store.SetContextKey(ctx, oldRun.TaskID, r.AttemptID, newRunID, key, value); err != nil {
+			return fmt.Errorf("carrying %s into resumed run %s: %w", key, newRunID, err)
+		}
+	}
+	return nil
+}
+
+// callOutputKeys lists the KV keys the replayed workflow_name steps of wf hand
+// back to it. A call that no longer resolves is logged and contributes none.
+func callOutputKeys(projectDir string, wf *domain.Workflow, preloaded map[string]string) ([]string, error) {
+	project, err := FindAllWorkflows(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading workflows: %w", err)
+	}
+	reg, err := module.Load(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading modules: %w", err)
+	}
+	resolver := &module.Resolver{Registry: reg, Project: project, Builtin: builtin.Lookup}
+
+	var keys []string
+	for name := range preloaded {
+		step := wf.Steps[name]
+		if step == nil || step.Type != domain.StepTypeWorkflow {
+			continue
+		}
+		stack := module.CallStack(nil).Push(reg.FrameFor(wf, step))
+		resolved, err := resolver.ResolveSlot(stack, step.Config["workflow_name"])
+		if err != nil {
+			log.Printf("host workflow: resume: outputs of step %q are not carried: %v", name, err)
+		} else if c := resolved.Workflow.Contract; c != nil {
+			keys = append(keys, c.Out...)
+		}
+		for _, e := range step.With {
+			if e.Source == domain.WithOut && !e.Env {
+				keys = append(keys, e.Key)
+			}
+		}
+	}
+	return keys, nil
+}
+
+// CopyRegularFiles copies the regular files under src to the same places under
+// dst. A file dst already has is kept unless overwrite is set, and the
+// directory src/skip is left out ("" skips none). Symlinks and other
+// non-regular files are skipped: containers can write these trees, and a link
+// could name any host file. A missing src, or one that is not a real
+// directory, copies nothing.
+func CopyRegularFiles(src, dst string, overwrite bool, skip string) error {
+	if info, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return filepath.WalkDir(src, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if e.IsDir() {
+			if rel == skip {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(target, 0755)
+		}
+		if !e.Type().IsRegular() {
+			return nil
+		}
+		if _, err := os.Lstat(target); err == nil && !overwrite {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0644)
+	})
+}
+
 // copySuccessfulStepOutputs copies step output files for steps that completed
 // successfully before the resume point from oldDir to newDir. This gives the
 // new attempt access to prior step outputs without re-executing those steps.
 func copySuccessfulStepOutputs(run *domain.Run, wf *domain.Workflow, resumeFrom, oldDir, newDir string) {
 	preloaded := buildPreloadedResults(run, wf, resumeFrom)
 	for stepName := range preloaded {
+		// A workflow step's directory holds the logs of the steps it called.
+		if wf.Steps[stepName] != nil && wf.Steps[stepName].Type == domain.StepTypeWorkflow {
+			if err := CopyRegularFiles(filepath.Join(oldDir, stepName), filepath.Join(newDir, stepName), false, ""); err != nil {
+				log.Printf("host workflow: copying the logs of step %q: %v", stepName, err)
+			}
+		}
 		srcPath := filepath.Join(oldDir, stepName+".log")
 		data, err := os.ReadFile(srcPath)
 		if err != nil {
@@ -748,6 +990,24 @@ func copySuccessfulStepOutputs(run *domain.Run, wf *domain.Workflow, resumeFrom,
 		dstPath := filepath.Join(newDir, stepName+".log")
 		_ = os.WriteFile(dstPath, data, 0644)
 	}
+}
+
+// CallExecutions returns a copy of run holding only the step executions of the
+// call at path calls, under their own names, for replaying that workflow.
+func CallExecutions(run *domain.Run, calls []string) *domain.Run {
+	prefix := domain.QualifiedStepName(calls, "")
+	scoped := *run
+	scoped.StepExecutions = nil
+	for _, exec := range run.StepExecutions {
+		name, ok := strings.CutPrefix(exec.StepName, prefix)
+		if !ok || strings.Contains(name, domain.CallPathSep) {
+			continue
+		}
+		inner := *exec
+		inner.StepName = name
+		scoped.StepExecutions = append(scoped.StepExecutions, &inner)
+	}
+	return &scoped
 }
 
 // BuildPreloadedResults creates a map of step results for steps that completed
@@ -920,6 +1180,16 @@ func describeStepFailure(run *domain.Run) string {
 		}
 	}
 	return fmt.Sprintf("step %q failed", stepName)
+}
+
+// withRootEnv adds to ctx the project settings (module block, root bind) of
+// the host workflow that name resolves to, for runs started by name.
+func withRootEnv(ctx context.Context, projectDir, name string) context.Context {
+	res, err := resolvePhase(projectDir, name)
+	if err != nil {
+		return ctx // findHostWorkflow reports what matters
+	}
+	return module.WithEnv(ctx, res.Env)
 }
 
 // findHostWorkflow searches all .cloche files in a project for a host workflow

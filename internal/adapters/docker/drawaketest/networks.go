@@ -2,14 +2,20 @@ package drawaketest
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
 )
 
-// NetworkPrefix is the name prefix of the egress networks DRA wakes create
-// (cloche-dra-<runID>, runID = "drawake-<hex>").
-const NetworkPrefix = "cloche-dra-drawake"
+// runIDPrefix starts the run ID of every wake this process starts. It holds the
+// PID because `go test` runs the packages that start wakes side by side, and
+// one process's live wake must not count as another's leak.
+var runIDPrefix = fmt.Sprintf("drawake-%d-", os.Getpid())
+
+// NetworkPrefix is the name prefix of the egress networks this process's DRA
+// wakes create (cloche-dra-<runID>).
+var NetworkPrefix = "cloche-dra-" + runIDPrefix
 
 // NetworksLeft lists the Docker networks whose name starts with prefix,
 // sorted. Docker's name filter matches substrings, so results are

@@ -58,13 +58,6 @@ func TestDRAWaitBuildsRequest(t *testing.T) {
 	if g := rc.reqs[1]; g.Interval != 0 || g.Timeout != 0 {
 		t.Fatalf("CLI must not invent defaults: %+v", g)
 	}
-	// The questions poll carries its ids as the "ids" argument.
-	if _, err = runDRA("wait", "questions", "--ids", "Q14, Q15", "--note", "rulings"); err != nil {
-		t.Fatal(err)
-	}
-	if g := rc.reqs[2]; g.Poll != "questions" || g.Args["ids"] != "Q14,Q15" {
-		t.Fatalf("questions request: %+v", g)
-	}
 }
 
 func TestDRAWaitCancelAndList(t *testing.T) {
@@ -78,10 +71,9 @@ func TestDRAWaitCancelAndList(t *testing.T) {
 	}
 	rc.waits = []waitInfo{
 		{ID: "w-1", WaitRequest: waitRequest{Poll: "build-done", Args: map[string]string{"branch": "main"}, Interval: 5 * time.Minute, Timeout: 72 * time.Hour, Note: "main build"}},
-		{ID: "w-2", WaitRequest: waitRequest{Poll: "questions", Args: map[string]string{"ids": "Q14,Q15"}, Note: "rulings"}},
 	}
 	out, _ = runDRA("waits")
-	for _, want := range []string{"build-done", "branch=main", "main build", "questions (Q14, Q15)", "72h0m0s"} {
+	for _, want := range []string{"build-done", "branch=main", "main build", "72h0m0s"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -101,7 +93,7 @@ func TestDRAWaitRejectsBadFlags(t *testing.T) {
 		{"wait", "build-done", "--note"},
 		{"wait", "build-done", "--note", "x", "--ids", "Q1"},
 		{"wait", "questions", "--note", "x"},
-		{"wait", "questions", "--ids", "Q1", "--arg", "a=b", "--note", "x"},
+		{"wait", "questions", "--ids", "Q1", "--note", "x"},
 		{"wait", "--cancel", "w-1", "--note", "x"},
 		{"waits", "extra"},
 	} {
@@ -122,12 +114,23 @@ func TestDRAWaitNeedsDRACredential(t *testing.T) {
 	}
 }
 
-func TestDRAModeAllowsOnlyWaitAndQuestionsReadWrite(t *testing.T) {
+func TestDRAModeAllowsOnlyWait(t *testing.T) {
 	c := &draClient{base: "http://127.0.0.1:1", token: "t"}
-	for _, args := range [][]string{{"dra", "wake", "x"}, {"dra", "list"}, {"dra", "heartbeat"}, {"questions", "guide"}, {"questions"}, {"dra"}} {
+	for _, args := range [][]string{{"dra", "wake", "x"}, {"dra", "list"}, {"dra", "heartbeat"}, {"questions", "ask"}, {"questions"}, {"dra"}} {
 		handled, err := runDRACommand(c, args)
 		if !handled || err == nil {
 			t.Errorf("%v: handled=%v err=%v", args, handled, err)
 		}
+	}
+}
+
+func TestDRAWaitQuestionsIsUnknown(t *testing.T) {
+	rc := withWaitClient(t)
+	_, err := runDRA("wait", "questions", "--ids", "Q1", "--note", "x")
+	if err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("err: %v", err)
+	}
+	if len(rc.reqs) != 0 {
+		t.Fatalf("reached the daemon: %+v", rc.reqs)
 	}
 }

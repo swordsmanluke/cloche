@@ -10,11 +10,10 @@ import (
 )
 
 // PollCoordinator manages poll step poll sessions. Individual executors
-// register sessions and block on result channels. The first poll of a session
-// fires on the next DrivePolls call; after each pending result the session arms
-// its own timer for lastPollAt+interval, so the cadence does not depend on the
-// orchestration loop tick. DrivePolls remains as a catch-up and runs the 4×
-// overage check.
+// register sessions and block on result channels. Every poll, the first
+// included, fires from the session's own timer, so neither the cadence nor the
+// 4× overage check depends on an orchestration loop. DrivePolls remains as a
+// catch-up.
 //
 // Design: the executor goroutine blocks on a result channel. Poll scripts run
 // in a background goroutine. When the script returns a
@@ -71,15 +70,57 @@ func (c *PollCoordinator) scheduleNext(s *pollSession) {
 	s.stopTimer = c.schedule(delay, func() { c.timerFired(s) })
 }
 
-// timerFired runs when a session's own timer elapses.
+// timerFired runs when a session's own timer elapses: either the next poll is
+// due, or the invocation in flight has run past its limit.
 func (c *PollCoordinator) timerFired(s *pollSession) {
 	c.mu.Lock()
-	cur, ok := c.sessions[sessionKey(s.runID, s.stepName)]
-	due := ok && cur == s && !s.inFlight && c.clock().Sub(s.lastPollAt) >= s.interval
+	key := sessionKey(s.runID, s.stepName)
+	cur, ok := c.sessions[key]
+	if !ok || cur != s {
+		c.mu.Unlock()
+		return
+	}
 	store := c.store
+	if s.inFlight {
+		overdue := c.clock().Sub(s.invStart) > 4*s.interval
+		if overdue {
+			c.dropOverdue(key, s)
+		}
+		c.mu.Unlock()
+		if overdue {
+			deliverOverdue(context.Background(), s, store)
+		}
+		return
+	}
+	due := c.clock().Sub(s.lastPollAt) >= s.interval
 	c.mu.Unlock()
 	if due {
 		c.triggerPoll(s, store)
+	}
+}
+
+// dropOverdue cancels a session whose invocation ran past 4× its interval.
+// Caller must hold c.mu and then call deliverOverdue without it.
+func (c *PollCoordinator) dropOverdue(key string, s *pollSession) {
+	log.Printf("poll coordinator: step %q run %q: invocation running for %v (>4× interval %v), failing",
+		s.stepName, s.runID, c.clock().Sub(s.invStart).Round(time.Second), s.interval)
+	if s.invCancel != nil {
+		s.invCancel()
+	}
+	s.inFlight = false
+	s.invCancel = nil
+	if s.stopTimer != nil {
+		s.stopTimer()
+	}
+	delete(c.sessions, key)
+}
+
+func deliverOverdue(ctx context.Context, s *pollSession, store ports.PollStore) {
+	s.resultCh <- "fail"
+	if store != nil {
+		// Safe to ignore: the waiting executor deletes the record again once
+		// it receives the result.
+		_ = store.DeletePoll(ctx, s.runID, s.stepName)
 	}
 }
 
@@ -92,6 +133,7 @@ func (c *PollCoordinator) clock() time.Time {
 
 // slotState is the slot-handoff state for one scope (one project's loop).
 type slotState struct {
+	loop        chan struct{}    // identifies the loop serving this scope; closed when it exits, nil when none
 	released    int              // pending ReleaseSlot() calls not yet applied to inFlight
 	resumeQueue []*resumeRequest // FIFO of pending ReacquireSlot() grants
 	wake        chan struct{}    // buffered(1); wakes the loop to reprocess slot state
@@ -136,7 +178,7 @@ type ResumeInfo struct {
 
 type pollSession struct {
 	runID      string
-	stepName   string
+	stepName   string                                    // the step's call path (see domain.CallPathSep)
 	resultCh   chan string                               // buffered(1); executor blocks on this
 	invokeFn   func(ctx context.Context) (string, error) // runs one poll invocation
 	interval   time.Duration
@@ -155,17 +197,55 @@ func NewPollCoordinator() *PollCoordinator {
 	}
 }
 
+// serveSlots records that a loop for scope has started handing out slots. The
+// returned func must be called when that loop exits: it frees every run still
+// waiting to resume, since nothing else would ever grant it.
+func (c *PollCoordinator) serveSlots(scope string) (stop func()) {
+	loop := make(chan struct{})
+	c.slotMu.Lock()
+	st := c.slotsFor(scope)
+	st.endLoop()
+	st.loop = loop
+	c.slotMu.Unlock()
+	return func() {
+		c.slotMu.Lock()
+		defer c.slotMu.Unlock()
+		if st.loop == loop {
+			st.endLoop()
+		}
+	}
+}
+
+// endLoop drops the state belonging to the serving loop. Caller must hold slotMu.
+func (st *slotState) endLoop() {
+	if st.loop == nil {
+		return
+	}
+	close(st.loop)
+	st.loop = nil
+	st.released = 0
+	for _, req := range st.resumeQueue {
+		req.grant <- struct{}{}
+	}
+	st.resumeQueue = nil
+}
+
 // ReleaseSlot gives up a concurrency slot without exiting the calling
 // goroutine. Called by an executor goroutine right before it parks at a poll
 // step, so the orchestration loop for scope can immediately use the freed slot
 // for other work while this run waits. Must be paired with exactly one
-// ReacquireSlot call.
-func (c *PollCoordinator) ReleaseSlot(scope string) {
+// ReacquireSlot call, which is given the returned value: it identifies the
+// loop the slot was released to (nil when no loop is serving scope).
+func (c *PollCoordinator) ReleaseSlot(scope string) chan struct{} {
 	c.slotMu.Lock()
 	st := c.slotsFor(scope)
-	st.released++
+	loop := st.loop
+	if loop != nil {
+		st.released++
+	}
 	c.slotMu.Unlock()
 	c.wakeLoop(scope)
+	return loop
 }
 
 // ReacquireSlot blocks until the orchestration loop for scope grants this run
@@ -173,11 +253,19 @@ func (c *PollCoordinator) ReleaseSlot(scope string) {
 // brand-new task launches (see Loop.runPhased), so a poll step that becomes
 // ready resumes before the loop starts unrelated work. runID and stepName
 // identify the waiting run for occupancy reporting (see PendingResumes).
-func (c *PollCoordinator) ReacquireSlot(scope, runID, stepName string) {
+//
+// A loop only counts the runs it launched itself, so when the loop the slot
+// was released to has exited, there is nothing to reacquire and this returns
+// at once, even if another loop has since started.
+func (c *PollCoordinator) ReacquireSlot(scope, runID, stepName string, loop chan struct{}) {
 	grant := make(chan struct{}, 1)
 	req := &resumeRequest{runID: runID, stepName: stepName, queuedAt: time.Now(), grant: grant}
 	c.slotMu.Lock()
 	st := c.slotsFor(scope)
+	if loop == nil || st.loop != loop {
+		c.slotMu.Unlock()
+		return
+	}
 	st.resumeQueue = append(st.resumeQueue, req)
 	c.slotMu.Unlock()
 	c.wakeLoop(scope)
@@ -248,7 +336,7 @@ func sessionKey(runID, stepName string) string {
 
 // Register creates a session for (runID, stepName) and returns a channel
 // that receives the final result when the poll script returns a decision.
-// The first poll fires on the next DrivePolls call after registration.
+// The first poll is due at once.
 func (c *PollCoordinator) Register(
 	runID, stepName string,
 	invokeFn func(ctx context.Context) (string, error),
@@ -258,7 +346,7 @@ func (c *PollCoordinator) Register(
 	defer c.mu.Unlock()
 
 	ch := make(chan string, 1)
-	c.sessions[sessionKey(runID, stepName)] = &pollSession{
+	s := &pollSession{
 		runID:      runID,
 		stepName:   stepName,
 		resultCh:   ch,
@@ -266,6 +354,8 @@ func (c *PollCoordinator) Register(
 		interval:   interval,
 		lastPollAt: c.clock().Add(-interval), // eligible for immediate first poll
 	}
+	c.sessions[sessionKey(runID, stepName)] = s
+	c.scheduleNext(s)
 	return ch
 }
 
@@ -303,19 +393,9 @@ func (c *PollCoordinator) DrivePolls(ctx context.Context, store ports.PollStore)
 	now := c.clock()
 	for key, s := range c.sessions {
 		if s.inFlight {
-			if elapsed := now.Sub(s.invStart); elapsed > 4*s.interval {
-				log.Printf("poll coordinator: step %q run %q: invocation running for %v (>4× interval %v), failing",
-					s.stepName, s.runID, elapsed.Round(time.Second), s.interval)
-				if s.invCancel != nil {
-					s.invCancel()
-				}
-				s.inFlight = false
-				s.invCancel = nil
-				if s.stopTimer != nil {
-					s.stopTimer()
-				}
+			if now.Sub(s.invStart) > 4*s.interval {
+				c.dropOverdue(key, s)
 				toFail = append(toFail, s)
-				delete(c.sessions, key)
 			}
 		} else if now.Sub(s.lastPollAt) >= s.interval {
 			toTrigger = append(toTrigger, s)
@@ -325,10 +405,7 @@ func (c *PollCoordinator) DrivePolls(ctx context.Context, store ports.PollStore)
 
 	// Deliver fail results outside the lock.
 	for _, s := range toFail {
-		s.resultCh <- "fail"
-		if store != nil {
-			_ = store.DeletePoll(ctx, s.runID, s.stepName)
-		}
+		deliverOverdue(ctx, s, store)
 	}
 
 	for _, s := range toTrigger {
@@ -353,6 +430,10 @@ func (c *PollCoordinator) triggerPoll(s *pollSession, store ports.PollStore) {
 	s.inFlight = true
 	s.invStart = c.clock()
 	s.invCancel = invCancel
+	if s.stopTimer != nil {
+		s.stopTimer()
+	}
+	s.stopTimer = c.schedule(4*s.interval+time.Millisecond, func() { c.timerFired(s) })
 	runID := s.runID
 	stepName := s.stepName
 	invokeFn := s.invokeFn
@@ -417,14 +498,34 @@ func (c *PollCoordinator) triggerPoll(s *pollSession, store ports.PollStore) {
 			c.mu.Unlock()
 			invCancel()
 			if store != nil {
-				if rec, getErr := store.GetPoll(context.Background(), runID, stepName); getErr == nil && rec != nil {
-					rec.LastPollAt = lastPollAt
-					rec.PollCount++
-					_ = store.UpsertPoll(context.Background(), rec)
-				}
+				recordPoll(store, runID, stepName, lastPollAt)
 			}
 		}
 	}()
+}
+
+// useStore sets the store timer-driven polls record to, so a run that no
+// loop ever drives still has its poll count kept. nil is ignored.
+func (c *PollCoordinator) useStore(store ports.PollStore) {
+	if store == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.store = store
+}
+
+// recordPoll counts one pending check on an existing poll record.
+func recordPoll(store ports.PollStore, runID, stepName string, at time.Time) {
+	rec, err := store.GetPoll(context.Background(), runID, stepName)
+	if err == nil && rec != nil {
+		rec.LastPollAt = at
+		rec.PollCount++
+		err = store.UpsertPoll(context.Background(), rec)
+	}
+	if err != nil {
+		log.Printf("poll coordinator: counting a poll of step %s in run %s: %v", stepName, runID, err)
+	}
 }
 
 // SessionCount returns the number of active sessions. Useful for testing.

@@ -34,7 +34,7 @@ const (
 type attentionAction struct {
 	Label   string
 	Style   string // "btn" or "lnk"
-	Act     string // client behaviour: "post", "reply", "run-once"; "" for a disabled control
+	Act     string // client behaviour: "post", "mute", "run-once"; "" for a disabled control
 	URL     string // endpoint the action posts to
 	Confirm string // confirmation prompt; empty for none
 	Note    string // why the control is disabled; non-empty disables it
@@ -63,7 +63,7 @@ type attentionRow struct {
 // they reuse the nearest existing pill and the item's own reason explains it.
 func attentionRowKind(k attention.Kind) string {
 	switch k {
-	case attention.KindParked, attention.KindLongPoll:
+	case attention.KindLongPoll:
 		return attnWaiting
 	case attention.KindRepeatFailure:
 		return attnFailedRepeat
@@ -120,8 +120,6 @@ func buildAttentionRow(it attention.Item, slug, taskTitle string, now time.Time)
 	switch {
 	case taskTitle != "":
 		row.Title = taskTitle
-	case it.Kind == attention.KindParked:
-		row.Title = "Agent is waiting for your reply"
 	case it.Kind == attention.KindBuiltinFailures:
 		row.Title = strings.TrimPrefix(it.Key, string(attention.KindBuiltinFailures)+":") + " keeps failing"
 	case it.Kind == attention.KindBudget:
@@ -176,9 +174,6 @@ func attentionActions(it attention.Item, kind, slug string) []attentionAction {
 	if has("run-once") && it.TaskID != "" {
 		out = append(out, attentionAction{Label: "Run once", Style: "btn", Act: "run-once", URL: task + "/run-once"})
 	}
-	if has("reply") && it.RunID != "" {
-		out = append(out, attentionAction{Label: "Reply", Style: "btn", Act: "reply", URL: "/api/runs/" + url.PathEscape(it.RunID) + "/thread/reply"})
-	}
 	if has("release") && it.TaskID != "" {
 		out = append(out, attentionAction{Label: "Release claim", Style: "btn", Act: "post", URL: task + "/release",
 			Confirm: "Release the claim on " + it.TaskID + "?"})
@@ -187,8 +182,7 @@ func attentionActions(it attention.Item, kind, slug string) []attentionAction {
 		out = append(out, attentionAction{Label: "Close in tracker", Style: "btn", Act: "post", URL: task + "/close",
 			Confirm: "Close " + it.TaskID + " in the tracker?"})
 	}
-	// A parked run can always be cancelled (the stop endpoint accepts it).
-	if (has("cancel") || it.Kind == attention.KindParked) && it.RunID != "" {
+	if has("cancel") && it.RunID != "" {
 		out = append(out, attentionAction{Label: "Cancel run", Style: "btn", Act: "post", URL: "/api/runs/" + url.PathEscape(it.RunID) + "/stop",
 			Confirm: "Cancel run " + it.RunID + "?"})
 	}

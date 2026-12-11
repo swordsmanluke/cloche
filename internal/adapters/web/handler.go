@@ -126,24 +126,6 @@ func WithActivityStore(as ports.ActivityStore) HandlerOption {
 	return func(h *Handler) { h.activityStore = as }
 }
 
-// WithGetThreadFunc sets the function used to resolve a help-thread address
-// (or bare thread ID) to its summary and full message transcript, backing
-// the parked-run pane (see handler_thread.go). Optional; when unset, the
-// thread endpoint reports the help channel as unavailable.
-func WithGetThreadFunc(fn GetThreadFunc) HandlerOption {
-	return func(h *Handler) { h.getThreadFn = fn }
-}
-
-// WithReplyThreadFunc sets the function used to post a reply to a help
-// thread. Must go through the same path as `cloche threads reply` —
-// including resuming a parked run — so cmd/cloched wires this directly to
-// the daemon's ReplyThread RPC handler rather than reimplementing it.
-// Optional; when unset, the reply endpoint reports the help channel as
-// unavailable.
-func WithReplyThreadFunc(fn ReplyThreadFunc) HandlerOption {
-	return func(h *Handler) { h.replyThreadFn = fn }
-}
-
 // WithSignalIntake enables POST /api/projects/{name}/signals. tokens holds the
 // per-project bearer tokens the endpoint requires; d stores each signal and
 // runs the handle-notification workflow for it. Without it the endpoint
@@ -272,7 +254,6 @@ type Handler struct {
 	fileRevision      func(dir, relPath string) string // nil = promptrev.GitRevision
 	taskProvider      TaskProvider
 	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
-	judgeLauncher     JudgeLauncher
 	taskStore         ports.TaskStore
 	historySource     taskHistorySource // nil means the persisted task event log
 	activityStore     ports.ActivityStore
@@ -284,15 +265,10 @@ type Handler struct {
 	stopLoopFn        func(ctx context.Context, projectDir string) error
 	purgeProjectFn    func(ctx context.Context, projectDir string) (int64, error)
 	stopRunFn         func(ctx context.Context, taskID string) error
-	getThreadFn       GetThreadFunc           // resolves a help thread for the parked-run pane
-	replyThreadFn     ReplyThreadFunc         // posts a reply to a help thread; same path as `cloche threads reply`
 	signalTokens      *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
 	signalDispatcher  *signal.Dispatcher      // stores signals and runs handle-notification
-	mcpSecret         []byte                  // enables /mcp when non-empty; see WithHelpMCP
 	draWaits          DRAWaitService          // DRA wait routes; see WithDRAWaits
 	draSecret         []byte                  // enables /api/dra/... when non-empty; see WithDRAAccess
-	askHelpFn         AskHelpFunc             // handles ask_user tool calls on /mcp
-	mcpKeepalive      time.Duration           // SSE keepalive interval for blocking /mcp tool calls; 0 = default
 	history           *promptrev.HistoryCache // per-file git history cache for the Trends page
 	samples           ports.HistoryStore      // engine and host samples for Trends; nil = none
 	thresholds        TrendsThresholds        // see WithTrendsThresholds
@@ -378,8 +354,6 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /{name}/{taskID...}", h.handleProjectSubpath)
 	h.route("GET /api/projects", h.handleAPIProjects)
 	h.route("GET /api/runs/{id}", h.handleAPIRunDetail)
-	h.route("GET /api/runs/{id}/thread", h.handleAPIRunThread)
-	h.route("POST /api/runs/{id}/thread/reply", h.handleAPIRunThreadReply)
 	h.route("GET /api/runs/{id}/steps/{step}/output", h.handleAPIStepOutput)
 	h.route("GET /api/runs/{id}/steps/{step}/input", h.handleAPIStepInput)
 	h.route("POST /api/runs/{id}/stop", h.handleAPIStopRun)
@@ -402,10 +376,6 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/projects/{name}/attention", h.handleAPIProjectAttention)
 	h.route("POST /api/projects/{name}/attention/mute", h.handleAPIMuteAttention)
 	h.route("POST /api/projects/{name}/signals", h.handleAPISignals)
-	h.route("POST /api/projects/{name}/questions/ask", h.handleAPIQuestionsAsk)
-	h.route("POST /api/projects/{name}/questions/await", h.handleAPIQuestionsAwait)
-	h.route("POST /api/projects/{name}/questions/read", h.handleAPIQuestionsRead)
-	h.route("GET /api/projects/{name}/questions/guide", h.handleAPIQuestionsGuide)
 	h.route("POST /api/projects/{name}/trigger", h.handleAPITriggerOrchestrator)
 	h.route("DELETE /api/projects/{name}", h.handleAPIPurgeProject)
 	h.route("GET /api/runs/{id}/logs", h.handleAPILogs)
@@ -414,7 +384,6 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/attempts/{id}/logs", h.handleAPIAttemptLogs)
 	h.route("GET /tasks/{taskID}", h.handleLegacyTaskRedirect)
 	h.route("GET /failed-tasks", h.handleLegacyFailedTasksRedirect)
-	h.route("POST /mcp", h.handleMCP)
 	h.registerDRARoutes()
 	h.routeHandler("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
 
@@ -422,6 +391,12 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The GET console catch-all makes the mux answer 405 for a method with no
+	// route under /api/ (a removed endpoint, say); an unrouted API path is a 404.
+	if _, pattern := h.mux.Handler(r); pattern == "" && strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
 	h.mux.ServeHTTP(w, r)
 }
 
@@ -1192,14 +1167,28 @@ func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, log
 	}
 	searchDirs = append(searchDirs, struct{ dir, prefix string }{legacyOutputDir, ""})
 
+	// A step of a called workflow ("consult:wait-for-answer") keeps its log
+	// one directory per calling step down.
+	name := step
+	for i := range searchDirs {
+		dir, leaf, ok := domain.StepLogDir(searchDirs[i].dir, step)
+		if !ok {
+			return nil, false
+		}
+		searchDirs[i].dir, name = dir, leaf
+		if leaf != step {
+			searchDirs[i].prefix = ""
+		}
+	}
+
 	for _, sd := range searchDirs {
 		if logType == "llm" {
-			llmPath := filepath.Join(sd.dir, sd.prefix+"llm-"+step+".log")
+			llmPath := filepath.Join(sd.dir, sd.prefix+"llm-"+name+".log")
 			if data, err := os.ReadFile(llmPath); err == nil && len(data) > 0 {
 				return data, true
 			}
 		}
-		outputPath := filepath.Join(sd.dir, sd.prefix+step+".log")
+		outputPath := filepath.Join(sd.dir, sd.prefix+name+".log")
 		if data, err := os.ReadFile(outputPath); err == nil && len(data) > 0 {
 			return data, true
 		}

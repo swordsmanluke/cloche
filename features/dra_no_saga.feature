@@ -39,4 +39,4 @@ Feature: DRAs ask through cloche questions; Saga is gone from the container
   Scenario: The DRA and safety docs no longer describe Saga access from the container
     When docs/dras.md and docs/SAFETY.md are read
     Then neither describes Saga access or a Saga egress route from the container
-    And docs/dras.md describes asking via cloche questions ask, await and read
+    And docs/dras.md describes asking via the ask step

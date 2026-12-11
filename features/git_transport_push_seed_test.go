@@ -645,12 +645,14 @@ func (c *pushSeedCtx) equalsBaseMinusExcluded() error {
 			want = append(want, p)
 		}
 	}
+	// The base's trees are all present, so git still lists the excluded paths
+	// (skip-worktree); they are just not checked out.
 	got, err := c.git(c.ws, "ls-files")
 	if err != nil {
 		return err
 	}
-	if strings.Join(want, "\n") != got {
-		return fmt.Errorf("workspace tracks %q, want the base commit's files minus the excluded paths %q", got, want)
+	if strings.Join(strings.Split(listed, "\n"), "\n") != got {
+		return fmt.Errorf("workspace tracks %q, want every file of the base commit %q", got, listed)
 	}
 	for _, p := range want {
 		if err := c.workspaceHas(p); err != nil {
@@ -673,20 +675,11 @@ func (c *pushSeedCtx) seedCommitKeepsParents() error {
 	if err != nil {
 		return err
 	}
-	if head == c.tip {
-		return fmt.Errorf("HEAD is the base commit; with excluded tracked paths it must be a seed commit")
-	}
-	// The seed commit names the base's own parent (so history can be deepened
-	// later), though the shallow mark means the container cannot read it.
-	raw, err := c.git(c.ws, "cat-file", "-p", head)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(raw, "parent "+c.parentSHA) {
-		return fmt.Errorf("seed commit does not carry the base's parent %s:\n%s", c.parentSHA, raw)
+	if head != c.tip {
+		return fmt.Errorf("HEAD is %s; with excluded tracked paths it must still be the base commit %s", head, c.tip)
 	}
 	if n, err := c.git(c.ws, "rev-list", "--count", "--all"); err != nil || n != "1" {
-		return fmt.Errorf("container history has %q commits (%v), want only the seed commit", n, err)
+		return fmt.Errorf("container history has %q commits (%v), want only the base", n, err)
 	}
 	// None of the excluded content crossed, in any commit.
 	older, err := c.git(c.repo, "rev-parse", c.parentSHA+":"+c.excluded[0])

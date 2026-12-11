@@ -31,6 +31,10 @@ func init() { registerScenarios(initExtractionKeepsMergedWorkScenarios) }
 type localSeedTransport struct{ dir string }
 
 func (t localSeedTransport) Exec(ctx context.Context, user string, argv ...string) ([]byte, error) {
+	return t.ExecStdin(ctx, user, nil, argv...)
+}
+
+func (t localSeedTransport) ExecStdin(ctx context.Context, user string, stdin io.Reader, argv ...string) ([]byte, error) {
 	if user == "root" {
 		return nil, nil // ownership fix-ups; there is no agent user here
 	}
@@ -38,7 +42,9 @@ func (t localSeedTransport) Exec(ctx context.Context, user string, argv ...strin
 	for i, a := range argv {
 		args[i] = strings.Replace(a, "/workspace", t.dir, 1)
 	}
-	return exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Stdin = stdin
+	return cmd.CombinedOutput()
 }
 
 func (t localSeedTransport) PushURL(string) string {

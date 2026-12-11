@@ -1,3 +1,4 @@
 name        = "stub"
 description = "Test-only qa backend over the qa-stub tool (conformance suite)"
-exports     = ["ask", "await-answer", "read-answer"]
+interface   = "qa"
+exports     = ["ask", "ask-async", "await-answer", "read-answer"]

@@ -832,8 +832,8 @@ func TestAPIWorkflows_IncludesHostWorkflows(t *testing.T) {
 
 	// Should have both container and host workflows, plus the intent-scan
 	// built-in and its intent-scan-repo sub-workflow (not overridden by this
-	// project), the default handle-notification and the default judge.
-	assert.Len(t, workflows, 6)
+	// project), the default handle-notification.
+	assert.Len(t, workflows, 5)
 
 	var locations = map[string]string{}
 	for _, wf := range workflows {
@@ -1278,9 +1278,9 @@ func TestWorkflowAPI_ComplexGraph(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &workflows))
 	// The project-defined "pipeline" plus the intent-scan built-in and its
-	// intent-scan-repo sub-workflow and the default handle-notification and
-	// judge (not overridden by this project).
-	require.Len(t, workflows, 5)
+	// intent-scan-repo sub-workflow and the default handle-notification (not
+	// overridden by this project).
+	require.Len(t, workflows, 4)
 
 	var pipeline struct {
 		Name      string `json:"name"`
@@ -1481,7 +1481,7 @@ func TestAPIProjects_FoldsAttentionCount(t *testing.T) {
 
 	h.attentionProvider = &mockAttentionProvider{items: map[string][]attention.Item{
 		projectDir: {
-			{Kind: attention.KindParked, ProjectDir: projectDir},
+			{Kind: attention.KindLongPoll, ProjectDir: projectDir},
 			{Kind: attention.KindLongPoll, ProjectDir: projectDir},
 		},
 	}}

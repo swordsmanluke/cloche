@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +31,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
-	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -62,7 +63,6 @@ type ClocheServer struct {
 	logBroadcast  *logstream.Broadcaster
 	shutdownFn    func()
 	pollCoord     *host.PollCoordinator // drives poll step polling for all projects
-	helpRouter    *help.Router          // routes AskHelp/ListThreads/GetThread/ReplyThread; nil disables the help channel
 
 	// attentionCache holds the background-refreshed "Needs you" set per
 	// project (see internal/attention.Cache). nil until StartAttentionCache
@@ -332,12 +332,6 @@ func (s *ClocheServer) runForContainer(containerID string) string {
 	return ""
 }
 
-// SetHelpRouter attaches the help channel router, enabling AskHelp,
-// ListThreads, GetThread and ReplyThread.
-func (s *ClocheServer) SetHelpRouter(r *help.Router) {
-	s.helpRouter = r
-}
-
 // WebStatus reports the daemon's web dashboard HTTP listener state, so a
 // daemon running without its configured web server (e.g. stuck retrying a
 // bind failure) can be told apart from a healthy one via GetVersion.
@@ -360,11 +354,6 @@ func (s *ClocheServer) GetWebStatus() WebStatus {
 	s.webStatusMu.RLock()
 	defer s.webStatusMu.RUnlock()
 	return s.webStatus
-}
-
-// HelpRouter returns the attached help router, or nil if none is configured.
-func (s *ClocheServer) HelpRouter() *help.Router {
-	return s.helpRouter
 }
 
 // AgentSession handles the bidirectional gRPC stream between the daemon and an
@@ -438,19 +427,23 @@ func (s *ClocheServer) AgentSession(stream pb.ClocheService_AgentSessionServer) 
 			started := payload.StepStarted
 			log.Printf("agent session: step started (containerID=%s stepName=%s requestID=%s)",
 				containerID, started.StepName, started.RequestId)
-			if started.RequestId != "" && started.StepName != "" {
-				pendingStepNames[started.RequestId] = started.StepName
+			// The agent knows a step by its own name; records use its call
+			// path (see domain.CallPathSep).
+			stepID := s.pool.StepID(containerID, started.StepName)
+			if started.RequestId != "" && stepID != "" {
+				pendingStepNames[started.RequestId] = stepID
 			}
-			if rid := resolveRunID(); rid != "" && started.StepName != "" {
-				s.recordStepStart(ctx, rid, started.StepName)
+			if rid := resolveRunID(); rid != "" && stepID != "" {
+				s.recordStepStart(ctx, rid, stepID)
 			}
 
 		case *pb.AgentMessage_StepLog:
 			if payload.StepLog != nil {
 				sl := payload.StepLog
+				stepID := s.pool.StepID(containerID, sl.StepName)
 				if sl.Usage != nil {
 					if rid := resolveRunID(); rid != "" {
-						s.recordStepUsage(ctx, rid, sl.StepName, sl.Usage)
+						s.recordStepUsage(ctx, rid, stepID, sl.Usage)
 					}
 				}
 				if s.logBroadcast != nil && sl.Line != "" {
@@ -463,7 +456,7 @@ func (s *ClocheServer) AgentSession(stream pb.ClocheService_AgentSessionServer) 
 							Timestamp: ts,
 							Type:      "llm",
 							Content:   sl.Line,
-							StepName:  sl.StepName,
+							StepName:  stepID,
 							RunID:     rid,
 						})
 					}
@@ -488,7 +481,7 @@ func (s *ClocheServer) AgentSession(stream pb.ClocheService_AgentSessionServer) 
 			if rid := resolveRunID(); rid != "" && stepName != "" {
 				if run, err := s.store.GetRun(ctx, rid); err == nil && shouldCaptureSnapshot(result, run) {
 					cid := containerID
-					sn := stepName
+					sn := domain.LeafStepName(stepName)
 					projectDir := run.ProjectDir
 					taskID := run.TaskID
 					attemptID := run.AttemptID
@@ -502,8 +495,11 @@ func (s *ClocheServer) AgentSession(stream pb.ClocheService_AgentSessionServer) 
 
 		case *pb.AgentMessage_StepInput:
 			in := payload.StepInput
+			if domain.StepInputKind(in.Kind) == domain.StepInputPoll {
+				s.pool.NotifyPolling(containerID, in.StepName)
+			}
 			if rid := resolveRunID(); rid != "" && in.StepName != "" {
-				s.recordStepInput(ctx, rid, in.StepName, domain.StepInputKind(in.Kind), in.Content)
+				s.recordStepInput(ctx, rid, s.pool.StepID(containerID, in.StepName), domain.StepInputKind(in.Kind), in.Content)
 			}
 
 		case *pb.AgentMessage_HostRequest:
@@ -610,7 +606,7 @@ func (s *ClocheServer) recordStepComplete(ctx context.Context, runID, stepName s
 			if agentName == "" {
 				// Backward compatibility with older cloche-agent builds that
 				// didn't report their own agent name over the wire.
-				agentName = agentNameForStep(run.ProjectDir, run.WorkflowName, stepName)
+				agentName = agentNameForStep(run.ProjectDir, run.WorkflowName, domain.LeafStepName(stepName))
 			}
 			if agentName == "" {
 				agentName = domain.UnattributedAgent
@@ -881,7 +877,7 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 			run.IsBuiltin = wf.Builtin
 		}
 	}
-	selectedRepos := attemptRepos(ctx, s.store, attemptID)
+	selectedRepos := config.RepositoryNamesFor(req.ProjectDir, attemptRepos(ctx, s.store, attemptID))
 	run.Repository = domain.SingleRepo(selectedRepos)
 	run.Repositories = domain.ResolveRunRepositories(run.Repository, subRepoName, nil, selectedRepos)
 	if run.TaskID == "" {
@@ -922,9 +918,14 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 		}
 	}
 
-	// Launch container start + tracking in background so the RPC returns immediately.
-	// The run stays in "pending" state until the container is up.
-	go s.launchAndTrack(runID, image, req.KeepContainer, startStep, req)
+	// Run in the background so the RPC returns immediately. The daemon drives
+	// the workflow's steps over the container pool; without a pool (or a
+	// workflow it cannot read) there is only the container start to do.
+	if wf := allWFs[workflowName]; s.pool != nil && wfLookupErr == nil && wf != nil {
+		s.startDirectRun(run, wf, image, startStep, attemptIDFromContext(ctx) != "", req)
+	} else {
+		go s.launchAndTrack(runID, image, req.KeepContainer, startStep, req)
+	}
 
 	return &pb.RunWorkflowResponse{RunId: runID, TaskId: run.TaskID, AttemptId: run.AttemptID}, nil
 }
@@ -1216,6 +1217,7 @@ func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title,
 		StartedAt: time.Now(),
 		Result:    domain.AttemptResultRunning,
 		Repos:     repos,
+		PathSet:   config.PathSetFor(projectDir, repos),
 
 		BaseBranch: baseBranch,
 	}
@@ -1228,20 +1230,6 @@ func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title,
 	}
 
 	return attemptID, nil
-}
-
-// archiveHelpThreadsIfSucceeded moves a task's help threads to archived once
-// its owning attempt succeeds. No-op if the help channel is disabled, the
-// task ID is empty, or the result is not a success.
-func (s *ClocheServer) archiveHelpThreadsIfSucceeded(ctx context.Context, taskID string, ar domain.AttemptResult) {
-	if s.helpRouter == nil || taskID == "" || ar != domain.AttemptResultSucceeded {
-		return
-	}
-	if n, err := s.helpRouter.ArchiveTaskThreads(ctx, taskID); err != nil {
-		log.Printf("server: failed to archive help threads for task %s: %v", taskID, err)
-	} else if n > 0 {
-		log.Printf("server: archived %d help thread(s) for task %s", n, taskID)
-	}
 }
 
 // completeAttemptRecord marks an attempt as finished with the result derived
@@ -1259,7 +1247,6 @@ func (s *ClocheServer) completeAttemptRecord(attemptID string, state domain.RunS
 	if err := s.store.SaveAttempt(ctx, attempt); err != nil {
 		log.Printf("server: failed to complete attempt %s: %v", attemptID, err)
 	}
-	s.archiveHelpThreadsIfSucceeded(ctx, attempt.TaskID, ar)
 }
 
 // resolveResumeTarget takes a bare ID (no colons) and resolves it to a
@@ -1368,13 +1355,16 @@ func (s *ClocheServer) resumeRun(ctx context.Context, runID, stepName string, mo
 
 	// Determine the resume step: use provided step name, or find first failed step
 	if stepName == "" && budgetParked {
-		stepName = s.budgetResumeStep(ctx, run)
+		stepName = domain.TopStepName(s.budgetResumeStep(ctx, run))
 	}
 	if stepName == "" {
 		stepName = run.FindFirstFailedStep()
 		if stepName == "" {
 			return nil, fmt.Errorf("run %q has no failed step to resume from", runID)
 		}
+		// A step inside a called workflow resumes at the run's own step
+		// that made the call.
+		stepName = domain.TopStepName(stepName)
 	}
 
 	var resp *pb.RunWorkflowResponse
@@ -1394,12 +1384,15 @@ func (s *ClocheServer) resumeRun(ctx context.Context, runID, stepName string, mo
 // createResumeAttempt creates a new Attempt that records lineage back to the
 // previous attempt. If the attempt store is not configured, the attempt object
 // is returned without being persisted (non-fatal), unless the previous attempt
-// had a --base branch: losing that would seed the resumed run from HEAD.
+// had a --base branch: losing that would seed the resumed run from HEAD. A
+// failed read of the previous attempt is an error, so its repos, path set and
+// base branch are never dropped.
 func (s *ClocheServer) createResumeAttempt(ctx context.Context, oldRun *domain.Run) (*domain.Attempt, error) {
-	baseBranch, err := attemptBaseBranch(ctx, s.store, oldRun.AttemptID)
+	prev, err := readAttempt(ctx, s.store, oldRun.AttemptID)
 	if err != nil {
 		return nil, err
 	}
+	baseBranch := prev.BaseBranch
 	newAttemptID := ports.AllocateAttemptID(ctx, s.store)
 	attempt := &domain.Attempt{
 		ID:                newAttemptID,
@@ -1407,7 +1400,8 @@ func (s *ClocheServer) createResumeAttempt(ctx context.Context, oldRun *domain.R
 		PreviousAttemptID: oldRun.AttemptID,
 		StartedAt:         time.Now(),
 		Result:            domain.AttemptResultRunning,
-		Repos:             attemptRepos(ctx, s.store, oldRun.AttemptID),
+		Repos:             prev.Repos,
+		PathSet:           prev.PathSet,
 		BaseBranch:        baseBranch,
 	}
 	if oldRun.TaskID != "" {
@@ -1429,6 +1423,11 @@ func (s *ClocheServer) resumeHostRun(ctx context.Context, run *domain.Run, stepN
 		return nil, err
 	}
 	newRunID := domain.GenerateRunID(run.WorkflowName, newAttempt.ID)
+	if seeds, ok := s.store.(ports.StepSeedStore); ok {
+		if err := seeds.CopyStepSeeds(ctx, run.ID, newRunID); err != nil {
+			return nil, fmt.Errorf("carrying the step seeds of run %s: %w", run.ID, err)
+		}
+	}
 
 	runner := &host.Runner{
 		Store:        s.store,
@@ -1484,7 +1483,6 @@ func (s *ClocheServer) completeAttemptFromResult(attemptID, taskID string, resul
 	if err := s.store.SaveAttempt(ctx, attempt); err != nil {
 		log.Printf("server: failed to complete attempt %s: %v", attemptID, err)
 	}
-	s.archiveHelpThreadsIfSucceeded(ctx, taskID, ar)
 }
 
 // resumeContainerRun creates a new attempt and run for resuming a failed
@@ -1857,13 +1855,17 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 	}
 	exec := NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:       s.pool,
+		Store:      s.store,
 		ProjectDir: run.ProjectDir,
+		TaskID:     run.TaskID,
 		AttemptID:  run.AttemptID,
 		Image:      execImage,
 		AllWFs:     allWFs,
+		Modules:    loadModules(run.ProjectDir),
 		ResumeMode: true,
 		ImageKV:    imageKV,
 	})
+	exec.SetHostExecutor(s.calledHostExecutor(ctx, run, wf, runLogDir(run, run.ProjectDir, run.ID)))
 	eng := engine.New(exec)
 	eng.SetPreloadedResults(preloaded)
 
@@ -1924,7 +1926,6 @@ func (s *ClocheServer) completeAttemptResult(ctx context.Context, attemptID, tas
 	if err := s.store.SaveAttempt(ctx, attempt); err != nil {
 		log.Printf("server: failed to save completed attempt %s: %v", attemptID, err)
 	}
-	s.archiveHelpThreadsIfSucceeded(ctx, taskID, ar)
 }
 
 // resumeContainerRunLegacy is the legacy approach for resuming a container run
@@ -2123,25 +2124,39 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	if loaded, cfgErr := config.Load(req.ProjectDir); cfgErr == nil {
 		repoCfg = loaded
 	}
-	repos := attemptRepos(ctx, s.store, attemptID)
+	attempt, attemptErr := readAttempt(ctx, s.store, attemptID)
+	if attemptErr != nil {
+		s.completeAttemptRecord(attemptID, domain.RunStateFailed)
+		s.failUnstartedRun(ctx, runID, attemptErr)
+		return
+	}
+	repos := attempt.Repos
 	sel, selErr := repoCfg.SelectRepositories(req.ProjectDir, repos)
 	if selErr != nil {
 		s.failUnstartedRun(ctx, runID, selErr)
 		return
 	}
+	sel.WithPathSet(attempt.PathSet)
 	children = filterChildSeeds(children, sel.CopyNames())
 	var containerEnv []string
-	if names := sel.CopyNames(); names != nil {
+	if names := sel.EnvNames(); names != nil {
 		containerEnv = append(containerEnv, domain.ReposEnvVar+"="+strings.Join(names, ","))
+	}
+	if paths := sel.SubsetPaths(); len(paths) > 0 {
+		containerEnv = append(containerEnv, domain.SubsetPathsEnvVar+"="+strings.Join(paths, ","))
 	}
 	root := RepoSeed{SHA: baseSHA, Branch: gitBranch(req.ProjectDir)}
 	// A run with a base branch seeds the selected repositories from it instead;
 	// an unresolvable one fails the run, with no fallback. Without one they
 	// start from local main where there is one.
-	baseBranch, baseErr := attemptBaseBranch(ctx, s.store, attemptID)
-	if baseErr == nil && baseSHA != "" {
+	baseBranch := attempt.BaseBranch
+	var baseErr error
+	if baseSHA != "" {
 		root, children, baseErr = applyRunBase(req.ProjectDir, baseBranch, repos, root, children)
 		baseSHA = root.SHA
+		if baseErr == nil {
+			baseErr = checkPathSetAtBase(sel, root, children)
+		}
 	}
 	if baseErr != nil {
 		s.completeAttemptRecord(attemptID, domain.RunStateFailed)
@@ -2150,6 +2165,9 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 	}
 	pushSeed := buildPushSeed(req.ProjectDir, root, children)
 
+	if pushSeed != nil {
+		pushSeed.Hidden = docker.SeedFilter(ports.ContainerConfig{ProjectDir: req.ProjectDir, ExcludePaths: sel.ExcludePaths(), CopyOnly: sel.CopyOnly(), SubsetScopes: sel.SubsetScopes()})
+	}
 	containerID, err := s.container.Start(ctx, ports.ContainerConfig{
 		Image:          image,
 		WorkflowName:   workflowName,
@@ -2165,6 +2183,7 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		Env:            containerEnv,
 		ExcludePaths:   sel.ExcludePaths(),
 		CopyOnly:       sel.CopyOnly(),
+		SubsetScopes:   sel.SubsetScopes(),
 		RepoPaths:      sel.NestedRepoPaths(),
 	})
 	if err != nil {
@@ -2214,51 +2233,47 @@ func (s *ClocheServer) launchAndTrack(runID, image string, keepContainer bool, s
 		_ = s.store.UpdateRun(ctx, run)
 	}
 
-	// Pre-create the extraction worktree+branch now that we have baseSHA. The
-	// agent-reporting path will extract into it on run completion. Best-effort:
-	// a failure here is logged but does not fail the run (extraction will log
-	// an error later if the worktree is missing).
-	if baseSHA != "" {
-		wt, err := s.prepareBranchFn(ctx, docker.PrepareOptions{
-			ProjectDir: req.ProjectDir,
-			BaseSHA:    baseSHA,
-			Branch:     "cloche/" + runID,
-		})
-		if err != nil {
-			log.Printf("run %s: could not create extract branch: %v", runID, err)
-		} else {
-			s.mu.Lock()
-			s.extractWorktrees[runID] = wt
-			s.mu.Unlock()
-		}
-	}
-
-	// The nested repositories of a --base run get a result branch too, cut at
-	// the commit each was seeded with.
-	if baseBranch != "" {
-		var nested []repoWorktree
-		for _, r := range sel.Extract {
-			sha := pushSeed.CommitFor(r.SubPath)
-			if r.SubPath == "" || sha == "" {
-				continue
-			}
-			wt, err := s.prepareBranchFn(ctx, docker.PrepareOptions{
-				ProjectDir: r.Path,
-				BaseSHA:    sha,
-				Branch:     "cloche/" + runID,
-			})
-			if err != nil {
-				log.Printf("run %s: could not create extract branch in repo %q: %v", runID, r.Name, err)
-				continue
-			}
-			nested = append(nested, repoWorktree{Repo: r, Worktree: wt, BaseSHA: sha})
-		}
-		s.mu.Lock()
-		s.nestedWorktrees[runID] = nested
-		s.mu.Unlock()
-	}
+	s.prepareResultBranches(ctx, runID, req.ProjectDir, baseSHA, baseBranch, sel, pushSeed)
 
 	s.trackRun(runID, containerID, req.ProjectDir, workflowName, keepContainer)
+}
+
+// prepareResultBranches pre-creates the worktree and branch a run's results are
+// extracted into, cut at the commit its containers are seeded with. The nested
+// repositories of a --base run get one too. Best-effort: a failure is logged
+// and does not fail the run.
+func (s *ClocheServer) prepareResultBranches(ctx context.Context, runID, projectDir, baseSHA, baseBranch string, sel *config.RepoSelection, seed *ports.PushSeed) {
+	if baseSHA == "" {
+		return // no commit to seed: the container start fails (CLOCHE-A236)
+	}
+	branch := "cloche/" + runID
+	wt, err := s.prepareBranchFn(ctx, docker.PrepareOptions{ProjectDir: projectDir, BaseSHA: baseSHA, Branch: branch})
+	if err != nil {
+		log.Printf("run %s: could not create extract branch: %v", runID, err)
+	} else {
+		s.mu.Lock()
+		s.extractWorktrees[runID] = wt
+		s.mu.Unlock()
+	}
+	if baseBranch == "" {
+		return
+	}
+	var nested []repoWorktree
+	for _, repo := range sel.Extract {
+		sha := seed.CommitFor(repo.SubPath)
+		if repo.SubPath == "" || sha == "" {
+			continue
+		}
+		wt, err := s.prepareBranchFn(ctx, docker.PrepareOptions{ProjectDir: repo.Path, BaseSHA: sha, Branch: branch})
+		if err != nil {
+			log.Printf("run %s: could not create extract branch in repo %q: %v", runID, repo.Name, err)
+			continue
+		}
+		nested = append(nested, repoWorktree{Repo: repo, Worktree: wt, BaseSHA: sha, LandablePaths: sel.PathSet[repo.Name]})
+	}
+	s.mu.Lock()
+	s.nestedWorktrees[runID] = nested
+	s.mu.Unlock()
 }
 
 // failUnstartedRun fails a run that cannot reach a container start.
@@ -2366,36 +2381,7 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 		log.Printf("error waiting for run %s: %v", runID, err)
 	}
 
-	// Extract step output files from container before it's removed
-	if err := os.MkdirAll(outputDst, 0755); err == nil {
-		if cpErr := s.container.CopyFrom(ctx, containerID, "/workspace/.cloche/output/.", outputDst); cpErr != nil {
-			log.Printf("run %s: failed to extract output: %v", runID, cpErr)
-		}
-	}
-
-	// Capture full container stdout/stderr before the container is removed
-	if logs, logErr := s.container.Logs(ctx, containerID); logErr == nil && logs != "" {
-		containerLogPath := filepath.Join(outputDst, "container.log")
-		if writeErr := os.WriteFile(containerLogPath, []byte(logs), 0644); writeErr != nil {
-			log.Printf("run %s: failed to write container.log: %v", runID, writeErr)
-		}
-	}
-
-	// Persist broadcaster history to disk before the broadcaster is finished.
-	// This is critical for failed/killed runs where the container's full.log may
-	// be empty because the in-flight step never completed and sessionLogStepOutput
-	// was never called. Writing the history now means post-run log retrieval works
-	// even when the step was killed mid-execution.
-	if s.logBroadcast != nil {
-		if history := s.logBroadcast.GetHistory(runID); len(history) > 0 {
-			s.saveBroadcasterHistory(runID, history, outputDst, workflowName)
-		}
-	}
-
-	// Index extracted log files in the log store
-	if s.logStore != nil {
-		s.indexLogFiles(ctx, runID, outputDst, workflowName)
-	}
+	s.collectContainerArtifacts(ctx, runID, containerID, workflowName, outputDst)
 
 	// Extract results to git branch BEFORE finalizing state, so that
 	// WaitRun callers (e.g. host workflow merge step) see branches exist
@@ -2409,57 +2395,19 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 			resultLabel = "failed"
 		}
 	}
-	{
-		extractRun, _ := s.store.GetRun(ctx, runID)
-		s.mu.Lock()
-		wt, hasWorktree := s.extractWorktrees[runID]
-		nested := s.nestedWorktrees[runID]
-		s.mu.Unlock()
-		for _, n := range nested {
-			if _, err := s.extractResultsFn(ctx, docker.ExtractOptions{
-				ContainerID:      containerID,
-				RepoDir:          n.Repo.Path,
-				ScopedDir:        scopedRepoDir(projectDir, runID, n.Repo.Name),
-				Branch:           n.Worktree.Branch,
-				BaseSHA:          n.BaseSHA,
-				RunID:            runID,
-				WorkflowName:     workflowName,
-				Result:           resultLabel,
-				ContainerSubPath: n.Repo.SubPath,
-			}); err != nil {
-				log.Printf("run %s: failed to extract results for repo %q: %v", runID, n.Repo.Name, err)
-			} else {
-				log.Printf("run %s: branch %s in %s updated", runID, n.Worktree.Branch, n.Repo.Path)
-			}
-		}
-		switch {
-		case extractRun == nil || extractRun.BaseSHA == "":
-			log.Printf("run %s: skipping branch extraction (baseSHA empty or run not found)", runID)
-		case !hasWorktree:
-			log.Printf("run %s: skipping branch extraction (no pre-created worktree)", runID)
-		default:
-			log.Printf("run %s: extracting results to branch %s (baseSHA=%s)", runID, wt.Branch, extractRun.BaseSHA)
-			if _, err := s.extractResultsFn(ctx, docker.ExtractOptions{
-				ContainerID:  containerID,
-				RepoDir:      extractRun.ProjectDir,
-				ScopedDir:    scopedRepoDir(extractRun.ProjectDir, runID, ""),
-				Branch:       wt.Branch,
-				BaseSHA:      extractRun.BaseSHA,
-				RunID:        runID,
-				WorkflowName: workflowName,
-				Result:       resultLabel,
-			}); err != nil {
-				log.Printf("run %s: failed to extract results to branch: %v", runID, err)
-			} else {
-				log.Printf("run %s: branch %s updated", runID, wt.Branch)
-			}
-		}
-	}
+	refusals := s.extractRunResults(ctx, runID, containerID, projectDir, workflowName, resultLabel)
 
 	// Now finalize run state
 	run, err := s.store.GetRun(ctx, runID)
 	if err != nil {
 		return
+	}
+	if len(refusals) > 0 && run.State != domain.RunStateCancelled {
+		run.Fail(strings.Join(refusals, "\n"))
+		if err := s.store.UpdateRun(ctx, run); err != nil {
+			log.Printf("run %s: failed to record the refused result: %v", runID, err)
+		}
+		s.TriggerAttentionRefresh(projectDir)
 	}
 	if run.State == domain.RunStateRunning {
 		unexpectedExit := false
@@ -2532,6 +2480,159 @@ func (s *ClocheServer) trackRun(runID, containerID, projectDir, workflowName str
 	s.mu.Unlock()
 }
 
+// collectContainerArtifacts copies a finished run's step output and container
+// log out of the container, before it is removed, and indexes them.
+func (s *ClocheServer) collectContainerArtifacts(ctx context.Context, runID, containerID, workflowName, outputDst string) {
+	// Extract step output files from container before it's removed
+	if err := os.MkdirAll(outputDst, 0755); err == nil {
+		if cpErr := s.container.CopyFrom(ctx, containerID, "/workspace/.cloche/output/.", outputDst); cpErr != nil {
+			log.Printf("run %s: failed to extract output: %v", runID, cpErr)
+		}
+		// Before anything is written or indexed here: the container chose
+		// what it handed back.
+		if err := removeNonRegularFiles(outputDst); err != nil {
+			log.Printf("run %s: not writing or indexing logs in unsafe output dir: %v", runID, err)
+			return
+		}
+		if err := logstream.FinishPendingCallLogs(outputDst); err != nil {
+			log.Printf("run %s: finishing the logs of a running step: %v", runID, err)
+		}
+		if err := keepRootStepLogs(outputDst); err != nil {
+			log.Printf("run %s: separating the run's own step logs: %v", runID, err)
+		}
+	}
+
+	// Capture full container stdout/stderr before the container is removed
+	if logs, logErr := s.container.Logs(ctx, containerID); logErr == nil && logs != "" {
+		containerLogPath := filepath.Join(outputDst, "container.log")
+		if writeErr := os.WriteFile(containerLogPath, []byte(logs), 0644); writeErr != nil {
+			log.Printf("run %s: failed to write container.log: %v", runID, writeErr)
+		}
+	}
+
+	// Persist broadcaster history to disk before the broadcaster is finished.
+	// This is critical for failed/killed runs where the container's full.log may
+	// be empty because the in-flight step never completed and sessionLogStepOutput
+	// was never called. Writing the history now means post-run log retrieval works
+	// even when the step was killed mid-execution.
+	if s.logBroadcast != nil {
+		if history := s.logBroadcast.GetHistory(runID); len(history) > 0 {
+			s.saveBroadcasterHistory(runID, history, outputDst, workflowName)
+		}
+	}
+
+	// Index extracted log files in the log store
+	if s.logStore != nil {
+		s.indexLogFiles(ctx, runID, outputDst, workflowName)
+	}
+}
+
+// keepRootStepLogs replaces the run's own step logs in a copied-out container
+// output with the share the agent kept for them, which holds nothing written by
+// same-named steps of called workflows (those are extracted per call), then
+// drops the per-call trees. full.log stays: it is the whole run's log.
+func keepRootStepLogs(outputDir string) error {
+	calls := filepath.Join(outputDir, domain.CallLogsDir)
+	root := filepath.Join(calls, domain.RootCallDir)
+	entries, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == "full.log" {
+			continue
+		}
+		if err := os.Rename(filepath.Join(root, e.Name()), filepath.Join(outputDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(calls)
+}
+
+// removeNonRegularFiles deletes everything under dir that is neither a
+// directory nor a regular file. A symlink written by a container could point
+// at any host file, which the daemon would then write through or publish.
+func removeNonRegularFiles(dir string) error {
+	return filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || e.Type().IsRegular() {
+			return err
+		}
+		return os.Remove(path)
+	})
+}
+
+// extractRunResults extracts a run's container workspace into the result
+// branches prepared for it when it started. It returns why any result was
+// refused for changing paths outside the run's landable set; the caller fails
+// the run with them, which also keeps the container holding that work.
+func (s *ClocheServer) extractRunResults(ctx context.Context, runID, containerID, projectDir, workflowName, resultLabel string) []string {
+	var refusals []string
+	extractRun, _ := s.store.GetRun(ctx, runID)
+	s.mu.Lock()
+	wt, hasWorktree := s.extractWorktrees[runID]
+	nested := s.nestedWorktrees[runID]
+	s.mu.Unlock()
+	noteRefusal := func(err error) {
+		var outside *docker.OutsideLandableError
+		if errors.As(err, &outside) {
+			refusals = append(refusals, err.Error())
+		}
+	}
+	for _, n := range nested {
+		if _, err := s.extractResultsFn(ctx, docker.ExtractOptions{
+			ContainerID:      containerID,
+			RepoDir:          n.Repo.Path,
+			ScopedDir:        scopedRepoDir(projectDir, runID, n.Repo.Name),
+			Branch:           n.Worktree.Branch,
+			BaseSHA:          n.BaseSHA,
+			RunID:            runID,
+			WorkflowName:     workflowName,
+			Result:           resultLabel,
+			ContainerSubPath: n.Repo.SubPath,
+			LandablePaths:    n.LandablePaths,
+		}); err != nil {
+			log.Printf("run %s: failed to extract results for repo %q: %v", runID, n.Repo.Name, err)
+			noteRefusal(err)
+		} else {
+			log.Printf("run %s: branch %s in %s updated", runID, n.Worktree.Branch, n.Repo.Path)
+		}
+	}
+	var rootLandable []string
+	var landableErr error
+	if extractRun != nil {
+		rootLandable, landableErr = s.rootLandablePaths(ctx, extractRun)
+	}
+	switch {
+	case landableErr != nil:
+		// Unchecked, the result could change paths outside the set.
+		log.Printf("run %s: not publishing the result: %v", runID, landableErr)
+		refusals = append(refusals, landableErr.Error())
+	case extractRun == nil || extractRun.BaseSHA == "":
+		log.Printf("run %s: skipping branch extraction (baseSHA empty or run not found)", runID)
+	case !hasWorktree:
+		log.Printf("run %s: skipping branch extraction (no pre-created worktree)", runID)
+	default:
+		log.Printf("run %s: extracting results to branch %s (baseSHA=%s)", runID, wt.Branch, extractRun.BaseSHA)
+		if _, err := s.extractResultsFn(ctx, docker.ExtractOptions{
+			ContainerID:   containerID,
+			RepoDir:       extractRun.ProjectDir,
+			ScopedDir:     scopedRepoDir(extractRun.ProjectDir, runID, ""),
+			Branch:        wt.Branch,
+			BaseSHA:       extractRun.BaseSHA,
+			RunID:         runID,
+			WorkflowName:  workflowName,
+			Result:        resultLabel,
+			LandablePaths: rootLandable,
+		}); err != nil {
+			log.Printf("run %s: failed to extract results to branch: %v", runID, err)
+			noteRefusal(err)
+		} else {
+			log.Printf("run %s: branch %s updated", runID, wt.Branch)
+		}
+	}
+	return refusals
+}
+
 func (s *ClocheServer) ListRuns(ctx context.Context, req *pb.ListRunsRequest) (*pb.ListRunsResponse, error) {
 	filter := domain.RunListFilter{
 		ProjectDir: req.ProjectDir,
@@ -2550,9 +2651,8 @@ func (s *ClocheServer) ListRuns(ctx context.Context, req *pb.ListRunsRequest) (*
 		return nil, fmt.Errorf("listing runs: %w", err)
 	}
 
-	// Cast store to PollStore/HelpStore once to look up pending info.
+	// Cast store to PollStore once to look up pending info.
 	hps, hasHPS := s.store.(ports.PollStore)
-	hs, hasHS := s.store.(ports.HelpStore)
 
 	resp := &pb.ListRunsResponse{}
 	for _, run := range runs {
@@ -2580,20 +2680,6 @@ func (s *ClocheServer) ListRuns(ctx context.Context, req *pb.ListRunsRequest) (*
 				sum.PollCount = int32(polls[0].PollCount)
 			}
 		}
-		if hasHS {
-			if threads, err := hs.ListOpenThreadsByRun(ctx, run.ID); err == nil && len(threads) > 0 {
-				sum.PendingHelpAddress = threads[0].Address()
-				sum.PendingHelpTitle = threads[0].Title
-			}
-		}
-		if run.State == domain.RunStateParked && run.ParkedThreadID != "" {
-			sum.ParkedTitle = run.ParkedTitle
-			if hasHS {
-				if thread, _, err := hs.GetThread(ctx, run.ParkedThreadID); err == nil {
-					sum.ParkedThreadAddress = thread.Address()
-				}
-			}
-		}
 		resp.Runs = append(resp.Runs, sum)
 	}
 	return resp, nil
@@ -2602,12 +2688,11 @@ func (s *ClocheServer) ListRuns(ctx context.Context, req *pb.ListRunsRequest) (*
 // taskRunState holds a task's status as upgraded by its associated runs'
 // live state (waiting/parked), plus the details needed to display that state.
 type taskRunState struct {
-	Status              string
-	WaitingStep         string
-	LastPollAt          string
-	PollCount           int32
-	ParkedTitle         string
-	ParkedThreadAddress string
+	Status      string
+	WaitingStep string
+	LastPollAt  string
+	PollCount   int32
+	ParkedTitle string
 }
 
 // deriveTaskRunState checks whether a task whose latest attempt is still
@@ -2621,7 +2706,6 @@ func (s *ClocheServer) deriveTaskRunState(ctx context.Context, task *domain.Task
 	}
 
 	hps, hasHPS := s.store.(ports.PollStore)
-	hs, hasHS := s.store.(ports.HelpStore)
 
 	waitingRuns, err := s.store.ListRunsFiltered(ctx, domain.RunListFilter{
 		TaskID: task.ID,
@@ -2652,11 +2736,6 @@ func (s *ClocheServer) deriveTaskRunState(ctx context.Context, task *domain.Task
 		state.Status = string(domain.TaskStatusParked)
 		pr := parkedRuns[0]
 		state.ParkedTitle = pr.ParkedTitle
-		if hasHS && pr.ParkedThreadID != "" {
-			if thread, _, err := hs.GetThread(ctx, pr.ParkedThreadID); err == nil {
-				state.ParkedThreadAddress = thread.Address()
-			}
-		}
 	}
 	return state
 }
@@ -2713,7 +2792,6 @@ func (s *ClocheServer) ListTasks(ctx context.Context, req *pb.ListTasksRequest) 
 		sum.LastPollAt = state.LastPollAt
 		sum.PollCount = state.PollCount
 		sum.ParkedTitle = state.ParkedTitle
-		sum.ParkedThreadAddress = state.ParkedThreadAddress
 		resp.Tasks = append(resp.Tasks, sum)
 	}
 
@@ -2797,7 +2875,7 @@ var allSubcmds = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
 	"get", "health", "help", "init", "intent", "list", "logs", "loop", "poll",
 	"project", "resume", "run", "set", "shutdown", "status", "stop", "tasks",
-	"threads", "validate", "version", "workflow",
+	"validate", "version", "workflow",
 }
 
 // Complete returns shell completion candidates for the given partial command line.
@@ -3147,8 +3225,10 @@ func (s *ClocheServer) resolveRunIDFromID(ctx context.Context, id string) (runID
 		if parts[2] == run.WorkflowName {
 			return run.ID, "", nil
 		}
-		// Otherwise treat parts[2] as a step name.
-		return run.ID, parts[2], nil
+		// Otherwise treat parts[2] as a step name, possibly after the
+		// workflow name (task:attempt:workflow:step). A call path
+		// ("develop:implement") stays whole.
+		return run.ID, strings.TrimPrefix(parts[2], run.WorkflowName+domain.CallPathSep), nil
 	}
 
 	return "", "", fmt.Errorf("invalid id %q", id)
@@ -3269,26 +3349,6 @@ func (s *ClocheServer) GetStatus(ctx context.Context, req *pb.GetStatusRequest) 
 					resp.LastPollAt = polls[0].LastPollAt.UTC().Format(time.RFC3339)
 				}
 				resp.PollCount = int32(polls[0].PollCount)
-			}
-		}
-	}
-
-	// Populate the run's open help thread, if any (blocked in place inside AskHelp).
-	if hs, ok := s.store.(ports.HelpStore); ok {
-		if threads, err := hs.ListOpenThreadsByRun(ctx, run.ID); err == nil && len(threads) > 0 {
-			resp.PendingHelpAddress = threads[0].Address()
-			resp.PendingHelpTitle = threads[0].Title
-		}
-	}
-
-	// Populate parked thread details. Set directly on the run record at park
-	// time, so this survives the container being stopped (unlike PendingHelp*
-	// above, which only reflects an in-place block).
-	if run.State == domain.RunStateParked && run.ParkedThreadID != "" {
-		resp.ParkedTitle = run.ParkedTitle
-		if hs, ok := s.store.(ports.HelpStore); ok {
-			if thread, _, err := hs.GetThread(ctx, run.ParkedThreadID); err == nil {
-				resp.ParkedThreadAddress = thread.Address()
 			}
 		}
 	}
@@ -3435,10 +3495,10 @@ func (s *ClocheServer) StreamLogs(req *pb.StreamLogsRequest, stream rpcgrpc.Serv
 			// Try v2 path (workflow-prefixed) first, then legacy path.
 			var output string
 			v2Dir := runLogDir(run, run.ProjectDir, req.RunId)
-			v2Prefix := run.WorkflowName + "-"
-			v2Path := filepath.Join(v2Dir, v2Prefix+exec.StepName+".log")
-			if data, err := os.ReadFile(v2Path); err == nil && len(data) > 0 {
-				output = string(data)
+			if v2Path, ok := runStepLogPath(v2Dir, run.WorkflowName, "", exec.StepName); ok {
+				if data, err := os.ReadFile(v2Path); err == nil && len(data) > 0 {
+					output = string(data)
+				}
 			}
 			if output == "" {
 				outputPath := filepath.Join(run.ProjectDir, ".cloche", req.RunId, "output", exec.StepName+".log")
@@ -3719,9 +3779,10 @@ func (s *ClocheServer) streamFollowLogs(runID string, run *domain.Run, stream rp
 // streamFilteredLogs serves log content filtered by step name and/or log type.
 // It uses the log index when available, falling back to file path conventions.
 //
-// Compound step names of the form "subWorkflow:subStep" (e.g. "develop:implement")
-// address individual steps within a sub-workflow's log subdirectory. The
-// log index is bypassed for compound names because it stores simple step names.
+// A step of a called workflow is named by its call path, e.g.
+// "develop:implement" or "develop:consult:wait-for-answer", and its log lives
+// one directory per calling step down. A bare name that is no step of the run
+// itself matches that step in every call.
 func (s *ClocheServer) streamFilteredLogs(ctx context.Context, req *pb.StreamLogsRequest, run *domain.Run, stream rpcgrpc.ServerStreamingServer[pb.LogEntry], limit int) error {
 	// Legacy output directory (v1 path); new v2 runs use runLogDir.
 	outputDir := filepath.Join(run.ProjectDir, ".cloche", req.RunId, "output")
@@ -3729,35 +3790,9 @@ func (s *ClocheServer) streamFilteredLogs(ctx context.Context, req *pb.StreamLog
 	// Fall back to file path conventions (try v2 path first, then legacy)
 	v2LogDir := runLogDir(run, run.ProjectDir, req.RunId)
 
-	// Compound step name: "subWorkflow:subStep" addresses a specific step log
-	// within a sub-workflow's extracted log subdirectory. For example,
-	// "develop:implement" maps to .cloche/logs/<task>/<attempt>/develop/implement.log.
-	if idx := strings.Index(req.StepName, ":"); idx >= 0 {
-		subWorkflow := req.StepName[:idx]
-		subStep := req.StepName[idx+1:]
-		var candidates []string
-		switch req.LogType {
-		case "llm":
-			candidates = []string{
-				filepath.Join(v2LogDir, subWorkflow, "llm-"+subStep+".log"),
-			}
-		default:
-			candidates = []string{
-				filepath.Join(v2LogDir, subWorkflow, subStep+".log"),
-			}
-		}
-		for _, logPath := range candidates {
-			data, err := os.ReadFile(logPath)
-			if err != nil || len(data) == 0 {
-				continue
-			}
-			return sendContentChunked(stream, "step_log", req.StepName, "", "", applyLimit(string(data), limit))
-		}
-		return fmt.Errorf("log file not found for step %q", req.StepName)
-	}
-
-	// Try log index first
-	if s.logStore != nil {
+	// Try log index first. A call path names one log file, so it is read
+	// directly below rather than gathering every indexed kind.
+	if s.logStore != nil && !strings.Contains(req.StepName, domain.CallPathSep) {
 		var logFiles []*ports.LogFileEntry
 		var err error
 
@@ -3794,20 +3829,17 @@ func (s *ClocheServer) streamFilteredLogs(ctx context.Context, req *pb.StreamLog
 	}
 
 	if req.StepName != "" {
-		wfPrefix := run.WorkflowName + "-"
+		prefix := ""
+		if req.LogType == "llm" {
+			prefix = "llm-"
+		}
 		var candidates []string
-		switch req.LogType {
-		case "llm":
-			candidates = []string{
-				filepath.Join(v2LogDir, wfPrefix+"llm-"+req.StepName+".log"),
-				filepath.Join(outputDir, "llm-"+req.StepName+".log"),
-			}
-		default:
-			// Try v2 path (workflow-prefixed) then legacy path
-			candidates = []string{
-				filepath.Join(v2LogDir, wfPrefix+req.StepName+".log"),
-				filepath.Join(outputDir, req.StepName+".log"),
-			}
+		// Try the v2 path, then the legacy one.
+		if path, ok := runStepLogPath(v2LogDir, run.WorkflowName, prefix, req.StepName); ok {
+			candidates = append(candidates, path)
+		}
+		if dir, name, ok := domain.StepLogDir(outputDir, req.StepName); ok {
+			candidates = append(candidates, filepath.Join(dir, prefix+name+".log"))
 		}
 
 		for _, logPath := range candidates {
@@ -3816,6 +3848,9 @@ func (s *ClocheServer) streamFilteredLogs(ctx context.Context, req *pb.StreamLog
 				continue
 			}
 			return sendContentChunked(stream, "step_log", req.StepName, "", "", applyLimit(string(data), limit))
+		}
+		if sent, err := s.streamCalledStepLogs(ctx, req, run, stream, limit); sent || err != nil {
+			return err
 		}
 		return fmt.Errorf("log file not found for step %q", req.StepName)
 	}
@@ -3836,6 +3871,70 @@ func (s *ClocheServer) streamFilteredLogs(ctx context.Context, req *pb.StreamLog
 	}
 
 	return fmt.Errorf("no log files found matching filter")
+}
+
+// runStepLogPath returns where a run's log directory keeps the log of the step
+// identified by stepID: workflow-prefixed for the run's own steps, one
+// directory per calling step down otherwise. prefix is "llm-" for the agent
+// log, else "". ok is false when stepID does not name a file inside logDir.
+func runStepLogPath(logDir, workflow, prefix, stepID string) (path string, ok bool) {
+	dir, name, ok := domain.StepLogDir(logDir, stepID)
+	if !ok {
+		return "", false
+	}
+	name = prefix + name
+	if !strings.Contains(stepID, domain.CallPathSep) {
+		name = workflow + "-" + name
+	}
+	return filepath.Join(dir, name+".log"), true
+}
+
+// streamCalledStepLogs serves, for a bare step name, the log of that step in
+// each called workflow that ran it, each labelled with its call path.
+func (s *ClocheServer) streamCalledStepLogs(ctx context.Context, req *pb.StreamLogsRequest, run *domain.Run, stream rpcgrpc.ServerStreamingServer[pb.LogEntry], limit int) (bool, error) {
+	calls, err := s.calledSteps(ctx, run.ID, req.StepName)
+	if err != nil {
+		return false, err
+	}
+	sent := false
+	for _, id := range calls {
+		prefix := ""
+		if req.LogType == "llm" {
+			prefix = "llm-"
+		}
+		path, ok := runStepLogPath(runLogDir(run, run.ProjectDir, run.ID), run.WorkflowName, prefix, id)
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		if err := sendContentChunked(stream, "step_log", id, "", "", applyLimit(string(data), limit)); err != nil {
+			return sent, err
+		}
+		sent = true
+	}
+	return sent, nil
+}
+
+// calledSteps returns the call paths under which runID ran a step named by the
+// bare stepName inside a called workflow, in the order they first ran.
+func (s *ClocheServer) calledSteps(ctx context.Context, runID, stepName string) ([]string, error) {
+	if s.captures == nil || strings.Contains(stepName, domain.CallPathSep) {
+		return nil, nil
+	}
+	captures, err := s.captures.GetCaptures(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	var calls []string
+	for _, c := range captures {
+		if c.StepName != stepName && domain.LeafStepName(c.StepName) == stepName && !slices.Contains(calls, c.StepName) {
+			calls = append(calls, c.StepName)
+		}
+	}
+	return calls, nil
 }
 
 // streamLiveLogs subscribes to the broadcaster and streams log lines in real
@@ -4049,6 +4148,9 @@ func (s *ClocheServer) ExtractRun(ctx context.Context, req *pb.ExtractRunRequest
 		if err != nil {
 			return nil, fmt.Errorf("preparing branch: %w", err)
 		}
+		if opts.LandablePaths, err = s.rootLandablePaths(ctx, run); err != nil {
+			return nil, err
+		}
 		opts.RepoDir = run.ProjectDir
 		opts.ScopedDir = scopedRepoDir(run.ProjectDir, run.ID, "")
 		opts.Branch = wt.Branch
@@ -4240,7 +4342,11 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	// If no list-tasks workflow is defined, return a single untracked sentinel
 	// task (empty ID) so the main workflow runs continuously.
 	var listTasksFn host.ListTasksFunc
-	if host.PhaseResolves(projectDir, host.SlotListTasks) {
+	// A bind to a module lacking its interface declaration is not "no
+	// list-tasks": keep two-phase mode so the loop reports the error instead of
+	// running main with no task.
+	var undeclared *module.UndeclaredInterfaceError
+	if _, err := host.ResolvePhase(projectDir, host.SlotListTasks); err == nil || errors.As(err, &undeclared) {
 		listTasksFn = func(ctx context.Context, projDir string) ([]host.Task, error) {
 			runner := &host.Runner{
 				Store: s.store,
@@ -4329,9 +4435,6 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	loop.SetPollCoordinator(s.pollCoord)
 	if hps, ok := s.store.(ports.PollStore); ok {
 		loop.SetPollStore(hps)
-	}
-	if s.helpRouter != nil {
-		loop.SetHelpArchiver(s.helpRouter)
 	}
 	// The scanner is always wired when the workflow resolves; whether a scan
 	// is actually enqueued is decided per trigger from the project config
@@ -4566,9 +4669,6 @@ func (s *ClocheServer) AttentionItems(ctx context.Context, projectDir string) ([
 	}
 
 	deps := attention.Deps{RunStore: s.store, TaskStore: s.taskStore, Config: aCfg}
-	if hs, ok := s.store.(ports.HelpStore); ok {
-		deps.HelpStore = hs
-	}
 	if ps, ok := s.store.(ports.PollStore); ok {
 		deps.PollStore = ps
 	}
@@ -4624,14 +4724,13 @@ func (s *ClocheServer) GetAttention(ctx context.Context, req *pb.GetAttentionReq
 	for _, dir := range projectDirs {
 		for _, it := range s.AttentionSnapshot(dir).Items {
 			resp.Items = append(resp.Items, &pb.AttentionItem{
-				Kind:          string(it.Kind),
-				ProjectDir:    it.ProjectDir,
-				TaskId:        it.TaskID,
-				RunId:         it.RunID,
-				Reason:        it.Reason,
-				Since:         it.Since.Format(time.RFC3339),
-				Actions:       it.Actions,
-				ThreadAddress: it.ThreadAddress,
+				Kind:       string(it.Kind),
+				ProjectDir: it.ProjectDir,
+				TaskId:     it.TaskID,
+				RunId:      it.RunID,
+				Reason:     it.Reason,
+				Since:      it.Since.Format(time.RFC3339),
+				Actions:    it.Actions,
 			})
 		}
 	}
@@ -4680,7 +4779,7 @@ func (s *ClocheServer) AttentionSnapshot(projectDir string) attention.Snapshot {
 
 // TriggerAttentionRefresh asynchronously recomputes projectDir's attention
 // set outside the timer — called after a run in that project reaches a
-// terminal state or a help thread changes, so the "Needs you" set doesn't
+// terminal state, so the "Needs you" set doesn't
 // wait for the next tick. projectDir "" refreshes the synthetic "system"
 // project (see web.SystemProjectSlug). No-op if the cache hasn't been
 // started.
@@ -4756,11 +4855,6 @@ func (s *ClocheServer) RunTrackerPhase(ctx context.Context, projectDir, slot str
 	return host.RunTrackerPhase(ctx, runner, projectDir, slot, inputs)
 }
 
-// QAGuide returns the bound qa module's asking.md (or judge.md).
-func (s *ClocheServer) QAGuide(projectDir string, judge bool) (string, error) {
-	return host.QAGuide(projectDir, judge)
-}
-
 // HandleSignal runs the handle-notification host workflow for sig. It is the
 // signal.HandlerFunc the daemon's dispatcher is built with.
 func (s *ClocheServer) HandleSignal(ctx context.Context, projectDir string, sig signal.Signal, run *signal.InFlight) error {
@@ -4773,25 +4867,6 @@ func (s *ClocheServer) HandleSignal(ctx context.Context, projectDir string, sig 
 	err := host.RunSignalHandler(ctx, runner, projectDir, sig, run)
 	s.notifySignalDRA(projectDir, sig, err)
 	return err
-}
-
-// JudgeLauncher returns the launcher `cloche questions ask` uses to start the
-// built-in judge: a recorded run of the "judge" host workflow, held back while
-// the budget gate is closed.
-func (s *ClocheServer) JudgeLauncher(ctx context.Context) *host.JudgeLauncher {
-	return &host.JudgeLauncher{
-		BaseContext: ctx,
-		Blocked:     s.budgetBlocked,
-		NewRunner: func(projectDir string) *host.Runner {
-			runner := &host.Runner{
-				Store:        s.store,
-				Captures:     s.captures,
-				LogBroadcast: s.logBroadcast,
-			}
-			s.useModuleExecutor(runner, projectDir, signal.JudgeWorkflowName)
-			return runner
-		},
-	}
 }
 
 // CloseTask runs the project's close/cancel task contract — a standalone
@@ -5299,7 +5374,15 @@ func (s *ClocheServer) saveBroadcasterHistory(runID string, history []logstream.
 	// Write a per-step log file for each step that has LLM content in the
 	// broadcaster but no existing file on disk.
 	for stepName, lines := range stepLines {
-		logPath := filepath.Join(outputDst, workflowName+"-"+stepName+".log")
+		logPath, ok := runStepLogPath(outputDst, workflowName, "", stepName)
+		if !ok {
+			log.Printf("run %s: saveBroadcasterHistory: step %q does not name a log file", runID, stepName)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
+			log.Printf("run %s: saveBroadcasterHistory: failed to create the log dir for %s: %v", runID, stepName, err)
+			continue
+		}
 		if existing, _ := os.ReadFile(logPath); len(existing) > 0 {
 			continue // already written by the agent adapter
 		}
@@ -5673,25 +5756,12 @@ func (s *ClocheServer) recordStepInput(ctx context.Context, runID, stepName stri
 }
 
 // GetStepInputs returns the recorded inputs of one step, resolving req.Id
-// through the same colon-delimited id grammar as logs and status. A
-// four-part task:attempt:workflow:step id is accepted alongside the three-part
-// forms resolveRunIDFromID handles.
+// through the same colon-delimited id grammar as logs and status; the step may
+// be a call path (see domain.CallPathSep).
 func (s *ClocheServer) GetStepInputs(ctx context.Context, req *pb.GetStepInputsRequest) (*pb.GetStepInputsResponse, error) {
-	id := req.Id
-	var trailingStep string
-	if parts := strings.Split(id, ":"); len(parts) == 4 {
-		id = strings.Join(parts[:3], ":")
-		trailingStep = parts[3]
-	}
-	runID, stepName, err := s.resolveRunIDFromID(ctx, id)
+	runID, stepName, err := s.resolveRunIDFromID(ctx, req.Id)
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "%v", err)
-	}
-	if trailingStep != "" {
-		if stepName != "" {
-			return nil, status.Errorf(codes.InvalidArgument, "id %q names two steps", req.Id)
-		}
-		stepName = trailingStep
 	}
 	if stepName == "" {
 		return nil, status.Errorf(codes.InvalidArgument, "id %q does not name a step; use <attempt>:<workflow>:<step> or <task>:<attempt>:<workflow>:<step>", req.Id)
@@ -5704,6 +5774,22 @@ func (s *ClocheServer) GetStepInputs(ctx context.Context, req *pb.GetStepInputsR
 	if err != nil {
 		return nil, err
 	}
+	if len(inputs) == 0 {
+		// A bare name that only called workflows ran (see domain.CallPathSep).
+		calls, err := s.calledSteps(ctx, runID, stepName)
+		if err != nil {
+			return nil, err
+		}
+		if len(calls) > 1 {
+			return nil, status.Errorf(codes.InvalidArgument, "step %q ran in several calls; name one of: %s", stepName, strings.Join(calls, ", "))
+		}
+		if len(calls) == 1 {
+			stepName = calls[0]
+			if inputs, err = sis.ListStepInputs(ctx, runID, stepName); err != nil {
+				return nil, err
+			}
+		}
+	}
 	resp := &pb.GetStepInputsResponse{RunId: runID, StepName: stepName}
 	for _, in := range inputs {
 		resp.Inputs = append(resp.Inputs, &pb.StepInputEntry{
@@ -5714,224 +5800,6 @@ func (s *ClocheServer) GetStepInputs(ctx context.Context, req *pb.GetStepInputsR
 		})
 	}
 	return resp, nil
-}
-
-// channelForProject derives the help channel name for a project directory:
-// the project's display label if known, otherwise the directory basename.
-func (s *ClocheServer) channelForProject(ctx context.Context, projectDir string) string {
-	if projectDir == "" {
-		return "cloche"
-	}
-	if projects, err := s.store.ListProjects(ctx); err == nil {
-		if label, ok := projectLabels(projects)[projectDir]; ok && label != "" {
-			return label
-		}
-	}
-	return filepath.Base(projectDir)
-}
-
-func helpThreadToProto(t *domain.HelpThread) *pb.HelpThreadSummary {
-	return &pb.HelpThreadSummary{
-		Id:        t.ID,
-		Channel:   t.Channel,
-		Name:      t.Name,
-		TaskId:    t.TaskID,
-		AttemptId: t.AttemptID,
-		RunId:     t.RunID,
-		StepName:  t.StepName,
-		Title:     t.Title,
-		State:     string(t.State),
-		CreatedAt: t.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt: t.UpdatedAt.UTC().Format(time.RFC3339),
-	}
-}
-
-func helpMessagesToProto(msgs []domain.HelpMessage) []*pb.HelpMessageEntry {
-	out := make([]*pb.HelpMessageEntry, 0, len(msgs))
-	for _, m := range msgs {
-		out = append(out, &pb.HelpMessageEntry{
-			Author:    string(m.Author),
-			Body:      m.Body,
-			Options:   m.Options,
-			CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
-		})
-	}
-	return out
-}
-
-// publishHelpEvent broadcasts a help-channel lifecycle event on the run's log
-// stream and records it in the project's activity log. Best-effort: errors
-// are not surfaced, mirroring how step start/complete events are recorded.
-func (s *ClocheServer) publishHelpEvent(projectDir, runID, taskID, attemptID, stepName string, kind activitylog.EventKind, message, logLine string) {
-	now := time.Now()
-	if s.logBroadcast != nil && runID != "" {
-		s.logBroadcast.Publish(runID, logstream.LogLine{
-			Timestamp: now.Format(time.RFC3339),
-			Type:      "status",
-			Content:   logLine,
-			StepName:  stepName,
-			RunID:     runID,
-		})
-	}
-	if logger := s.activityLoggerFor(projectDir); logger != nil {
-		logger.Append(activitylog.Entry{
-			Timestamp: now,
-			Kind:      kind,
-			TaskID:    taskID,
-			AttemptID: attemptID,
-			StepName:  stepName,
-			Message:   message,
-		})
-	}
-}
-
-// AskHelp opens (or continues) a help thread and blocks until a user reply
-// arrives, up to the configured park_after grace period (phase 1: long waits
-// just keep blocking). A second concurrent AskHelp for the same run is rejected.
-func (s *ClocheServer) AskHelp(ctx context.Context, req *pb.AskHelpRequest) (*pb.AskHelpResponse, error) {
-	if s.helpRouter == nil {
-		return nil, status.Errorf(codes.Unimplemented, "help channel is not enabled on this daemon")
-	}
-	if req.RunId == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "run_id is required")
-	}
-	if strings.TrimSpace(req.Question) == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "question is required")
-	}
-
-	res, err := s.doAskHelp(ctx, req.TaskId, req.AttemptId, req.RunId, req.StepName,
-		req.Question, req.Title, req.ThreadId, req.Options, req.AskKey, req.NoPark)
-	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
-	}
-
-	return &pb.AskHelpResponse{Answer: res.Answer, ThreadId: res.ThreadID, Parked: res.Parked}, nil
-}
-
-// doAskHelp resolves the asking run's channel, fans the question out via the
-// help router, and records ask/answer lifecycle events. Shared by AskHelp
-// (gRPC, trusts task_id/attempt_id from the request like clo get/set do) and
-// AskHelpForRun (MCP, resolves task_id/attempt_id from the run record since
-// only run_id is authenticated by the bearer token).
-func (s *ClocheServer) doAskHelp(ctx context.Context, taskID, attemptID, runID, stepName, question, title, threadID string, options []string, askKey string, noPark bool) (help.AskResult, error) {
-	channel := "cloche"
-	var projectDir string
-	if run, err := s.store.GetRun(ctx, runID); err == nil {
-		projectDir = run.ProjectDir
-		channel = s.channelForProject(ctx, run.ProjectDir)
-	}
-
-	s.publishHelpEvent(projectDir, runID, taskID, attemptID, stepName,
-		activitylog.KindHelpAsked, question, "help_asked: "+question)
-
-	res, err := s.helpRouter.Ask(ctx, help.AskParams{
-		TaskID:    taskID,
-		AttemptID: attemptID,
-		RunID:     runID,
-		StepName:  stepName,
-		Channel:   channel,
-		Question:  question,
-		Title:     title,
-		Options:   options,
-		ThreadID:  threadID,
-		AskKey:    askKey,
-		NoPark:    noPark,
-	})
-	if err != nil {
-		return help.AskResult{}, err
-	}
-
-	s.publishHelpEvent(projectDir, runID, taskID, attemptID, stepName,
-		activitylog.KindHelpAnswered, res.Answer, "help_answered: "+res.Answer)
-
-	return res, nil
-}
-
-// AskHelpForRun handles an ask_user MCP tool call for runID, which has
-// already been authenticated by the caller (the bearer token proves the
-// caller is that run; task_id/attempt_id are resolved from the run record
-// rather than trusted from the tool call). Matches web.AskHelpFunc.
-func (s *ClocheServer) AskHelpForRun(ctx context.Context, runID, question, title, threadID string, options []string, askKey string) (answer, respThreadID string, parked bool, err error) {
-	if s.helpRouter == nil {
-		return "", "", false, fmt.Errorf("help channel is not enabled on this daemon")
-	}
-	if runID == "" {
-		return "", "", false, fmt.Errorf("run_id is required")
-	}
-	if strings.TrimSpace(question) == "" {
-		return "", "", false, fmt.Errorf("question is required")
-	}
-
-	var taskID, attemptID string
-	if run, err := s.store.GetRun(ctx, runID); err == nil {
-		taskID, attemptID = run.TaskID, run.AttemptID
-	}
-
-	res, err := s.doAskHelp(ctx, taskID, attemptID, runID, "", question, title, threadID, options, askKey, false)
-	if err != nil {
-		return "", "", false, err
-	}
-	return res.Answer, res.ThreadID, res.Parked, nil
-}
-
-// ListThreads returns help threads, optionally filtered by channel and
-// including archived/closed threads.
-func (s *ClocheServer) ListThreads(ctx context.Context, req *pb.ListThreadsRequest) (*pb.ListThreadsResponse, error) {
-	if s.helpRouter == nil {
-		return nil, status.Errorf(codes.Unimplemented, "help channel is not enabled on this daemon")
-	}
-	threads, err := s.helpRouter.ListThreads(ctx, ports.HelpThreadFilter{Channel: req.Channel, All: req.All})
-	if err != nil {
-		return nil, err
-	}
-	resp := &pb.ListThreadsResponse{}
-	for _, t := range threads {
-		resp.Threads = append(resp.Threads, helpThreadToProto(t))
-	}
-	return resp, nil
-}
-
-// GetThread returns a single thread and its full transcript.
-func (s *ClocheServer) GetThread(ctx context.Context, req *pb.GetThreadRequest) (*pb.GetThreadResponse, error) {
-	if s.helpRouter == nil {
-		return nil, status.Errorf(codes.Unimplemented, "help channel is not enabled on this daemon")
-	}
-	if req.Address == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "address is required")
-	}
-	thread, msgs, err := s.helpRouter.GetThread(ctx, req.Address)
-	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "%v", err)
-	}
-	return &pb.GetThreadResponse{Thread: helpThreadToProto(thread), Messages: helpMessagesToProto(msgs)}, nil
-}
-
-// ReplyThread appends a user reply to a thread, unblocking the waiting AskHelp call.
-func (s *ClocheServer) ReplyThread(ctx context.Context, req *pb.ReplyThreadRequest) (*pb.ReplyThreadResponse, error) {
-	if s.helpRouter == nil {
-		return nil, status.Errorf(codes.Unimplemented, "help channel is not enabled on this daemon")
-	}
-	if req.Address == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "address is required")
-	}
-	if strings.TrimSpace(req.Body) == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "body is required")
-	}
-	if err := s.helpRouter.ReplyByAddress(ctx, req.Address, req.Body, "cli"); err != nil {
-		return nil, status.Errorf(codes.NotFound, "%v", err)
-	}
-
-	// If the run is parked (the reply arrived after park_after already fired
-	// and tore down the container), resume it. A reply that lands while the
-	// run is still blocked in place instead unblocks Router.Ask directly
-	// above; this is a no-op in that case since the run won't be parked.
-	if hs, ok := s.store.(ports.HelpStore); ok {
-		if thread, err := hs.ResolveThread(ctx, req.Address); err == nil {
-			s.triggerResumeIfParked(ctx, thread.ID, req.Body)
-		}
-	}
-
-	return &pb.ReplyThreadResponse{}, nil
 }
 
 // stuckContainerThreshold is how long a container must have been dead before

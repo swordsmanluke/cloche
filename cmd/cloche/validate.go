@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
@@ -16,7 +18,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
-	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
@@ -84,6 +85,7 @@ func validateProject(projectDir, workflowFilter string) []string {
 		if err := cfg.ValidateRepositoryDeps(); err != nil {
 			errs = append(errs, err.Error())
 		}
+		errs = append(errs, componentConfigErrors(cfg, projectDir)...)
 	}
 
 	// 1b. Overrides: every *.merge.<ext> file and its target must parse.
@@ -121,6 +123,7 @@ func validateProject(projectDir, workflowFilter string) []string {
 		wfErrs := validateWorkflow(wfi, clocheDir)
 		errs = append(errs, wfErrs...)
 	}
+	errs = append(errs, validateStepRepos(projectDir, workflows)...)
 
 	// 3. Cross-file consistency (only when not filtering)
 	if workflowFilter == "" {
@@ -146,6 +149,7 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 		return validateLeftoverIgnoreWarnings(projectDir)
 	}
 	includeWarns := append(validateLeftoverIgnoreWarnings(projectDir), validateIncludeWarnings(projectDir)...)
+	includeWarns = append(includeWarns, validateQuestionsConfigWarnings(projectDir)...)
 
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
@@ -163,7 +167,7 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	}
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
 	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
-	return append(warns, validateQAJudgeWarnings(projectDir)...)
+	return append(warns, validateJudgeWorkflowWarnings(workflows)...)
 }
 
 // validateLeftoverIgnoreWarnings warns about a .clocheignore left at the
@@ -185,17 +189,34 @@ func validateProjectNotes(projectDir string) []string {
 	return imageNotes(loadProjectImages(clocheDir))
 }
 
-// validateQAJudgeWarnings warns when the module bound to qa ships no judge.md:
-// the built-in judge has nothing to follow for that module, so it is skipped.
-func validateQAJudgeWarnings(projectDir string) []string {
-	m, err := host.QAModule(projectDir)
-	if err != nil || m == nil {
-		return nil // unbound or unresolvable: reported elsewhere, or not using qa
-	}
-	if _, err := os.Stat(filepath.Join(m.Dir, "judge.md")); err == nil {
+// validateQuestionsConfigWarnings warns about a [questions] judge = false
+// setting in .cloche/config.toml: the built-in judge no longer starts, so the
+// setting has no effect. See docs/modules.md, "Migrating from cloche questions".
+func validateQuestionsConfigWarnings(projectDir string) []string {
+	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", "config.toml"))
+	if err != nil {
 		return nil
 	}
-	return []string{fmt.Sprintf("module %q is bound to qa but has no judge.md; the built-in judge will not run for its questions", m.Name)}
+	// The config package no longer knows [questions]; read just this key.
+	var raw struct {
+		Questions struct {
+			Judge *bool `toml:"judge"`
+		} `toml:"questions"`
+	}
+	if _, err := toml.Decode(string(data), &raw); err != nil || raw.Questions.Judge == nil || *raw.Questions.Judge {
+		return nil // unreadable config is reported elsewhere; judge on is the default
+	}
+	return []string{`.cloche/config.toml sets [questions] judge = false, which no longer has an effect; use env.SAGA_JUDGE = "off" on the bind or step instead`}
+}
+
+// validateJudgeWorkflowWarnings warns about a project workflow named "judge":
+// the built-in judge it customised is gone, so nothing runs it.
+func validateJudgeWorkflowWarnings(workflows map[string]*workflowFileInfo) []string {
+	wfi, ok := workflows["judge"]
+	if !ok {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s: workflow \"judge\" is no longer run by cloche; move its prompt into the question module (see docs/modules.md, \"Migrating from cloche questions\")", wfi.file)}
 }
 
 // validateModules runs the module, bind and contract checks.
@@ -204,7 +225,18 @@ func validateModules(projectDir string, workflows map[string]*workflowFileInfo) 
 	for name, wfi := range workflows {
 		project[name] = wfi.workflow
 	}
-	return module.Check(projectDir, project, builtin.Lookup)
+	rep := module.Check(projectDir, project, builtin.Lookup)
+	var dras []string
+	ds, err := dra.List(projectDir)
+	if err != nil {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("error: listing DRAs: %v", err))
+	}
+	for _, d := range ds {
+		dras = append(dras, d.Name)
+	}
+	// DRAs ask through the project's "ask" workflow (design §6).
+	rep.Errors = append(rep.Errors, module.CheckDRAAsk(projectDir, project, dras)...)
+	return rep
 }
 
 type workflowFileInfo struct {
@@ -601,19 +633,30 @@ func validateCrossFile(projectDir string, workflows map[string]*workflowFileInfo
 		workflowNames[name] = true
 	}
 
-	// Slots named by a bind resolve through it (module.Check validates the
-	// targets), so they need not be project workflows.
-	bound := boundSlots(projectDir, workflows)
+	// Slots named by a bind resolve through it, and module.Check reports on
+	// "m::w" references and on names only a module declares.
+	reg, err := module.Load(projectDir)
+	if err != nil {
+		reg = nil // reported by module.Check
+	}
+	project := make(map[string]*domain.Workflow, len(workflows))
+	for name, wfi := range workflows {
+		project[name] = wfi.workflow
+	}
+	bound := module.BoundSlots(reg, project)
 
 	for _, wfi := range workflows {
 		for _, step := range wfi.workflow.Steps {
 			if step.Type == domain.StepTypeWorkflow {
 				refName := step.Config["workflow_name"]
-				if refName != "" && !workflowNames[refName] && !bound[refName] {
-					errs = append(errs, fmt.Sprintf(
-						"%s: workflow %q: step %q references undefined workflow %q",
-						wfi.file, wfi.workflow.Name, step.Name, refName))
+				if refName == "" || workflowNames[refName] || bound[refName] ||
+					strings.Contains(refName, domain.ModuleRefSep) ||
+					(reg != nil && len(reg.Exporters(refName)) > 0) {
+					continue
 				}
+				errs = append(errs, fmt.Sprintf(
+					"%s: workflow %q: step %q references undefined workflow %q",
+					wfi.file, wfi.workflow.Name, step.Name, refName))
 			}
 		}
 	}
@@ -622,30 +665,6 @@ func validateCrossFile(projectDir string, workflows map[string]*workflowFileInfo
 	sort.Strings(errs)
 
 	return errs
-}
-
-// boundSlots returns every slot named by a bind at project root, file,
-// workflow or step scope.
-func boundSlots(projectDir string, workflows map[string]*workflowFileInfo) map[string]bool {
-	slots := map[string]bool{}
-	add := func(bs []domain.Bind) {
-		for _, b := range bs {
-			slots[b.Slot] = true
-		}
-	}
-	if reg, err := module.Load(projectDir); err == nil {
-		add(reg.Root)
-		for _, bs := range reg.FileBinds {
-			add(bs)
-		}
-	}
-	for _, wfi := range workflows {
-		add(wfi.workflow.Binds)
-		for _, st := range wfi.workflow.Steps {
-			add(st.Binds)
-		}
-	}
-	return slots
 }
 
 // validateWorkflowTimeouts warns when a workflow_name step declares an
@@ -678,7 +697,7 @@ func validateWorkflowTimeouts(workflows map[string]*workflowFileInfo) []string {
 				continue // reported separately by validateCrossFile
 			}
 
-			childSum := target.workflow.SumStepTimeouts(engine.DefaultStepTimeout)
+			childSum := target.workflow.SumStepTimeouts(engine.DefaultStepTimeout, nil)
 			if explicit < childSum {
 				warnings = append(warnings, fmt.Sprintf(
 					"%s: workflow %q: step %q: timeout %s is shorter than target workflow %q's step timeouts summed (%s) — the sub-workflow may be killed before its own steps can time out",
@@ -801,4 +820,20 @@ func validateIncludeWarnings(projectDir string) []string {
 		return nil
 	}
 	return rep.Warnings
+}
+
+// componentConfigErrors reports [[components]], shared and [[repositories]]
+// checkout problems, shared by `cloche validate` and `cloche doctor`.
+func componentConfigErrors(cfg *config.Config, projectDir string) []string {
+	var out []string
+	for _, group := range [][]error{
+		cfg.ValidateComponents(),
+		cfg.ValidateComponentsOnDisk(projectDir),
+		cfg.ValidateRepositoryCheckouts(projectDir),
+	} {
+		for _, err := range group {
+			out = append(out, err.Error())
+		}
+	}
+	return out
 }

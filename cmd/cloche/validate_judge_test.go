@@ -7,34 +7,37 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/swordsmanluke/cloche/internal/module/qaconformance"
 )
 
-func qaBoundProject(t *testing.T, withJudge bool) string {
-	dir := t.TempDir()
-	mods := filepath.Join(dir, ".cloche", "modules")
-	modDir, err := qaconformance.InstallStubModule(mods)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "project.cloche"), []byte("bind qa = stub\n"), 0o644))
-	if !withJudge {
-		require.NoError(t, os.Remove(filepath.Join(modDir, "judge.md")))
-	}
-	return dir
+func writeClocheFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", name), []byte(content), 0o644))
 }
 
-func TestValidateQAJudgeWarning(t *testing.T) {
-	t.Run("warns without judge.md", func(t *testing.T) {
-		w := validateQAJudgeWarnings(qaBoundProject(t, false))
-		require.Len(t, w, 1)
-		assert.Contains(t, w[0], "no judge.md")
-	})
-	t.Run("silent with judge.md", func(t *testing.T) {
-		assert.Empty(t, validateQAJudgeWarnings(qaBoundProject(t, true)))
-	})
-	t.Run("silent when qa is unbound", func(t *testing.T) {
+func TestValidateQuestionsJudgeConfigWarning(t *testing.T) {
+	t.Run("judge = false points at SAGA_JUDGE", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
-		assert.Empty(t, validateQAJudgeWarnings(dir))
+		writeClocheFile(t, dir, "config.toml", "[questions]\njudge = false\n")
+		w := validateProjectWarnings(dir, "")
+		require.Len(t, w, 1)
+		assert.Contains(t, w[0], `env.SAGA_JUDGE = "off"`)
 	})
+	t.Run("silent without the setting", func(t *testing.T) {
+		dir := t.TempDir()
+		writeClocheFile(t, dir, "config.toml", "[questions]\n")
+		assert.Empty(t, validateQuestionsConfigWarnings(dir))
+	})
+}
+
+func TestValidateProjectJudgeWorkflowWarning(t *testing.T) {
+	dir := t.TempDir()
+	writeClocheFile(t, dir, "judge.cloche", "workflow judge {\n  step run {\n    run = \"true\"\n    results = [success]\n  }\n  run:success -> done\n}\n")
+	workflows, errs := parseAllWorkflowFiles(filepath.Join(dir, ".cloche"))
+	require.Empty(t, errs)
+	w := validateJudgeWorkflowWarnings(workflows)
+	require.Len(t, w, 1)
+	assert.Contains(t, w[0], "move its prompt into the question module")
+	assert.Contains(t, w[0], "judge.cloche")
+	assert.Empty(t, validateJudgeWorkflowWarnings(nil))
 }

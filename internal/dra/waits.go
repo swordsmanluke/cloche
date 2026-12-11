@@ -14,8 +14,9 @@ import (
 
 // DRA waits. A DRA ends its wake-up and is woken when something it waits on is
 // ready. It names a poll; it never supplies script text. A poll is either a
-// script the project's owner wrote at .cloche/dras/<dra>/polls/<poll>.sh, or
-// the built-in "questions" poll, which runs `cloche questions await <ids>`.
+// script the project's owner wrote at .cloche/dras/<dra>/polls/<poll>.sh;
+// the name "questions" is reserved: it was a built-in poll, now removed (a wait
+// still recorded under it ends failed, see ResolvePoll).
 // Poll arguments reach the script as CLOCHE_WAIT_ARG_<KEY> environment
 // variables, never through a shell.
 
@@ -24,11 +25,9 @@ const (
 	PollsDirName = "polls"
 	// PollScriptExt is the extension of a poll script.
 	PollScriptExt = ".sh"
-	// QuestionsPoll is the built-in poll that waits on question ids.
-	QuestionsPoll = "questions"
-	// QuestionsPollResult is the result name `cloche questions await` prints
-	// once no question is open.
-	QuestionsPollResult = "answered"
+	// RemovedQuestionsPoll is the name of the questions poll that no longer
+	// exists. Questions are asked with the ask workflow instead.
+	RemovedQuestionsPoll = "questions"
 	// WaitArgEnvPrefix prefixes the environment variable of each poll argument.
 	WaitArgEnvPrefix = "CLOCHE_WAIT_ARG_"
 
@@ -56,7 +55,6 @@ const (
 var (
 	pollNameRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	argKeyRE   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	questionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // WaitRequest is what a DRA asks for: a named poll, its arguments, how often
@@ -95,7 +93,7 @@ func PollsDir(projectDir, name string) string {
 }
 
 // ListPolls returns the names of the polls the project's owner wrote for the
-// DRA (not including the built-in "questions" poll), sorted.
+// DRA, sorted.
 func ListPolls(projectDir, name string) []string {
 	entries, err := os.ReadDir(PollsDir(projectDir, name))
 	if err != nil {
@@ -136,17 +134,11 @@ func ArgEnv(args map[string]string) []string {
 // matches a poll the owner wrote, and nothing the DRA supplied is ever run
 // through a shell.
 func ResolvePoll(projectDir, name string, req WaitRequest) (PollSpec, error) {
-	if req.Poll == QuestionsPoll {
-		ids := splitList(req.Args["ids"])
-		if len(ids) == 0 || len(req.Args) != 1 {
-			return PollSpec{}, fmt.Errorf("the questions poll takes exactly one argument, ids (Q14,Q15)")
-		}
-		for _, id := range ids {
-			if !questionRE.MatchString(id) {
-				return PollSpec{}, fmt.Errorf("invalid question id %q", id)
-			}
-		}
-		return PollSpec{DRA: name, Argv: append([]string{"cloche", "questions", "await"}, ids...), Dir: projectDir}, nil
+	if req.Poll == RemovedQuestionsPoll {
+		// A wait recorded before the questions poll was removed ends here with a
+		// failed wait event carrying this message, whether it is registered anew
+		// or found pending at upgrade.
+		return PollSpec{}, fmt.Errorf("the questions wait was removed; use ask (the qa module's ask workflow) to put questions to a human and wait for the answers")
 	}
 	known := ListPolls(projectDir, name)
 	found := false
@@ -173,16 +165,6 @@ func ResolvePoll(projectDir, name string, req WaitRequest) (PollSpec, error) {
 	}
 	script := filepath.Join(PollsDir(projectDir, name), req.Poll+PollScriptExt)
 	return PollSpec{DRA: name, Argv: []string{script}, Env: ArgEnv(req.Args), Dir: projectDir}, nil
-}
-
-func splitList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // Normalize fills the defaults and checks the limits that need no project:

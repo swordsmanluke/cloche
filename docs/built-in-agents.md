@@ -32,10 +32,6 @@ For `claude`, this means:
 
 Claude Code is the default agent. If no `agent_command` is configured, `claude` is used.
 
-When `CLOCHE_MCP_URL` and `CLOCHE_MCP_TOKEN` are set in the step's environment, `claude`
-steps get extra MCP arguments that wire the `ask_user` help-channel tool. Other agents
-are unaffected, and a missing endpoint just means the step runs without the tool.
-
 ### Default invocation
 
 ```

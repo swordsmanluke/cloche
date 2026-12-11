@@ -397,17 +397,17 @@ func TestAPITaskStack_NeedsYou(t *testing.T) {
 	h.attentionProvider = &mockAttentionProvider{
 		items: map[string][]attention.Item{
 			taskStackProjectDir: {
-				{Kind: attention.KindParked, ProjectDir: taskStackProjectDir, TaskID: "task-p", RunID: "run-p", Reason: "parked", Since: since, Actions: []string{"reply"}},
+				{Kind: attention.KindLongPoll, ProjectDir: taskStackProjectDir, TaskID: "task-p", RunID: "run-p", Reason: "polling", Since: since, Actions: []string{"stop"}},
 			},
 		},
 	}
 
 	_, stack := getTaskStack(t, h, "")
 	require.Len(t, stack.NeedsYou, 1)
-	assert.Equal(t, "parked", string(stack.NeedsYou[0].Kind))
+	assert.Equal(t, "long-poll", string(stack.NeedsYou[0].Kind))
 	assert.Equal(t, "task-p", stack.NeedsYou[0].TaskID)
-	assert.Equal(t, []string{"reply"}, stack.NeedsYou[0].Actions)
-	// KindParked isn't one of the kinds the close action applies to, so
+	assert.Equal(t, []string{"stop"}, stack.NeedsYou[0].Actions)
+	// KindLongPoll isn't one of the kinds the close action applies to, so
 	// CloseAvailable stays false regardless of the project's workflows.
 	assert.False(t, stack.NeedsYou[0].CloseAvailable)
 }

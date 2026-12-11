@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 )
 
 // TestCheckResult_statusString verifies status label mapping.
@@ -87,26 +91,48 @@ func TestCheckAuth_apiKeySet(t *testing.T) {
 	}
 }
 
-// TestCheckAuth_claudeDir verifies OK when ~/.claude/ contains session files.
-func TestCheckAuth_claudeDir(t *testing.T) {
-	// Unset API key so we fall through to directory check.
+func writeClaudeEnv(t *testing.T, content string, mode os.FileMode) *doctorRunner {
+	t.Helper()
 	t.Setenv("ANTHROPIC_API_KEY", "")
+	dir := t.TempDir()
+	cred := filepath.Join(dir, ".cloche", "credentials")
+	if err := os.MkdirAll(cred, 0755); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(cred, "claude.env")
+	if err := os.WriteFile(f, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(f, mode)
+	return &doctorRunner{projectDir: dir}
+}
 
-	// Create a fake home with a .claude/credentials file.
-	fakeHome := t.TempDir()
-	claudeDir := filepath.Join(fakeHome, ".claude")
-	os.MkdirAll(claudeDir, 0755)
-	os.WriteFile(filepath.Join(claudeDir, "credentials"), []byte("fake"), 0600)
+// TestCheckAuth_claudeEnv verifies OK for a 0600 claude.env holding the token.
+func TestCheckAuth_claudeEnv(t *testing.T) {
+	dr := writeClaudeEnv(t, "# token\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n", 0600)
+	if r := dr.checkAuth(); r.status != checkOK || !strings.Contains(r.detail, "claude.env") {
+		t.Errorf("expected checkOK for claude.env, got %v (%q)", r.status, r.detail)
+	}
+}
 
-	// Temporarily set HOME so os.UserHomeDir() returns our fake home.
-	origHome := os.Getenv("HOME")
-	t.Cleanup(func() { os.Setenv("HOME", origHome) })
-	os.Setenv("HOME", fakeHome)
+// TestCheckAuth_claudeEnvTooOpen warns when others can read the token, and
+// never prints it.
+func TestCheckAuth_claudeEnvTooOpen(t *testing.T) {
+	dr := writeClaudeEnv(t, "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-secret\n", 0644)
+	r := dr.checkAuth()
+	if r.status != checkWarning || !strings.Contains(r.remediation, "chmod 600") {
+		t.Errorf("expected chmod warning, got %v (%q)", r.status, r.remediation)
+	}
+	if strings.Contains(r.detail+r.remediation, "secret") {
+		t.Error("token leaked into doctor output")
+	}
+}
 
-	dr := &doctorRunner{}
-	result := dr.checkAuth()
-	if result.status != checkOK {
-		t.Errorf("expected checkOK with ~/.claude/credentials, got %v (detail: %q)", result.status, result.detail)
+// TestCheckAuth_claudeEnvNoToken warns when the file lacks the variable.
+func TestCheckAuth_claudeEnvNoToken(t *testing.T) {
+	dr := writeClaudeEnv(t, "# empty\nCLAUDE_CODE_OAUTH_TOKEN=\n", 0600)
+	if r := dr.checkAuth(); r.status != checkWarning {
+		t.Errorf("expected checkWarning, got %v", r.status)
 	}
 }
 
@@ -114,12 +140,15 @@ func TestCheckAuth_claudeDir(t *testing.T) {
 func TestCheckAuth_noCreds(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 
-	fakeHome := t.TempDir() // no .claude directory
+	// A host session in ~/.claude no longer counts: containers do not get it.
+	fakeHome := t.TempDir()
+	os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0755)
+	os.WriteFile(filepath.Join(fakeHome, ".claude", "credentials"), []byte("fake"), 0600)
 	origHome := os.Getenv("HOME")
 	t.Cleanup(func() { os.Setenv("HOME", origHome) })
 	os.Setenv("HOME", fakeHome)
 
-	dr := &doctorRunner{}
+	dr := &doctorRunner{projectDir: t.TempDir()}
 	result := dr.checkAuth()
 	if result.status != checkWarning {
 		t.Errorf("expected checkWarning, got %v", result.status)
@@ -634,5 +663,68 @@ func TestCheckGitVersion(t *testing.T) {
 	hostGitVersion = func() (string, error) { return "", os.ErrNotExist }
 	if r := (&doctorRunner{}).checkGitVersion(); r.status != checkFail {
 		t.Errorf("missing git: status %v, want fail", r.status)
+	}
+}
+
+func TestImageGitResult(t *testing.T) {
+	ok := imageGitResult("l", "img", "cone\nsparse-oid\npromisor\n", nil)
+	if ok.status != checkOK {
+		t.Fatalf("full support: %+v", ok)
+	}
+	// An old git: sparse-checkout --cone is unknown, and the script stops there.
+	old := imageGitResult("l", "img", "error: unknown option `cone'\n", errors.New("exit status 129"))
+	if old.status != checkFail || !strings.Contains(old.detail, "cone-mode sparse checkout") || !strings.Contains(old.remediation, "2.27") {
+		t.Errorf("old git: %+v", old)
+	}
+	// Cone works but the filter does not.
+	nofilter := imageGitResult("l", "img", "cone\nfatal: invalid filter-spec\n", errors.New("exit status 128"))
+	if nofilter.status != checkFail || !strings.Contains(nofilter.detail, "sparse:oid") {
+		t.Errorf("no sparse:oid: %+v", nofilter)
+	}
+}
+
+func TestCheckImageGit_RunsTheProbeInTheProjectImage(t *testing.T) {
+	orig := runImageGitProbe
+	t.Cleanup(func() { runImageGitProbe = orig })
+	var gotImage string
+	runImageGitProbe = func(_ context.Context, image string) (string, error) {
+		gotImage = image
+		return "cone\n", errors.New("exit status 1")
+	}
+	dir := t.TempDir()
+	r := (&doctorRunner{projectDir: dir, timeout: time.Second}).checkImageGit()
+	if r.status != checkFail {
+		t.Errorf("status %v, want fail", r.status)
+	}
+	if !strings.HasSuffix(gotImage, "-cloche-agent:latest") {
+		t.Errorf("probed image %q", gotImage)
+	}
+}
+
+func TestCheckDRAImageGit(t *testing.T) {
+	orig := runImageGitProbe
+	t.Cleanup(func() { runImageGitProbe = orig })
+	var gotImage, out string
+	var runErr error
+	runImageGitProbe = func(_ context.Context, image string) (string, error) {
+		gotImage = image
+		return out, runErr
+	}
+	dr := &doctorRunner{timeout: time.Second}
+
+	// An image built before git was added to it.
+	out, runErr = "sh: 1: git: not found\n", errors.New("exit status 127")
+	r := dr.checkDRAImageGit()
+	if gotImage != docker.DRAImage {
+		t.Errorf("probed image %q, want %q", gotImage, docker.DRAImage)
+	}
+	if r.status != checkFail || !strings.Contains(r.remediation, "make docker-dra") ||
+		!strings.Contains(r.remediation, "git: not found") {
+		t.Errorf("no git: %+v", r)
+	}
+
+	out, runErr = "cone\nsparse-oid\npromisor\n", nil
+	if r := dr.checkDRAImageGit(); r.status != checkOK {
+		t.Errorf("rebuilt image: %+v", r)
 	}
 }

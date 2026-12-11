@@ -1,6 +1,9 @@
 package web
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
@@ -31,7 +34,7 @@ func boundExports(dir string, reg *module.Registry) map[string]map[string]bool {
 				binds = append(binds, scope.Binds)
 			}
 		}
-		for slot := range boundSlots(binds) {
+		for slot := range boundSlots(reg, binds) {
 			res, err := resolver.ResolveSlot(stack, slot)
 			if err != nil || res.Workflow.Module == "" {
 				continue
@@ -52,19 +55,30 @@ func boundExports(dir string, reg *module.Registry) map[string]map[string]bool {
 	return bound
 }
 
-// boundSlots is the slots the binds name, a group bind naming each of its own.
-func boundSlots(scopes [][]domain.Bind) map[string]bool {
+// boundSlots is the slots the binds name, an interface bind (`bind qa = saga`)
+// naming every export of its module, as module.BoundSlots counts them.
+func boundSlots(reg *module.Registry, scopes [][]domain.Bind) map[string]bool {
 	slots := map[string]bool{}
 	for _, binds := range scopes {
 		for _, b := range binds {
-			if !b.Group {
-				slots[b.Slot] = true
-				continue
-			}
-			for _, slot := range domain.BindGroups[b.Slot] {
-				slots[slot] = true
+			slots[b.Slot] = true
+			if m := reg.Modules[b.Target]; m != nil && !m.Exported(b.Slot) {
+				for _, slot := range m.Exports {
+					slots[slot] = true
+				}
 			}
 		}
 	}
 	return slots
+}
+
+// installedModules is every installed module of reg by name, loaded or not:
+// the registry loads only those a module block or a bind names.
+func installedModules(reg *module.Registry) ([]string, map[string]*module.Module) {
+	all := maps.Clone(reg.Ignored)
+	if all == nil {
+		all = map[string]*module.Module{}
+	}
+	maps.Copy(all, reg.Modules)
+	return slices.Sorted(maps.Keys(all)), all
 }

@@ -1,6 +1,7 @@
 package module_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,6 +65,16 @@ func installModule(t *testing.T, dir, name, toml, src string, readme bool) {
 	}
 }
 
+// loadByBlock writes a project.cloche that loads names without binding them.
+func loadByBlock(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	var src string
+	for _, n := range names {
+		src += "module " + n + " { }\n"
+	}
+	write(t, filepath.Join(dir, ".cloche", module.ProjectFile), src)
+}
+
 func callerSrc(with string, prelude string) string {
 	return `workflow main {
   step prep {
@@ -99,6 +110,7 @@ credentials = ["CLOCHE_TEST_CRED_UNSET"]
   r:fail -> abort
 }
 `, false)
+	loadByBlock(t, dir, "rev")
 	rep := module.Check(dir, nil, nil)
 	assert.True(t, anyContains(rep.Errors, `exports "ghost"`), rep.Errors)
 	assert.True(t, anyContains(rep.Errors, "missing README"), rep.Errors)
@@ -109,6 +121,7 @@ credentials = ["CLOCHE_TEST_CRED_UNSET"]
 
 func TestCheck_LockHashDrift(t *testing.T) {
 	dir := t.TempDir()
+	loadByBlock(t, dir, "rev")
 	installModule(t, dir, "rev", "name = \"rev\"\nexports = [\"code-review\"]\n", reviewMod, true)
 	hash, err := module.ContentHash(filepath.Join(dir, ".cloche", "modules", "rev"))
 	require.NoError(t, err)
@@ -202,14 +215,14 @@ func TestCheck_UnprovidedInputIsError(t *testing.T) {
 	assert.True(t, anyContains(rep.Errors, "requires kv:child_branch, which nothing provides"), rep.Errors)
 }
 
-func TestCheck_GroupBinds(t *testing.T) {
+func TestCheck_InterfaceBinds(t *testing.T) {
 	const qaMod = `workflow ask { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }
 workflow await-answer { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }
 workflow read-answer { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }
 `
 	run := func(t *testing.T, projectCloche string, files map[string]string) *module.Report {
 		dir := t.TempDir()
-		installModule(t, dir, "saga", "name = \"saga\"\nexports = [\"ask\", \"await-answer\", \"read-answer\"]\ncredentials = [\"SAGA_TOKEN\"]\n", qaMod, true)
+		installModule(t, dir, "saga", "name = \"saga\"\ninterface = \"qa\"\nexports = [\"ask\", \"await-answer\", \"read-answer\"]\ncredentials = [\"SAGA_TOKEN\"]\n", qaMod, true)
 		installModule(t, dir, "partial", "name = \"partial\"\nexports = [\"ask\"]\n", `workflow ask { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }`, true)
 		if files == nil {
 			files = map[string]string{}
@@ -222,24 +235,55 @@ workflow read-answer { step a { run = "true" results = [success, fail] } a:succe
 		rep := run(t, "bind qa = saga\n", nil)
 		assert.Empty(t, rep.Errors)
 	})
-	t.Run("missing export named", func(t *testing.T) {
+	t.Run("module without the interface", func(t *testing.T) {
 		rep := run(t, "bind qa = partial\n", nil)
-		assert.True(t, anyContains(rep.Errors, "await-answer"), rep.Errors)
-		assert.True(t, anyContains(rep.Errors, "read-answer"), rep.Errors)
+		require.Len(t, rep.Errors, 1, rep.Errors)
+		assert.Contains(t, rep.Errors[0], `module "partial"`)
+		assert.Contains(t, rep.Errors[0], "update the module")
+	})
+	t.Run("declared interface with a non-module target", func(t *testing.T) {
+		rep := run(t, "module saga { }\nbind qa = saga:ask\n", nil)
+		assert.True(t, anyContains(rep.Errors, "must be an installed module"), rep.Errors)
 	})
 	t.Run("non-module target", func(t *testing.T) {
 		rep := run(t, "bind qa = some-wf\n", nil)
 		assert.True(t, anyContains(rep.Errors, "must be an installed module"), rep.Errors)
 	})
-	t.Run("reserved workflow names", func(t *testing.T) {
-		for _, n := range []string{"qa", "tasks"} {
-			rep := run(t, "", map[string]string{"main.cloche": "workflow " + n + " {\n  step a {\n    run = \"true\"\n    results = [success]\n  }\n  a:success -> done\n}\n"})
-			assert.True(t, anyContains(rep.Errors, "reserved"), n)
-		}
+	t.Run("interface names are not workflow names", func(t *testing.T) {
+		wf := map[string]string{"main.cloche": "workflow qa {\n  step a {\n    run = \"true\"\n    results = [success]\n  }\n  a:success -> done\n}\n"}
+		rep := run(t, "module saga { }\n", wf)
+		assert.True(t, anyContains(rep.Errors, `"qa" is the name of an interface (declared by module saga)`), rep.Errors)
+		// saga is ignored here, so it declares nothing.
+		assert.Empty(t, run(t, "", wf).Errors)
 	})
 	t.Run("credential warning", func(t *testing.T) {
 		rep := run(t, "bind qa = saga { env.SAGA_TOKEN = \"x\" }\n", nil)
 		assert.Empty(t, rep.Errors)
 		assert.True(t, anyContains(rep.Warnings, "SAGA_TOKEN"), rep.Warnings)
 	})
+}
+
+func TestCheck_ModuleReferenceFindings(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"saga", "slack"} {
+		var src string
+		for _, wf := range []string{"ask", "await-answer", "read-answer"} {
+			src += "workflow " + wf + " {\n host { }\n step s {\n run = \"true\"\n results = [success]\n }\n s:success -> done\n}\n"
+		}
+		installModule(t, dir, name, "name = \""+name+"\"\ninterface = \"qa\"\nexports = [\"ask\", \"await-answer\", \"read-answer\"]\n", src, true)
+	}
+	loadByBlock(t, dir, "saga", "slack")
+	project := parseProject(t, dir, map[string]string{
+		"dev.cloche": "workflow dev {\n host { }\n step s {\n workflow_name = \"ask\"\n results = [success, fail]\n }\n s:success -> done\n s:fail -> abort\n}\n",
+	})
+
+	rep := module.Check(dir, project, nil)
+	assert.True(t, anyContains(rep.Errors, "modules saga and slack declare it: add `bind ask = saga` or `bind ask = slack`, or write \"saga::ask\" or \"slack::ask\""), rep.Errors)
+
+	// Root interface binds that leave a daemon-called slot ambiguous only warn:
+	// no step exists that could write "m::w".
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "project.cloche"), []byte("bind qa = saga\nbind qa = slack\n"), 0o644))
+	rep = module.Check(dir, nil, nil)
+	assert.Empty(t, rep.Errors)
+	assert.True(t, anyContains(rep.Warnings, `the daemon cannot call "read-answer"`), rep.Warnings)
 }

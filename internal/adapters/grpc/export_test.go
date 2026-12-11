@@ -102,6 +102,13 @@ func (s *ClocheServer) SetExtractResultsFn(fn func(ctx context.Context, opts doc
 	s.extractResultsFn = fn
 }
 
+// SetExtractWorktree records a run's result branch, as launchAndTrack does.
+func (s *ClocheServer) SetExtractWorktree(runID, branch string) {
+	s.mu.Lock()
+	s.extractWorktrees[runID] = docker.ExtractWorktree{Branch: branch}
+	s.mu.Unlock()
+}
+
 // SetPrepareWorktreeFn overrides the worktree-preparation function for testing.
 func (s *ClocheServer) SetPrepareWorktreeFn(fn func(ctx context.Context, opts docker.PrepareOptions) (docker.ExtractWorktree, error)) {
 	s.prepareBranchFn = fn

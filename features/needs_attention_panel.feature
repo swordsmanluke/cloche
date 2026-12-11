@@ -18,7 +18,7 @@ Feature: Status page "Needs attention" panel
       | kind           | pill             | actions                                   |
       | system         | System           | Review containers                         |
       | failed-repeat  | Failed 3 times   | Compare attempts, Run once, Release claim |
-      | waiting        | Waiting for you  | Reply, Cancel run                         |
+      | waiting        | Waiting for you  | Cancel run                                |
       | repeat-failure | Repeat failure   | Open latest, Mute                         |
 
   Scenario: Row titles link to the Task or Run page
@@ -54,11 +54,10 @@ Feature: Status page "Needs attention" panel
     When the operator clicks "Release claim" on the first and "Cancel run" on the second
     Then the task's claim is released and the run is cancelled
 
-  Scenario: Reply and Mute work from the row
+  Scenario: Mute works from the row
     Given a "Waiting for you" item and a "Repeat failure" item are shown
-    When the operator replies to the first and mutes the second
-    Then the reply is delivered to the waiting run
-    And the muted item no longer appears in the panel
+    When the operator mutes the second
+    Then the muted item no longer appears in the panel
 
   Scenario: A failing action shows an inline message
     Given a "Failed 3 times" item is shown and the backend answers 501 not available

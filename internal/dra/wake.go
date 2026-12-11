@@ -6,13 +6,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // A wake-up is an ordinary run: a generated host workflow that dispatches
-// container workflows in the DRA image, each with one prompt step.
+// container workflows in the DRA image. Each container workflow is
+//
+//	wake     --success--> done      --asked--> ask      --fail--> abort
+//	ask      --success/fail/timeout--> answered
+//	answered --success--> done      --asked--> ask      --fail--> abort
+//	answered --give-up--> done      (no rounds left)
+//
+// "ask" is the project's own "ask" workflow, run on the host while the
+// container idles; "answered" continues the session "wake" used. Neither a
+// failed ask nor running out of rounds fails the container workflow, so
+// neither starts the fallback below.
 //
 //	resume --success--> done          (only when a session id is stored)
 //	resume --fail-----> fresh
@@ -47,9 +59,36 @@ const (
 	// is never read as a template.
 	MessageFile = "wake-message.md"
 
+	// AskWorkflow is the workflow slot the "ask" step calls.
+	AskWorkflow = "ask"
+	// NoAnswerPromptKey is the config key of the "answered" step holding the
+	// prompt the daemon sends instead of "prompt" when "ask" did not succeed.
+	NoAnswerPromptKey = "prompt_no_answer"
+
 	wakeContainerID = "dra"
-	wakeTimeout     = "60m"
+	wakeTimeout     = 60 * time.Minute
+	// maxAnswerRounds is the max_attempts of "answered".
+	maxAnswerRounds = 5
+	// hostStepTimeout bounds a whole container workflow: every agent step at
+	// its limit, plus 30m of work for each ask (waits at poll steps do not
+	// count) and the usual dispatch overhead.
+	defaultHostStepTimeout = (1+maxAnswerRounds)*(wakeTimeout+30*time.Minute) + domain.WorkflowStepTimeoutOverhead
 )
+
+// hostStepTimeout is the limit of the host step that calls a wake-up's
+// container workflow; a variable only so scenarios can shrink it (see
+// SetHostStepTimeout).
+var hostStepTimeout = defaultHostStepTimeout
+
+// SetHostStepTimeout replaces the limit of the host step that calls a wake-up's
+// container workflow and returns a func that restores it. It exists so a
+// scenario can show that a wait outlasting this limit does not end the wake-up
+// (the limit pauses while an ask waits at a poll step) without waiting hours.
+func SetHostStepTimeout(d time.Duration) (restore func()) {
+	old := hostStepTimeout
+	hostStepTimeout = d
+	return func() { hostStepTimeout = old }
+}
 
 // WorkflowName is the host workflow / run name of a DRA's wake-ups.
 func WorkflowName(name string) string { return WakeWorkflowPrefix + name }
@@ -77,9 +116,13 @@ type WakeSpec struct {
 	NewID string
 }
 
+// TempFileDir is the project-relative temp_file_dir of the wake-up's run,
+// where the question and answers files live.
+func (w WakeSpec) TempFileDir() string { return ".cloche/runs/" + w.RunID }
+
 // MessagePath is the container-side path of the wake-up message.
 func (w WakeSpec) MessagePath() string {
-	return ".cloche/runs/" + w.RunID + "/" + MessageFile
+	return w.TempFileDir() + "/" + MessageFile
 }
 
 // Prompt is the prompt of a wake-up step. fresh means a new session, which
@@ -95,18 +138,74 @@ func (w WakeSpec) Prompt(fresh bool) string {
 		b.WriteString("This is a new session: you remember nothing from before. The charter and the notes are all you have, so rely on them.\n")
 	}
 	b.WriteString("Then do what the charter says is yours to do about what happened.\n")
-	fmt.Fprintf(&b, "Before you stop, update %s with whatever the next wake-up needs to know: this session may be lost.\n", NotesRel(w.Name))
-	b.WriteString("You manage work; you never change code or stop or delete runs.\n")
+	b.WriteString("\n" + askInstructions + "\n")
+	b.WriteString(w.closing())
+	return b.String()
+}
+
+// askInstructions is how a wake-up agent asks. It holds no "{{", which the
+// prompt resolver would read as a template.
+const askInstructions = `If you need a ruling before you can go on, ask for it instead of guessing:
+
+    dir=$(clo get temp_file_dir)
+    # write your questions to $dir/questions.json
+    clo set questions_file "$dir/questions.json"
+
+then end with result "asked". You stay awake until the answer arrives and continue in this
+session. The question file is JSON {"title", "context", "questions": [{"prompt", "detail",
+"options": [{"label", "description", "recommended"}]}]} with no other keys; "title", each
+"prompt" and each option's "label" are required.
+`
+
+// closing ends every wake-up prompt.
+func (w WakeSpec) closing() string {
+	return fmt.Sprintf("Before you stop, update %s with whatever the next wake-up needs to know: this session may be lost.\n", NotesRel(w.Name)) +
+		"You manage work; you never change code or stop or delete runs.\n"
+}
+
+// AnsweredPrompt is the prompt of the "answered" step, which continues the
+// session that asked. answered is false when the ask failed or timed out.
+func (w WakeSpec) AnsweredPrompt(answered bool) string {
+	var b strings.Builder
+	if answered {
+		b.WriteString("Your questions have been answered. `clo get answers_path` names this round's answers file (JSON); " +
+			"it is one of the answers-*.json files in `clo get temp_file_dir`, where earlier rounds' files stay too. " +
+			"Read it and carry on with what your charter says is yours to do.\n")
+	} else {
+		b.WriteString("No answer came: asking your questions failed or timed out. Do not assume what the answer " +
+			"would have been, and do not take an answers-*.json file from an earlier round for it. " +
+			"Do what does not depend on the answer, and record the open question in your notes.\n")
+	}
+	b.WriteString("\n" + askInstructions)
+	fmt.Fprintf(&b, "This wake-up reads at most %d rounds of replies: a question asked after the last one is never read back to you.\n\n", maxAnswerRounds)
+	b.WriteString(w.closing())
 	return b.String()
 }
 
 func (w WakeSpec) containerWorkflow(name string, fresh bool) *domain.Workflow {
-	agentArgs := "-p --output-format stream-json --verbose --dangerously-skip-permissions --model sonnet"
+	const baseArgs = "-p --output-format stream-json --verbose --dangerously-skip-permissions --model sonnet"
+	session := w.ResumeID
+	wakeArgs := baseArgs + " --resume " + session
 	if fresh {
-		agentArgs += " --session-id " + w.NewID
-	} else {
-		agentArgs += " --resume " + w.ResumeID
+		session = w.NewID
+		wakeArgs = baseArgs + " --session-id " + session
 	}
+	agentStep := func(name, prompt, args string) *domain.Step {
+		return &domain.Step{
+			Name: name,
+			Type: domain.StepTypeAgent,
+			Config: map[string]string{
+				"prompt":     prompt,
+				"agent_args": args,
+				"timeout":    wakeTimeout.String(),
+			},
+			Results: []string{"success", "asked", "fail"},
+		}
+	}
+	answered := agentStep("answered", w.AnsweredPrompt(true), baseArgs+" --resume "+session)
+	answered.Config[NoAnswerPromptKey] = w.AnsweredPrompt(false)
+	answered.Config["max_attempts"] = strconv.Itoa(maxAnswerRounds)
+	answered.Results = append(answered.Results, "give-up")
 	return &domain.Workflow{
 		Name:     name,
 		Location: domain.LocationContainer,
@@ -120,20 +219,26 @@ func (w WakeSpec) containerWorkflow(name string, fresh bool) *domain.Workflow {
 		},
 		EntryStep: "wake",
 		Steps: map[string]*domain.Step{
-			"wake": {
-				Name: "wake",
-				Type: domain.StepTypeAgent,
-				Config: map[string]string{
-					"prompt":     w.Prompt(fresh),
-					"agent_args": agentArgs,
-					"timeout":    wakeTimeout,
-				},
-				Results: []string{"success", "fail"},
+			"wake": agentStep("wake", w.Prompt(fresh), wakeArgs),
+			"ask": {
+				Name:    "ask",
+				Type:    domain.StepTypeWorkflow,
+				Config:  map[string]string{"workflow_name": AskWorkflow},
+				Results: []string{"success", "fail", "timeout"},
 			},
+			"answered": answered,
 		},
 		Wiring: []domain.Wire{
 			{From: "wake", Result: "success", To: domain.StepDone},
+			{From: "wake", Result: "asked", To: "ask"},
 			{From: "wake", Result: "fail", To: domain.StepAbort},
+			{From: "ask", Result: "success", To: "answered"},
+			{From: "ask", Result: "fail", To: "answered"},
+			{From: "ask", Result: "timeout", To: "answered"},
+			{From: "answered", Result: "success", To: domain.StepDone},
+			{From: "answered", Result: "asked", To: "ask"},
+			{From: "answered", Result: "fail", To: domain.StepAbort},
+			{From: "answered", Result: "give-up", To: domain.StepDone},
 		},
 	}
 }
@@ -150,7 +255,7 @@ func (w WakeSpec) Workflows() (hostWF *domain.Workflow, containers map[string]*d
 		return &domain.Step{
 			Name:    name,
 			Type:    domain.StepTypeWorkflow,
-			Config:  map[string]string{"workflow_name": target},
+			Config:  map[string]string{"workflow_name": target, "timeout": hostStepTimeout.String()},
 			Results: []string{"success", "fail"},
 		}
 	}

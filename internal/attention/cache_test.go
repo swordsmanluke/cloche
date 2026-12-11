@@ -39,7 +39,7 @@ func (b *blockingCompute) callCount() int32 {
 }
 
 func TestCache_GetReturnsLastValueWhileRefreshInFlight(t *testing.T) {
-	bc := newBlockingCompute([]Item{{Kind: KindParked, ProjectDir: "p"}})
+	bc := newBlockingCompute([]Item{{Kind: KindLongPoll, ProjectDir: "p"}})
 	c := NewCache(bc.fn, time.Hour, 1)
 
 	// Seed an initial value directly, bypassing the blocking compute, so we
@@ -65,7 +65,7 @@ func TestCache_GetReturnsLastValueWhileRefreshInFlight(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		snap = c.Get("p")
-		if len(snap.Items) == 1 && snap.Items[0].Kind == KindParked {
+		if len(snap.Items) == 1 && snap.Items[0].Kind == KindLongPoll {
 			break
 		}
 		if time.Now().After(deadline) {

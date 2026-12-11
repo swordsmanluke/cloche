@@ -13,13 +13,11 @@ import (
 )
 
 const draWaitUsage = "usage: cloche dra wait <poll> [--arg k=v ...] [--interval <dur>] [--timeout <dur>] --note <text>\n" +
-	"       cloche dra wait questions --ids Q14,Q15 [--interval <dur>] [--timeout <dur>] --note <text>\n" +
 	"       cloche dra wait --cancel <id>\n" +
 	"       cloche dra waits"
 
-const (
-	waitQuestionsPoll = dra.QuestionsPoll
-)
+// removedQuestionsPoll is the poll name `cloche dra wait` no longer accepts.
+const removedQuestionsPoll = "questions"
 
 // waitRequest is what "cloche dra wait" asks the daemon to register. The DRA
 // only ever names a poll; it never supplies script text.
@@ -79,13 +77,13 @@ func (c *draClient) Cancel(id string) error {
 
 // draWaitCommand runs "cloche dra wait ...".
 func draWaitCommand(rest []string, w io.Writer) error {
-	var cancel, ids string
-	req := waitRequest{Args: map[string]string{}, }
+	var cancel string
+	req := waitRequest{Args: map[string]string{}}
 	haveNote := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		switch a {
-		case "--cancel", "--ids", "--arg", "--interval", "--timeout", "--note":
+		case "--cancel", "--arg", "--interval", "--timeout", "--note":
 			if i+1 >= len(rest) {
 				return fmt.Errorf("%s needs a value\n%s", a, draWaitUsage)
 			}
@@ -94,8 +92,6 @@ func draWaitCommand(rest []string, w io.Writer) error {
 			switch a {
 			case "--cancel":
 				cancel = v
-			case "--ids":
-				ids = v
 			case "--note":
 				req.Note, haveNote = v, true
 			case "--arg":
@@ -117,6 +113,9 @@ func draWaitCommand(rest []string, w io.Writer) error {
 			}
 		default:
 			if req.Poll == "" && !strings.HasPrefix(a, "-") {
+				if a == removedQuestionsPoll {
+					return fmt.Errorf("unknown command %q: it was removed; ask through an `ask` step instead\n%s", "dra wait questions", draWaitUsage)
+				}
 				req.Poll = a
 				continue
 			}
@@ -128,7 +127,7 @@ func draWaitCommand(rest []string, w io.Writer) error {
 		return err
 	}
 	if cancel != "" {
-		if req.Poll != "" || ids != "" || haveNote {
+		if req.Poll != "" || haveNote {
 			return fmt.Errorf("--cancel takes only a wait id\n%s", draWaitUsage)
 		}
 		if err := client.Cancel(cancel); err != nil {
@@ -139,20 +138,6 @@ func draWaitCommand(rest []string, w io.Writer) error {
 	}
 	if req.Poll == "" || !haveNote || strings.TrimSpace(req.Note) == "" {
 		return fmt.Errorf("%s", draWaitUsage)
-	}
-	if req.Poll == waitQuestionsPoll {
-		var list []string
-		for _, id := range strings.Split(ids, ",") {
-			if id = strings.TrimSpace(id); id != "" {
-				list = append(list, id)
-			}
-		}
-		if len(list) == 0 || len(req.Args) > 0 {
-			return fmt.Errorf("the questions poll takes --ids Q14,Q15 and no --arg\n%s", draWaitUsage)
-		}
-		req.Args = map[string]string{"ids": strings.Join(list, ",")}
-	} else if ids != "" {
-		return fmt.Errorf("--ids only applies to the questions poll")
 	}
 	if len(req.Args) == 0 {
 		req.Args = nil
@@ -185,17 +170,13 @@ func draWaitsCommand(rest []string, w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tPOLL\tARGS\tINTERVAL\tTIMEOUT\tNOTE")
 	for _, x := range waits {
-		poll := x.Poll
-		if poll == waitQuestionsPoll {
-			poll = "questions (" + strings.ReplaceAll(x.Args["ids"], ",", ", ") + ")"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", x.ID, poll, formatWaitArgs(x), x.Interval, x.Timeout, x.Note)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", x.ID, x.Poll, formatWaitArgs(x), x.Interval, x.Timeout, x.Note)
 	}
 	return tw.Flush()
 }
 
 func formatWaitArgs(x waitInfo) string {
-	if x.Poll == waitQuestionsPoll || len(x.Args) == 0 {
+	if len(x.Args) == 0 {
 		return "-"
 	}
 	var kv []string

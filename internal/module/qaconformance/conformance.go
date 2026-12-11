@@ -1,7 +1,8 @@
 // Package qaconformance is the shared conformance suite for qa backend
 // modules (docs/modules.md §Questions). A module author points Run at a
-// Backend that drives the module's ask / await-answer / read-answer workflows
-// and a way to answer questions through the module's own tool.
+// Backend that drives the module's ask / ask-async / await-answer /
+// read-answer workflows (embed a Runner) and a way to answer questions through
+// the module's own tool.
 package qaconformance
 
 import (
@@ -12,16 +13,31 @@ import (
 	"testing"
 )
 
+// Answer is one entry of the JSON answers file.
+type Answer struct {
+	ID       string   `json:"id"`
+	Prompt   string   `json:"prompt"`
+	Selected []string `json:"selected"`
+	Other    string   `json:"other"`
+	Text     string   `json:"text"`
+	Author   string   `json:"author"`
+}
+
 // Backend is the module under test.
 type Backend interface {
-	// Ask runs the ask slot with kv questions_file = file and returns out question_ids.
-	Ask(file string) (ids []string, err error)
+	// Ask runs ask with kv questions_file = file and blocks until it returns,
+	// giving out question_ids and the entries of the file at out answers_path.
+	// It calls waiting once, with the posted ids, while the ask waits.
+	Ask(file string, waiting func(ids []string) error) (ids []string, answers []Answer, err error)
+	// AskAsync runs ask-async and returns out question_ids. It must not wait.
+	AskAsync(file string) (ids []string, err error)
 	// Open runs await-answer with kv question_ids = ids and returns out
 	// questions_open. It must not block.
 	Open(ids []string) (open []string, err error)
-	// Read runs read-answer with kv question_id = id and returns the text at
-	// out answer_path. It returns an error when the question has no answer.
-	Read(id string) (answer string, err error)
+	// Read runs read-answer with kv question_ids = ids and returns the entries
+	// of the file at out answers_path. It returns an error when any question
+	// has no answer.
+	Read(ids []string) ([]Answer, error)
 	// Answer records an answer through the backend's own tool, as a human
 	// or as a judge (who is "human" or "judge").
 	Answer(id, who, text string) error
@@ -43,21 +59,40 @@ func equal(what string, got, want []string) error {
 	return nil
 }
 
-// Checks lists the contract: ask, open, answer, none open, read, and a human
-// answer returned beside a judge answer.
+// sameAnswers checks the entries against one expected text per id, in order.
+func sameAnswers(got []Answer, ids, texts []string) error {
+	if len(got) != len(ids) {
+		return fmt.Errorf("answers file has %d entries, want %d: %+v", len(got), len(ids), got)
+	}
+	prompts := []string{"one", "two"} // QuestionsFileBody's
+	for i, a := range got {
+		switch {
+		case a.ID != ids[i] || a.Prompt != prompts[i]:
+			return fmt.Errorf("entry %d is %q %q, want %q %q", i, a.ID, a.Prompt, ids[i], prompts[i])
+		case a.Text != texts[i]:
+			return fmt.Errorf("entry %d text = %q, want %q", i, a.Text, texts[i])
+		case a.Selected == nil || a.Author == "":
+			return fmt.Errorf("entry %d needs a selected list and an author: %+v", i, a)
+		}
+	}
+	return nil
+}
+
+// Checks lists the contract: post, open, answer, none open, read, a human
+// answer returned beside a judge answer, and the blocking ask.
 func Checks() []Check {
 	ask := func(b Backend, f string) ([]string, error) {
-		ids, err := b.Ask(f)
+		ids, err := b.AskAsync(f)
 		if err != nil {
-			return nil, fmt.Errorf("ask: %w", err)
+			return nil, fmt.Errorf("ask-async: %w", err)
 		}
 		if len(ids) != 2 {
-			return nil, fmt.Errorf("ask returned %d ids %v, want one per question (2)", len(ids), ids)
+			return nil, fmt.Errorf("ask-async returned %d ids %v, want one per question (2)", len(ids), ids)
 		}
 		return ids, nil
 	}
 	return []Check{
-		{"ask", func(b Backend, f string) error { _, err := ask(b, f); return err }},
+		{"ask-async", func(b Backend, f string) error { _, err := ask(b, f); return err }},
 		{"open", func(b Backend, f string) error {
 			ids, err := ask(b, f)
 			if err != nil {
@@ -104,20 +139,23 @@ func Checks() []Check {
 			if err != nil {
 				return err
 			}
-			if _, err := b.Read(ids[0]); err == nil {
-				return fmt.Errorf("read of an unanswered question must fail")
+			if _, err := b.Read(ids); err == nil {
+				return fmt.Errorf("read of unanswered questions must fail")
 			}
 			if err := b.Answer(ids[0], "human", "use postgres"); err != nil {
 				return err
 			}
-			got, err := b.Read(ids[0])
+			if _, err := b.Read(ids); err == nil {
+				return fmt.Errorf("read must fail while any question is unanswered")
+			}
+			if err := b.Answer(ids[1], "human", "use go"); err != nil {
+				return err
+			}
+			got, err := b.Read(ids)
 			if err != nil {
 				return err
 			}
-			if strings.TrimSpace(got) != "use postgres" {
-				return fmt.Errorf("read = %q, want %q", got, "use postgres")
-			}
-			return nil
+			return sameAnswers(got, ids, []string{"use postgres", "use go"})
 		}},
 		{"human-beside-judge", func(b Backend, f string) error {
 			ids, err := ask(b, f)
@@ -131,15 +169,34 @@ func Checks() []Check {
 						return err
 					}
 				}
-				got, err := b.Read(ids[i])
-				if err != nil {
-					return err
-				}
-				if strings.TrimSpace(got) != "human says" {
-					return fmt.Errorf("read with %v answers = %q, want the human's", order, got)
-				}
 			}
-			return nil
+			got, err := b.Read(ids)
+			if err != nil {
+				return err
+			}
+			return sameAnswers(got, ids, []string{"human says", "human says"})
+		}},
+		{"blocking-ask", func(b Backend, f string) error {
+			var posted []string
+			ids, got, err := b.Ask(f, func(waiting []string) error {
+				posted = waiting
+				for i, id := range waiting {
+					if err := b.Answer(id, "human", fmt.Sprintf("answer %d", i)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return fmt.Errorf("ask: %w", err)
+			}
+			if err := equal("question_ids", ids, posted); err != nil {
+				return err
+			}
+			if len(ids) != 2 {
+				return fmt.Errorf("ask posted %v, want one per question (2)", ids)
+			}
+			return sameAnswers(got, ids, []string{"answer 0", "answer 1"})
 		}},
 	}
 }

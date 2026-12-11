@@ -24,10 +24,9 @@ const (
 // step, driven asynchronously without holding a concurrency slot).
 //
 // RunStateParked is deliberately excluded: a parked run has been explicitly
-// quiesced (by an operator via `cloche loop quiesce`, or by the help-channel
-// park mechanism) rather than progressing on its own, and already gets its
-// own dedicated visibility in the console — the "parked" header pill/bucket,
-// and (for help-channel parks awaiting a reply) the NeedsYou/attention list.
+// quiesced (by an operator via `cloche loop quiesce`, or by the daily budget cap)
+// rather than progressing on its own, and already gets its own dedicated
+// visibility in the console — the "parked" header pill/bucket.
 // Folding it into "active" here would misrepresent a deliberately-paused run
 // as in-progress. Callers that need to enumerate active states one at a time
 // (e.g. querying a store which only filters by a single state) should
@@ -148,12 +147,14 @@ type Run struct {
 	// (e.g. the post-task intent-scan trigger).
 	UserInitiated bool
 
-	// ParkedThreadID and ParkedTitle identify the help thread a parked run is
-	// awaiting a reply on. Set when State == RunStateParked as a result of the
-	// help-channel park mechanism (as opposed to an operator quiesce, which
-	// leaves these empty). Survive daemon restart via the runs table.
+	// ParkedTitle says why a parked run is parked ("budget" for the daily
+	// budget cap; empty for an operator quiesce). Survives daemon restart via
+	// the runs table.
+	ParkedTitle string
+	// ParkedThreadID is legacy: older versions set it when a run parked on a
+	// help thread. Nothing sets it now; the startup sweep
+	// (sqlite.Store.FailThreadParkedRuns) fails any run still carrying one.
 	ParkedThreadID string
-	ParkedTitle    string
 }
 
 func NewRun(id, workflowName string) *Run {

@@ -268,20 +268,6 @@ func initDRAWaitsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^"([^"]*)" lists that wait as a questions wait on Q14 and Q15$`, func(_ string) error {
-		out, err := c.waitsOutput()
-		if err != nil {
-			return err
-		}
-		l, err := c.lineFor(out)
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(l, "questions (Q14, Q15)") {
-			return fmt.Errorf("not a questions wait on Q14, Q15: %q", l)
-		}
-		return nil
-	})
 	ctx.Step(`^the command fails with "([^"]*)"$`, func(want string) error {
 		if c.exitCode == 0 || !strings.Contains(c.stderr, want) {
 			return fmt.Errorf("want failure containing %q; exit %d, stderr %q", want, c.exitCode, c.stderr)

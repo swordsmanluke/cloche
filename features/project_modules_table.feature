@@ -76,7 +76,7 @@ Feature: Modules table on a project's pages
 
     Examples:
       | bind                                      | pill        |
-      | a group bind in project.cloche            | All 3 bound |
+      | an interface bind in project.cloche       | All 3 bound |
       | one workflow bound for a whole file       | 1 of 3      |
       | one workflow bound inside a workflow      | 1 of 3      |
       | one workflow bound on a single step       | 1 of 3      |

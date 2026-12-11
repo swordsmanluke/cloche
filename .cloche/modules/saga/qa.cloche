@@ -1,17 +1,81 @@
 workflow ask {
   contract {
     kv:  questions_file
+    env: SAGA_PROJECT
     out: question_ids
+    out: answers_path
   }
-  host {}
+  host { agent_command = "claude" }
 
-  step ask {
-    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/ask.sh\""
+  step post {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/ask.sh\" --reuse"
+    results = [success, fail]
+  }
+  step judge-gate {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/judge-gate.sh\""
+    results = [judge, skip, fail]
+  }
+  step judge {
+    prompt  = file("prompts/judge.md")
+    results = [success, fail]
+  }
+  step wait {
+    poll     = "bash \"$CLOCHE_MODULE_DIR/scripts/wait.sh\""
+    interval = "60s"
+    timeout  = "72h"
+    results  = [answered, fail]
+  }
+  step collect {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/read.sh\""
     results = [success, fail]
   }
 
-  ask:success -> done
-  ask:fail    -> abort
+  post:success       -> judge-gate
+  post:fail          -> abort
+  judge-gate:judge   -> judge
+  judge-gate:skip    -> wait
+  judge-gate:fail    -> wait
+  judge:success      -> wait
+  judge:fail         -> wait
+  judge:timeout      -> wait
+  judge:token-limit  -> wait
+  wait:answered      -> collect
+  wait:fail          -> abort
+  wait:timeout       -> abort
+  collect:success    -> done
+  collect:fail       -> abort
+}
+
+workflow ask-async {
+  contract {
+    kv:  questions_file
+    env: SAGA_PROJECT
+    out: question_ids
+  }
+  host { agent_command = "claude" }
+
+  step post {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/ask.sh\""
+    results = [success, fail]
+  }
+  step judge-gate {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/judge-gate.sh\""
+    results = [judge, skip, fail]
+  }
+  step judge {
+    prompt  = file("prompts/judge.md")
+    results = [success, fail]
+  }
+
+  post:success       -> judge-gate
+  post:fail          -> abort
+  judge-gate:judge   -> judge
+  judge-gate:skip    -> done
+  judge-gate:fail    -> done
+  judge:success      -> done
+  judge:fail         -> done
+  judge:timeout      -> done
+  judge:token-limit  -> done
 }
 
 workflow await-answer {
@@ -32,8 +96,8 @@ workflow await-answer {
 
 workflow read-answer {
   contract {
-    kv:  question_id
-    out: answer_path
+    kv:  question_ids
+    out: answers_path
   }
   host {}
 

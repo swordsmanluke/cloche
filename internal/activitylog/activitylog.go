@@ -20,15 +20,6 @@ const (
 	KindStepStarted EventKind = "step_started"
 	// KindStepCompleted is written when a workflow step produces a result.
 	KindStepCompleted EventKind = "step_completed"
-	// KindHelpAsked is written when an agent step opens or continues a help thread.
-	KindHelpAsked EventKind = "help_asked"
-	// KindHelpAnswered is written when a user reply unblocks a pending ask.
-	KindHelpAnswered EventKind = "help_answered"
-	// KindHelpParked is written when an ask goes unanswered past park_after
-	// and the run is parked.
-	KindHelpParked EventKind = "help_parked"
-	// KindHelpResumed is written when a reply to a parked thread resumes the run.
-	KindHelpResumed EventKind = "help_resumed"
 )
 
 // Entry is one record in the activity log. Fields are omitted when empty.
@@ -50,8 +41,7 @@ type Entry struct {
 	Result string `json:"result,omitempty"`
 	// State is set for KindAttemptEnded entries (e.g. "succeeded", "failed").
 	State string `json:"state,omitempty"`
-	// Message carries free-form text for KindHelpAsked/KindHelpAnswered entries
-	// (the question or answer body, truncated for display).
+	// Message carries free-form text for an entry, truncated for display.
 	Message string `json:"message,omitempty"`
 }
 

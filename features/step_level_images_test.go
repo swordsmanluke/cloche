@@ -59,10 +59,11 @@ const simgProjectImage = "simg-proj:latest"
 // simgEvent is one entry of the ordered log the runtime and syncer share:
 // a step dispatched to a container, or a workspace sync between two.
 type simgEvent struct {
-	step      string // step name; "" for a sync
-	container string // container that ran the step
-	resume    bool   // ExecuteStep asked to continue the previous session
-	from, to  string // sync: owner -> target container
+	step      string            // step name; "" for a sync
+	container string            // container that ran the step
+	resume    bool              // ExecuteStep asked to continue the previous session
+	from, to  string            // sync: owner -> target container
+	config    map[string]string // the step config the agent received
 }
 
 // simgRuntime is a fake container runtime. Start records the image and
@@ -83,6 +84,9 @@ type simgRuntime struct {
 	seen      map[string][]string          // step name -> /workspace paths it observed
 	removed   map[string]bool
 	failOp    string // runtime operation that fails ("CopyTarFrom", "CopyTarTo")
+
+	holds       map[string]func() // step name -> blocks before the step's result is sent
+	serveOutput bool              // CopyFrom copies out /workspace/.cloche/output
 }
 
 // simgAction is what a step's agent does to its container's /workspace
@@ -143,13 +147,19 @@ func (r *simgRuntime) Start(_ context.Context, cfg ports.ContainerConfig) (strin
 			return nil
 		}
 		r.mu.Lock()
-		r.events = append(r.events, simgEvent{step: es.StepName, container: id, resume: es.Resume})
+		r.events = append(r.events, simgEvent{step: es.StepName, container: id, resume: es.Resume, config: es.Config})
 		if act := r.actions[es.StepName]; act != nil {
 			r.seen[es.StepName] = act(r.files[id])
 		}
 		r.afterStep[id] = copyFiles(r.files[id])
+		hold := r.holds[es.StepName]
 		r.mu.Unlock()
-		go r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: "success"})
+		go func() {
+			if hold != nil {
+				hold()
+			}
+			r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: "success"})
+		}()
 		return nil
 	})
 	return id, nil
@@ -181,8 +191,28 @@ func (r *simgRuntime) Wait(ctx context.Context, id string) (int, error) {
 }
 
 func (r *simgRuntime) AttachOutput(context.Context, string) (io.ReadCloser, error) { return nil, nil }
-func (r *simgRuntime) CopyFrom(context.Context, string, string, string) error      { return nil }
-func (r *simgRuntime) Logs(context.Context, string) (string, error)                { return "", nil }
+func (r *simgRuntime) CopyFrom(_ context.Context, id, src, dst string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.serveOutput || src != "/workspace/.cloche/output/." {
+		return nil
+	}
+	for name, content := range r.files[id] {
+		rel, ok := strings.CutPrefix(name, ".cloche/output/")
+		if !ok {
+			continue
+		}
+		path := filepath.Join(dst, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (r *simgRuntime) Logs(context.Context, string) (string, error) { return "", nil }
 
 func (r *simgRuntime) Remove(_ context.Context, id string) error {
 	r.mu.Lock()

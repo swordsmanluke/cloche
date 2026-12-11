@@ -721,15 +721,18 @@ func (h *Handler) waitingAnnotation(ctx context.Context, run *domain.Run, now ti
 	if len(run.ActiveSteps) > 0 {
 		step = run.ActiveSteps[0]
 	}
+	// The poll record names the waiting step itself, which for a called
+	// workflow is not the run's active step but a call path beneath it.
+	var rec *ports.PollRecord
+	if pollStore, ok := h.store.(ports.PollStore); ok {
+		if polls, err := pollStore.ListPolls(ctx, run.ID); err == nil && len(polls) > 0 {
+			rec, step = polls[0], polls[0].StepName
+		}
+	}
 	if step == "" {
 		return "waiting"
 	}
-	pollStore, ok := h.store.(ports.PollStore)
-	if !ok {
-		return "waiting · poll " + step
-	}
-	rec, err := pollStore.GetPoll(ctx, run.ID, step)
-	if err != nil || rec == nil {
+	if rec == nil {
 		return "waiting · poll " + step
 	}
 	return fmt.Sprintf("waiting · poll %s · last poll %s ago · %d polls", step, formatDuration(rec.LastPollAt, now), rec.PollCount)

@@ -113,8 +113,9 @@ func projectModules(dir, slug string) ([]projectModule, error) {
 	}
 	bound := boundExports(dir, reg)
 	var rows []projectModule
-	for _, name := range reg.Names() {
-		mod := reg.Modules[name]
+	names, mods := installedModules(reg)
+	for _, name := range names {
+		mod := mods[name]
 		rows = append(rows, projectModule{
 			Name:        name,
 			Description: mod.Description,

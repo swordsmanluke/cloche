@@ -23,7 +23,7 @@ import (
 func init() { registerScenarios(initNeedsAttentionScenarios) }
 
 // Layer mapping: the steps run the real handler against fake daemon providers (attention snapshot, task
-// actions, reply, stop, mute) with no browser, so size, scroll and focus steps check the served markup and
+// actions, stop, mute) with no browser, so size, scroll and focus steps check the served markup and
 // stylesheet (rendered results are measured by internal/adapters/web/web-redesign-layout.test.js), and
 // a "click" sends the request the page's script sends for that button (internal/adapters/web/status-attention.test.js
 // runs the script itself).
@@ -66,8 +66,7 @@ func initNeedsAttentionScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the operator clicks "Release claim" on the first and "Cancel run" on the second$`, w.releaseAndCancel)
 	ctx.Step(`^the task's claim is released and the run is cancelled$`, w.releasedAndCancelled)
 	ctx.Step(`^a "Waiting for you" item and a "Repeat failure" item are shown$`, func() error { return w.items("waiting", "repeat-failure") })
-	ctx.Step(`^the operator replies to the first and mutes the second$`, w.replyAndMute)
-	ctx.Step(`^the reply is delivered to the waiting run$`, w.replyDelivered)
+	ctx.Step(`^the operator mutes the second$`, w.muteSecond)
 	ctx.Step(`^the muted item no longer appears in the panel$`, w.mutedGone)
 	ctx.Step(`^a "Failed 3 times" item is shown and the backend answers 501 not available$`, func() error {
 		w.runOnceStatus = http.StatusNotImplemented
@@ -91,7 +90,6 @@ type fakeAttentionDaemon struct {
 	released []string
 	runOnce  []string
 	stopped  []string
-	replies  []string
 	muted    []string
 }
 
@@ -157,9 +155,9 @@ func attentionItemFor(kind string) (dir string, it attention.Item) {
 			Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-22 * time.Minute),
 			Actions: []string{"release", "run-once"}, Key: "repeat-failure:cloche-usjb"}
 	case "waiting":
-		return "/work/weave", attention.Item{Kind: attention.KindParked, RunID: "weaver-pd2-run",
-			Reason: `run parked awaiting a reply to "q"`, Since: time.Now().Add(-18 * 24 * time.Hour),
-			Actions: []string{"reply", "resume"}, Key: "parked:weaver-pd2-run"}
+		return "/work/weave", attention.Item{Kind: attention.KindLongPoll, RunID: "weaver-pd2-run",
+			Reason: `poll step "await-answer" waiting 432h0m0s (threshold 1h0m0s)`, Since: time.Now().Add(-18 * 24 * time.Hour),
+			Actions: []string{"logs", "cancel"}}
 	default:
 		return "/work/cloche", attention.Item{Kind: attention.KindBuiltinFailures, RunID: "run-scan",
 			Reason: `8 failed "intent-scan" runs in the last 24h0m0s`, Since: time.Now().Add(-41 * time.Minute),
@@ -201,10 +199,10 @@ func (w *needsAttentionWorld) start() error {
 			return err
 		}
 	}
-	// The waiting run: parked on a help thread, owned by a task the daemon can stop.
-	parked := domain.NewRun("weaver-pd2-run", "develop")
-	parked.ProjectDir, parked.TaskID, parked.State, parked.ParkedThreadID = "/work/weave", "weave-task", domain.RunStateParked, "thread-1"
-	if err := store.CreateRun(ctx, parked); err != nil {
+	// The waiting run: sitting at a poll step, owned by a task the daemon can stop.
+	waiting := domain.NewRun("weaver-pd2-run", "develop")
+	waiting.ProjectDir, waiting.TaskID, waiting.State = "/work/weave", "weave-task", domain.RunStateRunning
+	if err := store.CreateRun(ctx, waiting); err != nil {
 		return err
 	}
 
@@ -218,10 +216,6 @@ func (w *needsAttentionWorld) start() error {
 		web.WithAttentionProvider(w.daemon), web.WithAttentionMuter(w.daemon), web.WithTaskProvider(w.daemon),
 		web.WithStopRunFunc(func(_ context.Context, taskID string) error {
 			w.daemon.stopped = append(w.daemon.stopped, taskID)
-			return nil
-		}),
-		web.WithReplyThreadFunc(func(_ context.Context, address, body string) error {
-			w.daemon.replies = append(w.daemon.replies, address+":"+body)
 			return nil
 		}))
 	if err != nil {
@@ -333,27 +327,14 @@ func (w *needsAttentionWorld) releasedAndCancelled() error {
 	return nil
 }
 
-func (w *needsAttentionWorld) replyAndMute() error {
+func (w *needsAttentionWorld) muteSecond() error {
 	if err := w.openStatus(); err != nil {
-		return err
-	}
-	if err := w.click("waiting", "Reply", map[string]string{"body": "go ahead"}); err != nil {
-		return err
-	}
-	if err := w.mustSucceed(); err != nil {
 		return err
 	}
 	if err := w.click("repeat-failure", "Mute", nil); err != nil {
 		return err
 	}
 	return w.mustSucceed()
-}
-
-func (w *needsAttentionWorld) replyDelivered() error {
-	if !slices.Equal(w.daemon.replies, []string{"thread-1:go ahead"}) {
-		return fmt.Errorf("replies: %v", w.daemon.replies)
-	}
-	return nil
 }
 
 func (w *needsAttentionWorld) mutedGone() error {

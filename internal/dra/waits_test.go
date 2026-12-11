@@ -42,12 +42,12 @@ func newTestRegistry(t *testing.T, polls ...string) (*WaitRegistry, *FakePollRun
 }
 
 func TestWaitRegisterListCancel(t *testing.T) {
-	reg, _, sent, root, _ := newTestRegistry(t, "build-done")
+	reg, _, sent, root, _ := newTestRegistry(t, "build-done", "deploy-done")
 	id, err := reg.Register(root, "qa", WaitRequest{Poll: "build-done", Args: map[string]string{"branch": "main"}, Interval: 5 * time.Minute, Note: "main build"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	qid, err := reg.Register(root, "qa", WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q14,Q15"}, Note: "rulings"})
+	qid, err := reg.Register(root, "qa", WaitRequest{Poll: "deploy-done", Note: "rulings"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,22 +147,54 @@ func TestWaitLimits(t *testing.T) {
 	}
 }
 
-func TestQuestionsPollIDsValidated(t *testing.T) {
+func TestQuestionsWaitIsRemoved(t *testing.T) {
 	root := waitProject(t)
-	spec, err := ResolvePoll(root, "qa", WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q14, Q15"}})
+	reg := NewWaitRegistry(NewFakeWaitStore(), NewFakePollRunner(), func(string, string, Event) {})
+	_, err := reg.Register(root, "qa", WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q14"}, Note: "rulings"})
+	if err == nil || !strings.Contains(err.Error(), "use ask") {
+		t.Fatalf("registering a questions wait must be refused, saying to use ask: %v", err)
+	}
+}
+
+// A questions wait recorded before the upgrade is still pending when the
+// daemon starts; its first pass ends it with one failed wait event that says
+// to use ask, and nothing is polled.
+func TestPendingQuestionsWaitAtUpgradeEndsFailed(t *testing.T) {
+	root := waitProject(t)
+	store := NewFakeWaitStore()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.Save(Wait{ID: "w-1", DRA: "qa", Project: root, CreatedAt: now,
+		WaitRequest: WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q14,Q15"}, Interval: time.Minute, Timeout: time.Hour, Note: "rulings"}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := NewFakePollRunner()
+	var sent []sentEvent
+	reg := NewWaitRegistry(store, runner, func(p, d string, e Event) { sent = append(sent, sentEvent{p, d, e}) })
+	reg.SetClock(func() time.Time { return now })
+	if err := reg.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent[0].dra != "qa" || sent[0].e.Kind != KindWait || sent[0].e.Subject != "w-1" {
+		t.Fatalf("want one wait event for qa/w-1: %+v", sent)
+	}
+	if txt := sent[0].e.Text; !strings.Contains(txt, "failed") || !strings.Contains(txt, "use ask") {
+		t.Fatalf("event must say failed and to use ask: %q", txt)
+	}
+	if len(runner.Invoked) != 0 {
+		t.Fatalf("nothing may be polled: %+v", runner.Invoked)
+	}
+	left, err := store.All()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(spec.Argv, " ") != "cloche questions await Q14 Q15" {
-		t.Fatalf("argv: %v", spec.Argv)
+	if len(left) != 0 {
+		t.Fatalf("the wait must be gone: %+v", left)
 	}
-	for _, ids := range []string{"", "--help", "Q1;rm", "Q1 $(x)"} {
-		if _, err := ResolvePoll(root, "qa", WaitRequest{Poll: "questions", Args: map[string]string{"ids": ids}}); err == nil {
-			t.Errorf("ids %q accepted", ids)
-		}
+	if err := reg.Tick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := ResolvePoll(root, "qa", WaitRequest{Poll: "questions", Args: map[string]string{"ids": "Q1", "x": "y"}}); err == nil {
-		t.Error("extra args accepted for the questions poll")
+	if len(sent) != 1 {
+		t.Fatalf("exactly one event: %+v", sent)
 	}
 }
 

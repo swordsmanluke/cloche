@@ -2,6 +2,7 @@ package features_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 func init() { registerScenarios(initGroupBindsScenarios) }
 
+var gbTaskSlots = []string{"list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"}
 
 // gbState is the per-scenario project built up by the L1 steps: modules and
 // workflows are recorded first and written to a temp dir when validate or
@@ -39,6 +41,7 @@ type gbState struct {
 
 type gbModule struct {
 	name    string
+	iface   string
 	exports []string
 	creds   []string
 }
@@ -57,8 +60,8 @@ func gbSplit(s string) []string {
 	return out
 }
 
-func (g *gbState) addModule(name string, exports []string) {
-	g.mods = append(g.mods, gbModule{name: name, exports: exports})
+func (g *gbState) addModule(name, iface string, exports []string) {
+	g.mods = append(g.mods, gbModule{name: name, iface: iface, exports: exports})
 }
 
 // addWorkflow records a workflow whose file-level binds are the given lines.
@@ -96,6 +99,9 @@ func (g *gbState) materialize() (string, error) {
 	}
 	for _, m := range g.mods {
 		toml := fmt.Sprintf("name = %q\nexports = [%s]\n", m.name, quoteList(m.exports))
+		if m.iface != "" {
+			toml += fmt.Sprintf("interface = %q\n", m.iface)
+		}
 		if len(m.creds) > 0 {
 			toml += fmt.Sprintf("credentials = [%s]\n", quoteList(m.creds))
 		}
@@ -245,7 +251,7 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 
 	// L1 steps (parse / resolve / validate)
 	ctx.Step(`^a gbind project with a module "([^"]*)" exporting ask, await-answer and read-answer$`, func(name string) error {
-		gbs.addModule(name, []string{"ask", "await-answer", "read-answer"})
+		gbs.addModule(name, "qa", []string{"ask", "await-answer", "read-answer"})
 		return nil
 	})
 	ctx.Step(`^a gbind workflow containing (.+)$`, func(arg string) error {
@@ -271,12 +277,12 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 		return gbWant(gbs, gbs.wfName(0), gbSplit(slots), mod)
 	})
 	ctx.Step(`^a gbind module "([^"]*)" exporting list-tasks, claim-task, close-task, release-task, create-task and update-task$`, func(name string) error {
-		gbs.addModule(name, domain.BindGroups["tasks"])
+		gbs.addModule(name, "tasks", gbTaskSlots)
 		return nil
 	})
 	ctx.Step(`^a second gbind workflow with six per-slot binds to "([^"]*)"$`, func(mod string) error {
 		var lines []string
-		for _, s := range domain.BindGroups["tasks"] {
+		for _, s := range gbTaskSlots {
 			lines = append(lines, fmt.Sprintf("bind %s = %s", s, mod))
 		}
 		gbs.addWorkflow(fmt.Sprintf("wf%d", len(gbs.wfs)+1), lines...)
@@ -285,7 +291,7 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the gbind user resolves the six task slots in both workflows$`, func() error {
 		gbs.resolved = map[string]string{}
 		for i := range gbs.wfs {
-			for _, s := range domain.BindGroups["tasks"] {
+			for _, s := range gbTaskSlots {
 				m, err := gbs.resolve(gbs.wfName(i), s)
 				if err != nil {
 					return err
@@ -307,7 +313,7 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^a gbind module "([^"]*)" exporting ask$`, func(name string) error {
-		gbs.addModule(name, []string{"ask"})
+		gbs.addModule(name, "", []string{"ask"})
 		return nil
 	})
 	ctx.Step(`^the gbind user resolves the qa slots$`, func() error { return nil }) // resolved lazily by the assertions below
@@ -317,12 +323,15 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^slots "([^"]*)" resolve to module "([^"]*)"$`, func(slots, mod string) error {
 		return gbWant(gbs, gbs.wfName(0), gbSplit(slots), mod)
 	})
-	ctx.Step(`^a gbind module "([^"]*)" exporting ask only$`, func(name string) error {
-		gbs.addModule(name, []string{"ask"})
+	ctx.Step(`^a gbind module "([^"]*)" declaring "([^"]*)" and exporting ask only$`, func(name, iface string) error {
+		gbs.addModule(name, iface, []string{"ask"})
 		return nil
 	})
-	ctx.Step(`^the gbind validation fails with an error naming "([^"]*)"$`, func(sub string) error {
-		return gbErrContains(gbs, sub)
+	ctx.Step(`^the gbind slot "([^"]*)" is not found$`, func(slot string) error {
+		if _, err := gbs.resolve(gbs.wfName(0), slot); !errors.Is(err, module.ErrSlotNotFound) {
+			return fmt.Errorf("slot %s: %v, want not found", slot, err)
+		}
+		return nil
 	})
 	ctx.Step(`^the gbind validation fails with an error saying the target must be a module$`, func() error {
 		return gbErrContains(gbs, "must be an installed module")
@@ -331,8 +340,8 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 		gbs.addWorkflow(name)
 		return nil
 	})
-	ctx.Step(`^the gbind validation fails with an error saying "([^"]*)" is reserved$`, func(name string) error {
-		return gbErrContains(gbs, fmt.Sprintf("%q is a reserved", name))
+	ctx.Step(`^the gbind validation fails with an error saying "([^"]*)" names an interface$`, func(name string) error {
+		return gbErrContains(gbs, fmt.Sprintf("%q is the name of an interface", name))
 	})
 	ctx.Step(`^the gbind module "([^"]*)" lists ([A-Z_]+) as a credential$`, func(name, cred string) error {
 		for i := range gbs.mods {
@@ -360,12 +369,12 @@ func initGroupBindsScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^the gbind validation succeeds with no new errors$`, func() error {
 		// The repo's own modules have environment-dependent errors (missing
-		// binaries); only bind-syntax and group-bind errors are in scope here.
+		// binaries); only bind-syntax and interface errors are in scope here.
 		if gbs.valErr != nil {
 			return gbs.valErr
 		}
 		for _, e := range gbs.report.Errors {
-			if strings.Contains(e, "reserved") || strings.Contains(e, "group") || strings.Contains(e, "bind") {
+			if strings.Contains(e, "interface") || strings.Contains(e, "bind") {
 				return fmt.Errorf("unexpected bind error: %s", e)
 			}
 		}

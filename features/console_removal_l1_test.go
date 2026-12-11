@@ -25,7 +25,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/draauth"
 	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
-	"github.com/swordsmanluke/cloche/internal/mcpauth"
 	"github.com/swordsmanluke/cloche/internal/signal"
 )
 
@@ -36,7 +35,7 @@ const (
 	sweptTask      = "cloche-sw1"
 	sweptTaskTitle = "Sweep the old console"
 	sweptRun       = "swept-run-1"
-	sweptLiveRun   = "swept-run-live" // active, for the DRA and MCP credentials
+	sweptLiveRun   = "swept-run-live" // active, for the DRA credentials
 	sweptRequire   = "Swept requirements stay listed by the command line."
 )
 
@@ -166,9 +165,6 @@ func (w *sweptWorld) start(project string) error {
 		web.WithSignalIntake(w.tokens, &signal.Dispatcher{Store: store,
 			Handler: func(context.Context, string, signal.Signal, *signal.InFlight) error { return nil }}),
 		web.WithDRAAccess(sweptSecret),
-		web.WithHelpMCP(sweptSecret, func(context.Context, string, string, string, string, []string, string) (string, string, bool, error) {
-			return "", "", false, nil
-		}),
 	)
 	if err != nil {
 		return err
@@ -485,12 +481,9 @@ func (w *sweptWorld) machineRequests(table *godog.Table) error {
 		"DRA": {"GET", "/api/dra/runs", draauth.Token(sweptSecret, draauth.Claims{RunID: sweptLiveRun, Project: dir, DRA: "swept"}), "", sweptLiveRun},
 		"signal": {"POST", base + "/signals", token,
 			`{"source":"ci-main","key":"main-red","severity":"urgent","title":"main is red"}`, ""},
-		"question":    {"POST", base + "/questions/ask", token, `{"file":{"title":"q"},"no_judge":true}`, "Q1"},
 		"task create": {"POST", base + "/tasks/create", token, `{"inputs":{"title":"t"}}`, "new-1"},
 		"task update": {"POST", base + "/tasks/update", token, `{"inputs":{"action":"update"}}`, "task_found"},
 		"trigger":     {"POST", base + "/trigger", "", "", `"dispatched":1`},
-		"MCP": {"POST", "/mcp?run_id=" + sweptLiveRun, mcpauth.Token(sweptSecret, sweptLiveRun),
-			`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "ask_user"},
 	}
 	for _, row := range table.Rows[1:] {
 		r, ok := requests[row.Cells[0].Value]

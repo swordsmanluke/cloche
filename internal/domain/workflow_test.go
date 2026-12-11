@@ -574,10 +574,10 @@ func TestWorkflow_SumStepTimeouts(t *testing.T) {
 		},
 	}
 	// 45m + 1h + defaultTimeout(30m) = 2h15m
-	assert.Equal(t, 2*time.Hour+15*time.Minute, wf.SumStepTimeouts(30*time.Minute))
+	assert.Equal(t, 2*time.Hour+15*time.Minute, wf.SumStepTimeouts(30*time.Minute, nil))
 }
 
 func TestWorkflow_SumStepTimeouts_EmptyWorkflow(t *testing.T) {
 	wf := &domain.Workflow{Name: "empty", Steps: map[string]*domain.Step{}}
-	assert.Equal(t, time.Duration(0), wf.SumStepTimeouts(30*time.Minute))
+	assert.Equal(t, time.Duration(0), wf.SumStepTimeouts(30*time.Minute, nil))
 }

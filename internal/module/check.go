@@ -3,6 +3,7 @@ package module
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -122,22 +123,112 @@ func Check(projectDir string, project map[string]*domain.Workflow, builtin func(
 	}
 	rs := &Resolver{Registry: reg, Project: project, Builtin: builtin}
 
-	checkModules(projectDir, reg, rep)
+	checkModules(projectDir, reg, builtin, rep)
+	checkBlocks(reg, rep)
 	checkBinds(reg, rs, rep)
+	checkPhaseAmbiguity(rs, rep)
+	bound := BoundSlots(reg, project)
+	defs := interfaceDefinitions(reg, project)
+	checkProviders(reg, defs, rep)
 
 	for _, name := range sortedKeys(project) {
-		checkWorkflow(project[name], rs, reg, rep)
+		checkWorkflow(project[name], rs, reg, bound, defs, rep)
 	}
 	for _, mn := range reg.Names() {
 		m := reg.Modules[mn]
 		for _, name := range sortedKeys(m.Workflows) {
-			checkWorkflow(m.Workflows[name], rs, reg, rep)
+			checkWorkflow(m.Workflows[name], rs, reg, bound, defs, rep)
 		}
 	}
 	return rep.sorted()
 }
 
-func checkModules(projectDir string, reg *Registry, rep *Report) {
+// BoundSlots returns every slot named by a bind at project root, file,
+// workflow or step scope of the project; an interface bind also names every
+// export of its module. (So does a bind lacking the interface declaration,
+// which checkBinds reports; its calls are not reported again.) Binds are
+// dynamic, so a slot unbound at one call site may still be filled by a caller's
+// bind.
+func BoundSlots(reg *Registry, project map[string]*domain.Workflow) map[string]bool {
+	slots := map[string]bool{}
+	add := func(bs []domain.Bind) {
+		for _, b := range bs {
+			slots[b.Slot] = true
+			if reg == nil {
+				continue
+			}
+			if m := reg.Modules[b.Target]; m != nil && !m.Exported(b.Slot) {
+				for _, s := range m.Exports {
+					slots[s] = true
+				}
+			}
+		}
+	}
+	if reg != nil {
+		add(reg.Root)
+		for _, bs := range reg.FileBinds {
+			add(bs)
+		}
+	}
+	for _, wf := range project {
+		add(wf.Binds)
+		for _, st := range wf.Steps {
+			add(st.Binds)
+		}
+	}
+	return slots
+}
+
+// Exporters returns the sorted names of the modules that export workflow name.
+func (r *Registry) Exporters(name string) []string {
+	var out []string
+	for _, mn := range r.Names() {
+		if r.Modules[mn].Exported(name) {
+			out = append(out, mn)
+		}
+	}
+	return out
+}
+
+// undefinedButDeclared words the error for a bare name that nothing provides
+// although modules (not bound for it) export it.
+func undefinedButDeclared(name string, mods []string) string {
+	binds := make([]string, len(mods))
+	refs := make([]string, len(mods))
+	for i, m := range mods {
+		binds[i] = fmt.Sprintf("`bind %s = %s`", name, m)
+		refs[i] = fmt.Sprintf("%q", m+domain.ModuleRefSep+name)
+	}
+	who, or := "module "+mods[0]+" declares it", " or "
+	if len(mods) > 1 {
+		who, or = "modules "+joinList(mods, "and")+" declare it", ", or "
+	}
+	return fmt.Sprintf("undefined workflow %q (%s: add %s%swrite %s)",
+		name, who, joinList(binds, "or"), or, joinList(refs, "or"))
+}
+
+// checkPhaseAmbiguity warns about root interface binds that leave a slot the
+// daemon may call by name without a single provider: no step is there to write
+// "m::w".
+func checkPhaseAmbiguity(rs *Resolver, rep *Report) {
+	slots := map[string]bool{}
+	for _, b := range rs.Registry.Root {
+		if m := rs.Registry.interfaceModule(b); m != nil {
+			for _, e := range m.Exports {
+				slots[e] = true
+			}
+		}
+	}
+	for _, slot := range sortedKeys(slots) {
+		var amb *AmbiguousSlotError
+		if _, err := rs.ResolveSlot(nil, slot); errors.As(err, &amb) {
+			rep.warnf("%s: the daemon cannot call %q, which is provided by bound modules %s: add `bind %s = <module>`",
+				ProjectFile, slot, joinList(amb.Modules, "and"), slot)
+		}
+	}
+}
+
+func checkModules(projectDir string, reg *Registry, builtin func(string) (*domain.Workflow, bool), rep *Report) {
 	lock, _ := readLock(filepath.Join(projectDir, ".cloche", LockFile))
 	locked := map[string]LockEntry{}
 	for _, e := range lock {
@@ -149,6 +240,11 @@ func checkModules(projectDir string, reg *Registry, rep *Report) {
 			rep.warnf("module %q: module.toml exports no workflows", mn)
 		}
 		for _, e := range m.Exports {
+			if builtin != nil {
+				if _, taken := builtin(e); taken {
+					rep.errorf("module %q: exports %q, which is the name of a built-in workflow; rename the export", mn, e)
+				}
+			}
 			wf, ok := m.Workflows[e]
 			if !ok {
 				rep.errorf("module %q: exports %q but defines no such workflow", mn, e)
@@ -176,11 +272,15 @@ func checkModules(projectDir string, reg *Registry, rep *Report) {
 }
 
 func checkBinds(reg *Registry, rs *Resolver, rep *Report) {
+	interfaces := reg.Interfaces()
 	check := func(where, module string, binds []domain.Bind) {
 		for _, b := range binds {
 			checkBindEnv(reg, where, b, rep)
-			if b.Group {
-				checkGroupBind(reg, where, b, rep)
+			if reg.interfaceModule(b) != nil {
+				continue
+			}
+			if _, isModule := reg.Modules[b.Target]; !isModule && len(interfaces[b.Slot]) > 0 {
+				rep.errorf("%s: bind %s = %s: %q is an interface, so the target must be an installed module declaring it", where, b.Slot, b.Target, b.Slot)
 				continue
 			}
 			if _, err := rs.ResolveBind(b, module); err != nil {
@@ -201,8 +301,8 @@ func checkBinds(reg *Registry, rs *Resolver, rep *Report) {
 	each := func(wfs map[string]*domain.Workflow, module string) {
 		for _, name := range sortedKeys(wfs) {
 			wf := wfs[name]
-			if _, ok := domain.BindGroups[name]; ok {
-				rep.errorf("workflow %q: %q is a reserved bind group name and cannot be used as a workflow name", name, name)
+			if mods := interfaces[name]; len(mods) > 0 {
+				rep.errorf("workflow %q: %q is the name of an interface (declared by module %s) and cannot be used as a workflow name", name, name, joinList(mods, "and"))
 			}
 			check(fmt.Sprintf("workflow %q", name), module, wf.Binds)
 			for _, sn := range sortedKeys(wf.Steps) {
@@ -216,47 +316,48 @@ func checkBinds(reg *Registry, rs *Resolver, rep *Report) {
 	}
 }
 
-// checkGroupBind validates a `bind qa = module` group bind: the target must
-// be an installed module exporting every slot in the group.
-func checkGroupBind(reg *Registry, where string, b domain.Bind, rep *Report) {
-	_, ok := reg.Modules[b.Target]
-	if !ok {
-		rep.errorf("%s: bind %s = %s: group bind target must be an installed module", where, b.Slot, b.Target)
-		return
-	}
-	for _, slot := range domain.BindGroups[b.Slot] {
-		if _, err := reg.Export(b.Target, slot); err != nil {
-			rep.errorf("%s: bind %s = %s: module %q does not export %q (required by group %q)", where, b.Slot, b.Target, b.Target, slot, b.Slot)
-		}
-	}
-}
-
 // checkBindEnv warns when a bind's settings override a variable the target
 // module lists as a credential.
 func checkBindEnv(reg *Registry, where string, b domain.Bind, rep *Report) {
-	mod, _, ok := splitTarget(b.Target)
-	if !ok {
-		mod = b.Target
-	}
-	m := reg.Modules[mod]
+	m := reg.Modules[targetModule(b.Target)]
 	if m == nil {
 		return
 	}
-	for _, k := range sortedKeys(b.Env) {
+	warnCredentials(m, fmt.Sprintf("%s: bind %s = %s", where, b.Slot, b.Target), b.Env, rep)
+}
+
+// warnCredentials warns about each setting of env, written at where, that
+// module m lists as a credential.
+func warnCredentials(m *Module, where string, env map[string]string, rep *Report) {
+	for _, k := range sortedKeys(env) {
 		if contains(m.Credentials, k) {
-			rep.warnf("%s: bind %s = %s sets %s, which module %q lists as a credential; keep secrets out of .cloche files", where, b.Slot, b.Target, k, mod)
+			rep.warnf("%s sets %s, which module %q lists as a credential; keep secrets out of .cloche files", where, k, m.Name)
 		}
 	}
 }
 
-// checkWorkflow resolves each `workflow =` step through its static bind chain
-// and checks contract compatibility.
-func checkWorkflow(wf *domain.Workflow, rs *Resolver, reg *Registry, rep *Report) {
+// checkBlocks validates the module blocks of project.cloche.
+func checkBlocks(reg *Registry, rep *Report) {
+	for _, name := range reg.UninstalledBlocks() {
+		rep.errorf("%s", UninstalledBlock(name))
+	}
+	for _, b := range reg.Blocks {
+		if m := reg.Modules[b.Name]; m != nil {
+			warnCredentials(m, fmt.Sprintf("%s: module %s", ProjectFile, b.Name), b.Env, rep)
+		}
+	}
+}
+
+// checkWorkflow resolves each `workflow_name` step ("m::w" directly, a bare
+// name through its static bind chain) and checks contract compatibility. bound
+// is BoundSlots of the project and defs its interfaceDefinitions.
+func checkWorkflow(wf *domain.Workflow, rs *Resolver, reg *Registry, bound map[string]bool, defs map[string]*Module, rep *Report) {
 	label := wf.Name
 	if wf.Module != "" {
 		label = wf.Module + ":" + wf.Name
 	}
-	targets := map[string]*domain.Workflow{} // step name -> bound workflow
+	targets := map[string]*domain.Workflow{}   // step name -> bound workflow
+	settings := map[string]map[string]string{} // step name -> Resolved.Env
 	for _, sn := range sortedKeys(wf.Steps) {
 		step := wf.Steps[sn]
 		slot := step.Config["workflow_name"]
@@ -265,15 +366,24 @@ func checkWorkflow(wf *domain.Workflow, rs *Resolver, reg *Registry, rep *Report
 		}
 		stack := CallStack{reg.FrameFor(wf, step)}
 		res, err := rs.ResolveSlot(stack, slot)
+		unexported := checkBoundExport(reg, defs, stack[0], label, slot, rep)
 		if err != nil {
-			if wf.Module != "" {
+			var amb *AmbiguousSlotError
+			switch {
+			case errors.As(err, &amb), strings.Contains(slot, domain.ModuleRefSep):
+				rep.errorf("workflow %q step %q: %v", label, sn, err)
+			case wf.Module != "":
 				rep.warnf("workflow %s step %q: slot %q is unbound (resolved by the caller's binds)", label, sn, slot)
+			case errors.Is(err, ErrSlotNotFound) && !bound[slot] && !unexported:
+				if mods := reg.Exporters(slot); len(mods) > 0 {
+					rep.errorf("workflow %q step %q: %s", label, sn, undefinedButDeclared(slot, mods))
+				}
 			}
-			// Project workflows with an undefined target are reported by the
+			// Other undefined targets of project workflows are reported by the
 			// cross-file reference check; a bad bind target by checkBinds.
 			continue
 		}
-		targets[sn] = res.Workflow
+		targets[sn], settings[sn] = res.Workflow, res.Env
 		for _, r := range []string{"success", "fail"} {
 			if !wired(wf, sn, r) {
 				rep.errorf("workflow %s step %q: result %q of %q is not wired", label, sn, r, slot)
@@ -282,7 +392,7 @@ func checkWorkflow(wf *domain.Workflow, rs *Resolver, reg *Registry, rep *Report
 	}
 
 	for _, sn := range sortedKeys(targets) {
-		checkContract(wf, label, wf.Steps[sn], targets, rep)
+		checkContract(wf, label, wf.Steps[sn], targets, settings[sn], rep)
 	}
 }
 
@@ -337,7 +447,7 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-func checkContract(wf *domain.Workflow, label string, step *domain.Step, targets map[string]*domain.Workflow, rep *Report) {
+func checkContract(wf *domain.Workflow, label string, step *domain.Step, targets map[string]*domain.Workflow, settings map[string]string, rep *Report) {
 	child := targets[step.Name]
 	slot := step.Config["workflow_name"]
 	if child.Contract == nil {
@@ -353,6 +463,9 @@ func checkContract(wf *domain.Workflow, label string, step *domain.Step, targets
 
 	avail := map[string]bool{}
 	availEnv := map[string]bool{}
+	for k := range settings {
+		availEnv[k] = true
+	}
 	for _, w := range step.With {
 		if w.Source == domain.WithOut {
 			continue
@@ -412,7 +525,7 @@ func checkContract(wf *domain.Workflow, label string, step *domain.Step, targets
 	}
 	for _, k := range child.Contract.Env {
 		if !availEnv[k] {
-			rep.warnf("workflow %s step %q: %s requires env:%s, which is not supplied by `with` or the caller's contract (checked at runtime)", label, step.Name, slot, k)
+			rep.warnf("workflow %s step %q: %s requires env:%s, which is not supplied by a module block, bind, `with` or the caller's contract (checked at runtime)", label, step.Name, slot, k)
 		}
 	}
 }

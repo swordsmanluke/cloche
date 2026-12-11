@@ -373,7 +373,6 @@ reuse the nearest pill):
 | `repeat-failure` | Failed repeatedly | Failed N times (bad) | Compare attempts, then the item's Run once, Release claim, Close in tracker |
 | `stale-claim` | Repeat failure | Repeat failure (warn) | the item's Run once, Release claim, Close in tracker |
 | `builtin-failures` | Repeat failure | Repeat failure (warn) | Open latest, Mute |
-| `parked` | Waiting | Waiting for you (info) | Reply, Cancel run |
 | `long-poll` | Waiting | Waiting for you (info) | Cancel run |
 | `budget` | System | System (warn) | Review containers |
 
@@ -388,7 +387,6 @@ How each control works (`static/status.js`; the buttons carry `data-act`, `data-
 | Run once | Opens a Workflow text box on the row; `POST /api/projects/{p}/tasks/{t}/run-once` `{workflow}` |
 | Release claim | Confirms; `POST /api/projects/{p}/tasks/{t}/release` |
 | Close in tracker | Confirms; `POST /api/projects/{p}/tasks/{t}/close` |
-| Reply | Opens a text box on the row (CLOCHE-Q315); `POST /api/runs/{id}/thread/reply` `{body}` |
 | Cancel run | Confirms; `POST /api/runs/{id}/stop` |
 | Mute | `POST /api/projects/{p}/attention/mute` `{key}` |
 

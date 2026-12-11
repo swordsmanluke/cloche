@@ -2241,6 +2241,34 @@ func TestSaveAttempt_ReposRoundTripAndAreFixedAfterInsert(t *testing.T) {
 	assert.Equal(t, []string{"pickup", "anarkana"}, got.Repos)
 }
 
+func TestSaveAttempt_PathSetRoundTripsAndIsFixedAfterInsert(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: "t", ProjectDir: "/p", CreatedAt: time.Now()}))
+	attempt := domain.NewAttempt("t")
+	attempt.Repos = []string{"billing"}
+	attempt.PathSet = map[string][]string{"mono": {"services/billing", "go.mod"}}
+	require.NoError(t, store.SaveAttempt(ctx, attempt))
+
+	partial := *attempt
+	partial.PathSet = nil
+	partial.Complete(domain.AttemptResultSucceeded)
+	require.NoError(t, store.SaveAttempt(ctx, &partial))
+
+	got, err := store.GetAttempt(ctx, attempt.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"mono": {"services/billing", "go.mod"}}, got.PathSet)
+
+	plain := domain.NewAttempt("t")
+	require.NoError(t, store.SaveAttempt(ctx, plain))
+	got, err = store.GetAttempt(ctx, plain.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got.PathSet)
+}
+
 func TestSaveAttempt_NoReposReadsBackEmpty(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
@@ -2293,4 +2321,70 @@ func TestStore_AttemptBaseBranchSurvivesResave(t *testing.T) {
 	got, err := store.GetAttempt(ctx, "at01")
 	require.NoError(t, err)
 	assert.Equal(t, "feature/a", got.BaseBranch)
+}
+
+// A run an older version parked on a help thread cannot be resumed once the
+// help channel is gone: the upgrade sweep fails it with a message that points
+// at ask steps. Budget-parked and quiesced runs, and the stored thread rows,
+// are left alone.
+func TestStore_FailThreadParkedRuns(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cloche.db")
+	store, err := sqlite.NewStore(dbPath)
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	threadRun := domain.NewRun("thread-1", "develop")
+	threadRun.State = domain.RunStateParked
+	threadRun.ParkedThreadID = "thread-abc"
+	threadRun.ParkedTitle = "Which schema?"
+	threadRun.ProjectDir = "/work/alpha"
+	threadRun.TaskID = "alpha-1"
+	require.NoError(t, store.CreateRun(ctx, threadRun))
+
+	budgetRun := domain.NewRun("budget-1", "develop")
+	budgetRun.State = domain.RunStateParked
+	budgetRun.ParkedTitle = "budget"
+	require.NoError(t, store.CreateRun(ctx, budgetRun))
+
+	quiesced := domain.NewRun("quiesced-1", "develop")
+	quiesced.State = domain.RunStateParked
+	require.NoError(t, store.CreateRun(ctx, quiesced))
+
+	// Fixture: a stored thread row, as an older version left it.
+	db, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, `INSERT INTO help_threads (id, channel, name, run_id, title, state, created_at, updated_at)
+		VALUES ('thread-abc', 'alpha', 'ask-1', 'thread-1', 'Which schema?', 'awaiting_user', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`)
+	require.NoError(t, err)
+
+	failed, err := store.FailThreadParkedRuns(ctx)
+	require.NoError(t, err)
+	require.Len(t, failed, 1)
+	assert.Equal(t, "thread-1", failed[0].ID)
+	assert.Equal(t, "alpha-1", failed[0].TaskID)
+
+	got, err := store.GetRun(ctx, "thread-1")
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateFailed, got.State)
+	assert.Contains(t, got.ErrorMessage, "ask step")
+	assert.False(t, got.CompletedAt.IsZero())
+
+	for _, id := range []string{"budget-1", "quiesced-1"} {
+		r, err := store.GetRun(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateParked, r.State, id)
+	}
+
+	// The thread row is untouched.
+	var state, updated string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT state, updated_at FROM help_threads WHERE id = 'thread-abc'`).Scan(&state, &updated))
+	assert.Equal(t, "awaiting_user", state)
+	assert.Equal(t, "2026-01-01T00:00:00Z", updated)
+
+	// A second sweep finds nothing.
+	again, err := store.FailThreadParkedRuns(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, again)
 }

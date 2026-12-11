@@ -14,9 +14,12 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/swordsmanluke/cloche/internal/config"
 )
 
 // Tree-level steps of fetch-based extraction. They work on git trees in the
@@ -340,6 +343,70 @@ func untouchedOverrides(ctx context.Context, scoped string, env []string, tree s
 	return out, nil
 }
 
+// OutsideLandableError reports that a subset run's result changes paths outside
+// ExtractOptions.LandablePaths. Nothing was published; the caller must keep the
+// container, which holds the only copy of the work.
+type OutsideLandableError struct {
+	Paths []string // every offending repo-relative path, sorted
+}
+
+func (e *OutsideLandableError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "extraction failed: %d changed path(s) outside the run's landable paths; nothing was published. "+
+		"Widen the task's repos and re-run:", len(e.Paths))
+	for _, p := range e.Paths {
+		// The container chose the name: quote one that could forge log lines.
+		if q := strconv.Quote(p); q != `"`+p+`"` {
+			p = q
+		}
+		b.WriteString("\n  " + p)
+	}
+	return b.String()
+}
+
+// landable reports whether p is one of the set's files or below one of its
+// directories.
+func landable(set []string, p string) bool {
+	for _, s := range set {
+		s = path.Clean(s)
+		if s == "." || p == s || strings.HasPrefix(p, s+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkLanding diffs the base tree against the result tree and returns an
+// *OutsideLandableError naming every added, modified or deleted path outside
+// opts.LandablePaths. refused are the paths validateTree already put back: one
+// outside the set is named too, so no change there is dropped silently. In the
+// project root's repository the cloche project files and agent instructions
+// land as they always have.
+func checkLanding(ctx context.Context, opts ExtractOptions, scoped string, env []string, tree string, refused []string) error {
+	if len(opts.LandablePaths) == 0 {
+		return nil
+	}
+	set := append([]string(nil), opts.LandablePaths...)
+	if containerWorkspacePath(opts.ContainerSubPath) == containerWorkspacePath("") {
+		set = append(set, config.RootSubsetPaths()...)
+	}
+	raw, err := gitRaw(ctx, scoped, env, nil, "diff-tree", "-r", "-z", "--no-renames", "--name-only", opts.BaseSHA, tree)
+	if err != nil {
+		return fmt.Errorf("listing changed paths: %w", err)
+	}
+	var outside []string
+	for _, p := range append(splitNUL(raw), refused...) {
+		if !landable(set, p) {
+			outside = append(outside, p)
+		}
+	}
+	if len(outside) == 0 {
+		return nil
+	}
+	slices.Sort(outside)
+	return &OutsideLandableError{Paths: slices.Compact(outside)}
+}
+
 // commitWithThrowawayGitDir builds a commit of the container's /workspace
 // (or sub path) when its own .git is missing or damaged. The git dir lives in
 // the container's /tmp, outside /workspace, so nothing is written to the
@@ -379,6 +446,72 @@ func commitWithThrowawayGitDir(ctx context.Context, opts ExtractOptions, workspa
 		}
 	}
 	return dir, cleanup, nil
+}
+
+// coneDirs parses the recursively checked out directories of a cone-mode
+// sparse-checkout file: the "/dir/" lines without a "!/dir/*/" line. With one,
+// dir is only an ancestor and just its own files are checked out.
+func coneDirs(patterns string) []string {
+	lines := strings.Split(patterns, "\n")
+	ancestors := map[string]bool{}
+	for _, l := range lines {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(l), "!"); ok {
+			ancestors[strings.TrimSuffix(d, "*/")] = true
+		}
+	}
+	var dirs []string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if len(l) > 2 && l[0] == '/' && l[len(l)-1] == '/' && !strings.ContainsAny(l, "*!") && !ancestors[l] {
+			dirs = append(dirs, strings.Trim(l, "/"))
+		}
+	}
+	return dirs
+}
+
+// outsideCone reports whether a cone-mode checkout of dirs leaves p out: p is
+// neither a file in the root or in an ancestor of a cone dir, nor below one.
+func outsideCone(dirs []string, p string) bool {
+	pd := path.Dir(p)
+	if pd == "." {
+		return false
+	}
+	for _, d := range dirs {
+		if pd == d || strings.HasPrefix(pd, d+"/") || strings.HasPrefix(d, pd+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+// restoreOutsideCone puts back, in the result tree built by the throwaway git
+// dir fallback, every base entry the container's sparse checkout never
+// materialised, so a path outside the kept set is not recorded as deleted. The
+// cone is read from the container's workspace .git/info/sparse-checkout; without
+// one (a full checkout) nothing was withheld and the tree stands.
+func restoreOutsideCone(ctx context.Context, opts ExtractOptions, workspace, scoped string, env []string, tree string) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", "exec", "-u", "agent", opts.ContainerID,
+		"cat", workspace+"/.git/info/sparse-checkout").Output()
+	if err != nil || len(coneDirs(string(out))) == 0 {
+		return tree, nil
+	}
+	dirs := coneDirs(string(out))
+	base, err := listTree(ctx, scoped, env, opts.BaseSHA, nil)
+	if err != nil {
+		return "", fmt.Errorf("listing base entries: %w", err)
+	}
+	cur, err := listTree(ctx, scoped, env, tree, nil)
+	if err != nil {
+		return "", fmt.Errorf("listing result tree: %w", err)
+	}
+	have := entriesByPath(cur)
+	var changes []indexChange
+	for _, e := range base {
+		if _, ok := have[e.Path]; !ok && outsideCone(dirs, e.Path) {
+			changes = append(changes, indexChange{Path: e.Path, Mode: e.Mode, SHA: e.SHA})
+		}
+	}
+	return rewriteTree(ctx, scoped, env, tree, changes)
 }
 
 // gitRaw runs git in dir with optional stdin and returns stdout unmodified.

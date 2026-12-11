@@ -64,6 +64,7 @@ func TestTrackerModules_SameContract(t *testing.T) {
 		}
 	}
 
+	loadByBlock(t, dir, "beads-tasks", "github-tasks") // compare both, bound or not
 	beads, github := loadExport(t, dir, "beads-tasks"), loadExport(t, dir, "github-tasks")
 	for _, slot := range trackerSlots {
 		assert.Equal(t, beads[slot], github[slot], "contract of %s differs between trackers", slot)

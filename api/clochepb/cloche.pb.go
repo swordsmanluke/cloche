@@ -287,17 +287,10 @@ type GetStatusResponse struct {
 	LastPollAt string `protobuf:"bytes,13,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
 	// Populated when state == "waiting": number of times the poll script has been invoked.
 	PollCount int32 `protobuf:"varint,14,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	// Populated when the run has an open help thread awaiting a user reply.
-	PendingHelpAddress string `protobuf:"bytes,15,opt,name=pending_help_address,json=pendingHelpAddress,proto3" json:"pending_help_address,omitempty"` // "<channel>/<name>"
-	PendingHelpTitle   string `protobuf:"bytes,16,opt,name=pending_help_title,json=pendingHelpTitle,proto3" json:"pending_help_title,omitempty"`
-	// Populated when state == "parked": the help thread address/title the run
-	// is parked awaiting a reply on. Set alongside pending_help_* fields at
-	// park time, but persists after the container is stopped (unlike
-	// pending_help_* which only reflects an in-place block).
-	ParkedThreadAddress string `protobuf:"bytes,17,opt,name=parked_thread_address,json=parkedThreadAddress,proto3" json:"parked_thread_address,omitempty"`
-	ParkedTitle         string `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Populated when state == "parked": why the run is parked (e.g. "budget").
+	ParkedTitle   string `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetStatusResponse) Reset() {
@@ -426,27 +419,6 @@ func (x *GetStatusResponse) GetPollCount() int32 {
 		return x.PollCount
 	}
 	return 0
-}
-
-func (x *GetStatusResponse) GetPendingHelpAddress() string {
-	if x != nil {
-		return x.PendingHelpAddress
-	}
-	return ""
-}
-
-func (x *GetStatusResponse) GetPendingHelpTitle() string {
-	if x != nil {
-		return x.PendingHelpTitle
-	}
-	return ""
-}
-
-func (x *GetStatusResponse) GetParkedThreadAddress() string {
-	if x != nil {
-		return x.ParkedThreadAddress
-	}
-	return ""
 }
 
 func (x *GetStatusResponse) GetParkedTitle() string {
@@ -1243,12 +1215,8 @@ type RunSummary struct {
 	LastPollAt string `protobuf:"bytes,12,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
 	// Populated when state == "waiting": number of times the poll script has been invoked.
 	PollCount int32 `protobuf:"varint,13,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	// Populated when the run has an open help thread awaiting a user reply.
-	PendingHelpAddress string `protobuf:"bytes,14,opt,name=pending_help_address,json=pendingHelpAddress,proto3" json:"pending_help_address,omitempty"` // "<channel>/<name>"
-	PendingHelpTitle   string `protobuf:"bytes,15,opt,name=pending_help_title,json=pendingHelpTitle,proto3" json:"pending_help_title,omitempty"`
 	// Populated when state == "parked": see GetStatusResponse for semantics.
-	ParkedThreadAddress string `protobuf:"bytes,16,opt,name=parked_thread_address,json=parkedThreadAddress,proto3" json:"parked_thread_address,omitempty"`
-	ParkedTitle         string `protobuf:"bytes,17,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	ParkedTitle string `protobuf:"bytes,17,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
 	// True when workflow_name resolved to a built-in workflow (see internal/builtin)
 	// rather than one parsed from the project's .cloche files.
 	IsBuiltin bool `protobuf:"varint,18,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
@@ -1379,27 +1347,6 @@ func (x *RunSummary) GetPollCount() int32 {
 		return x.PollCount
 	}
 	return 0
-}
-
-func (x *RunSummary) GetPendingHelpAddress() string {
-	if x != nil {
-		return x.PendingHelpAddress
-	}
-	return ""
-}
-
-func (x *RunSummary) GetPendingHelpTitle() string {
-	if x != nil {
-		return x.PendingHelpTitle
-	}
-	return ""
-}
-
-func (x *RunSummary) GetParkedThreadAddress() string {
-	if x != nil {
-		return x.ParkedThreadAddress
-	}
-	return ""
 }
 
 func (x *RunSummary) GetParkedTitle() string {
@@ -2219,10 +2166,9 @@ type AttentionItem struct {
 	ProjectDir    string                 `protobuf:"bytes,2,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
 	TaskId        string                 `protobuf:"bytes,3,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	RunId         string                 `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`                                    // one-line human-readable explanation
-	Since         string                 `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`                                      // RFC3339 timestamp of when this item started needing attention
-	Actions       []string               `protobuf:"bytes,7,rep,name=actions,proto3" json:"actions,omitempty"`                                  // short action verbs that apply, e.g. "reply", "release", "retry"
-	ThreadAddress string                 `protobuf:"bytes,8,opt,name=thread_address,json=threadAddress,proto3" json:"thread_address,omitempty"` // set for kind == "parked": the help-thread address awaiting a reply
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`   // one-line human-readable explanation
+	Since         string                 `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`     // RFC3339 timestamp of when this item started needing attention
+	Actions       []string               `protobuf:"bytes,7,rep,name=actions,proto3" json:"actions,omitempty"` // short action verbs that apply, e.g. "reply", "release", "retry"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2304,13 +2250,6 @@ func (x *AttentionItem) GetActions() []string {
 		return x.Actions
 	}
 	return nil
-}
-
-func (x *AttentionItem) GetThreadAddress() string {
-	if x != nil {
-		return x.ThreadAddress
-	}
-	return ""
 }
 
 type GetAttentionResponse struct {
@@ -3055,10 +2994,8 @@ type TaskSummary struct {
 	// Populated when status == "waiting": RFC3339 timestamp of the last poll invocation.
 	LastPollAt string `protobuf:"bytes,9,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
 	// Populated when status == "waiting": number of times the poll script has been invoked.
-	PollCount int32 `protobuf:"varint,10,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	// Populated when status == "parked": see GetStatusResponse for semantics.
-	ParkedThreadAddress string `protobuf:"bytes,11,opt,name=parked_thread_address,json=parkedThreadAddress,proto3" json:"parked_thread_address,omitempty"`
-	ParkedTitle         string `protobuf:"bytes,12,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	PollCount   int32  `protobuf:"varint,10,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
+	ParkedTitle string `protobuf:"bytes,12,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
 	// True when this task's runs are for a built-in workflow (see internal/builtin),
 	// e.g. a synthetic task created for the automatic intent-scan trigger — not a
 	// user-facing work item, shown distinctly by `cloche list`.
@@ -3165,13 +3102,6 @@ func (x *TaskSummary) GetPollCount() int32 {
 		return x.PollCount
 	}
 	return 0
-}
-
-func (x *TaskSummary) GetParkedThreadAddress() string {
-	if x != nil {
-		return x.ParkedThreadAddress
-	}
-	return ""
 }
 
 func (x *TaskSummary) GetParkedTitle() string {
@@ -4884,7 +4814,7 @@ type DaemonMessage_Shutdown struct {
 }
 
 type DaemonMessage_ParkStep struct {
-	ParkStep *ParkStep `protobuf:"bytes,5,opt,name=park_step,json=parkStep,proto3,oneof"` // park the in-progress step (help channel)
+	ParkStep *ParkStep `protobuf:"bytes,5,opt,name=park_step,json=parkStep,proto3,oneof"` // park the in-progress step (reply: reserved "parked" result)
 }
 
 func (*DaemonMessage_ExecuteStep) isDaemonMessage_Payload() {}
@@ -5642,9 +5572,9 @@ func (x *StepCancelled) GetRequestId() string {
 	return ""
 }
 
-// ParkStep is sent by the daemon when a step's help-channel ask has gone
-// unanswered past park_after. cloche-agent terminates the step subprocess and
-// replies StepResult{result: "parked"} (a reserved result name).
+// ParkStep tells cloche-agent to park the in-progress step. It terminates the
+// step subprocess and replies StepResult{result: "parked"} (a reserved result
+// name). The daemon no longer sends it; the agent still honours it.
 type ParkStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -5795,664 +5725,6 @@ func (x *TokenUsage) GetAgentName() string {
 	return ""
 }
 
-// AskHelpRequest opens or continues a help thread from an agent step.
-type AskHelpRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	TaskId    string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	AttemptId string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	RunId     string                 `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	StepName  string                 `protobuf:"bytes,4,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	Question  string                 `protobuf:"bytes,5,opt,name=question,proto3" json:"question,omitempty"`
-	Title     string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`                       // optional; defaults to first line of question
-	ThreadId  string                 `protobuf:"bytes,7,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"` // optional; continue an existing thread
-	Options   []string               `protobuf:"bytes,8,rep,name=options,proto3" json:"options,omitempty"`                   // optional suggested answers
-	AskKey    string                 `protobuf:"bytes,9,opt,name=ask_key,json=askKey,proto3" json:"ask_key,omitempty"`       // optional idempotency key; see replay (phase 2)
-	// When true, disables parking for this ask: it blocks in place until
-	// replied or the step's own timeout fires, instead of parking after
-	// park_after. For steps that cannot replay safely on resume (see replay
-	// semantics for generic steps).
-	NoPark        bool `protobuf:"varint,10,opt,name=no_park,json=noPark,proto3" json:"no_park,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AskHelpRequest) Reset() {
-	*x = AskHelpRequest{}
-	mi := &file_cloche_proto_msgTypes[86]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AskHelpRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AskHelpRequest) ProtoMessage() {}
-
-func (x *AskHelpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[86]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AskHelpRequest.ProtoReflect.Descriptor instead.
-func (*AskHelpRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{86}
-}
-
-func (x *AskHelpRequest) GetTaskId() string {
-	if x != nil {
-		return x.TaskId
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetAttemptId() string {
-	if x != nil {
-		return x.AttemptId
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetStepName() string {
-	if x != nil {
-		return x.StepName
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetQuestion() string {
-	if x != nil {
-		return x.Question
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetThreadId() string {
-	if x != nil {
-		return x.ThreadId
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetOptions() []string {
-	if x != nil {
-		return x.Options
-	}
-	return nil
-}
-
-func (x *AskHelpRequest) GetAskKey() string {
-	if x != nil {
-		return x.AskKey
-	}
-	return ""
-}
-
-func (x *AskHelpRequest) GetNoPark() bool {
-	if x != nil {
-		return x.NoPark
-	}
-	return false
-}
-
-type AskHelpResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Answer   string                 `protobuf:"bytes,1,opt,name=answer,proto3" json:"answer,omitempty"`
-	ThreadId string                 `protobuf:"bytes,2,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
-	// True when park_after expired with no reply: the run is being parked and
-	// answer is empty. Callers should treat this as "no answer yet" rather than
-	// an error; a well-formed answer will arrive on resume.
-	Parked        bool `protobuf:"varint,3,opt,name=parked,proto3" json:"parked,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AskHelpResponse) Reset() {
-	*x = AskHelpResponse{}
-	mi := &file_cloche_proto_msgTypes[87]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AskHelpResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AskHelpResponse) ProtoMessage() {}
-
-func (x *AskHelpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[87]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AskHelpResponse.ProtoReflect.Descriptor instead.
-func (*AskHelpResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{87}
-}
-
-func (x *AskHelpResponse) GetAnswer() string {
-	if x != nil {
-		return x.Answer
-	}
-	return ""
-}
-
-func (x *AskHelpResponse) GetThreadId() string {
-	if x != nil {
-		return x.ThreadId
-	}
-	return ""
-}
-
-func (x *AskHelpResponse) GetParked() bool {
-	if x != nil {
-		return x.Parked
-	}
-	return false
-}
-
-type ListThreadsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	All           bool                   `protobuf:"varint,1,opt,name=all,proto3" json:"all,omitempty"`        // include archived/closed threads
-	Channel       string                 `protobuf:"bytes,2,opt,name=channel,proto3" json:"channel,omitempty"` // empty = all channels
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListThreadsRequest) Reset() {
-	*x = ListThreadsRequest{}
-	mi := &file_cloche_proto_msgTypes[88]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListThreadsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListThreadsRequest) ProtoMessage() {}
-
-func (x *ListThreadsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[88]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListThreadsRequest.ProtoReflect.Descriptor instead.
-func (*ListThreadsRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{88}
-}
-
-func (x *ListThreadsRequest) GetAll() bool {
-	if x != nil {
-		return x.All
-	}
-	return false
-}
-
-func (x *ListThreadsRequest) GetChannel() string {
-	if x != nil {
-		return x.Channel
-	}
-	return ""
-}
-
-type HelpThreadSummary struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Channel       string                 `protobuf:"bytes,2,opt,name=channel,proto3" json:"channel,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	TaskId        string                 `protobuf:"bytes,4,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	AttemptId     string                 `protobuf:"bytes,5,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	RunId         string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	StepName      string                 `protobuf:"bytes,7,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	Title         string                 `protobuf:"bytes,8,opt,name=title,proto3" json:"title,omitempty"`
-	State         string                 `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
-	CreatedAt     string                 `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     string                 `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HelpThreadSummary) Reset() {
-	*x = HelpThreadSummary{}
-	mi := &file_cloche_proto_msgTypes[89]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HelpThreadSummary) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HelpThreadSummary) ProtoMessage() {}
-
-func (x *HelpThreadSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[89]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HelpThreadSummary.ProtoReflect.Descriptor instead.
-func (*HelpThreadSummary) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{89}
-}
-
-func (x *HelpThreadSummary) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetChannel() string {
-	if x != nil {
-		return x.Channel
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetTaskId() string {
-	if x != nil {
-		return x.TaskId
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetAttemptId() string {
-	if x != nil {
-		return x.AttemptId
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetRunId() string {
-	if x != nil {
-		return x.RunId
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetStepName() string {
-	if x != nil {
-		return x.StepName
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetTitle() string {
-	if x != nil {
-		return x.Title
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetState() string {
-	if x != nil {
-		return x.State
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetCreatedAt() string {
-	if x != nil {
-		return x.CreatedAt
-	}
-	return ""
-}
-
-func (x *HelpThreadSummary) GetUpdatedAt() string {
-	if x != nil {
-		return x.UpdatedAt
-	}
-	return ""
-}
-
-type ListThreadsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Threads       []*HelpThreadSummary   `protobuf:"bytes,1,rep,name=threads,proto3" json:"threads,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListThreadsResponse) Reset() {
-	*x = ListThreadsResponse{}
-	mi := &file_cloche_proto_msgTypes[90]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListThreadsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListThreadsResponse) ProtoMessage() {}
-
-func (x *ListThreadsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[90]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListThreadsResponse.ProtoReflect.Descriptor instead.
-func (*ListThreadsResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{90}
-}
-
-func (x *ListThreadsResponse) GetThreads() []*HelpThreadSummary {
-	if x != nil {
-		return x.Threads
-	}
-	return nil
-}
-
-// GetThreadRequest accepts a "<channel>/<name>" address, a bare thread ID,
-// or (when unambiguous) a bare name.
-type GetThreadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetThreadRequest) Reset() {
-	*x = GetThreadRequest{}
-	mi := &file_cloche_proto_msgTypes[91]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetThreadRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetThreadRequest) ProtoMessage() {}
-
-func (x *GetThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[91]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetThreadRequest.ProtoReflect.Descriptor instead.
-func (*GetThreadRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{91}
-}
-
-func (x *GetThreadRequest) GetAddress() string {
-	if x != nil {
-		return x.Address
-	}
-	return ""
-}
-
-type HelpMessageEntry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Author        string                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"` // "agent" | "user"
-	Body          string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
-	Options       []string               `protobuf:"bytes,3,rep,name=options,proto3" json:"options,omitempty"`
-	CreatedAt     string                 `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HelpMessageEntry) Reset() {
-	*x = HelpMessageEntry{}
-	mi := &file_cloche_proto_msgTypes[92]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HelpMessageEntry) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HelpMessageEntry) ProtoMessage() {}
-
-func (x *HelpMessageEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[92]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HelpMessageEntry.ProtoReflect.Descriptor instead.
-func (*HelpMessageEntry) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{92}
-}
-
-func (x *HelpMessageEntry) GetAuthor() string {
-	if x != nil {
-		return x.Author
-	}
-	return ""
-}
-
-func (x *HelpMessageEntry) GetBody() string {
-	if x != nil {
-		return x.Body
-	}
-	return ""
-}
-
-func (x *HelpMessageEntry) GetOptions() []string {
-	if x != nil {
-		return x.Options
-	}
-	return nil
-}
-
-func (x *HelpMessageEntry) GetCreatedAt() string {
-	if x != nil {
-		return x.CreatedAt
-	}
-	return ""
-}
-
-type GetThreadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Thread        *HelpThreadSummary     `protobuf:"bytes,1,opt,name=thread,proto3" json:"thread,omitempty"`
-	Messages      []*HelpMessageEntry    `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetThreadResponse) Reset() {
-	*x = GetThreadResponse{}
-	mi := &file_cloche_proto_msgTypes[93]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetThreadResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetThreadResponse) ProtoMessage() {}
-
-func (x *GetThreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[93]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetThreadResponse.ProtoReflect.Descriptor instead.
-func (*GetThreadResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{93}
-}
-
-func (x *GetThreadResponse) GetThread() *HelpThreadSummary {
-	if x != nil {
-		return x.Thread
-	}
-	return nil
-}
-
-func (x *GetThreadResponse) GetMessages() []*HelpMessageEntry {
-	if x != nil {
-		return x.Messages
-	}
-	return nil
-}
-
-type ReplyThreadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"` // "<channel>/<name>", bare name, or raw thread ID
-	Body          string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReplyThreadRequest) Reset() {
-	*x = ReplyThreadRequest{}
-	mi := &file_cloche_proto_msgTypes[94]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReplyThreadRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReplyThreadRequest) ProtoMessage() {}
-
-func (x *ReplyThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[94]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReplyThreadRequest.ProtoReflect.Descriptor instead.
-func (*ReplyThreadRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{94}
-}
-
-func (x *ReplyThreadRequest) GetAddress() string {
-	if x != nil {
-		return x.Address
-	}
-	return ""
-}
-
-func (x *ReplyThreadRequest) GetBody() string {
-	if x != nil {
-		return x.Body
-	}
-	return ""
-}
-
-type ReplyThreadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReplyThreadResponse) Reset() {
-	*x = ReplyThreadResponse{}
-	mi := &file_cloche_proto_msgTypes[95]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReplyThreadResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReplyThreadResponse) ProtoMessage() {}
-
-func (x *ReplyThreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[95]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReplyThreadResponse.ProtoReflect.Descriptor instead.
-func (*ReplyThreadResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{95}
-}
-
 type GetBudgetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -6461,7 +5733,7 @@ type GetBudgetRequest struct {
 
 func (x *GetBudgetRequest) Reset() {
 	*x = GetBudgetRequest{}
-	mi := &file_cloche_proto_msgTypes[96]
+	mi := &file_cloche_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6473,7 +5745,7 @@ func (x *GetBudgetRequest) String() string {
 func (*GetBudgetRequest) ProtoMessage() {}
 
 func (x *GetBudgetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[96]
+	mi := &file_cloche_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6486,7 +5758,7 @@ func (x *GetBudgetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBudgetRequest.ProtoReflect.Descriptor instead.
 func (*GetBudgetRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{96}
+	return file_cloche_proto_rawDescGZIP(), []int{86}
 }
 
 type GetBudgetResponse struct {
@@ -6506,7 +5778,7 @@ type GetBudgetResponse struct {
 
 func (x *GetBudgetResponse) Reset() {
 	*x = GetBudgetResponse{}
-	mi := &file_cloche_proto_msgTypes[97]
+	mi := &file_cloche_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6518,7 +5790,7 @@ func (x *GetBudgetResponse) String() string {
 func (*GetBudgetResponse) ProtoMessage() {}
 
 func (x *GetBudgetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[97]
+	mi := &file_cloche_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6531,7 +5803,7 @@ func (x *GetBudgetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBudgetResponse.ProtoReflect.Descriptor instead.
 func (*GetBudgetResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{97}
+	return file_cloche_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *GetBudgetResponse) GetEnabled() bool {
@@ -6627,7 +5899,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x0ebudget_warning\x18\x04 \x01(\tR\rbudgetWarning\"9\n" +
 	"\x10GetStatusRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\xbe\x05\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"\xfd\x04\n" +
 	"\x11GetStatusResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
 	"\rworkflow_name\x18\x02 \x01(\tR\fworkflowName\x12\x14\n" +
@@ -6645,11 +5917,8 @@ const file_cloche_proto_rawDesc = "" +
 	"\flast_poll_at\x18\r \x01(\tR\n" +
 	"lastPollAt\x12\x1d\n" +
 	"\n" +
-	"poll_count\x18\x0e \x01(\x05R\tpollCount\x120\n" +
-	"\x14pending_help_address\x18\x0f \x01(\tR\x12pendingHelpAddress\x12,\n" +
-	"\x12pending_help_title\x18\x10 \x01(\tR\x10pendingHelpTitle\x122\n" +
-	"\x15parked_thread_address\x18\x11 \x01(\tR\x13parkedThreadAddress\x12!\n" +
-	"\fparked_title\x18\x12 \x01(\tR\vparkedTitle\"\x8d\x02\n" +
+	"poll_count\x18\x0e \x01(\x05R\tpollCount\x12!\n" +
+	"\fparked_title\x18\x12 \x01(\tR\vparkedTitleJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11J\x04\b\x11\x10\x12R\x14pending_help_addressR\x12pending_help_titleR\x15parked_thread_address\"\x8d\x02\n" +
 	"\x13StepExecutionStatus\x12\x1b\n" +
 	"\tstep_name\x18\x01 \x01(\tR\bstepName\x12\x16\n" +
 	"\x06result\x18\x02 \x01(\tR\x06result\x12\x1d\n" +
@@ -6703,7 +5972,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x17\n" +
 	"\atask_id\x18\x05 \x01(\tR\x06taskId\"=\n" +
 	"\x10ListRunsResponse\x12)\n" +
-	"\x04runs\x18\x01 \x03(\v2\x15.cloche.v1.RunSummaryR\x04runs\"\x8f\x05\n" +
+	"\x04runs\x18\x01 \x03(\v2\x15.cloche.v1.RunSummaryR\x04runs\"\xce\x04\n" +
 	"\n" +
 	"RunSummary\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
@@ -6723,14 +5992,11 @@ const file_cloche_proto_rawDesc = "" +
 	"\flast_poll_at\x18\f \x01(\tR\n" +
 	"lastPollAt\x12\x1d\n" +
 	"\n" +
-	"poll_count\x18\r \x01(\x05R\tpollCount\x120\n" +
-	"\x14pending_help_address\x18\x0e \x01(\tR\x12pendingHelpAddress\x12,\n" +
-	"\x12pending_help_title\x18\x0f \x01(\tR\x10pendingHelpTitle\x122\n" +
-	"\x15parked_thread_address\x18\x10 \x01(\tR\x13parkedThreadAddress\x12!\n" +
+	"poll_count\x18\r \x01(\x05R\tpollCount\x12!\n" +
 	"\fparked_title\x18\x11 \x01(\tR\vparkedTitle\x12\x1d\n" +
 	"\n" +
 	"is_builtin\x18\x12 \x01(\bR\tisBuiltin\x12%\n" +
-	"\x0euser_initiated\x18\x13 \x01(\bR\ruserInitiated\"o\n" +
+	"\x0euser_initiated\x18\x13 \x01(\bR\ruserInitiatedJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11R\x14pending_help_addressR\x12pending_help_titleR\x15parked_thread_address\"o\n" +
 	"\x11EnableLoopRequest\x12\x1f\n" +
 	"\vproject_dir\x18\x01 \x01(\tR\n" +
 	"projectDir\x12%\n" +
@@ -6792,7 +6058,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x13GetAttentionRequest\x12\x1f\n" +
 	"\vproject_dir\x18\x01 \x01(\tR\n" +
 	"projectDir\x12\x10\n" +
-	"\x03all\x18\x02 \x01(\bR\x03all\"\xe3\x01\n" +
+	"\x03all\x18\x02 \x01(\bR\x03all\"\xd2\x01\n" +
 	"\rAttentionItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1f\n" +
 	"\vproject_dir\x18\x02 \x01(\tR\n" +
@@ -6801,8 +6067,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x06run_id\x18\x04 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x14\n" +
 	"\x05since\x18\x06 \x01(\tR\x05since\x12\x18\n" +
-	"\aactions\x18\a \x03(\tR\aactions\x12%\n" +
-	"\x0ethread_address\x18\b \x01(\tR\rthreadAddress\"F\n" +
+	"\aactions\x18\a \x03(\tR\aactionsJ\x04\b\b\x10\tR\x0ethread_address\"F\n" +
 	"\x14GetAttentionResponse\x12.\n" +
 	"\x05items\x18\x01 \x03(\v2\x18.cloche.v1.AttentionItemR\x05items\":\n" +
 	"\x17GetLoopOccupancyRequest\x12\x1f\n" +
@@ -6857,7 +6122,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\vproject_dir\x18\x02 \x01(\tR\n" +
 	"projectDir\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"\xbf\x03\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\"\xa8\x03\n" +
 	"\vTaskSummary\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
@@ -6873,11 +6138,10 @@ const file_cloche_proto_rawDesc = "" +
 	"lastPollAt\x12\x1d\n" +
 	"\n" +
 	"poll_count\x18\n" +
-	" \x01(\x05R\tpollCount\x122\n" +
-	"\x15parked_thread_address\x18\v \x01(\tR\x13parkedThreadAddress\x12!\n" +
+	" \x01(\x05R\tpollCount\x12!\n" +
 	"\fparked_title\x18\f \x01(\tR\vparkedTitle\x12\x1d\n" +
 	"\n" +
-	"is_builtin\x18\r \x01(\bR\tisBuiltin\"A\n" +
+	"is_builtin\x18\r \x01(\bR\tisBuiltinJ\x04\b\v\x10\fR\x15parked_thread_address\"A\n" +
 	"\x11ListTasksResponse\x12,\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x16.cloche.v1.TaskSummaryR\x05tasks\")\n" +
 	"\x0eGetTaskRequest\x12\x17\n" +
@@ -7078,60 +6342,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\finput_tokens\x18\x01 \x01(\x03R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12\x1d\n" +
 	"\n" +
-	"agent_name\x18\x03 \x01(\tR\tagentName\"\x97\x02\n" +
-	"\x0eAskHelpRequest\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1d\n" +
-	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x15\n" +
-	"\x06run_id\x18\x03 \x01(\tR\x05runId\x12\x1b\n" +
-	"\tstep_name\x18\x04 \x01(\tR\bstepName\x12\x1a\n" +
-	"\bquestion\x18\x05 \x01(\tR\bquestion\x12\x14\n" +
-	"\x05title\x18\x06 \x01(\tR\x05title\x12\x1b\n" +
-	"\tthread_id\x18\a \x01(\tR\bthreadId\x12\x18\n" +
-	"\aoptions\x18\b \x03(\tR\aoptions\x12\x17\n" +
-	"\aask_key\x18\t \x01(\tR\x06askKey\x12\x17\n" +
-	"\ano_park\x18\n" +
-	" \x01(\bR\x06noPark\"^\n" +
-	"\x0fAskHelpResponse\x12\x16\n" +
-	"\x06answer\x18\x01 \x01(\tR\x06answer\x12\x1b\n" +
-	"\tthread_id\x18\x02 \x01(\tR\bthreadId\x12\x16\n" +
-	"\x06parked\x18\x03 \x01(\bR\x06parked\"@\n" +
-	"\x12ListThreadsRequest\x12\x10\n" +
-	"\x03all\x18\x01 \x01(\bR\x03all\x12\x18\n" +
-	"\achannel\x18\x02 \x01(\tR\achannel\"\xa7\x02\n" +
-	"\x11HelpThreadSummary\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\achannel\x18\x02 \x01(\tR\achannel\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12\x17\n" +
-	"\atask_id\x18\x04 \x01(\tR\x06taskId\x12\x1d\n" +
-	"\n" +
-	"attempt_id\x18\x05 \x01(\tR\tattemptId\x12\x15\n" +
-	"\x06run_id\x18\x06 \x01(\tR\x05runId\x12\x1b\n" +
-	"\tstep_name\x18\a \x01(\tR\bstepName\x12\x14\n" +
-	"\x05title\x18\b \x01(\tR\x05title\x12\x14\n" +
-	"\x05state\x18\t \x01(\tR\x05state\x12\x1d\n" +
-	"\n" +
-	"created_at\x18\n" +
-	" \x01(\tR\tcreatedAt\x12\x1d\n" +
-	"\n" +
-	"updated_at\x18\v \x01(\tR\tupdatedAt\"M\n" +
-	"\x13ListThreadsResponse\x126\n" +
-	"\athreads\x18\x01 \x03(\v2\x1c.cloche.v1.HelpThreadSummaryR\athreads\",\n" +
-	"\x10GetThreadRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"w\n" +
-	"\x10HelpMessageEntry\x12\x16\n" +
-	"\x06author\x18\x01 \x01(\tR\x06author\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\tR\x04body\x12\x18\n" +
-	"\aoptions\x18\x03 \x03(\tR\aoptions\x12\x1d\n" +
-	"\n" +
-	"created_at\x18\x04 \x01(\tR\tcreatedAt\"\x82\x01\n" +
-	"\x11GetThreadResponse\x124\n" +
-	"\x06thread\x18\x01 \x01(\v2\x1c.cloche.v1.HelpThreadSummaryR\x06thread\x127\n" +
-	"\bmessages\x18\x02 \x03(\v2\x1b.cloche.v1.HelpMessageEntryR\bmessages\"B\n" +
-	"\x12ReplyThreadRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\tR\x04body\"\x15\n" +
-	"\x13ReplyThreadResponse\"\x12\n" +
+	"agent_name\x18\x03 \x01(\tR\tagentName\"\x12\n" +
 	"\x10GetBudgetRequest\"\xac\x02\n" +
 	"\x11GetBudgetResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1f\n" +
@@ -7144,7 +6355,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\rgrace_expired\x18\a \x01(\bR\fgraceExpired\x12 \n" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x12\x1d\n" +
 	"\n" +
-	"read_error\x18\t \x01(\tR\treadError2\xb8\x14\n" +
+	"read_error\x18\t \x01(\tR\treadError2\x92\x12\n" +
 	"\rClocheService\x12L\n" +
 	"\vRunWorkflow\x12\x1d.cloche.v1.RunWorkflowRequest\x1a\x1e.cloche.v1.RunWorkflowResponse\x12F\n" +
 	"\tGetStatus\x12\x1b.cloche.v1.GetStatusRequest\x1a\x1c.cloche.v1.GetStatusResponse\x12A\n" +
@@ -7181,11 +6392,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\rSetContextKey\x12\x1f.cloche.v1.SetContextKeyRequest\x1a .cloche.v1.SetContextKeyResponse\x12X\n" +
 	"\x0fListContextKeys\x12!.cloche.v1.ListContextKeysRequest\x1a\".cloche.v1.ListContextKeysResponse\x12R\n" +
 	"\rGetStepInputs\x12\x1f.cloche.v1.GetStepInputsRequest\x1a .cloche.v1.GetStepInputsResponse\x12E\n" +
-	"\fAgentSession\x12\x17.cloche.v1.AgentMessage\x1a\x18.cloche.v1.DaemonMessage(\x010\x01\x12@\n" +
-	"\aAskHelp\x12\x19.cloche.v1.AskHelpRequest\x1a\x1a.cloche.v1.AskHelpResponse\x12L\n" +
-	"\vListThreads\x12\x1d.cloche.v1.ListThreadsRequest\x1a\x1e.cloche.v1.ListThreadsResponse\x12F\n" +
-	"\tGetThread\x12\x1b.cloche.v1.GetThreadRequest\x1a\x1c.cloche.v1.GetThreadResponse\x12L\n" +
-	"\vReplyThread\x12\x1d.cloche.v1.ReplyThreadRequest\x1a\x1e.cloche.v1.ReplyThreadResponseB.Z,github.com/swordsmanluke/cloche/api/clochepbb\x06proto3"
+	"\fAgentSession\x12\x17.cloche.v1.AgentMessage\x1a\x18.cloche.v1.DaemonMessage(\x010\x01B.Z,github.com/swordsmanluke/cloche/api/clochepbb\x06proto3"
 
 var (
 	file_cloche_proto_rawDescOnce sync.Once
@@ -7199,7 +6406,7 @@ func file_cloche_proto_rawDescGZIP() []byte {
 	return file_cloche_proto_rawDescData
 }
 
-var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 101)
+var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
 var file_cloche_proto_goTypes = []any{
 	(*RunWorkflowRequest)(nil),        // 0: cloche.v1.RunWorkflowRequest
 	(*RunWorkflowResponse)(nil),       // 1: cloche.v1.RunWorkflowResponse
@@ -7287,132 +6494,111 @@ var file_cloche_proto_goTypes = []any{
 	(*ParkStep)(nil),                  // 83: cloche.v1.ParkStep
 	(*Shutdown)(nil),                  // 84: cloche.v1.Shutdown
 	(*TokenUsage)(nil),                // 85: cloche.v1.TokenUsage
-	(*AskHelpRequest)(nil),            // 86: cloche.v1.AskHelpRequest
-	(*AskHelpResponse)(nil),           // 87: cloche.v1.AskHelpResponse
-	(*ListThreadsRequest)(nil),        // 88: cloche.v1.ListThreadsRequest
-	(*HelpThreadSummary)(nil),         // 89: cloche.v1.HelpThreadSummary
-	(*ListThreadsResponse)(nil),       // 90: cloche.v1.ListThreadsResponse
-	(*GetThreadRequest)(nil),          // 91: cloche.v1.GetThreadRequest
-	(*HelpMessageEntry)(nil),          // 92: cloche.v1.HelpMessageEntry
-	(*GetThreadResponse)(nil),         // 93: cloche.v1.GetThreadResponse
-	(*ReplyThreadRequest)(nil),        // 94: cloche.v1.ReplyThreadRequest
-	(*ReplyThreadResponse)(nil),       // 95: cloche.v1.ReplyThreadResponse
-	(*GetBudgetRequest)(nil),          // 96: cloche.v1.GetBudgetRequest
-	(*GetBudgetResponse)(nil),         // 97: cloche.v1.GetBudgetResponse
-	nil,                               // 98: cloche.v1.RunWorkflowRequest.EnvEntry
-	nil,                               // 99: cloche.v1.ExecuteStep.ConfigEntry
-	nil,                               // 100: cloche.v1.HostWorkflowRequest.EnvEntry
+	(*GetBudgetRequest)(nil),          // 86: cloche.v1.GetBudgetRequest
+	(*GetBudgetResponse)(nil),         // 87: cloche.v1.GetBudgetResponse
+	nil,                               // 88: cloche.v1.RunWorkflowRequest.EnvEntry
+	nil,                               // 89: cloche.v1.ExecuteStep.ConfigEntry
+	nil,                               // 90: cloche.v1.HostWorkflowRequest.EnvEntry
 }
 var file_cloche_proto_depIdxs = []int32{
-	98,  // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
-	4,   // 1: cloche.v1.GetStatusResponse.step_executions:type_name -> cloche.v1.StepExecutionStatus
-	17,  // 2: cloche.v1.ListRunsResponse.runs:type_name -> cloche.v1.RunSummary
-	17,  // 3: cloche.v1.GetProjectInfoResponse.active_runs:type_name -> cloche.v1.RunSummary
-	27,  // 4: cloche.v1.GetProjectInfoResponse.repositories:type_name -> cloche.v1.Repository
-	32,  // 5: cloche.v1.GetAttentionResponse.items:type_name -> cloche.v1.AttentionItem
-	35,  // 6: cloche.v1.GetLoopOccupancyResponse.slots:type_name -> cloche.v1.OccupancySlot
-	36,  // 7: cloche.v1.GetLoopOccupancyResponse.queued:type_name -> cloche.v1.QueuedItem
-	37,  // 8: cloche.v1.GetLoopOccupancyResponse.polls:type_name -> cloche.v1.PollItem
-	40,  // 9: cloche.v1.ListLoopOccupancyResponse.projects:type_name -> cloche.v1.ProjectOccupancySummary
-	45,  // 10: cloche.v1.ListTasksResponse.tasks:type_name -> cloche.v1.TaskSummary
-	48,  // 11: cloche.v1.GetTaskResponse.attempts:type_name -> cloche.v1.AttemptSummary
-	56,  // 12: cloche.v1.GetUsageResponse.summaries:type_name -> cloche.v1.UsageSummary
-	59,  // 13: cloche.v1.ConsoleInput.start:type_name -> cloche.v1.ConsoleStart
-	61,  // 14: cloche.v1.ConsoleInput.resize:type_name -> cloche.v1.TerminalSize
-	60,  // 15: cloche.v1.ConsoleOutput.started:type_name -> cloche.v1.ConsoleStarted
-	62,  // 16: cloche.v1.ConsoleOutput.exited:type_name -> cloche.v1.ConsoleExited
-	71,  // 17: cloche.v1.AgentMessage.ready:type_name -> cloche.v1.AgentReady
-	73,  // 18: cloche.v1.AgentMessage.step_result:type_name -> cloche.v1.StepResult
-	74,  // 19: cloche.v1.AgentMessage.step_log:type_name -> cloche.v1.StepLog
-	75,  // 20: cloche.v1.AgentMessage.step_started:type_name -> cloche.v1.StepStarted
-	80,  // 21: cloche.v1.AgentMessage.host_request:type_name -> cloche.v1.HostWorkflowRequest
-	76,  // 22: cloche.v1.AgentMessage.step_input:type_name -> cloche.v1.StepInput
-	72,  // 23: cloche.v1.DaemonMessage.execute_step:type_name -> cloche.v1.ExecuteStep
-	82,  // 24: cloche.v1.DaemonMessage.step_cancelled:type_name -> cloche.v1.StepCancelled
-	81,  // 25: cloche.v1.DaemonMessage.host_result:type_name -> cloche.v1.HostWorkflowResult
-	84,  // 26: cloche.v1.DaemonMessage.shutdown:type_name -> cloche.v1.Shutdown
-	83,  // 27: cloche.v1.DaemonMessage.park_step:type_name -> cloche.v1.ParkStep
-	99,  // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
-	85,  // 29: cloche.v1.StepResult.token_usage:type_name -> cloche.v1.TokenUsage
-	85,  // 30: cloche.v1.StepLog.usage:type_name -> cloche.v1.TokenUsage
-	78,  // 31: cloche.v1.GetStepInputsResponse.inputs:type_name -> cloche.v1.StepInputEntry
-	100, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
-	89,  // 33: cloche.v1.ListThreadsResponse.threads:type_name -> cloche.v1.HelpThreadSummary
-	89,  // 34: cloche.v1.GetThreadResponse.thread:type_name -> cloche.v1.HelpThreadSummary
-	92,  // 35: cloche.v1.GetThreadResponse.messages:type_name -> cloche.v1.HelpMessageEntry
-	0,   // 36: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
-	2,   // 37: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
-	5,   // 38: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
-	7,   // 39: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
-	15,  // 40: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
-	44,  // 41: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
-	47,  // 42: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
-	50,  // 43: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
-	9,   // 44: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
-	11,  // 45: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
-	13,  // 46: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
-	18,  // 47: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
-	20,  // 48: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
-	22,  // 49: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
-	24,  // 50: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
-	96,  // 51: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
-	26,  // 52: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
-	29,  // 53: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
-	31,  // 54: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
-	34,  // 55: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
-	39,  // 56: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
-	42,  // 57: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
-	52,  // 58: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
-	54,  // 59: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
-	57,  // 60: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
-	63,  // 61: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
-	65,  // 62: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
-	67,  // 63: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
-	77,  // 64: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
-	69,  // 65: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
-	86,  // 66: cloche.v1.ClocheService.AskHelp:input_type -> cloche.v1.AskHelpRequest
-	88,  // 67: cloche.v1.ClocheService.ListThreads:input_type -> cloche.v1.ListThreadsRequest
-	91,  // 68: cloche.v1.ClocheService.GetThread:input_type -> cloche.v1.GetThreadRequest
-	94,  // 69: cloche.v1.ClocheService.ReplyThread:input_type -> cloche.v1.ReplyThreadRequest
-	1,   // 70: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
-	3,   // 71: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
-	6,   // 72: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
-	8,   // 73: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
-	16,  // 74: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
-	46,  // 75: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
-	49,  // 76: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
-	51,  // 77: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
-	10,  // 78: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
-	12,  // 79: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
-	14,  // 80: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
-	19,  // 81: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
-	21,  // 82: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
-	23,  // 83: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
-	25,  // 84: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
-	97,  // 85: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
-	28,  // 86: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
-	30,  // 87: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
-	33,  // 88: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
-	38,  // 89: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
-	41,  // 90: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
-	43,  // 91: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
-	53,  // 92: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
-	55,  // 93: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
-	58,  // 94: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
-	64,  // 95: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
-	66,  // 96: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
-	68,  // 97: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
-	79,  // 98: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
-	70,  // 99: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
-	87,  // 100: cloche.v1.ClocheService.AskHelp:output_type -> cloche.v1.AskHelpResponse
-	90,  // 101: cloche.v1.ClocheService.ListThreads:output_type -> cloche.v1.ListThreadsResponse
-	93,  // 102: cloche.v1.ClocheService.GetThread:output_type -> cloche.v1.GetThreadResponse
-	95,  // 103: cloche.v1.ClocheService.ReplyThread:output_type -> cloche.v1.ReplyThreadResponse
-	70,  // [70:104] is the sub-list for method output_type
-	36,  // [36:70] is the sub-list for method input_type
-	36,  // [36:36] is the sub-list for extension type_name
-	36,  // [36:36] is the sub-list for extension extendee
-	0,   // [0:36] is the sub-list for field type_name
+	88, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
+	4,  // 1: cloche.v1.GetStatusResponse.step_executions:type_name -> cloche.v1.StepExecutionStatus
+	17, // 2: cloche.v1.ListRunsResponse.runs:type_name -> cloche.v1.RunSummary
+	17, // 3: cloche.v1.GetProjectInfoResponse.active_runs:type_name -> cloche.v1.RunSummary
+	27, // 4: cloche.v1.GetProjectInfoResponse.repositories:type_name -> cloche.v1.Repository
+	32, // 5: cloche.v1.GetAttentionResponse.items:type_name -> cloche.v1.AttentionItem
+	35, // 6: cloche.v1.GetLoopOccupancyResponse.slots:type_name -> cloche.v1.OccupancySlot
+	36, // 7: cloche.v1.GetLoopOccupancyResponse.queued:type_name -> cloche.v1.QueuedItem
+	37, // 8: cloche.v1.GetLoopOccupancyResponse.polls:type_name -> cloche.v1.PollItem
+	40, // 9: cloche.v1.ListLoopOccupancyResponse.projects:type_name -> cloche.v1.ProjectOccupancySummary
+	45, // 10: cloche.v1.ListTasksResponse.tasks:type_name -> cloche.v1.TaskSummary
+	48, // 11: cloche.v1.GetTaskResponse.attempts:type_name -> cloche.v1.AttemptSummary
+	56, // 12: cloche.v1.GetUsageResponse.summaries:type_name -> cloche.v1.UsageSummary
+	59, // 13: cloche.v1.ConsoleInput.start:type_name -> cloche.v1.ConsoleStart
+	61, // 14: cloche.v1.ConsoleInput.resize:type_name -> cloche.v1.TerminalSize
+	60, // 15: cloche.v1.ConsoleOutput.started:type_name -> cloche.v1.ConsoleStarted
+	62, // 16: cloche.v1.ConsoleOutput.exited:type_name -> cloche.v1.ConsoleExited
+	71, // 17: cloche.v1.AgentMessage.ready:type_name -> cloche.v1.AgentReady
+	73, // 18: cloche.v1.AgentMessage.step_result:type_name -> cloche.v1.StepResult
+	74, // 19: cloche.v1.AgentMessage.step_log:type_name -> cloche.v1.StepLog
+	75, // 20: cloche.v1.AgentMessage.step_started:type_name -> cloche.v1.StepStarted
+	80, // 21: cloche.v1.AgentMessage.host_request:type_name -> cloche.v1.HostWorkflowRequest
+	76, // 22: cloche.v1.AgentMessage.step_input:type_name -> cloche.v1.StepInput
+	72, // 23: cloche.v1.DaemonMessage.execute_step:type_name -> cloche.v1.ExecuteStep
+	82, // 24: cloche.v1.DaemonMessage.step_cancelled:type_name -> cloche.v1.StepCancelled
+	81, // 25: cloche.v1.DaemonMessage.host_result:type_name -> cloche.v1.HostWorkflowResult
+	84, // 26: cloche.v1.DaemonMessage.shutdown:type_name -> cloche.v1.Shutdown
+	83, // 27: cloche.v1.DaemonMessage.park_step:type_name -> cloche.v1.ParkStep
+	89, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
+	85, // 29: cloche.v1.StepResult.token_usage:type_name -> cloche.v1.TokenUsage
+	85, // 30: cloche.v1.StepLog.usage:type_name -> cloche.v1.TokenUsage
+	78, // 31: cloche.v1.GetStepInputsResponse.inputs:type_name -> cloche.v1.StepInputEntry
+	90, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
+	0,  // 33: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
+	2,  // 34: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
+	5,  // 35: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
+	7,  // 36: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
+	15, // 37: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
+	44, // 38: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
+	47, // 39: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
+	50, // 40: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
+	9,  // 41: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
+	11, // 42: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
+	13, // 43: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
+	18, // 44: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
+	20, // 45: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
+	22, // 46: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
+	24, // 47: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
+	86, // 48: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
+	26, // 49: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
+	29, // 50: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
+	31, // 51: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
+	34, // 52: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
+	39, // 53: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
+	42, // 54: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
+	52, // 55: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
+	54, // 56: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
+	57, // 57: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
+	63, // 58: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
+	65, // 59: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
+	67, // 60: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
+	77, // 61: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
+	69, // 62: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
+	1,  // 63: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
+	3,  // 64: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
+	6,  // 65: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
+	8,  // 66: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
+	16, // 67: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
+	46, // 68: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
+	49, // 69: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
+	51, // 70: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
+	10, // 71: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
+	12, // 72: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
+	14, // 73: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
+	19, // 74: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
+	21, // 75: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
+	23, // 76: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
+	25, // 77: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
+	87, // 78: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
+	28, // 79: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
+	30, // 80: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
+	33, // 81: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
+	38, // 82: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
+	41, // 83: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
+	43, // 84: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
+	53, // 85: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
+	55, // 86: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
+	58, // 87: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
+	64, // 88: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
+	66, // 89: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
+	68, // 90: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
+	79, // 91: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
+	70, // 92: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
+	63, // [63:93] is the sub-list for method output_type
+	33, // [33:63] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_cloche_proto_init() }
@@ -7451,7 +6637,7 @@ func file_cloche_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cloche_proto_rawDesc), len(file_cloche_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   101,
+			NumMessages:   91,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

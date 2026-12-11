@@ -119,11 +119,6 @@
         case 'mute':
             send(btn, { key: btn.getAttribute('data-key') });
             break;
-        case 'reply':
-            openForm(btn, 'Reply', 'textarea', 'Your reply to the agent', 'Send reply', function (body) {
-                send(btn, { body: body });
-            });
-            break;
         case 'run-once':
             openForm(btn, 'Workflow', 'input', 'e.g. develop', 'Run once', function (wf) {
                 send(btn, { workflow: wf });

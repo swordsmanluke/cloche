@@ -92,7 +92,11 @@ type daemonProc struct {
 	loopRun int // lines in loop.runs when shutdown began
 }
 
-func startDaemonProc() (*daemonProc, error) {
+func startDaemonProc() (*daemonProc, error) { return startDaemonProcWith(nil) }
+
+// startDaemonProcWith is startDaemonProc with a hook that runs after the
+// project and HOME exist but before cloched starts (e.g. to write a config).
+func startDaemonProcWith(prep func(p *daemonProc) error) (*daemonProc, error) {
 	bin, err := clochedBinaryPath()
 	if err != nil {
 		return nil, err
@@ -113,6 +117,11 @@ func startDaemonProc() (*daemonProc, error) {
 		return nil, err
 	}
 	p.db = filepath.Join(p.home, "cloche.db")
+	if prep != nil {
+		if err := prep(p); err != nil {
+			return p, err
+		}
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err

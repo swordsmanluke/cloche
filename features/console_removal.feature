@@ -57,11 +57,9 @@ Feature: The old console UI is gone and every page still works
       | request     |
       | DRA         |
       | signal      |
-      | question    |
       | task create |
       | task update |
       | trigger     |
-      | MCP         |
 
   Scenario: The intent command line is unaffected
     Given a swept project with recorded intent requirements

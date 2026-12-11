@@ -1,6 +1,6 @@
-Feature: Group binds and bind settings
-  A group bind (`bind qa = saga`) routes every slot in a built-in group to one
-  module's same-named export. A bind may carry literal env settings
+Feature: Interface binds and bind settings
+  An interface bind (`bind qa = saga`) routes every export of a module that
+  declares that interface to it. A bind may carry literal env settings
   (`bind qa = saga { env.X = "..." }`) that reach the slot's run.
 
   Background:
@@ -28,21 +28,25 @@ Feature: Group binds and bind settings
     Then slot "ask" resolves to module "other"
     And slots "await-answer, read-answer" resolve to module "saga"
 
-  Scenario: validate names the missing export of a group bind
-    Given a gbind module "partial" exporting ask only
+  Scenario: an interface bind covers only what its module exports
+    Given a gbind module "partial" declaring "qa" and exporting ask only
     And a gbind workflow containing "bind qa = partial"
     When the gbind user runs "cloche validate"
-    Then the gbind validation fails with an error naming "await-answer"
+    Then the gbind validation succeeds
+    And the gbind slots "ask" resolve to module "partial"
+    And the gbind slot "await-answer" is not found
 
   Scenario: validate rejects a group bind whose target is not a module
     Given a gbind workflow containing "bind qa = some-workflow"
     When the gbind user runs "cloche validate"
     Then the gbind validation fails with an error saying the target must be a module
 
-  Scenario Outline: group names are reserved as workflow names
-    Given a gbind workflow named "<name>"
+  Scenario Outline: a loaded module's interface name is not a workflow name
+    Given a gbind module "beads-tasks" exporting list-tasks, claim-task, close-task, release-task, create-task and update-task
+    And a gbind workflow containing "bind qa = saga" and "bind tasks = beads-tasks"
+    And a gbind workflow named "<name>"
     When the gbind user runs "cloche validate"
-    Then the gbind validation fails with an error saying "<name>" is reserved
+    Then the gbind validation fails with an error saying "<name>" names an interface
 
     Examples:
       | name  |

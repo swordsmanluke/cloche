@@ -14,7 +14,7 @@ import (
 
 func qaProject(t *testing.T, bind string) string {
 	dir := t.TempDir()
-	_, err := qaconformance.InstallStubModule(filepath.Join(dir, ".cloche", "modules"))
+	_, err := qaconformance.InstallLegacyStubModule(filepath.Join(dir, ".cloche", "modules"))
 	require.NoError(t, err)
 	if bind != "" {
 		writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), bind)
@@ -27,18 +27,6 @@ func TestRunQuestionPhase_UnboundNamesTheBind(t *testing.T) {
 	_, err := RunQuestionPhase(context.Background(), &Runner{Store: newSQLiteStore(t)}, dir, SlotAsk, map[string]string{"questions_file": "/x"})
 	require.ErrorIs(t, err, ErrNoQABind)
 	assert.Contains(t, err.Error(), "bind qa = <module>")
-	_, err = QAGuide(dir, false)
-	assert.ErrorIs(t, err, ErrNoQABind)
-}
-
-func TestQAGuide_ServesBoundModuleDocs(t *testing.T) {
-	dir := qaProject(t, "bind qa = stub\n")
-	ask, err := QAGuide(dir, false)
-	require.NoError(t, err)
-	assert.Contains(t, ask, "one concrete question")
-	judge, err := QAGuide(dir, true)
-	require.NoError(t, err)
-	assert.Contains(t, judge, "repository")
 }
 
 const qaTrueWF = `workflow ask {
@@ -83,7 +71,7 @@ workflow read-answer {
 func TestRunQuestionPhase_RunsBoundModuleSlots(t *testing.T) {
 	dir := t.TempDir()
 	mod := filepath.Join(dir, ".cloche", "modules", "qa")
-	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"qa\"\ndescription = \"t\"\nexports = [\"ask\", \"await-answer\", \"read-answer\"]\n")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"qa\"\ninterface = \"qa\"\ndescription = \"t\"\nexports = [\"ask\", \"await-answer\", \"read-answer\"]\n")
 	writeFile(t, filepath.Join(mod, "qa.cloche"), qaTrueWF)
 	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), "bind qa = qa { env.QA_PROJECT = \"p\" }\n")
 	os.Unsetenv("QA_PROJECT")
@@ -109,7 +97,7 @@ func TestRunQuestionPhase_RunsBoundModuleSlots(t *testing.T) {
 func TestRunQuestionPhase_FailedPhaseIsErrPhaseFailed(t *testing.T) {
 	dir := t.TempDir()
 	mod := filepath.Join(dir, ".cloche", "modules", "qa")
-	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"qa\"\ndescription = \"t\"\nexports = [\"read-answer\"]\n")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"qa\"\ninterface = \"qa\"\ndescription = \"t\"\nexports = [\"read-answer\"]\n")
 	writeFile(t, filepath.Join(mod, "qa.cloche"), "workflow read-answer {\n  host {}\n  contract {\n    kv: question_id\n    out: answer_path\n  }\n  step s {\n    run = \"false\"\n    results = [success, fail]\n  }\n  s:success -> done\n  s:fail -> abort\n}\n")
 	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), "bind qa = qa\n")
 	_, err := RunQuestionPhase(context.Background(), &Runner{Store: newSQLiteStore(t)}, dir, SlotReadAnswer, map[string]string{"question_id": "Q1"})

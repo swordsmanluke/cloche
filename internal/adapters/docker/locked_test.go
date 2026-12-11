@@ -2,11 +2,13 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -155,10 +157,10 @@ func TestDRADockerfile_NoBuildTools(t *testing.T) {
 	// Only the final stage ships; the stages before the last FROM are builders.
 	text := string(data)
 	final := text[strings.LastIndex(text, "\nFROM "):]
-	for _, banned := range []string{" golang", "gcc", "build-essential", " make", " git ", "/usr/local/go", " gh ", " bd ", "openssh", "id_ed25519", "gh_token"} {
+	for _, banned := range []string{" golang", "gcc", "build-essential", " make", "/usr/local/go", " gh ", " bd ", "openssh", "id_ed25519", "gh_token"} {
 		assert.NotContains(t, final, banned, "final DRA image stage must not include %q", banned)
 	}
-	for _, want := range []string{"cloche-agent", "/cloche ", "claude-code"} {
+	for _, want := range []string{"cloche-agent", "/cloche ", "claude-code", "ca-certificates git "} {
 		assert.Contains(t, final, want)
 	}
 	assert.NotContains(t, strings.ToLower(text), "saga", "the DRA image ships no saga binary")
@@ -174,13 +176,13 @@ func draImageOrSkip(t *testing.T) {
 
 func TestDRAImage_HasNoBuildTools(t *testing.T) {
 	draImageOrSkip(t)
-	for _, tool := range []string{"go", "gcc", "cc", "make", "git", "bd", "gh"} {
+	for _, tool := range []string{"go", "gcc", "cc", "make", "bd", "gh"} {
 		out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v "+tool).CombinedOutput()
 		assert.Error(t, err, "%s must not be in the DRA image (found: %s)", tool, out)
 	}
 	out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v saga").CombinedOutput()
 	assert.Error(t, err, "saga must not be in the DRA image (found: %s)", out)
-	for _, tool := range []string{"cloche-agent", "cloche", "clo", "claude"} {
+	for _, tool := range []string{"cloche-agent", "cloche", "clo", "claude", "git"} {
 		out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v "+tool).CombinedOutput()
 		assert.NoError(t, err, "%s must be in the DRA image: %s", tool, out)
 	}
@@ -190,23 +192,55 @@ func TestLockedContainer_ProjectWriteFails(t *testing.T) {
 	draImageOrSkip(t)
 	proj := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "CLAUDE.md"), []byte("x"), 0o644))
+	// A container is seeded from a committed base (CLOCHE-A236), so the
+	// locked workspace holds a .git as well as the project files.
+	git(t, proj, "init", "-q", "-b", "master")
+	git(t, proj, "add", "-A")
+	git(t, proj, "commit", "-q", "-m", "base")
+	seed := &ports.PushSeed{RepoDir: proj, BaseSHA: git(t, proj, "rev-parse", "HEAD"), Branch: "master"}
+
 	rt, err := NewRuntime()
 	require.NoError(t, err)
 	ctx := context.Background()
-	run := func(id string, cmd ...string) int {
+	locked := &ports.LockedConfig{WritablePaths: []string{"notes.md"}}
+	// The run ID names the container, and the features suite runs this test
+	// too, possibly at the same time.
+	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
+	// run runs cmd as the agent user in a fresh locked container, passes the
+	// stopped container to after (if any) and returns the exit code.
+	run := func(id string, after func(cid string), cmd ...string) int {
 		cid, err := rt.Start(ctx, ports.ContainerConfig{
-			Image: DRAImage, RunID: id, ProjectDir: proj, Cmd: cmd,
-			Locked: &ports.LockedConfig{WritablePaths: []string{"notes.md"}},
+			Image: DRAImage, RunID: id + suffix, ProjectDir: proj, SeedPush: seed, Cmd: cmd, Locked: locked,
 		})
 		require.NoError(t, err)
 		defer rt.Remove(ctx, cid)
 		code, err := rt.Wait(ctx, cid)
 		require.NoError(t, err)
+		require.NotEqual(t, lockdownFailedExitCode, code, "lock-down failed")
+		if after != nil {
+			after(cid)
+		}
 		return code
 	}
-	assert.NotEqual(t, 0, run("lock-w1", "touch", "/workspace/CLAUDE.md"), "project file write must fail")
-	assert.NotEqual(t, 0, run("lock-w2", "touch", "/workspace/new-file"), "new project file must fail")
-	assert.Equal(t, 0, run("lock-w3", "touch", "/workspace/notes.md"), "notes.md is writable")
+	// The refusals below mean something only if the files are there.
+	assert.Equal(t, 0, run("lock-w0", nil, "test", "-f", "/workspace/CLAUDE.md", "-a", "-f", "/workspace/.git/HEAD"),
+		"the workspace is seeded, .git included")
+	assert.NotEqual(t, 0, run("lock-w1", nil, "touch", "/workspace/CLAUDE.md"), "project file write must fail")
+	assert.NotEqual(t, 0, run("lock-w2", nil, "touch", "/workspace/new-file"), "new project file must fail")
+	assert.NotEqual(t, 0, run("lock-g1", nil, "touch", "/workspace/.git/config"), ".git file write must fail")
+	assert.NotEqual(t, 0, run("lock-g2", nil, "touch", "/workspace/.git/new-file"), "new file in .git must fail")
+	assert.NotEqual(t, 0, run("lock-g3", nil, "touch", "/workspace/.git/objects/new-file"), "new git object must fail")
+	assert.NotEqual(t, 0, run("lock-g4", nil, "mv", "/workspace/.git", "/workspace/.git-moved"), "replacing .git must fail")
+
+	writeBack := func(cid string) {
+		sess := &ContainerSession{ContainerID: cid, hostProjectDir: proj, locked: locked}
+		require.NoError(t, copyWritableOut(ctx, rt, sess))
+	}
+	// Cmd is joined into the wrapper's shell script, hence the quotes.
+	assert.Equal(t, 0, run("lock-w3", writeBack, "sh", "-c", "'echo remembered > /workspace/notes.md'"), "notes.md is writable")
+	got, err := os.ReadFile(filepath.Join(proj, "notes.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "remembered\n", string(got), "notes.md is written back to the host")
 }
 
 // fakeDockerLog installs a fake docker that logs argv and reports an egress

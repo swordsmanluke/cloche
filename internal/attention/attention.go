@@ -20,8 +20,6 @@ import (
 type Kind string
 
 const (
-	// KindParked marks a run parked awaiting a reply on a help thread.
-	KindParked Kind = "parked"
 	// KindStaleClaim marks a task the tracker still shows in-progress with
 	// no pending/running run claiming it.
 	KindStaleClaim Kind = "stale-claim"
@@ -43,14 +41,13 @@ const (
 
 // Item is one entry in the "Needs you" set.
 type Item struct {
-	Kind          Kind      `json:"kind"`
-	ProjectDir    string    `json:"project_dir"`
-	TaskID        string    `json:"task_id,omitempty"`
-	RunID         string    `json:"run_id,omitempty"`
-	Reason        string    `json:"reason"`
-	Since         time.Time `json:"since"`
-	Actions       []string  `json:"actions,omitempty"`
-	ThreadAddress string    `json:"thread_address,omitempty"` // set for KindParked
+	Kind       Kind      `json:"kind"`
+	ProjectDir string    `json:"project_dir"`
+	TaskID     string    `json:"task_id,omitempty"`
+	RunID      string    `json:"run_id,omitempty"`
+	Reason     string    `json:"reason"`
+	Since      time.Time `json:"since"`
+	Actions    []string  `json:"actions,omitempty"`
 	// Key stably identifies the item across recomputations, independent of
 	// RunID (which changes as new attempts run) — used to mute a
 	// KindBuiltinFailures item (see Mute) and to correlate an action taken
@@ -88,11 +85,9 @@ func DefaultConfig() Config {
 type TaskLister func(ctx context.Context, projectDir string) ([]host.Task, error)
 
 // Deps bundles the dependencies Compute needs. RunStore is required; the
-// rest are optional and simply produce fewer kinds when absent (e.g. a
-// project with no HelpStore never reports KindParked).
+// rest are optional and simply produce fewer kinds when absent.
 type Deps struct {
 	RunStore  ports.RunStore
-	HelpStore ports.HelpStore
 	PollStore ports.PollStore
 	TaskStore ports.TaskStore
 	Tasks     TaskLister
@@ -146,7 +141,6 @@ func Compute(ctx context.Context, deps Deps, projectDir string) ([]Item, error) 
 	}
 
 	var items []Item
-	items = append(items, computeParked(ctx, deps, projectDir, runs, nowT)...)
 	items = append(items, computeStaleClaims(projectDir, runs, trackerTasks, nowT)...)
 	items = append(items, computeRepeatFailures(projectDir, runs, trackerTasks, cfg.RepeatFailureThreshold, nowT)...)
 	items = append(items, computeLongPolls(ctx, deps, projectDir, runs, nowT)...)
@@ -154,48 +148,6 @@ func Compute(ctx context.Context, deps Deps, projectDir string) ([]Item, error) 
 
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Since.Before(items[j].Since) })
 	return items, nil
-}
-
-// computeParked finds runs parked awaiting a help-thread reply. Only runs
-// parked via the help-channel mechanism qualify (ParkedThreadID set); an
-// operator `cloche loop quiesce` leaves it empty and is not "needs you".
-func computeParked(ctx context.Context, deps Deps, projectDir string, runs []*domain.Run, now time.Time) []Item {
-	var items []Item
-	for _, r := range runs {
-		if r.State != domain.RunStateParked || r.ParkedThreadID == "" {
-			continue
-		}
-		since := now
-		address := ""
-		if deps.HelpStore != nil {
-			if thread, _, err := deps.HelpStore.GetThread(ctx, r.ParkedThreadID); err == nil && thread != nil {
-				address = thread.Address()
-				if !thread.UpdatedAt.IsZero() {
-					since = thread.UpdatedAt
-				}
-			}
-		}
-		title := r.ParkedTitle
-		if title == "" {
-			title = "a question"
-		}
-		reason := fmt.Sprintf("run parked awaiting a reply to %q", title)
-		if address != "" {
-			reason = fmt.Sprintf("run parked awaiting a reply on %s (%q)", address, title)
-		}
-		items = append(items, Item{
-			Kind:          KindParked,
-			ProjectDir:    projectDir,
-			TaskID:        r.TaskID,
-			RunID:         r.ID,
-			Reason:        reason,
-			Since:         since,
-			Actions:       []string{"reply", "resume"},
-			ThreadAddress: address,
-			Key:           string(KindParked) + ":" + r.ID,
-		})
-	}
-	return items
 }
 
 // computeStaleClaims finds tasks the tracker shows in-progress with no

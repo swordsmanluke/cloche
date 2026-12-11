@@ -1,5 +1,6 @@
 name        = "saga"
-description = "qa backend over Saga: ask, check and read answers as Saga questions and rulings"
-exports     = ["ask", "await-answer", "read-answer"]
+description = "qa backend over Saga: ask a person and wait, or ask, check and read answers later"
+interface   = "qa"
+exports     = ["ask", "ask-async", "await-answer", "read-answer"]
 requires    = ["saga", "jq"]
 credentials = []

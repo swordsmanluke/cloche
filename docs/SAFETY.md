@@ -187,16 +187,17 @@ nothing it matches is ever copied back.
 containers. Other environment variables must be explicitly passed via `CLOCHE_EXTRA_ENV`.
 Only pass what the agent needs.
 
-**Claude credentials.** Cloche copies `~/.claude/.credentials.json` into containers for
-agent authentication. Autonomous runs also receive a `settings.json` reduced to its
-auth/env keys (`env`, `apiKeyHelper`, `forceLoginMethod`, `forceLoginOrgUUID`,
-`awsAuthRefresh`, `awsCredentialExport`, `otelHeadersHelper`); host hooks, permissions,
-model and plugin settings are not forwarded. Interactive containers get the full
-`settings.json`, `settings.local.json` and `~/.claude.json`. Files are copied (not
-mounted) so concurrent runs do not conflict. Be aware that these files are present in
-the container filesystem during the run.
+**Claude credentials.** Cloche copies nothing from the host's `~/.claude` into containers.
+Claude Code authenticates with a long-lived OAuth token (`claude setup-token`) that the
+image carries, baked from `.cloche/credentials/claude.env` like an SSH key or `gh` token
+(see [agent-setup-claude.md](agent-setup-claude.md)). That is the one deliberate
+exception to the rule below: keep such images local, never push or share them, and keep
+`claude.env` mode 600 and gitignored. The agent runs with the token in its environment, so
+a prompt-injected agent can read and exfiltrate it: scope the network (`locked` containers)
+and revoke the token if a run is compromised. Host hooks, permissions, model and plugin
+settings are never forwarded.
 
-**Do not bake secrets into Docker images.** Use environment variables or runtime
+**Do not bake secrets into Docker images** you share or publish (local-only credential images, such as the Claude token above, are the exception). Use environment variables or runtime
 injection rather than embedding API keys, tokens, or passwords in your Dockerfile or
 `.cloche/overrides/`.
 
@@ -213,7 +214,7 @@ ENV DATABASE_URL=postgres://...
 The dashboard's HTTP listener has no authentication of its own: anyone who can reach
 the port can stop, delete and start runs. Bind it to loopback (`http = "127.0.0.1:8080"`)
 unless you trust the network. The exceptions carry their own credential: signals and
-`tasks/create|update` (below), `/mcp` (per run) and the DRA API (per wake-up).
+`tasks/create|update` (below) and the DRA API (per wake-up).
 
 `POST /api/projects/{name}/signals` requires a per-project bearer token. A signal can create a
 tracker task, and a task spends budget, so anyone who can post one can direct your spend
@@ -268,8 +269,10 @@ contribution.
 A DRA (Domain Responsible Agent) is a long-lived agent, the riskiest kind, so its wake-up
 runs under tighter limits than a workflow run (see `docs/dras.md`):
 
-- **Its own image** (`cloche-dra`): `cloche-agent`, `cloche`, `clo` and the model
-  CLI; questions go through `cloche questions ask|await|read`. No compilers, `make`, `git`, tracker CLI, push credentials or tracker data.
+- **Its own image** (`cloche-dra`): `cloche-agent`, `cloche`, `clo`, the model
+  CLI and `git` (for the workspace seed only); it asks questions through the wake-up's
+  [`ask` step](dras.md#asking), which runs the project's `ask` workflow on the host. No
+  compilers, `make`, tracker CLI, push credentials or tracker data.
 - **Read-only project.** Everything under `/workspace` is root-owned and not writable by
   the agent user, except the DRA's own `notes.md` (copied in at start, back out at end).
   Symlinks are locked as links (the link becomes root-owned); their targets are never

@@ -27,6 +27,12 @@ import (
 // Executor implements engine.StepExecutor for host workflow steps (scripts and
 // local agents). Workflow_name step dispatch is handled by the DaemonExecutor.
 type Executor struct {
+	// Silent holds step inputs in memory (see SilentInputs) instead of
+	// writing them: a silent run leaves no rows unless it fails.
+	Silent       bool
+	silentMu     sync.Mutex
+	silentInputs []*domain.StepInput
+
 	ProjectDir        string
 	MainDir           string // main branch worktree dir; scripts execute from here
 	Store             ports.RunStore
@@ -271,9 +277,9 @@ func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string
 	}
 
 	// Append output to file, preserving history across loop iterations.
-	if mkErr := os.MkdirAll(e.OutputDir, 0755); mkErr == nil {
-		appendStepLog(e.stepOutputFile(step.Name), cleanOutput)
-		writeLatestOutput(e.stepOutputFile(step.Name), cleanOutput)
+	if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+		appendStepLog(e.stepOutputFile(ctx, step.Name), cleanOutput)
+		writeLatestOutput(e.stepOutputFile(ctx, step.Name), cleanOutput)
 	}
 
 	if err != nil {
@@ -309,6 +315,8 @@ const skipTimeout = 90 * time.Second
 func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd string) (string, bool) {
 	skipCtx, cancel := context.WithTimeout(ctx, skipTimeout)
 	defer cancel()
+	// A poll step's skip script is script time like any other.
+	defer engine.CountWork(ctx)()
 
 	cmd := exec.CommandContext(skipCtx, "sh", "-c", skipCmd)
 	cmd.Dir = e.scriptDir()
@@ -342,8 +350,8 @@ func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd
 	markerResult, cleanOutput, found := protocol.ExtractResult(output)
 
 	// Capture skip output to step.<name>.skip.log regardless of outcome.
-	if mkErr := os.MkdirAll(e.OutputDir, 0755); mkErr == nil {
-		appendStepLog(e.skipOutputFile(step.Name), cleanOutput)
+	if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+		appendStepLog(e.skipOutputFile(ctx, step.Name), cleanOutput)
 	}
 
 	if err != nil {
@@ -359,9 +367,16 @@ func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd
 	return wire, true
 }
 
+// stepDir is where the running workflow's step logs go: OutputDir, nested one
+// directory per calling step, so same-named steps of different calls never
+// share a file.
+func (e *Executor) stepDir(ctx context.Context) string {
+	return filepath.Join(append([]string{e.OutputDir}, engine.CallPath(ctx)...)...)
+}
+
 // skipOutputFile returns the path for a step's skip script output file.
-func (e *Executor) skipOutputFile(stepName string) string {
-	return filepath.Join(e.OutputDir, stepName+".skip.log")
+func (e *Executor) skipOutputFile(ctx context.Context, stepName string) string {
+	return filepath.Join(e.stepDir(ctx), stepName+".skip.log")
 }
 
 // hostKVReader adapts a RunStore into the prompt.KVReader port, bound to a
@@ -423,7 +438,7 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	// .cloche/output default is never safe: same-named steps of concurrent
 	// runs would append to one file and contaminate each other's logs and
 	// {previous_output} prompts (cloche-1or8).
-	adapter.OutputDir = e.OutputDir
+	adapter.OutputDir = e.stepDir(ctx)
 
 	// Wire the real KVReader so {{ $var }} directives can resolve KV-store values.
 	if e.Store != nil && e.TaskID != "" {
@@ -454,7 +469,7 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	adapter.ExtraEnv = agentEnv
 
 	// Resume mode: if this is the step being resumed, use conversation resume
-	if e.ResumeStep == step.Name {
+	if e.ResumeStep == engine.StepID(ctx, step.Name) {
 		adapter.ResumeConversation = true
 	}
 
@@ -466,7 +481,7 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	var promptContent string
 	promptSource := step.Config["prompt_step"]
 	if promptSource != "" {
-		if data, err := os.ReadFile(e.prevOutputFile(promptSource)); err == nil {
+		if data, err := os.ReadFile(e.prevOutputFile(ctx, promptSource)); err == nil {
 			promptContent = prompt.CondensePrevOutput(data)
 		}
 	} else if prev := e.findPrevOutput(ctx, step); prev != "" {
@@ -591,20 +606,20 @@ func (e *Executor) recordPromptRevisionKV(ctx context.Context, step *domain.Step
 }
 
 // stepOutputFile returns the path for a step's output file.
-func (e *Executor) stepOutputFile(stepName string) string {
-	return filepath.Join(e.OutputDir, stepName+".log")
+func (e *Executor) stepOutputFile(ctx context.Context, stepName string) string {
+	return filepath.Join(e.stepDir(ctx), stepName+".log")
 }
 
 // prevOutputFile is the file holding what stepName produced last, for a
 // following step: the script/poll step's latest-invocation file when it has
 // one (see writeLatestOutput), else its step log. An agent step's log needs
 // no such file: CondensePrevOutput already keeps only its final result.
-func (e *Executor) prevOutputFile(stepName string) string {
-	latest := e.stepOutputFile(stepName) + latestSuffix
+func (e *Executor) prevOutputFile(ctx context.Context, stepName string) string {
+	latest := e.stepOutputFile(ctx, stepName) + latestSuffix
 	if _, err := os.Stat(latest); err == nil {
 		return latest
 	}
-	return e.stepOutputFile(stepName)
+	return e.stepOutputFile(ctx, stepName)
 }
 
 // latestSuffix names the file next to a step log that holds only the step's
@@ -650,7 +665,7 @@ func isCodexCommand(commands []string) bool {
 func (e *Executor) findPrevOutput(ctx context.Context, step *domain.Step) string {
 	// Explicit prompt_step config takes priority
 	if ps := step.Config["prompt_step"]; ps != "" {
-		path := e.prevOutputFile(ps)
+		path := e.prevOutputFile(ctx, ps)
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
@@ -663,7 +678,7 @@ func (e *Executor) findPrevOutput(ctx context.Context, step *domain.Step) string
 	}
 	for _, w := range wires {
 		if w.To == step.Name {
-			path := e.prevOutputFile(w.From)
+			path := e.prevOutputFile(ctx, w.From)
 			if _, err := os.Stat(path); err == nil {
 				return path
 			}
@@ -689,6 +704,10 @@ func (e *Executor) executePollStep(ctx context.Context, step *domain.Step) (stri
 	}
 	e.recordStepInput(ctx, step.Name, domain.StepInputPoll, stepinput.Poll(intervalStr, step.Config["poll"]))
 
+	// Waiting here does not count against enclosing workflow_name steps.
+	// Deferred first, so it also covers reacquiring a concurrency slot.
+	defer engine.PauseClocks(ctx)()
+
 	// Mark the run as waiting so cloche list/status surfaces it distinctly.
 	if e.Store != nil && e.HostRunID != "" {
 		if run, getErr := e.Store.GetRun(ctx, e.HostRunID); getErr == nil {
@@ -710,39 +729,52 @@ func (e *Executor) executePollStep(ctx context.Context, step *domain.Step) (stri
 		}()
 	}
 
+	// The poll session and its record are keyed by call path, so two calls
+	// in one run (or an inner step named like a caller's) wait separately.
+	key := engine.StepID(ctx, step.Name)
+
 	// Record poll state in PollStore for observability.
 	if e.PollStore != nil && e.HostRunID != "" {
-		_ = e.PollStore.UpsertPoll(ctx, &ports.PollRecord{
+		// The record is only for observability: failing to keep it is logged,
+		// not a step failure.
+		if err := e.PollStore.UpsertPoll(ctx, &ports.PollRecord{
 			RunID:      e.HostRunID,
-			StepName:   step.Name,
+			StepName:   key,
 			StartedAt:  time.Now(),
 			LastPollAt: time.Now(),
-		})
+		}); err != nil {
+			log.Printf("host executor: recording poll of step %s: %v", key, err)
+		}
+		defer func() {
+			if err := e.PollStore.DeletePoll(context.Background(), e.HostRunID, key); err != nil {
+				log.Printf("host executor: removing poll record of step %s: %v", key, err)
+			}
+		}()
 	}
 
+	// An invocation may run on a context of the coordinator's own, so carry
+	// the step's module env (CLOCHE_MODULE_DIR, bind and `with` settings) and
+	// call path over.
+	callEnv := module.EnvFromContext(ctx)
 	invokeFn := func(invCtx context.Context) (string, error) {
-		return e.runPollScript(invCtx, step)
+		return e.runPollScript(module.WithEnv(engine.CarryCallPath(invCtx, ctx), callEnv), step)
 	}
 
 	if e.PollCoord != nil {
-		// Loop-driven mode: register session and block until the loop delivers
-		// a decision via DrivePolls. The executor goroutine parks here; the
-		// orchestration loop owns all poll timing.
-		resultCh := e.PollCoord.Register(e.HostRunID, step.Name, invokeFn, interval)
-		defer e.PollCoord.Unregister(e.HostRunID, step.Name)
-		defer func() {
-			if e.PollStore != nil && e.HostRunID != "" {
-				_ = e.PollStore.DeletePoll(context.Background(), e.HostRunID, step.Name)
-			}
-		}()
+		// Loop-driven mode: register session and block until the coordinator
+		// delivers a decision. The coordinator times the polls itself, so
+		// the wait finishes even if the orchestration loop is stopped.
+		e.PollCoord.useStore(e.PollStore)
+		resultCh := e.PollCoord.Register(e.HostRunID, key, invokeFn, interval)
+		defer e.PollCoord.Unregister(e.HostRunID, key)
 
 		// Give up this run's concurrency slot for the duration of the poll —
 		// the orchestration loop can use it for other work while this run
 		// waits — and reacquire one (ahead of brand-new task launches) once a
 		// decision is ready, before the session/poll record are cleaned up
 		// above and the workflow continues.
-		e.PollCoord.ReleaseSlot(e.ProjectDir)
-		defer e.PollCoord.ReacquireSlot(e.ProjectDir, e.HostRunID, step.Name)
+		loop := e.PollCoord.ReleaseSlot(e.ProjectDir)
+		defer e.PollCoord.ReacquireSlot(e.ProjectDir, e.HostRunID, key, loop)
 
 		select {
 		case result := <-resultCh:
@@ -753,8 +785,15 @@ func (e *Executor) executePollStep(ctx context.Context, step *domain.Step) (stri
 	}
 
 	// Standalone mode (no coordinator): self-contained polling loop.
-	// Used when no orchestration loop is configured (e.g. executor unit tests).
-	return e.executePollStepStandalone(ctx, step, interval, invokeFn)
+	// Used when no orchestration loop is configured (e.g. a direct or
+	// resumed run).
+	return e.executePollStepStandalone(ctx, step, interval, func(invCtx context.Context) (string, error) {
+		result, err := invokeFn(invCtx)
+		if err == nil && result == "" && e.PollStore != nil && e.HostRunID != "" {
+			recordPoll(e.PollStore, e.HostRunID, key, time.Now())
+		}
+		return result, err
+	})
 }
 
 // executePollStepStandalone is the self-contained polling loop used when no
@@ -875,15 +914,16 @@ func (e *Executor) runPollScript(ctx context.Context, step *domain.Step) (string
 	if len(e.ExtraEnv) > 0 {
 		cmd.Env = append(cmd.Env, e.ExtraEnv...)
 	}
+	cmd.Env = append(cmd.Env, module.EnvList(module.EnvFromContext(ctx))...)
 
 	output, err := cmd.CombinedOutput()
 
 	markerResult, cleanOutput, found := protocol.ExtractResult(output)
 
 	// Append output to file, preserving history across poll invocations.
-	if mkErr := os.MkdirAll(e.OutputDir, 0755); mkErr == nil {
-		appendStepLog(e.stepOutputFile(step.Name), cleanOutput)
-		writeLatestOutput(e.stepOutputFile(step.Name), cleanOutput)
+	if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+		appendStepLog(e.stepOutputFile(ctx, step.Name), cleanOutput)
+		writeLatestOutput(e.stepOutputFile(ctx, step.Name), cleanOutput)
 	}
 
 	if err != nil {
@@ -930,10 +970,24 @@ func (e *Executor) recordStepInput(ctx context.Context, stepName string, kind do
 	if !ok || e.HostRunID == "" {
 		return
 	}
+	stepName = engine.StepID(ctx, stepName)
 	in := &domain.StepInput{RunID: e.HostRunID, StepName: stepName, Kind: kind, Content: content}
+	if e.Silent {
+		e.silentMu.Lock()
+		e.silentInputs = append(e.silentInputs, in)
+		e.silentMu.Unlock()
+		return
+	}
 	if err := sis.SaveStepInput(ctx, in); err != nil {
 		log.Printf("host executor: recording %s input for step %s: %v", kind, stepName, err)
 	}
+}
+
+// SilentInputs returns the step inputs held back while Silent.
+func (e *Executor) SilentInputs() []*domain.StepInput {
+	e.silentMu.Lock()
+	defer e.silentMu.Unlock()
+	return append([]*domain.StepInput(nil), e.silentInputs...)
 }
 
 // kvKeys lists the KV keys a script step of this run could `cloche get`, for

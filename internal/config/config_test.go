@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -242,7 +244,9 @@ scan_after_tasks = false
 	assert.False(t, cfg.Intent.ScanAfterTasks)
 }
 
-func TestLoadHelpChannelConfig(t *testing.T) {
+// A leftover [help] section is ignored (with a logged warning), not applied:
+// no channel integration is configured from it.
+func TestLoadHelpSectionIsIgnored(t *testing.T) {
 	dir := t.TempDir()
 	clocheDir := filepath.Join(dir, ".cloche")
 	os.MkdirAll(clocheDir, 0755)
@@ -253,36 +257,18 @@ park_after = "10m"
 retention  = "48h"
 
 [[help.channel]]
-type          = "slack"
-channel       = "#cloche"
-token_env     = "SLACK_BOT_TOKEN"
-app_token_env = "SLACK_APP_TOKEN"
-
-[help.channel.channel_map]
-mazd = "#mazd-cloche"
+type = "slack"
+channel = "#cloche"
 `), 0644)
 
-	cfg, err := Load(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "10m", cfg.Help.ParkAfter)
-	assert.Equal(t, "48h", cfg.Help.Retention)
-	require.Len(t, cfg.Help.Channels, 1)
-	ch := cfg.Help.Channels[0]
-	assert.Equal(t, "slack", ch.Type)
-	assert.Equal(t, "#cloche", ch.Channel)
-	assert.Equal(t, "SLACK_BOT_TOKEN", ch.TokenEnv)
-	assert.Equal(t, "SLACK_APP_TOKEN", ch.AppTokenEnv)
-	assert.Equal(t, map[string]string{"mazd": "#mazd-cloche"}, ch.ChannelMap)
-}
-
-func TestLoadHelpChannelConfigDefaults(t *testing.T) {
-	dir := t.TempDir()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
 
 	cfg, err := Load(dir)
 	require.NoError(t, err)
-	assert.Equal(t, "5m", cfg.Help.ParkAfter)
-	assert.Equal(t, "720h", cfg.Help.Retention)
-	assert.Empty(t, cfg.Help.Channels)
+	assert.Equal(t, defaults(), *cfg)
+	assert.Contains(t, logged.String(), "[help] section is no longer supported")
 }
 
 func TestLoadMergedProjectOverridesGlobal(t *testing.T) {
@@ -479,17 +465,4 @@ func TestDRAHeartbeatInterval(t *testing.T) {
 	if err != nil || cfg.DRAs.HeartbeatInterval() != 4*time.Hour {
 		t.Errorf("default: %v %v", cfg, err)
 	}
-}
-
-func TestQuestionsJudgeConfig(t *testing.T) {
-	dir := t.TempDir()
-	cfg, err := Load(dir)
-	require.NoError(t, err)
-	assert.True(t, cfg.Questions.Judge, "judge defaults to true")
-
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"), []byte("[questions]\njudge = false\n"), 0o644))
-	cfg, err = Load(dir)
-	require.NoError(t, err)
-	assert.False(t, cfg.Questions.Judge)
 }

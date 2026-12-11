@@ -18,8 +18,8 @@ import (
 // presents the credential minted for its wake-up (draauth), which names its
 // run, project and domain. With it a DRA may list its project's tasks and
 // runs, read a run's status and output, create a task (always labelled with
-// the DRA's domain), update or close a task that carries that label, ask,
-// await and read questions, and register, list and cancel its own waits.
+// the DRA's domain), update or close a task that carries that label, and register, list and
+// cancel its own waits.
 // The rest of the dashboard has no auth yet (a later story), so this limits a
 // DRA that uses the CLI it is given, not one that calls other routes directly.
 //
@@ -42,9 +42,6 @@ var draRoutePatterns = []string{
 	"POST /api/dra/waits",
 	"GET /api/dra/waits",
 	"POST /api/dra/waits/cancel",
-	"POST /api/dra/questions/ask",
-	"POST /api/dra/questions/await",
-	"POST /api/dra/questions/read",
 }
 
 // WithDRAAccess enables the DRA API. secret is the daemon secret DRA
@@ -65,9 +62,6 @@ func (h *Handler) registerDRARoutes() {
 		"POST /api/dra/waits":                        h.draRegisterWait,
 		"GET /api/dra/waits":                         h.draListWaits,
 		"POST /api/dra/waits/cancel":                 h.draCancelWait,
-		"POST /api/dra/questions/ask":                h.draQuestions(h.questionsAsk),
-		"POST /api/dra/questions/await":              h.draQuestions(h.questionsAwait),
-		"POST /api/dra/questions/read":               h.draQuestions(h.questionsRead),
 	}
 	for _, p := range draRoutePatterns {
 		h.route(p, handlers[p])
@@ -409,4 +403,13 @@ func (h *Handler) draCloseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONStatus(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func bearerToken(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return ""
+	}
+	return strings.TrimPrefix(auth, prefix)
 }

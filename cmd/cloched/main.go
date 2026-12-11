@@ -22,7 +22,6 @@ import (
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
-	helpslack "github.com/swordsmanluke/cloche/internal/adapters/help/slack"
 	"github.com/swordsmanluke/cloche/internal/adapters/local"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
@@ -30,7 +29,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/dra"
-	"github.com/swordsmanluke/cloche/internal/help"
 	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -89,6 +87,16 @@ func main() {
 	} else if len(staleRuns) > 0 {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale run(s) as failed\n", len(staleRuns))
 	}
+	// A run parked on a help thread by an older version cannot be resumed (the
+	// help channel is gone): fail it, telling the user to use an ask step.
+	// Its task claim is released with the stale runs' below. The stored
+	// threads themselves are left in the database, unread.
+	if threadRuns, err := store.FailThreadParkedRuns(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to fail runs parked on a help thread: %v\n", err)
+	} else if len(threadRuns) > 0 {
+		fmt.Fprintf(os.Stderr, "startup: failed %d run(s) parked on a help thread (%s)\n", len(threadRuns), sqlite.ThreadParkedFailure)
+		staleRuns = append(staleRuns, threadRuns...)
+	}
 	// A DRA wake interrupted by the restart never recorded its outcome in the
 	// project's session file; settle it from the (now failed) run.
 	if n, err := dra.SettleInterruptedWakes(context.Background(), store); err != nil {
@@ -119,6 +127,10 @@ func main() {
 	ledgerBackfillCtx, ledgerBackfillCancel := context.WithCancel(context.Background())
 	defer ledgerBackfillCancel()
 	go store.RunLedgerPromptRevisionBackfill(ledgerBackfillCtx, 0)
+
+	// One-off: drop the list-tasks poll history written before polls became
+	// silent, then vacuum. Background and batched so startup is not blocked.
+	go store.RunPurgeListTasksRuns(ledgerBackfillCtx)
 
 	runtime, err := initRuntime(globalCfg)
 	if err != nil {
@@ -155,21 +167,6 @@ func main() {
 	containerPool.SetStartTimingsRecorder(store)
 	srv.SetContainerPool(containerPool)
 
-	// Set up the help channel router (AskHelp/ListThreads/GetThread/ReplyThread).
-	// The CLI channel (`cloche threads`) is always available and needs no
-	// setup here; configured integrations (e.g. Slack) fan out in addition.
-	parkAfter := parseDurationOr(globalCfg.Help.ParkAfter, help.DefaultParkAfter)
-	retention := parseDurationOr(globalCfg.Help.Retention, help.DefaultRetention)
-	helpChannels := initHelpChannels(globalCfg, store)
-	helpRouter := help.NewRouter(store, parkAfter, helpChannels...)
-	helpRouter.SetParkFunc(srv.ParkRunForHelp)
-	helpRouter.SetOnThreadChanged(func(runID string) {
-		if run, err := store.GetRun(context.Background(), runID); err == nil && run != nil {
-			srv.TriggerAttentionRefresh(run.ProjectDir)
-		}
-	})
-	srv.SetHelpRouter(helpRouter)
-
 	// Daily budget cap (global [budget] config). Disabled unless
 	// usage_percent_per_day is set.
 	budgetCtx, budgetCancel := context.WithCancel(context.Background())
@@ -188,7 +185,7 @@ func main() {
 	// Start the background attention cache (see internal/attention.Cache):
 	// answers /api/projects, GET .../attention, the occupancy summary, and
 	// the GetAttention RPC from a per-project cache refreshed on a timer
-	// (plus immediately after a run completes or a help thread changes)
+	// (plus immediately after a run completes)
 	// instead of running each project's list-tasks workflow on every request.
 	attentionInterval := parseDurationOr(globalCfg.Attention.RefreshInterval, attention.DefaultRefreshInterval)
 	attentionParallel := globalCfg.Attention.MaxParallelRefresh
@@ -197,26 +194,12 @@ func main() {
 	srv.StartAttentionCache(attentionCtx, attentionInterval, attentionParallel)
 	srv.ResumeDRAWaits()
 
-	// Run each configured HelpChannel's Socket/event loop for the daemon's
-	// lifetime. A channel that fails to connect (bad token, network down)
-	// only logs — the CLI channel keeps working regardless.
-	helpChannelsCtx, helpChannelsCancel := context.WithCancel(context.Background())
-	defer helpChannelsCancel()
-	for _, ch := range helpChannels {
-		go func(c ports.HelpChannel) {
-			if err := c.Start(helpChannelsCtx, helpRouter); err != nil && helpChannelsCtx.Err() == nil {
-				fmt.Fprintf(os.Stderr, "help channel %s stopped: %v\n", c.Name(), err)
-			}
-		}(ch)
-	}
-
-	// Mint the daemon-lifetime secret used to authenticate the ask_user MCP
-	// tool (see internal/mcpauth). Only docker containers get the resulting
-	// CLOCHE_MCP_URL/CLOCHE_MCP_TOKEN env vars; the web dashboard must also be
-	// enabled (CLOCHE_HTTP) for /mcp to actually be reachable.
+	// Mint the daemon-lifetime secret that signs DRA wake-up credentials.
+	// Only docker containers get them; the web dashboard must also be enabled
+	// (CLOCHE_HTTP) for the DRA API to be reachable.
 	mcpSecret := make([]byte, 32)
 	if _, err := rand.Read(mcpSecret); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to generate MCP secret, ask_user tool disabled: %v\n", err)
+		fmt.Fprintf(os.Stderr, "warning: failed to generate secret, DRA access disabled: %v\n", err)
 		mcpSecret = nil
 	}
 	if dockerRuntime, ok := runtime.(*docker.Runtime); ok && mcpSecret != nil {
@@ -255,7 +238,7 @@ func main() {
 	if httpAddr := envOrConfig("CLOCHE_HTTP", globalCfg.Daemon.HTTP, ""); httpAddr != "" {
 		// Ensure docker.Runtime sees the resolved address even when it only
 		// came from the config file, since it reads CLOCHE_HTTP directly to
-		// build each container's CLOCHE_MCP_URL.
+		// build each DRA container's CLOCHE_DRA_URL.
 		os.Setenv("CLOCHE_HTTP", httpAddr)
 
 		signalDispatcher := &clochesignal.Dispatcher{
@@ -270,7 +253,6 @@ func main() {
 			web.WithLogStore(store),
 			web.WithLogBroadcaster(broadcaster),
 			web.WithTaskProvider(srv),
-			web.WithJudgeLauncher(srv.JudgeLauncher(webCtx)),
 			web.WithTaskStore(store),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
@@ -297,41 +279,8 @@ func main() {
 				_, err := srv.StopRun(ctx, &pb.StopRunRequest{TaskId: taskID})
 				return err
 			}),
-			web.WithGetThreadFunc(func(ctx context.Context, address string) (web.ThreadSummary, []web.ThreadMessage, error) {
-				resp, err := srv.GetThread(ctx, &pb.GetThreadRequest{Address: address})
-				if err != nil {
-					return web.ThreadSummary{}, nil, err
-				}
-				t := resp.Thread
-				summary := web.ThreadSummary{
-					Address:   t.Channel + "/" + t.Name,
-					Title:     t.Title,
-					State:     t.State,
-					TaskID:    t.TaskId,
-					RunID:     t.RunId,
-					StepName:  t.StepName,
-					CreatedAt: t.CreatedAt,
-				}
-				msgs := make([]web.ThreadMessage, 0, len(resp.Messages))
-				for _, m := range resp.Messages {
-					msgs = append(msgs, web.ThreadMessage{
-						Author:    m.Author,
-						Body:      m.Body,
-						Options:   m.Options,
-						CreatedAt: m.CreatedAt,
-					})
-				}
-				return summary, msgs, nil
-			}),
-			// Goes through the exact ReplyThread RPC handler `cloche threads
-			// reply` uses, including its resume-if-parked side effect.
-			web.WithReplyThreadFunc(func(ctx context.Context, address, body string) error {
-				_, err := srv.ReplyThread(ctx, &pb.ReplyThreadRequest{Address: address, Body: body})
-				return err
-			}),
 		}
 		if mcpSecret != nil {
-			webOpts = append(webOpts, web.WithHelpMCP(mcpSecret, srv.AskHelpForRun))
 			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
 		webOpts = append(webOpts, web.WithStartTimingsSource(store),
@@ -383,11 +332,6 @@ func main() {
 	defer historyCancel()
 	go history.Recorder{Store: store, Engine: srv.EngineSample,
 		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
-
-	// Start the daily sweep that deletes archived help threads past retention.
-	helpSweepCtx, helpSweepCancel := context.WithCancel(context.Background())
-	defer helpSweepCancel()
-	go runHelpRetentionSweep(helpSweepCtx, helpRouter, retention)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -477,35 +421,6 @@ func initRuntime(cfg *config.Config) (ports.ContainerRuntime, error) {
 	default:
 		return nil, fmt.Errorf("unknown runtime: %s", runtimeType)
 	}
-}
-
-// initHelpChannels constructs the HelpChannel integrations declared in the
-// daemon config's [[help.channel]] entries. An unknown channel type is a
-// config mistake and fails daemon start; a known type that fails to
-// initialize (e.g. missing token env var) only logs a warning and is
-// skipped, since the CLI channel (`cloche threads`) always works regardless.
-func initHelpChannels(globalCfg *config.Config, store ports.HelpStore) []ports.HelpChannel {
-	var channels []ports.HelpChannel
-	for _, chCfg := range globalCfg.Help.Channels {
-		switch chCfg.Type {
-		case "slack":
-			ch, err := helpslack.New(helpslack.Config{
-				Channel:     chCfg.Channel,
-				TokenEnv:    chCfg.TokenEnv,
-				AppTokenEnv: chCfg.AppTokenEnv,
-				ChannelMap:  chCfg.ChannelMap,
-			}, store)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "warning: slack help channel disabled: %v\n", err)
-				continue
-			}
-			channels = append(channels, ch)
-		default:
-			fmt.Fprintf(os.Stderr, "failed to start: unknown help channel type %q\n", chCfg.Type)
-			os.Exit(1)
-		}
-	}
-	return channels
 }
 
 // autoRunActiveProjects scans known projects for active = true in their config
@@ -617,30 +532,6 @@ func parseDurationOr(s string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
-}
-
-// runHelpRetentionSweep periodically deletes archived help threads older
-// than retention. Runs once immediately, then once a day until ctx is done.
-func runHelpRetentionSweep(ctx context.Context, router *help.Router, retention time.Duration) {
-	sweep := func() {
-		if n, err := router.SweepRetention(context.Background(), retention); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: help retention sweep failed: %v\n", err)
-		} else if n > 0 {
-			fmt.Fprintf(os.Stderr, "startup: deleted %d retention-expired help thread(s)\n", n)
-		}
-	}
-	sweep()
-
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			sweep()
-		}
-	}
 }
 
 // startDebugServer starts a pprof + daemon-state HTTP server on addr.

@@ -2,7 +2,8 @@
 
 A module is a shareable, swappable package of workflows, scripts and prompts. A workflow
 call names a *slot* (`workflow_name = "claim-task"`), and a `bind` decides which
-workflow fills it. Design: [`docs/plans/2026-10-13-modules-design.md`](plans/2026-10-13-modules-design.md).
+workflow fills it, or names a module's workflow directly (`workflow_name = "slack::ask"`,
+see [Calling a module directly](#calling-a-module-directly)). Design: [`docs/plans/2026-10-13-modules-design.md`](plans/2026-10-13-modules-design.md).
 
 ## Module layout
 
@@ -20,6 +21,7 @@ workflow fills it. Design: [`docs/plans/2026-10-13-modules-design.md`](plans/202
 ```toml
 name        = "github-tasks"
 description = "Task tracker backed by GitHub Issues (gh)"
+interface   = "tasks"               # the interface the module implements (optional)
 exports     = ["list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"]  # callable from outside
 requires    = ["gh", "jq"]          # host binaries; `cloche validate` and `cloche doctor` check them
 credentials = ["GH_TOKEN"]          # secrets expected in the credentials mechanism (warning if unset)
@@ -27,7 +29,10 @@ uses        = []                    # slots the module calls but does not provid
 ```
 
 Workflows not listed in `exports` are private. Module workflows are reachable only
-through a bind; they never collide with project workflow names.
+through a bind or a `module::workflow` reference; they never collide with project
+workflow names. An export may not take the name of a built-in workflow (`intent-scan`,
+`handle-notification`, ...): `cloche validate` fails. Project workflows may still
+override built-ins.
 
 ### README sections
 
@@ -39,8 +44,51 @@ Prerequisites section. Cloche never installs a module's prerequisites.
 ### Paths
 
 `file("prompts/x.md")` in a module `.cloche` file resolves against the module root. Every
-`run` command of a module workflow gets `CLOCHE_MODULE_DIR` (host path on the host, the
-`/workspace/...` path in a container), so scripts call `"$CLOCHE_MODULE_DIR/scripts/x.sh"`.
+`run`, `skip` and `poll` command of a module workflow gets `CLOCHE_MODULE_DIR` (host path
+on the host, the `/workspace/...` path in a container) and the
+[settings of the bind](#bind-settings) that selected it, so scripts call
+`"$CLOCHE_MODULE_DIR/scripts/x.sh"`. A container workflow can call a module workflow that
+[waits at a poll step](workflows.md#waiting-inside-a-called-workflow). Time spent waiting
+there does not count against the `timeout` of any enclosing `workflow_name` step.
+
+## Loaded and ignored modules
+
+Installing a module (`.cloche/modules/<name>/`, or a `path:` entry in `modules.lock`) does
+not by itself make it usable. A module is **loaded** when it is installed and either
+
+- `.cloche/project.cloche` has a `module <name> { }` block for it, or
+- it is the target of a `bind` in any scope of the project, or of another loaded module.
+
+```
+# .cloche/project.cloche
+bind qa = saga { env.SAGA_PROJECT = "cloche" }   # loads saga
+module slack   { env.SLACK_CHANNEL = "#cloche" } # loads slack, binds nothing
+module audit   { }                               # may be empty
+```
+
+Every other installed module is **ignored**: it cannot be referenced, and `cloche validate`
+and `cloche doctor` do not check its binaries, credentials, README or exports. (Its
+`module.toml` and `.cloche` files must still parse.) A `"m::w"` step does not load `m`:
+
+```
+workflow "dev" step "ask": module "slack" is not loaded: add `module slack { }` to .cloche/project.cloche
+```
+
+A `module` block is allowed only at the top level of `.cloche/project.cloche`, once per
+module, and holds only literal `env.NAME = "value"` settings. A block naming a module that
+is not installed is an error, and a block that sets a listed credential draws the same
+warning as a bind.
+
+Block settings reach every run of the module's workflows that a step or the daemon calls,
+whether by `"m::w"` or through a bind. See [Env settings](#env-settings).
+
+### Upgrading
+
+**Breaking:** earlier versions loaded every installed module.
+
+| If a project has… | Change it to… |
+|---|---|
+| A module used without a bind (`workflow_name = "m::w"`) | Add `module m { }` to `.cloche/project.cloche` |
 
 ## Contracts
 
@@ -58,6 +106,28 @@ workflow close-task {
 `contract` is optional. Results are always `success` (reached `done`) and `fail`
 (reached `abort`). Inputs are checked before the child starts and `out:` keys when it
 ends in `done`; `cloche validate` checks compatibility statically.
+
+## Calling a module directly
+
+```
+step review-ask { workflow_name = "ask"        results = [success, fail] }  # bound module
+step slack-ask  { workflow_name = "slack::ask" results = [success, fail] }  # that module
+```
+
+`"m::w"` is export `w` of [loaded](#loaded-and-ignored-modules) module `m`, from host and container workflows alike.
+No bind, `bind!` included, affects which workflow runs; a `project.cloche` bind pointing `w`
+at `m` still supplies its [env settings](#env-settings). Inside
+module `m`, `m::w` may also name a private workflow. Both halves must be names, with
+exactly one `::`; a single `:` is an error. Contract, `with` and result-wiring checks apply
+as they do to a bare name.
+
+The child run id takes the workflow part only (`<attempt>-ask`, not `<attempt>-slack::ask`),
+because `:` separates the parts of composite ids. As with any sub-workflow, the inner steps
+are recorded and logged on the calling run.
+
+A bare name resolves to the winning bind, then a project workflow, then a built-in. A
+module that is not bound is never picked: if only a loaded module exports the name,
+`validate` says to bind it or write `module::workflow`.
 
 ## `with`
 
@@ -85,42 +155,115 @@ bind {                              # several
 bind! lint = standardrb-lint        # forced: beats every bind beneath it
 ```
 
-The right-hand side is a module name (its export named after the slot), `module:workflow`,
-or a project workflow. Scope depends on position: top level of `.cloche/project.cloche`
+The right-hand side is a module name (its export named after the slot), `module::workflow`
+(the older `module:workflow` means the same), or a project workflow. Scope depends on position: top level of `.cloche/project.cloche`
 is the project root (and the only scope the daemon's phases use), top level of another
 file covers that file's workflows, inside `workflow { }` covers that workflow, inside
 `step { }` covers that call. Binds are dynamic: the innermost bind wins across nested
 calls, except `bind!`. An unbound slot falls back to a project workflow, then a built-in.
 
-### Group binds
+### Interfaces
 
-A group bind routes every slot in a built-in group to one module's same-named export:
+A module names the interface it implements with `interface = "<name>"` in `module.toml`.
+Its `exports` are that interface's workflows, and each workflow's `contract` is its
+signature. `bind <interface> = <module>` binds every export of the module:
 
 ```
-bind qa = saga       # ask, await-answer, read-answer
+bind qa = saga             # ask, ask-async, await-answer, read-answer
 bind tasks = beads-tasks   # list-tasks, claim-task, close-task, release-task, create-task, update-task
 ```
 
-`qa` and `tasks` are reserved group names: a project workflow or module export may not
-use them as a slot name. A per-slot bind in the same scope beats a group bind.
+The engine has no list of interfaces: any name works, and the shipped modules declare `qa`
+(`saga`), `tasks` (`beads-tasks`, `github-tasks`) and `merge` (`merge`). The daemon still
+calls its phases by name (`list-tasks`, `claim-task`, ...).
 
-### Bind settings
+- The module must declare the interface. Binding it to a module that does not is an error:
+  `validate` fails, and so does a call that nothing else provides. A copy vendored before
+  `interface` existed has no such line: update it (`cloche module update <name>` for a
+  module added from git; otherwise replace the copy or add the line).
+- An interface bind covers only what the module exports; other names resolve as if the bind
+  were not there. Its target is a bare module name.
+- No workflow may be named like an interface that a [loaded module](#loaded-and-ignored-modules)
+  declares. Ignored modules reserve nothing.
+- A per-slot bind in the same scope beats an interface bind.
 
-A bind may carry literal environment settings that reach the slot's run:
+Two interface binds in one scope that point at different modules providing the called slot
+are ambiguous: `validate` fails, and the call fails at run time, until the step writes
+`module::workflow` or a per-slot or inner-scope bind chooses. In `project.cloche` this also
+stops the daemon from calling that phase by name; `validate` warns, and a per-slot bind
+fixes it.
+
+### Compatibility between providers
+
+`cloche validate` compares the [loaded](#loaded-and-ignored-modules) modules that declare the
+same interface. The first bound implementation **defines** it: the first interface bind in
+`project.cloche`, else the first in the other `.cloche` files by file name (within a file,
+top-level binds before workflow and step binds, which go by workflow and step name). An
+interface that no project file binds has no definition and is not compared.
+
+Another provider is compatible when, for every workflow of the definition, it exports it,
+requires no extra `kv:` (keys every run is seeded with, such as `task_id`, do not count) and
+writes every `out:`. `env:` is provider configuration and is not compared. A workflow with no
+`contract` requires and writes nothing.
+
+| Provider | Incompatible with | Result |
+|---|---|---|
+| Loaded, not bound or referenced | the definition | warning |
+| Bound or referenced by `::` | the calls that reach it (missing export, unsupplied `kv:`, unwritten `out.` key) | error |
+| Bound or referenced, calls all satisfied | the definition only | warning |
+
+```
+WARNING: module "slack": differs from interface "qa" as defined by module "saga": does not export "read-answer"
+workflow "dev" step "read": bind qa = slack: module "slack" does not export "read-answer"
+```
+
+The second line is the error for a workflow that binds `qa = slack` and calls `read-answer`:
+at run time the call would pass over `slack` to whatever else provides the name. A per-slot
+bind (`bind read-answer = saga`) states that choice and clears the error. Calls are checked
+against the binds written in their step, workflow, file and `project.cloche`, not against a
+caller's. An unsupplied `kv:` that an upstream script step might write stays a warning.
+
+### Env settings
+
+A bind and a [`module` block](#loaded-and-ignored-modules) may carry literal environment
+settings:
 
 ```
 bind qa = saga { env.SAGA_PROJECT = "cloche" }
+module saga    { env.SAGA_JUDGE = "off" }
 ```
 
-For a group bind the settings apply to every slot in the group. The settings come from
-the bind that wins resolution, so an inner-scope bind's settings replace an outer one's.
-A bind setting satisfies a contract `env:` requirement. Env precedence, lowest to highest:
-the daemon's environment, an enclosing call's env, the winning bind's settings, then the
-step's own `with` block.
+A call of a module workflow sees, lowest to highest:
 
-> **Credentials:** bind settings are literal text in a checked-in `.cloche` file. Do not
-> put secrets there; `cloche validate` warns when a bind sets a variable the module lists
-> as a credential. Keep credentials in the daemon's environment.
+1. the daemon's environment
+2. the env of an enclosing call
+3. the module's `module` block
+4. bind settings
+5. the step's own `with` block
+
+Because the block ranks above an enclosing call, a nested call into the same module gets
+the block's value again, not the one the outer call passed.
+
+Which bind settings apply:
+
+- **A bare name** (`"ask"`): those of the bind that wins resolution, so an inner-scope
+  bind's settings replace an outer one's. An interface bind's settings apply to every export
+  of the module.
+- **`"m::w"`**: those of a `project.cloche` bind that points `w`, or an interface covering it, at `m`
+  (a per-slot bind beats the interface bind). So `"saga::ask"` and a bare `"ask"` bound to
+  saga behave alike. Binds in other scopes, and binds to other modules, add nothing.
+
+The same applies to the phases the daemon calls by name, and to `cloche run <name>` when a
+`project.cloche` bind redirects a project host workflow of that name.
+Block and bind settings satisfy a contract `env:` requirement, both at run time and in
+`cloche validate`.
+
+In a container workflow these variables, like `with` env, reach `run` steps only; agent
+steps, `poll` steps and `skip` commands do not see them.
+
+> **Credentials:** these settings are literal text in a checked-in `.cloche` file. Do not
+> put secrets there; `cloche validate` warns when a bind or block sets a variable the
+> module lists as a credential. Keep credentials in the daemon's environment.
 
 ## Task trackers (standard contract)
 
@@ -128,7 +271,7 @@ The daemon's orchestration loop resolves these phases through `project.cloche`:
 
 | Workflow | `kv:` | `out:` | Notes |
 |---|---|---|---|
-| `list-tasks` | — | `tasks_path` | File of task JSONL. A task's optional `repos` field names the repositories its containers need; optional `priority` (0 = most urgent) and `labels` let the daemon spot urgent tasks (priority `0` or an `urgent` label) for `[orchestration] emergency` slots. An optional `base_branch` field or a `base:<branch>` label sets the task's [base branch](USAGE.md#task-base-branch). `beads-tasks` and `github-tasks` pass `labels` through (`beads-tasks` also sets `base_branch` when there is exactly one `base:` label) but don't set `repos`; a project that wants it wraps or replaces `list-tasks`. |
+| `list-tasks` | — | `tasks_path` | File of task JSONL. A task's optional `repos` field names the repositories (or `[[components]]` of one) its containers need; optional `priority` (0 = most urgent) and `labels` let the daemon spot urgent tasks (priority `0` or an `urgent` label) for `[orchestration] emergency` slots. An optional `base_branch` field or a `base:<branch>` label sets the task's [base branch](USAGE.md#task-base-branch). `beads-tasks` and `github-tasks` pass `labels` through (`beads-tasks` also sets `base_branch` when there is exactly one `base:` label) but don't set `repos`; a project that wants it wraps or replaces `list-tasks`. A component task's container holds only the component's paths (`CLOCHE_SUBSET_PATHS`, `{{ $subset_paths }}`); an agent that needs another path ends its step in `fail` naming it. |
 | `claim-task` | `task_id` | `task_title`, `task_body_path` | Runs before `main`. Lost claim: end in `fail` with `claim_status = unavailable`; the daemon skips the task for the dedup window. |
 | `close-task` | `task_id` | — | Also the dashboard's "Close in tracker". |
 | `release-task` | `task_id` | — | Also the dashboard's release action, and run at daemon startup for tasks whose loop runs the restart orphaned. |
@@ -161,73 +304,127 @@ the task itself.
 
 ## Questions (the `qa` contract)
 
-`bind qa = <module>` fills three slots. `cloche questions` and the daemon's
-`POST /api/projects/{name}/questions/ask|await|read` routes (project signal token required)
-run them as host workflows with the bind's env settings.
+A question backend declares `interface = "qa"`; `bind qa = <module>` fills its four slots.
+A workflow calls them as ordinary sub-workflow steps:
+
+```
+step ask {
+  workflow_name = "ask"
+  results       = [success, fail]
+}
+```
 
 | Slot | `kv:` | `out:` | Behavior |
 |---|---|---|---|
-| `ask` | `questions_file` | `question_ids` | `questions_file` is a JSON file `{title, context, questions: [{prompt, detail, options}], backend}` (`backend` is opaque to cloche). Creates one question per entry; `question_ids` is one id per line, in order. |
+| `ask` | `questions_file` | `question_ids`, `answers_path` | Posts the file, waits at a `poll` step until every question is answered, and writes the answers file. Ends `fail` on a refused file, a failed post, a failed check or a timeout, leaving the questions open. |
+| `ask-async` | `questions_file` | `question_ids` | Posts and returns without waiting. |
 | `await-answer` | `question_ids` | `questions_open` | **Non-blocking.** `question_ids` is one id per line; `questions_open` lists those with no answer (empty when all are answered). |
-| `read-answer` | `question_id` | `answer_path` | Path to a file holding the answer text. **Ends `fail` when there is no answer.** When a human and a judge both answered, it returns the human's. |
+| `read-answer` | `question_ids` | `answers_path` | Writes the same answers file as `ask`. **Ends `fail` when any id is unanswered.** |
 
-A slot whose workflow ends in a failed state is reported as an error, not as "no answer yet":
-the 404 body carries `failed_step`, `output_tail` (last 8 KiB of that step's output) and `log_path`,
-and `cloche questions` prints the failing step, the last 20 lines of its output and the log path.
-When `CLOCHE_TASK_ID` and `CLOCHE_ATTEMPT_ID` are set (sent as `X-Cloche-Task-Id` /
-`X-Cloche-Attempt-Id`), the daemon also writes the step output to
-`.cloche/logs/<task>/<attempt>/<step>.log` and appends it to that attempt's `full.log`, so
-`cloche logs` and `cloche poll` show it. Without a calling run you get the error and tail but no log file.
+- **Question file:** JSON `{title, context, questions: [{prompt, detail, options}], backend}`
+  (`backend` is opaque to cloche), directly inside the calling run's `temp_file_dir`. One
+  question is created per entry; `question_ids` is one id per line, in order. A backend
+  refuses a bad file before posting anything: it needs a `title`, at least one question, a
+  `prompt` in each, a `label` on every option, and no other keys.
+- **Answers file:** `answers-<first id>.json` in `temp_file_dir`, a list in id order of
+  `{id, prompt, selected, other, text, author}`. `selected` lists the chosen option labels
+  (`[]` when unused), `other` and `text` are `""` when unused, and `author` is the
+  backend's own author string. When a human and a judge both answered, it is the human's.
+- **DRAs:** a project with a DRA must resolve a bare `ask` at the project root through a
+  bind or a project workflow; it must need no `kv:` beyond `questions_file` and declare
+  `out: answers_path`. `cloche validate` checks it (see [dras.md](dras.md#asking)).
+- **File safety:** a container can write the run directory. A backend copies the question
+  file without following links and refuses anything but a regular file there, and writes
+  the answers file outside the run directory, then renames it into place.
 
-The module may also ship `asking.md` (how to ask well) and `judge.md` (how a judge should
-answer) at its root; `cloche questions guide [--judge]` serves them. `cloche validate` warns when
-a module bound to `qa` has no `judge.md`, since the judge has nothing to follow for it. With no module bound
-to `qa`, `ask` fails with "no qa backend is bound ... add `bind qa = <module>`".
+### Migrating from `cloche questions`
 
-### The judge
+The question-asking commands moved into workflows. These are **removed**:
 
-After a successful `cloche questions ask`, the daemon starts one run of the built-in host workflow
-`judge` for the new ids. Its prompt is cloche's generic rules, then the bound module's `judge.md`,
-then the ids to judge. The rules: cite sources; never replace a human answer; leave a question
-unanswered when unsure; state a false premise as the answer; leave permission requests unanswered
-unless a prior ruling you can cite covers them. `judge.md` is where a module says how to read and
-record answers in its tracker, so it should say that; cloche adds no answering command of its own.
+- `cloche questions ask|await|read|guide`, `.cloche/questions.ids`, and the daemon routes
+  `/api/projects/{name}/questions/*` and `/api/dra/questions/*` (they now return 404).
+- `cloche dra wait questions`, and its built-in poll. A questions wait still pending when the daemon
+  is upgraded ends with a failed wait event that tells the DRA to use `ask`.
+- The built-in `judge` workflow and the launcher that started it after a question was asked.
+- `[questions] judge` in `.cloche/config.toml`, and the project `judge` workflow that replaced the
+  built-in judge. `cloche validate` warns about both and says what to use instead.
 
-The run is recorded like any other (run history, token usage). It does not start when the daily
-budget gate is closed or the module has no `judge.md`. A judge that fails changes nothing: the
-questions stay unanswered and the ask still exits 0.
+Asking is a workflow step now: `workflow_name = "ask"` (see the table above), or `"ask-async"` to
+post without waiting. A module's `asking.md` stays a file that prompts may reference; nothing serves it.
 
-A project replaces the built-in by defining a host workflow named `judge` (same mechanism as
-`handle-notification`). It gets the ids as KV `question_ids` (one per line) and the module's
-`judge.md` as `judge_guide`, read with `cloche get`.
+**What a project must change:**
+
+| If it has… | Change it to… |
+|---|---|
+| A vendored `saga`, `beads-tasks` or `github-tasks` | Update it, so it declares `interface` |
+| A module used without a bind | Add `module <name> { }` |
+| A script calling `cloche questions ask` | A `workflow_name = "ask"` step, or `"ask-async"` if the run should not wait |
+| `--no-judge` or `[questions] judge = false` | `env.SAGA_JUDGE = "off"` on the bind or step |
+| A poll step or script calling `cloche questions await` / `read` | Delete it if using `ask`; otherwise an `await-answer` or `read-answer` step |
+| A project `judge` workflow | Move its prompt into the question module |
+| A prompt or charter mentioning `cloche questions` | End the step with a question file and `asked` |
+| Its own `qa` module | Declare `interface = "qa"` and provide the four workflows in section 4 of the [design](plans/2026-12-06-module-workflows-design.md) |
+
+A slot whose workflow ends in a failed state is still reported as a failure, not as "no answer
+yet". With no module bound to `qa`, an `ask` step fails with "no qa backend is bound ... add
+`bind qa = <module>`".
 
 ### Conformance
 
-`internal/module/qaconformance` is a shared suite every backend module should pass: ask,
-open, answer, none-open, read, and human-beside-judge. Implement its `Backend` interface
-(run the three slots, plus a way to answer through the module's own tool) and call
+`internal/module/qaconformance` is a shared suite every backend module should pass:
+ask-async, open, answer, none-open, read, human-beside-judge and blocking-ask (the `ask`
+workflow, answered while it waits). Embed its `Runner`, which walks the module's `qa.cloche`
+without a daemon, add `Answer` (answering through the module's own tool), and call
 `qaconformance.Run(t, newBackend)`. Its embedded `stubmodule/` (scripts over a `qa-stub`
-tool) is the reference implementation and the suite's own test.
+tool) is the suite's own test; it leaves out the file safety above.
 
 ## Asking in Saga: the `saga` qa backend
 
-`.cloche/modules/saga` is a `qa` backend over Saga. Bind it to the `qa` slot and give it
+`.cloche/modules/saga` is a `qa` backend over Saga. Bind it as `qa` and give it
 the Saga project:
 
 ```
 bind qa = saga { env.SAGA_PROJECT = "cloche" }
 ```
 
-`cloche questions ask|await|read` then run the module's workflows. Design:
-[`docs/plans/2026-11-13-qa-backends-design.md`](plans/2026-11-13-qa-backends-design.md).
+A DRA's wake-up asks through it the same way (set `env.SAGA_FEATURE` on the bind, since the
+DRA's question file names no feature); see [dras.md](dras.md#asking).
 
-| Workflow | `kv:` | `out:` | Notes |
-|---|---|---|---|
-| `ask` | `questions_file` | `question_ids` | One `saga ask -p $SAGA_PROJECT -f <feature> --file <file> --json` batch; the feature is the file's `backend.feature`. |
-| `await-answer` | `question_ids` | `questions_open` | One non-blocking `saga show <id> --json` per id; open means no answer yet. |
-| `read-answer` | `question_id` | `answer_path` | Writes the ruling in force to a file, a human's answer preferred over an agent's (the latest if none is human's). The file has a `Selected: <labels>` line for chosen options, then the text; either alone when only one is present. Fails when unanswered. |
+Design: [`docs/plans/2026-12-06-module-workflows-design.md`](plans/2026-12-06-module-workflows-design.md) §4.
+It implements the [`qa` contract](#questions-the-qa-contract):
 
-Requires `saga` and `jq` on the host `PATH`. See the module README.
+| Workflow | Notes |
+|---|---|
+| `ask` | One `saga ask -p $SAGA_PROJECT -f <feature> --file <file> --json` batch (feature: the file's `backend.feature`, else `$SAGA_FEATURE`), then a check every 60s for up to 72h. |
+| `ask-async` | The same post, without the wait. |
+| `await-answer` | One `saga show <id> --json` per id; open means no answer yet. |
+| `read-answer` | The ruling in force, a human's preferred over an agent's (the latest if none is human's); deprecated answers are ignored. `author` is Saga's `human` or `agent`. |
+
+**Bad files.** `ask` and `ask-async` fail, posting nothing, on a file that is not one JSON
+object of the shape above with a title, at least one question, a prompt in each, a label on
+every option and no other keys (`description` and `recommended` are allowed on an option).
+YAML, which the removed `cloche questions` accepted, is refused.
+
+**Judge.** `ask` and `ask-async` run a host agent step (`claude`) over the new questions
+before they wait or return. Its prompt holds the judging rules (cite sources; never replace a
+human answer; leave a question unanswered when unsure; state a false premise as the answer; leave
+permission requests unanswered unless a prior ruling you can cite covers them) followed by the
+module's judge guide file; it reads the ids with `cloche get question_ids`. It is a step of the calling run, so it shows in that run's usage
+and the budget park treats it like any agent step. A judge that fails, times out or hits
+its token limit never fails the ask. The judge reads question text an agent wrote; for
+human-only questions switch it off with `env.SAGA_JUDGE = "off"` on the bind, the `module`
+block or the step. The removed `--no-judge`, `[questions] judge` and project `judge` workflow do not
+affect it.
+
+**Restart.** A daemon restart fails a waiting run. `ask` records the ids it posted in
+`.cloche/runs/saga-asked/`, keyed by task and a hash of the question file. No container
+mounts that directory. A later attempt of the task that asks the identical file (also after
+a timeout) reuses the ids and posts nothing. A second identical ask within one attempt, a
+reworded file, and `ask-async` always post new questions. Runs with no task from a tracker
+each get a task of their own, so they never share ids. To force a new post, change the file
+or delete the directory.
+
+Requires `saga` and `jq` on the host `PATH`, and `claude` for the judge. See the module README.
 
 ## The `merge` module
 
@@ -236,6 +433,9 @@ vendored by `cloche init` (this repo's own host workflow binds to it too). The b
 branch is the run's [base branch](USAGE.md#task-base-branch), else each repository's
 local `main`, else the branch checked out there. An older vendored copy differs; see
 [updating it](USAGE.md#task-base-branch).
+
+It declares `interface = "merge"`, so in a project that loads it no workflow may be named
+`merge`.
 
 ```
 bind {

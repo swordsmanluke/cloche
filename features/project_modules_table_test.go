@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -131,8 +132,10 @@ func (w *pmWorld) install(project string, m pmModule) error {
 			return err
 		}
 	}
-	manifest := fmt.Sprintf("name = %q\ndescription = \"The %s module\"\nexports = [%s]\nrequires = [%s]\ncredentials = [%s]\n",
-		m.name, m.name, strings.Join(exports, ", "), strings.Join(requires, ", "), strings.Join(credentials, ", "))
+	// The interfaces the real modules declare, so `bind qa = saga` covers saga.
+	iface := map[string]string{"saga": "qa", "beads-tasks": "tasks", "github-tasks": "tasks"}[m.name]
+	manifest := fmt.Sprintf("name = %q\ninterface = %q\ndescription = \"The %s module\"\nexports = [%s]\nrequires = [%s]\ncredentials = [%s]\n",
+		m.name, iface, m.name, strings.Join(exports, ", "), strings.Join(requires, ", "), strings.Join(credentials, ", "))
 	if err := os.WriteFile(filepath.Join(dir, "module.toml"), []byte(manifest), 0o644); err != nil {
 		return err
 	}
@@ -339,12 +342,15 @@ func (w *pmWorld) rowsMatchManifests() error {
 	if err != nil {
 		return err
 	}
+	// Installed modules: the loaded ones and those nothing binds.
+	mods := maps.Clone(reg.Modules)
+	maps.Copy(mods, reg.Ignored)
 	rows := w.rows()
-	if len(rows) != len(reg.Modules) {
-		return fmt.Errorf("%d rows for %d modules", len(rows), len(reg.Modules))
+	if len(rows) != len(mods) {
+		return fmt.Errorf("%d rows for %d modules", len(rows), len(mods))
 	}
 	for _, r := range rows {
-		m := reg.Modules[r.name]
+		m := mods[r.name]
 		if m == nil {
 			return fmt.Errorf("row %q is not an installed module", r.name)
 		}
@@ -457,7 +463,7 @@ func (w *pmWorld) bindWith(project, name, how string) error {
 	const caller = "workflow caller {\n  host {}\n%s  step ask {\n    workflow_name = \"ask\"\n%s  }\n  ask:success -> done\n  ask:fail -> abort\n}\n"
 	bind := "bind ask = " + name + "\n"
 	switch how {
-	case "a group bind in project.cloche":
+	case "an interface bind in project.cloche":
 		return w.addBinds(project, "bind qa = "+name+"\n")
 	case "one workflow bound for a whole file":
 		return w.writeCloche(project, "caller.cloche", bind+fmt.Sprintf(caller, "", ""))

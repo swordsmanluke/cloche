@@ -57,8 +57,9 @@ func PrepareExtractBranch(ctx context.Context, opts PrepareOptions) (ExtractWork
 //  2. host: git fetch from the container into a per-run scoped bare repo
 //  3. validate the tree (drop escaping symlinks and new submodules) and reset
 //     untouched overrides
-//  4. re-author one commit on the branch tip with the cloche identity
-//  5. publish: the live repo fetches that commit and the branch moves by
+//  4. with LandablePaths set, fail if anything outside them changed
+//  5. re-author one commit on the branch tip with the cloche identity
+//  6. publish: the live repo fetches that commit and the branch moves by
 //     compare-and-swap
 //
 // Host git only ever reads the scoped repo and the live repo, both
@@ -92,6 +93,7 @@ func extractFetch(ctx context.Context, opts ExtractOptions) (ExtractResult, erro
 	// workspace itself, or a throwaway dir when its .git cannot be used.
 	fetchFrom := workspace
 	var cleanupFallback func()
+	usedFallback := false
 	defer func() {
 		if cleanupFallback != nil {
 			cleanupFallback()
@@ -107,6 +109,7 @@ func extractFetch(ctx context.Context, opts ExtractOptions) (ExtractResult, erro
 			return fmt.Errorf("container .git unusable (%v) and the fallback failed: %w", cause, err)
 		}
 		fetchFrom = dir
+		usedFallback = true
 		return nil
 	}
 	if err := commitInContainer(ctx, opts, workspace, name, email); err != nil {
@@ -149,12 +152,23 @@ func extractFetch(ctx context.Context, opts ExtractOptions) (ExtractResult, erro
 	if err != nil {
 		return ExtractResult{}, fmt.Errorf("reading fetched tree: %w", err)
 	}
+	if usedFallback {
+		// The throwaway commit has no parent and holds only the checked-out
+		// files: paths outside the sparse cone must not be recorded deleted.
+		tree, err = restoreOutsideCone(ctx, opts, workspace, scoped, gitEnv, tree)
+		if err != nil {
+			return ExtractResult{}, err
+		}
+	}
 	tree, refused, err := validateTree(ctx, scoped, gitEnv, opts.BaseSHA, tree)
 	if err != nil {
 		return ExtractResult{}, err
 	}
 	tree, err = resetUntouchedOverrides(ctx, opts, scoped, gitEnv, tree)
 	if err != nil {
+		return ExtractResult{}, err
+	}
+	if err := checkLanding(ctx, opts, scoped, gitEnv, tree, refused); err != nil {
 		return ExtractResult{}, err
 	}
 	phase("validate")
@@ -216,6 +230,15 @@ func commitInContainer(ctx context.Context, opts ExtractOptions, workspace, name
 		{"add", "-A"},
 		{"-c", "user.name=" + name, "-c", "user.email=" + email, "-c", "commit.gpgsign=false",
 			"commit", "--no-verify", "--allow-empty", "-q", "-m", "cloche: extract run " + opts.RunID},
+	}
+	if len(opts.LandablePaths) > 0 {
+		// In a sparse checkout plain `add -A` refuses new files outside the
+		// cone; --sparse stages them so the landing check sees every change.
+		// git older than 2.34 has no --sparse and its plain add takes them.
+		args := append(append([]string{}, base...), "add", "-A", "--sparse")
+		if exec.CommandContext(ctx, "docker", args...).Run() == nil {
+			steps = steps[1:]
+		}
 	}
 	for _, s := range steps {
 		// -c options must precede the subcommand, so splice them after -C.
