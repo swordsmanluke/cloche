@@ -42,7 +42,7 @@
                         {{if .CompareURL}}<a class="btn" href="{{.CompareURL}}">Compare attempts</a>{{else}}<button type="button" class="btn" disabled aria-disabled="true" title="{{.CompareNote}}" data-note="{{.CompareNote}}">Compare attempts</button>{{end}}
                     </div>
                     <div class="panel">
-                        <div class="row task-att task-att-head" role="presentation"><span>Attempt</span><span>Run</span><span>Started</span><span>Outcome</span><span>Duration</span><span class="num">Tokens</span></div>
+                        <div class="row task-att task-att-head" role="presentation"><span>Attempt</span><span>Run</span><span>Started</span><span>Status</span><span>Duration</span><span class="num">Tokens</span></div>
                         {{range .Attempts}}
                         <div class="row task-att" data-attempt="{{.Num}}">
                             <span>Attempt {{.Num}}</span>

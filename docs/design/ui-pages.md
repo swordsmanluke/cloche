@@ -421,7 +421,7 @@ Top to bottom: breadcrumb (Status / project / task id; the project opens its pag
 claim, Close in tracker); a banner (pill plus one sentence); a facts row (Task ID, Project,
 Tracker with link, Workflow, First picked up, Total so far); then two columns that wrap to one
 when narrower than about 970px. Left: Description (tracker text in a panel) and Attempts (Attempt, Run,
-Started, Outcome pill plus failed step, Duration, Tokens; the Run id links to
+Started, Status pill plus failed step, Duration, Tokens; the Run id links to
 `/{project}/tasks/{task}/runs/{runId}`, CLOCHE-Q323, and the Compare attempts button). Right:
 Related tasks grouped Parent / Blocks / Same parent with a state pill, and History, a
 timestamped list in which failures are in the bad colour.
@@ -470,7 +470,7 @@ from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`,
   disabled for now); outcome banner (pill plus a plain sentence); facts (Workflow, Run id, Started, Duration, Tokens plus
   agent, Container id/kept/size, Base revision).
 - **Attempts** table in a panel that scrolls on its own (`.run-att`, 1040px minimum row): Attempt with its run id link,
-  Stopped at (pill plus `workflow > step`), First error (mono, red), Duration, Tokens, Prompt used (`file @ rev`).
+  Status (pill plus `workflow > step`), First error (mono, red), Duration, Tokens, Prompt used (`file @ rev`).
   The attempt being shown has the selected-row style (`.row-sel`, `aria-current="true"`). When every attempt has the same
   first error, a note says so above the table.
 - **Data** (`buildRunPage`): the run comes from the run store and must belong to the project and task in the URL, else

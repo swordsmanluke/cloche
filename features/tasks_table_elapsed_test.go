@@ -300,7 +300,7 @@ func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 		w.close()
 		*w = elapsedWorld{}
 		// Hooks run for every feature; only this feature's scenarios own the shared steps.
-		if strings.HasSuffix(sc.Uri, "tasks_table_elapsed.feature") {
+		if strings.HasSuffix(sc.Uri, "tasks_table_elapsed.feature") || strings.HasSuffix(sc.Uri, "elapsed_attempt_start.feature") {
 			activeTasksTableElapsed = w
 		}
 		return c, nil

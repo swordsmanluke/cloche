@@ -109,6 +109,13 @@ show no sub-tabs. A segment after the project is read as a repository only when 
 one of the project's configured repository names; any other segment is taken as a task id
 and redirects to `/{project}/tasks/{id}`.
 
+### Attempts tables
+
+The Task page attempts table (Attempt, Run, Started, Status, Duration, Tokens) and the Run page
+attempts table (Attempt, Status, First error, Duration, Tokens, Prompt used) both name their
+status column **Status**. The Task page cell holds the result pill and a note; the Run page cell
+holds the pill and the `workflow > step` the attempt stopped at.
+
 ### Task page: Stop
 
 The Task page (`/{project}/tasks/{task}`) header has a **Stop** button while the task has an

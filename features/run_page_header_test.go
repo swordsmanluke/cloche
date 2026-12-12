@@ -218,8 +218,8 @@ func initRunPageHeaderScenarios(ctx *godog.ScenarioContext) {
 		return w.contains("<dt>Workflow</dt>", "<dt>Run id</dt>", "<dt>Started</dt>", "<dt>Duration</dt>",
 			"<dt>Tokens</dt>", "· claude", "<dt>Container</dt>", "kept", "<dt>Base revision</dt>")
 	})
-	ctx.Step(`^the attempts table has columns Attempt, Stopped at, First error, Duration, Tokens and Prompt used$`, func() error {
-		return w.contains(`<span>Attempt</span><span>Stopped at</span><span>First error</span><span>Duration</span><span class="num">Tokens</span><span>Prompt used</span>`)
+	ctx.Step(`^the attempts table has columns Attempt, Status, First error, Duration, Tokens and Prompt used$`, func() error {
+		return w.contains(`<span>Attempt</span><span>Status</span><span>First error</span><span>Duration</span><span class="num">Tokens</span><span>Prompt used</span>`)
 	})
 	ctx.Step(`^the attempts table has three rows, each showing its run id$`, func() error {
 		rows := w.rows()

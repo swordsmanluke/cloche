@@ -53,13 +53,13 @@ Graph nodes: prompt step bg `#2d2757` border `#8e7cf0`; script step bg `#123b30`
 ## Task page
 
 Breadcrumb; title; actions [Run once] [Release claim] [Close in tracker]. Banner: pill "Needs you" and "Failed 3 times at develop > test with the same error. Cloche has stopped retrying and still holds the claim." Facts row: Task ID, Project, Tracker ("beads · in progress · open in tracker"), Workflow, First picked up, Total so far ("3 attempts · 38m 40s · 268.3k tokens").
-Left (wide): Description (tracker text in a panel); Attempts table (Attempt, Run, Started, Outcome pill plus note, Duration, Tokens; rows link to Run; [Compare attempts]).
+Left (wide): Description (tracker text in a panel); Attempts table (Attempt, Run, Started, Status pill plus note, Duration, Tokens; rows link to Run; [Compare attempts]).
 Right: Related tasks grouped Parent / Blocks / Same parent (id, title, state pill such as "4 of 9 done", Waiting, Running); History list of timestamped events, failures in the bad colour ("Flagged as needing you: failed 3 times", "Attempt 3 failed at develop > test", "Claimed from beads by the cloche loop").
 
 ## Run page
 
 Breadcrumb ends "Attempt 3". Title, actions, banner (pill Failed plus "Stopped at develop > test. The same test failed on all three attempts, and both fix tries on this attempt were used up."). Facts: Workflow, Run id, Started, Duration, Tokens plus agent, Container (id, kept, size), Base revision.
-**Attempts** table: Attempt (name plus run id), Stopped at (pill plus step), First error (mono, so identical errors are obvious), Duration, Tokens, Prompt used (`implement.md @ e0ad5d4`). The shown attempt has the selected-row style.
+**Attempts** table: Attempt (name plus run id), Status (pill plus step), First error (mono, so identical errors are obvious), Duration, Tokens, Prompt used (`implement.md @ e0ad5d4`). The shown attempt has the selected-row style.
 **Steps** (left, `flex 1 1 600px`): columns Step (child steps indented 20px), Type (`script`, `agent · claude`, `workflow`), Started, Duration, proportional bar, Result pill (success ok / fail bad / give-up warn / not run mute), Tokens. Retry steps are named "fix · try 1 of 2".
 **Step detail** (right): name and result pill, [Copy link]; line "Script step · 09:19:15 to 09:20:03 · 48s · exit code 1 · next: fix"; mono step path; a bordered note "Ran with develop.cloche @ e0ad5d4. The current version is 4b1c9aa. See what changed"; tabs Input / Output / System log (`aria-pressed`). Output: [Jump to first failure], line count, then mono 12px/1.6 lines with a 96px timestamp column, failed lines highlighted bad. Input: Command (`make test 2>&1`), Working directory, Runs in (container), Environment ("12 variables, show names"), Wires ("success -> review, fail -> fix"); for agent steps the full prompt as sent. System log: "Cloche's own log lines from 09:19:15 to 09:20:03, all sources." with lines like `engine  step develop.test result=fail  wire test:fail -> fix`.
 

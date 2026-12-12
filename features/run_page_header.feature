@@ -13,7 +13,7 @@ Feature: Run page header and attempts comparison
   Scenario: The attempts table lists every attempt for the task
     Given a task with three failed attempts that each stopped at "develop > test"
     When the user opens the run page for attempt 3
-    Then the attempts table has columns Attempt, Stopped at, First error, Duration, Tokens and Prompt used
+    Then the attempts table has columns Attempt, Status, First error, Duration, Tokens and Prompt used
     And the attempts table has three rows, each showing its run id
     And each row shows the stopped step beside a result pill
 
