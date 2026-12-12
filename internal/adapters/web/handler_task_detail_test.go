@@ -18,58 +18,49 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-func TestAPITaskAttempts_NotFound(t *testing.T) {
+func TestRemovedTaskAPIs_Answer404JSON(t *testing.T) {
 	h, store := setupHandler(t)
 	dir := t.TempDir()
 	seedRunWithProject(t, store, "ta-seed", "develop", domain.RunStateSucceeded, dir)
 
-	req := httptest.NewRequest("GET", "/api/projects/"+filepath.Base(dir)+"/tasks/no-such-task/attempts", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	for _, path := range []string{
+		"/api/projects/" + filepath.Base(dir) + "/tasks/stack",
+		"/api/projects/" + filepath.Base(dir) + "/tasks/some-task/attempts",
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+		assert.Contains(t, w.Header().Get("Content-Type"), "application/json", path)
+	}
 }
 
-func TestAPITaskAttempts_SingleAttempt(t *testing.T) {
+func TestAttemptsFromRuns_SingleAttempt(t *testing.T) {
 	h, store := setupHandler(t)
 	ctx := context.Background()
-	dir := t.TempDir()
 
 	run := domain.NewRun("main-ta01-develop", "develop")
-	run.ProjectDir = dir
 	run.TaskID = "task-attempts-1"
-	run.TaskTitle = "Do the thing"
 	run.AttemptID = "ta01"
 	run.Start()
 	run.Complete(domain.RunStateSucceeded)
 	require.NoError(t, store.CreateRun(ctx, run))
 
-	req := httptest.NewRequest("GET", "/api/projects/"+filepath.Base(dir)+"/tasks/task-attempts-1/attempts", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp apiTaskAttempts
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	assert.Equal(t, "task-attempts-1", resp.TaskID)
-	assert.Equal(t, "Do the thing", resp.Title)
-	assert.Equal(t, "succeeded", resp.Status)
-	require.Len(t, resp.Attempts, 1)
-	assert.Equal(t, 1, resp.Attempts[0].AttemptNum)
-	assert.Equal(t, "ta01", resp.Attempts[0].AttemptID)
-	assert.Equal(t, "main-ta01-develop", resp.Attempts[0].RunID)
-	assert.Equal(t, "succeeded", resp.Attempts[0].Outcome)
-	assert.Empty(t, resp.Attempts[0].RetryReason)
+	attempts, top := h.attemptsFromRuns(ctx, []*domain.Run{run})
+	require.Len(t, attempts, 1)
+	require.Len(t, top, 1)
+	assert.Equal(t, 1, attempts[0].AttemptNum)
+	assert.Equal(t, "ta01", attempts[0].AttemptID)
+	assert.Equal(t, "main-ta01-develop", attempts[0].RunID)
+	assert.Equal(t, "succeeded", attempts[0].Outcome)
+	assert.Empty(t, attempts[0].RetryReason)
 }
 
-func TestAPITaskAttempts_RetryReasonFromPreviousFailure(t *testing.T) {
+func TestAttemptsFromRuns_RetryReasonFromPreviousFailure(t *testing.T) {
 	h, store := setupHandler(t)
 	ctx := context.Background()
-	dir := t.TempDir()
 
 	first := domain.NewRun("main-ta02-develop", "develop")
-	first.ProjectDir = dir
 	first.TaskID = "task-attempts-2"
 	first.AttemptID = "ta02"
 	first.Start()
@@ -84,26 +75,18 @@ func TestAPITaskAttempts_RetryReasonFromPreviousFailure(t *testing.T) {
 	require.NoError(t, store.UpdateRun(ctx, first))
 
 	second := domain.NewRun("main-ta03-develop", "develop")
-	second.ProjectDir = dir
 	second.TaskID = "task-attempts-2"
 	second.AttemptID = "ta03"
 	second.Start()
 	second.Complete(domain.RunStateSucceeded)
 	require.NoError(t, store.CreateRun(ctx, second))
 
-	req := httptest.NewRequest("GET", "/api/projects/"+filepath.Base(dir)+"/tasks/task-attempts-2/attempts", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-
-	var resp apiTaskAttempts
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
-	require.Len(t, resp.Attempts, 2)
-	assert.Empty(t, resp.Attempts[0].RetryReason, "first attempt has no prior attempt to retry from")
-	assert.Equal(t, "build", resp.Attempts[1].RetryReason)
-	assert.Equal(t, "build", resp.Attempts[0].FailedStep, "first attempt itself failed at build")
-	assert.Empty(t, resp.Attempts[1].FailedStep, "second attempt succeeded")
+	attempts, _ := h.attemptsFromRuns(ctx, []*domain.Run{first, second})
+	require.Len(t, attempts, 2)
+	assert.Empty(t, attempts[0].RetryReason, "first attempt has no prior attempt to retry from")
+	assert.Equal(t, "build", attempts[1].RetryReason)
+	assert.Equal(t, "build", attempts[0].FailedStep, "first attempt itself failed at build")
+	assert.Empty(t, attempts[1].FailedStep, "second attempt succeeded")
 }
 
 func TestAPIRunBranch_NoneRecorded(t *testing.T) {

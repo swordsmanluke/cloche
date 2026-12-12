@@ -315,14 +315,22 @@ func (w *sweptWorld) node(script string, into any, args ...string) error {
 }
 
 func (w *sweptWorld) visit(table *godog.Table) error {
+	var names []string
+	for _, row := range table.Rows[1:] {
+		names = append(names, row.Cells[0].Value)
+	}
+	return w.visitPages(names...)
+}
+
+func (w *sweptWorld) visitPages(names ...string) error {
 	base := "/" + w.project
 	paths := map[string]string{
 		"Status": "/", "Trends": "/trends", "System": "/system",
 		"Tasks": base, "Workflows": base + "/workflows", "Modules": base + "/modules",
 		"Task": base + "/tasks/" + sweptTask, "Run": base + "/tasks/" + sweptTask + "/runs/" + sweptRun,
 	}
-	for _, row := range table.Rows[1:] {
-		page := sweptPage{name: row.Cells[0].Value, path: paths[row.Cells[0].Value]}
+	for _, name := range names {
+		page := sweptPage{name: name, path: paths[name]}
 		if page.path == "" {
 			return fmt.Errorf("unknown page %q", page.name)
 		}

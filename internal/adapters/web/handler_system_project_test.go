@@ -86,20 +86,6 @@ func TestSystemProjectTab(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
-	t.Run("task stack lists the task", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/api/projects/_system/tasks/stack", nil)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		require.Equal(t, http.StatusOK, w.Code)
-
-		var stack TaskStack
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &stack))
-		require.Len(t, stack.Running, 1)
-		assert.Equal(t, "user-6ve8", stack.Running[0].TaskID)
-		assert.Equal(t, "run-sys1", stack.Running[0].RunID)
-		assert.Equal(t, "develop (user-initiated)", stack.Running[0].Title)
-	})
-
 	t.Run("run detail loads", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/runs/run-sys1", nil)
 		w := httptest.NewRecorder()

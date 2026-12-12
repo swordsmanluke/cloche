@@ -171,15 +171,6 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
   plus `computed_at`, from the same cache; `computed_at` is empty for a project that
   hasn't been refreshed yet.
 - `GET /api/projects/{name}/tasks` — the orchestration loop's live task snapshot.
-- `GET /api/projects/{name}/tasks/stack` — the grouped, bounded task stack (see above).
-  Each entry carries a `repository` (the `RepositoryConfig.Name` its run was dispatched
-  against; omitted for legacy runs). `?repo=<name>` (or `?repo=all`/omitted) scopes every
-  group to one repo; `repo_counts` always reports the full, unscoped per-repo aggregate
-  (`needs_you`/`running`/`queued`/`done` counts) regardless of the current `?repo=` scope,
-  so every repo sub-tab can be badged from one response.
-- `GET /api/projects/{name}/tasks/{taskId}/attempts` — a task's attempts (oldest first),
-  each with its run ID, outcome, duration, retry reason, and the step it itself failed at
-  (`failed_step`) — backs the centre pane's attempt tabs and the needs-you compare view.
 - `POST /api/projects/{name}/tasks/{taskId}/release` — releases a stale claim back to open.
 - `POST /api/projects/{name}/tasks/{taskId}/close` — runs the project's `close-task`/
   `cancel-task` host workflow contract for the task; `501` with a `hint` when neither is
@@ -187,7 +178,7 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 - `POST /api/projects/{name}/tasks/{taskId}/run-once` — dispatches a single attempt of a
   named workflow (and optional prompt) for the task, outside the orchestration loop.
 - `POST /api/projects/{name}/attention/mute` — mutes a "Needs you" item by its `key`
-  (see `GET .../tasks/stack`'s `needs_you[].key`); currently only meaningful for
+  (the item's `key`); currently only meaningful for
   `builtin-failures` items.
 - `POST /api/projects/{name}/trigger` — starts the project's orchestration loop.
 - `GET /api/runs/{id}`, `GET /api/runs/{id}/stream` — run detail (steps, child runs,

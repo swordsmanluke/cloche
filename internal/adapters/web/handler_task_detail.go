@@ -30,51 +30,6 @@ type apiAttempt struct {
 	FailedStep string `json:"failed_step,omitempty"`
 }
 
-// apiTaskAttempts is the response for GET /api/projects/{name}/tasks/{taskId}/attempts.
-type apiTaskAttempts struct {
-	TaskID   string       `json:"task_id"`
-	Title    string       `json:"title,omitempty"`
-	Status   string       `json:"status"`
-	Attempts []apiAttempt `json:"attempts"` // oldest first
-}
-
-// handleAPITaskAttempts returns the ordered (oldest-first) list of attempts
-// for a task, one entry per top-level run. The retry reason on attempt N
-// (N>1) names the step where attempt N-1 failed, reusing the flattened step
-// tree (see flattenRun) so a failure inside a spawned child run is found too.
-func (h *Handler) handleAPITaskAttempts(w http.ResponseWriter, r *http.Request) {
-	dir, _, ok := h.resolveProjectDir(w, r)
-	if !ok {
-		return
-	}
-	taskID := r.PathValue("taskId")
-
-	runs, err := h.store.ListRunsFiltered(r.Context(), domain.RunListFilter{ProjectDir: dir, TaskID: taskID})
-	if err != nil || len(runs) == 0 {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "task not found"})
-		return
-	}
-
-	attempts, _ := h.attemptsFromRuns(r.Context(), runs)
-
-	taskTitles := h.taskTitlesFromRuns(runs)
-	status := ""
-	if len(attempts) > 0 {
-		status = attempts[len(attempts)-1].Outcome
-	}
-
-	resp := apiTaskAttempts{
-		TaskID:   taskID,
-		Title:    taskTitles[taskID],
-		Status:   status,
-		Attempts: attempts,
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
-}
-
 // attemptsFromRuns turns a task's runs into its ordered (oldest-first)
 // attempts, one per top-level run, and returns those top-level runs in the
 // same order.

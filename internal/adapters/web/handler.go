@@ -364,8 +364,6 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/projects/{name}/workflows", h.handleAPIWorkflows)
 	h.route("GET /api/projects/{name}/workflows/{workflow}/steps/{step}/content", h.handleAPIStepContent)
 	h.route("GET /api/projects/{name}/tasks", h.handleAPITasks)
-	h.route("GET /api/projects/{name}/tasks/stack", h.handleAPITaskStack)
-	h.route("GET /api/projects/{name}/tasks/{taskId}/attempts", h.handleAPITaskAttempts)
 	h.route("GET /api/activity", h.handleAPIActivity)
 	h.route("GET /api/recent-runs", h.handleAPIRecentRuns)
 	h.route("POST /api/projects/{name}/tasks/create", h.handleAPITrackerPhase("create-task"))
