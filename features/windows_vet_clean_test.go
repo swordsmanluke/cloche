@@ -142,6 +142,7 @@ func initWindowsVetCleanScenarios(ctx *godog.ScenarioContext) {
 			return nil
 		}
 		webOut, webErr = runInRepo(nil, "go", "test", "-count=1", "-run", "TestDiskPercent|EngineStatus", "./internal/adapters/web/")
+		webErr = evalEngineStatusTests(webOut, webErr)
 		return nil
 	})
 	ctx.Step(`^the response includes the free disk space for the data directory$`, func() error {
@@ -150,15 +151,36 @@ func initWindowsVetCleanScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the response is served without disk space figures rather than failing$`, func() error {
+	ctx.Step(`^the response shows the disk usage as unknown rather than 0%$`, func() error {
 		if webErr != nil {
 			return fmt.Errorf("go list for windows failed:\n%s", webOut)
 		}
 		if !strings.Contains(webOut, "diskpercent_windows.go") || strings.Contains(webOut, "diskpercent_unix.go") {
 			return fmt.Errorf("windows build uses wrong disk probe files: %s", webOut)
 		}
+		// The rendered page is covered by include_race_disk_unknown.feature;
+		// here, check the Windows probe reports unknown and not 0.
+		src, err := os.ReadFile(filepath.Join("..", "internal", "adapters", "web", "diskpercent_windows.go"))
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(src), "return DiskUnknown") {
+			return fmt.Errorf("the Windows disk probe does not report DiskUnknown:\n%s", src)
+		}
 		return nil
 	})
+}
+
+// evalEngineStatusTests is the unix "engine status is requested" check: the go
+// test run must succeed and must actually have run tests.
+func evalEngineStatusTests(out string, err error) error {
+	if err != nil {
+		return err
+	}
+	if strings.Contains(out, "no tests to run") {
+		return fmt.Errorf("no tests ran: the -run pattern matched nothing:\n%s", out)
+	}
+	return nil
 }
 
 func mkTemp() string {

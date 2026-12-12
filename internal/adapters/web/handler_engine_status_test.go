@@ -276,3 +276,17 @@ func TestParseHostFigures(t *testing.T) {
 	assert.Equal(t, 0, parseMemPercent("MemTotal: 0 kB\n"))
 	assert.GreaterOrEqual(t, diskPercent(t.TempDir()), 0)
 }
+
+func TestBuildStrip_UnknownDiskIsNotZeroPercent(t *testing.T) {
+	v := buildStrip(EngineStatus{DiskPercent: DiskUnknown, DiskAlertAbove: 90})
+	for _, w := range v.Widgets {
+		if w.Key != "disk" {
+			continue
+		}
+		assert.Equal(t, "Disk usage unknown", w.Label)
+		assert.NotContains(t, w.Text, "0%")
+		assert.False(t, w.Warn)
+		return
+	}
+	t.Fatal("no disk widget")
+}

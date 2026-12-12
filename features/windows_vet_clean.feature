@@ -46,4 +46,4 @@ Feature: Packages vet cleanly when targeting Windows
   Scenario: Engine status degrades gracefully on Windows
     Given a web handler built for Windows
     When the engine status is requested
-    Then the response is served without disk space figures rather than failing
+    Then the response shows the disk usage as unknown rather than 0%

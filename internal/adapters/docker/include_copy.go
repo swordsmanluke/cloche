@@ -57,6 +57,19 @@ func (TarIncludeCopier) CopyIn(ctx context.Context, srcDir, containerID string, 
 // arbitrary host file (req-a308). The file is opened with O_NOFOLLOW and
 // checked again after open, so a swap after resolution cannot slip through.
 func WriteIncludeTar(w io.Writer, projectDir string, files []string) (map[string]string, error) {
+	return writeIncludeTar(w, projectDir, files, openNoFollow, nil)
+}
+
+// WriteIncludeTarWithoutNoFollow is WriteIncludeTar as it runs on a platform
+// without O_NOFOLLOW (Windows): files are opened with no no-follow flag, so
+// only the post-open identity check guards against a swap. beforeOpen, when
+// set, runs between the Lstat and the open of each file (full path) so a test
+// can model the swap. Tests only.
+func WriteIncludeTarWithoutNoFollow(w io.Writer, projectDir string, files []string, beforeOpen func(fullPath string)) (map[string]string, error) {
+	return writeIncludeTar(w, projectDir, files, 0, beforeOpen)
+}
+
+func writeIncludeTar(w io.Writer, projectDir string, files []string, openFlag int, beforeOpen func(string)) (map[string]string, error) {
 	absProject, err := filepath.EvalSymlinks(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving project dir: %w", err)
@@ -67,7 +80,7 @@ func WriteIncludeTar(w io.Writer, projectDir string, files []string) (map[string
 		if !validManifestPath(rel) {
 			continue
 		}
-		digest, err := addIncludeFile(tw, absProject, rel)
+		digest, err := addIncludeFile(tw, absProject, rel, openFlag, beforeOpen)
 		if err != nil {
 			return nil, err
 		}
@@ -81,22 +94,31 @@ func WriteIncludeTar(w io.Writer, projectDir string, files []string) (map[string
 	return digests, nil
 }
 
-func addIncludeFile(tw *tar.Writer, absProject, rel string) (string, error) {
+func addIncludeFile(tw *tar.Writer, absProject, rel string, openFlag int, beforeOpen func(string)) (string, error) {
 	full := filepath.Join(absProject, filepath.FromSlash(rel))
 	// Every directory on the way must be a real directory inside the project.
 	if resolved, err := filepath.EvalSymlinks(filepath.Dir(full)); err != nil || !isInsideDir(resolved, absProject) || resolved != filepath.Dir(full) {
 		return "", nil
 	}
-	if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
+	lfi, err := os.Lstat(full)
+	if err != nil || !lfi.Mode().IsRegular() {
 		return "", nil // gone, a symlink, or special: never copied
 	}
-	f, err := os.OpenFile(full, os.O_RDONLY|openNoFollow, 0)
+	if beforeOpen != nil {
+		beforeOpen(full)
+	}
+	f, err := os.OpenFile(full, os.O_RDONLY|openFlag, 0)
 	if err != nil {
 		return "", nil
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
+		return "", nil
+	}
+	// Without O_NOFOLLOW (Windows) the path may have been swapped after the
+	// Lstat: the opened file must be the one that was checked.
+	if !os.SameFile(lfi, fi) {
 		return "", nil
 	}
 	hdr := &tar.Header{Typeflag: tar.TypeReg, Name: rel, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime()}

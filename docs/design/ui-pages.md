@@ -162,7 +162,8 @@ finished run, `passed/finished`, links to Trends), Disk, CPU and Mem (40px meter
 the daemon version at the far right. Every widget is an `<a>` with an `aria-label` stating the
 whole fact ("4 of 5 loops running", "Disk 91% used, above the alert threshold"); the graphics
 inside carry `role="img"` and the same label. Disk takes the warn colour when its percent is
-above its alert threshold. The strip wraps below the desktop width, so the page never scrolls
+above its alert threshold. On a host that cannot measure disk usage (Windows) the widget reads
+"Disk unknown" (label "Disk usage unknown") with an empty meter, never "Disk 0%". The strip wraps below the desktop width, so the page never scrolls
 sideways at 375px.
 
 The Project and Group-by pickers sit at the right of the Status header. They are a GET form
@@ -178,7 +179,7 @@ Data comes from `EngineStatusSource` (`engine_status.go`); the daemon's source i
 | Slots | Sum of each picked loop's `MaxConcurrency`; busy = occupied slots; queued = its queue |
 | Burn | Input + output tokens of agent steps that finished in the window, per hourly bucket: 24 buckets ending now, oldest first (the sparkline); the headline is the last bucket, i.e. the last 60 minutes. Runs are listed by start time, so a run that started over 24h ago is not counted |
 | Today | Top-level runs that finished passed or failed since local midnight (cancelled runs are not counted); one bar per run, oldest first |
-| Disk | Percent used of the filesystem holding the data directory (the directory of the daemon's database), as `df` reports it. Warn when above `[daemon] disk_alert_percent` in the global config (default 90) |
+| Disk | Percent used of the filesystem holding the data directory (the directory of the daemon's database), as `df` reports it; "unknown" on Windows, where it is not measured. Warn when above `[daemon] disk_alert_percent` in the global config (default 90) |
 | CPU | Busy share of the aggregate `/proc/stat` line since the previous page load (the first load samples 200ms apart) |
 | Mem | (MemTotal - MemAvailable) / MemTotal from `/proc/meminfo` |
 | version | The daemon's version |

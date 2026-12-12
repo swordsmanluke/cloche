@@ -20,13 +20,16 @@ type EngineStatus struct {
 	TodayPassed    int
 	TodayFailed    int
 	Today          []bool // one entry per finished run today; true = passed
-	DiskPercent    int
-	DiskAlertAbove int // Disk is warn when DiskPercent is above this
+	DiskPercent    int    // DiskUnknown when the host cannot report it
+	DiskAlertAbove int    // Disk is warn when DiskPercent is above this
 	CPUPercent     int
 	MemPercent     int
 	Version        string
 	Projects       []string // names for the Project picker
 }
+
+// DiskUnknown is the DiskPercent of a host that cannot measure disk usage.
+const DiskUnknown = -1
 
 // EngineStatusSource supplies the engine strip's data. project is the Project
 // picker's value, "" for all projects.
@@ -159,12 +162,16 @@ func buildStrip(s EngineStatus) stripView {
 	}
 	ws = append(ws, today)
 
-	diskWarn := s.DiskPercent > s.DiskAlertAbove
-	diskLabel := fmt.Sprintf("Disk %d%% used", s.DiskPercent)
-	if diskWarn {
-		diskLabel += ", above the alert threshold"
+	if s.DiskPercent == DiskUnknown {
+		ws = append(ws, stripWidget{Key: "disk", Href: "/system#host", Label: "Disk usage unknown", Text: "Disk unknown", Meter: 0, HasGfx: true})
+	} else {
+		diskWarn := s.DiskPercent > s.DiskAlertAbove
+		diskLabel := fmt.Sprintf("Disk %d%% used", s.DiskPercent)
+		if diskWarn {
+			diskLabel += ", above the alert threshold"
+		}
+		ws = append(ws, meterWidget("disk", "Disk", s.DiskPercent, diskWarn, diskLabel))
 	}
-	ws = append(ws, meterWidget("disk", "Disk", s.DiskPercent, diskWarn, diskLabel))
 	ws = append(ws, meterWidget("cpu", "CPU", s.CPUPercent, false, fmt.Sprintf("CPU %d%% used", s.CPUPercent)))
 	ws = append(ws, meterWidget("mem", "Mem", s.MemPercent, false, fmt.Sprintf("Memory %d%% used", s.MemPercent)))
 
