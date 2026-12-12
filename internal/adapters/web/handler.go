@@ -1615,12 +1615,20 @@ func (h *Handler) handleAPIAttemptLogs(w http.ResponseWriter, r *http.Request) {
 		hostRun = runs[0]
 	}
 
-	logPath := fullLogPath(hostRun)
-	lines, err := readVisibleLogLines(logPath)
+	// A running attempt may have no full.log yet, or one that lacks the
+	// output of steps still running; the broadcaster holds those lines.
+	lines, err := readVisibleLogLines(fullLogPath(hostRun))
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"lines": []logstream.LogLine{}, "total": 0, "start": 0, "end": 0})
-		return
+		if !os.IsNotExist(err) {
+			log.Printf("reading attempt log %s: %v", fullLogPath(hostRun), err)
+			http.Error(w, "failed to read attempt log", http.StatusInternalServerError)
+			return
+		}
+		lines = nil
+	}
+	lines = mergeLiveLines(lines, h.liveAttemptLines(runs))
+	if lines == nil {
+		lines = []logstream.LogLine{}
 	}
 
 	total := len(lines)
@@ -1643,13 +1651,23 @@ func (h *Handler) handleAPIAttemptLogs(w http.ResponseWriter, r *http.Request) {
 	if start < 0 {
 		start = 0
 	}
+	// from: refetch only lines at or after an index the client has seen up to.
+	if v := r.URL.Query().Get("from"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			start = n
+			if start > end {
+				start = end
+			}
+		}
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"lines": lines[start:end],
-		"total": total,
-		"start": start,
-		"end":   end,
+		"lines":       lines[start:end],
+		"total":       total,
+		"start":       start,
+		"end":         end,
+		"step_starts": stepStarts(lines),
 	})
 }
 
@@ -1672,27 +1690,7 @@ func readVisibleLogLines(logPath string) ([]logstream.LogLine, error) {
 	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024) // 1MB max to handle large Claude JSON lines
 	for scanner.Scan() {
 		line := parseFullLogLine(scanner.Text())
-		// Infer step name from sequential status messages so that SSE events
-		// sent for completed runs carry the correct step_name and the frontend
-		// can route each line to the right per-step panel.
-		if line.Type == "status" {
-			if after, ok := strings.CutPrefix(line.Content, "step_started: "); ok {
-				currentStep = after
-				line.StepName = currentStep
-			} else if after, ok := strings.CutPrefix(line.Content, "step_completed: "); ok {
-				// Content is "step_completed: <step> -> <result>"
-				if idx := strings.Index(after, " -> "); idx >= 0 {
-					line.StepName = after[:idx]
-				} else {
-					line.StepName = after
-				}
-				currentStep = ""
-			} else {
-				line.StepName = currentStep
-			}
-		} else {
-			line.StepName = currentStep
-		}
+		line = inferStepName(line, &currentStep)
 		line = parseLLMLogLine(line)
 		if line.Type == "" {
 			continue
@@ -1700,6 +1698,101 @@ func readVisibleLogLines(logPath string) ([]logstream.LogLine, error) {
 		lines = append(lines, line)
 	}
 	return lines, scanner.Err()
+}
+
+// inferStepName sets line.StepName from the sequential step_started /
+// step_completed status messages tracked in *current, so that lines carry
+// the step they belong to and the frontend can route each to its panel.
+func inferStepName(line logstream.LogLine, current *string) logstream.LogLine {
+	if line.Type != "status" {
+		line.StepName = *current
+		return line
+	}
+	if after, ok := strings.CutPrefix(line.Content, "step_started: "); ok {
+		*current = after
+		line.StepName = after
+	} else if after, ok := strings.CutPrefix(line.Content, "step_completed: "); ok {
+		// Content is "step_completed: <step> -> <result>"
+		if idx := strings.Index(after, " -> "); idx >= 0 {
+			line.StepName = after[:idx]
+		} else {
+			line.StepName = after
+		}
+		*current = ""
+	} else {
+		line.StepName = *current
+	}
+	return line
+}
+
+// stepStart marks where a step's first line sits in the attempt's log.
+type stepStart struct {
+	Name  string `json:"name"`
+	Index int    `json:"index"`
+}
+
+// stepStarts lists every step_started line in lines, in order, with its index.
+func stepStarts(lines []logstream.LogLine) []stepStart {
+	out := []stepStart{}
+	for i, l := range lines {
+		if l.Type != "status" {
+			continue
+		}
+		if name, ok := strings.CutPrefix(l.Content, "step_started: "); ok {
+			out = append(out, stepStart{Name: name, Index: i})
+		}
+	}
+	return out
+}
+
+// mergeLiveLines appends to the archived lines the live (broadcast) lines of
+// steps that the archive has not caught up with. Per step, the archive's
+// lines come first and only live lines beyond that count are added, so a
+// step whose output has been archived is never listed twice.
+func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
+	have := map[string]int{}
+	for _, l := range archived {
+		have[l.StepName]++
+	}
+	seen := map[string]int{}
+	merged := archived
+	for _, l := range live {
+		seen[l.StepName]++
+		if seen[l.StepName] > have[l.StepName] {
+			merged = append(merged, l)
+		}
+	}
+	return merged
+}
+
+// liveAttemptLines returns the visible lines still held by the broadcaster
+// for the attempt's active runs, with step names inferred per run.
+func (h *Handler) liveAttemptLines(runs []*domain.Run) []logstream.LogLine {
+	if h.logBroadcast == nil {
+		return nil
+	}
+	var out []logstream.LogLine
+	for _, rr := range runs {
+		if !h.logBroadcast.IsActive(rr.ID) {
+			continue
+		}
+		current := ""
+		for _, l := range h.logBroadcast.GetHistory(rr.ID) {
+			if l.StepName == "" {
+				l = inferStepName(l, &current)
+			} else if l.Type == "status" {
+				current = l.StepName
+				if strings.HasPrefix(l.Content, "step_completed: ") {
+					current = ""
+				}
+			}
+			l = parseLLMLogLine(l)
+			if l.Type != "" {
+				out = append(out, l)
+			}
+		}
+	}
+	return out
 }
 
 // streamFullLog reads the archived full.log file and sends its entries as SSE events.

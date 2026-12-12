@@ -192,6 +192,11 @@ the CLI (`cloche health`, `cloche tasks`, etc.):
 - `GET /api/runs/{id}/steps/{step}/output` — a single step's raw output, for the step strip (`{step}` may be a [call path](workflows.md#call-paths)).
 - `GET /api/attempts/{id}/stream`, `GET /api/attempts/{id}/logs` — SSE streaming and
   paginated log lines across an attempt's host run and any spawned child runs.
+  The logs response is `{lines, total, start, end, step_starts}`; `step_starts` is a list of
+  `{name, index}` giving the index of each started step's first line in the whole log, so it
+  stays valid when `limit`/`end` page the lines. Output of still-running steps is included
+  (merged from the live broadcaster; a step's lines are never listed twice once archived).
+  `from=<index>` returns only lines at or after that index.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
   workflow structure and step content.
 - `DELETE /api/runs/{id}/container` — deletes the retained container of one run.
