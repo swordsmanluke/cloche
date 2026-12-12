@@ -197,21 +197,9 @@ func (d *Daemon) Close() {
 		_, _ = d.Server.DisableLoop(ctx, &pb.DisableLoopRequest{ProjectDir: dir})
 		_ = os.WriteFile(filepath.Join(dir, ".cloche", "release"), nil, 0o644)
 	}
-	_ = Wait("attempts to finish", func() (bool, error) {
-		for _, dir := range d.dirs {
-			runs, err := d.Store.ListRunsFiltered(ctx, domain.RunListFilter{ProjectDir: dir, State: domain.RunStateRunning})
-			if err != nil {
-				return false, err
-			}
-			for _, r := range runs {
-				// Seeded runs have no attempt and never finish.
-				if r.AttemptID != "" {
-					return false, nil
-				}
-			}
-		}
-		return true, nil
-	})
+	// Only what the server is really running: a run a test seeded as "running"
+	// never finishes, and waiting on it cost 20 seconds a scenario.
+	d.Server.WaitHostRuns(20 * time.Second)
 	d.Store.Close()
 	os.RemoveAll(d.Root)
 }

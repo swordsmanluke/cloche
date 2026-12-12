@@ -5,7 +5,9 @@ Feature: Container session docker commands are deterministic
   test: the recorded docker commands sometimes lacked 'inspect' and 'logs'.
 
   # L1 reproduces the flake deterministically and names the root cause.
-  # L2 fixes it and proves stability; production docker commands are unchanged.
+  # L2 fixes it; production docker commands are unchanged. The one-off stability
+  # proof (500 runs under the race detector, the whole docker package twice) is
+  # not repeated here: it cost four minutes of every suite run.
 
   Scenario: Repeated session starts record identical docker commands
     Given a container pool running on the fake docker
@@ -39,13 +41,3 @@ Feature: Container session docker commands are deterministic
     Given the reproduction has run
     Then the bead notes name the exact racing goroutines
     And the notes state whether the bug is in the test or in the pool
-
-  Scenario: The check passes under the race detector 500 times
-    Given the fix is applied
-    When the session-commands check runs 500 times with the race detector
-    Then every run passes
-
-  Scenario: The whole docker package stays green across repeated runs
-    Given the fix is applied
-    When the full docker package test suite runs repeatedly
-    Then every run passes

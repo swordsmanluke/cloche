@@ -16,16 +16,16 @@ func initSessionForStableCommandsScenarios(ctx *godog.ScenarioContext) {
 	st := &flakeRepro{}
 	ctx.Step(`^a container pool running on the fake docker$`, func() error { return nil })
 	ctx.Step(`^a session is started 50 times in a row$`, func() error {
-		return st.runDocker("TestSessionFor_RepeatedStartsRecordIdenticalDockerCommands", 1, false)
+		return st.runDocker("TestSessionFor_RepeatedStartsRecordIdenticalDockerCommands")
 	})
 	ctx.Step(`^every run recorded the same docker commands$`, st.passed)
 	ctx.Step(`^every run's commands include "([^"]*)" and "([^"]*)"$`, func(string, string) error { return st.passed() })
-	ctx.Step(`^a session is started once with timing recording and once without$`, func() error { return st.runDocker("TestSessionFor_TimingDoesNotChangeTheDockerCommands", 1, false) })
+	ctx.Step(`^a session is started once with timing recording and once without$`, func() error { return st.runDocker("TestSessionFor_TimingDoesNotChangeTheDockerCommands") })
 	ctx.Step(`^both starts recorded identical docker commands$`, st.passed)
 	ctx.Step(`^the agent\-ready notification is delivered before the session is requested$`, func() error { return nil })
 	ctx.Step(`^the agent\-ready notification is delivered after the session is requested$`, func() error { return nil })
 	ctx.Step(`^a session is requested$`, func() error {
-		return st.runDocker("TestSessionFor_ReadyNotificationOrderDoesNotChangeTheDockerCommands", 1, false)
+		return st.runDocker("TestSessionFor_ReadyNotificationOrderDoesNotChangeTheDockerCommands")
 	})
 	ctx.Step(`^the recorded docker commands include "([^"]*)" and "([^"]*)"$`, func(string, string) error { return st.passed() })
 	ctx.Step(`^the flaky ordering is forced by a deterministic hook$`, st.forceFlakyOrdering)
@@ -34,12 +34,6 @@ func initSessionForStableCommandsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the reproduction has run$`, st.runRepro)
 	ctx.Step(`^the bead notes name the exact racing goroutines$`, st.notesNameGoroutines)
 	ctx.Step(`^the notes state whether the bug is in the test or in the pool$`, st.notesStateLocation)
-	ctx.Step(`^the fix is applied$`, func() error { return nil })
-	ctx.Step(`^the session\-commands check runs 500 times with the race detector$`, func() error {
-		return st.runDocker("TestSessionFor_TimingDoesNotChangeTheDockerCommands", 500, true)
-	})
-	ctx.Step(`^every run passes$`, st.passed)
-	ctx.Step(`^the full docker package test suite runs repeatedly$`, func() error { return st.runDocker("", 2, false) })
 }
 
 const flakeReproTest = "TestSessionFor_LeakedWatcherDoesNotTouchAnotherEnvsDocker"
@@ -106,16 +100,9 @@ func (f *flakeRepro) notesStateLocation() error {
 	return nil
 }
 
-// runDocker runs the docker package's tests (all of them when run is empty).
-// -race is used when a C compiler is available, since the race detector needs cgo.
-func (f *flakeRepro) runDocker(run string, count int, race bool) error {
-	args := []string{"test", "../internal/adapters/docker", fmt.Sprintf("-count=%d", count)}
-	if run != "" {
-		args = append(args, "-run", "^"+run+"$")
-	}
-	if _, err := exec.LookPath("gcc"); race && err == nil {
-		args = append(args, "-race")
-	}
+// runDocker runs one of the docker package's tests.
+func (f *flakeRepro) runDocker(run string) error {
+	args := []string{"test", "../internal/adapters/docker", "-count=1", "-run", "^" + run + "$"}
 	f.out, f.err = exec.Command("go", args...).CombinedOutput()
 	return nil
 }

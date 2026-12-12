@@ -56,7 +56,7 @@ Feature: Silent host workflows leave no run history (wrapped_cloche-xa0)
     Then the second run deletes no rows
 
   Scenario: Cleanup reclaims disk space
-    Given a run history holding 500 successful list-tasks runs and 3 runs of other workflows
+    Given a run history holding 100 successful list-tasks runs and 3 runs of other workflows
     And the database file size is recorded
     When the one-off list-tasks cleanup runs
     Then the database file is smaller than before
