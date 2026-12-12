@@ -25,6 +25,9 @@ func init() { registerScenarios(initTasksTableElapsedScenarios) }
 // activeTasksTableElapsed is the running scenario's world, so the shared Status page step can open the page for it.
 var activeTasksTableElapsed *elapsedWorld
 
+// elapsedDoc is the docs/web-dashboard.md text read by the shared "the tracked file" step.
+var elapsedDoc string
+
 const elapsedWorkflow = `workflow develop {
   step s1 { run = "true"
     results = [success, fail] }
@@ -293,10 +296,13 @@ func trackedWebFiles() (map[string]string, error) {
 
 func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 	w := &elapsedWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
+	ctx.Before(func(c context.Context, sc *godog.Scenario) (context.Context, error) {
 		w.close()
 		*w = elapsedWorld{}
-		activeTasksTableElapsed = w
+		// Hooks run for every feature; only this feature's scenarios own the shared steps.
+		if strings.HasSuffix(sc.Uri, "tasks_table_elapsed.feature") {
+			activeTasksTableElapsed = w
+		}
 		return c, nil
 	})
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
@@ -306,7 +312,7 @@ func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^a project with a task running its second step of twelve$`, func() error { return w.running(1, 5*time.Minute, time.Minute, 0) })
 	ctx.Step(`^a project with a task running its fifth step of twelve$`, func() error { return w.running(1, 5*time.Minute, time.Minute, 0) })
-	ctx.Step(`^the user opens the project Tasks tab$`, func() error { return w.get("/" + w.slug) })
+	// "the user opens the project Tasks tab" and "the tracked file ..." are shared; see queuedTitlesWorld.open and trackedFile.
 	// "the user opens the Status page" is shared; see stripWorld.openStatusPage.
 	ctx.Step(`^the Running table has no "Progress" header$`, func() error { return w.noHeader("Progress") })
 	ctx.Step(`^the page has no "Progress" column header$`, func() error { return w.noHeader("Progress") })
@@ -378,26 +384,14 @@ func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	var doc string
-	ctx.Step(`^the tracked file "docs/web\-dashboard\.md"$`, func() error {
-		if err := exec.Command("git", "-C", "..", "ls-files", "--error-unmatch", "docs/web-dashboard.md").Run(); err != nil {
-			return fmt.Errorf("docs/web-dashboard.md is not tracked: %w", err)
-		}
-		out, err := os.ReadFile("../docs/web-dashboard.md")
-		if err != nil {
-			return err
-		}
-		doc = string(out)
-		return nil
-	})
 	ctx.Step(`^it describes the Elapsed column of the Running table$`, func() error {
-		if !regexp.MustCompile(`(?i)elapsed`).MatchString(doc) {
+		if !regexp.MustCompile(`(?i)elapsed`).MatchString(elapsedDoc) {
 			return fmt.Errorf("docs/web-dashboard.md does not mention Elapsed")
 		}
 		return nil
 	})
 	ctx.Step(`^it no longer describes a Progress column or segmented bar$`, func() error {
-		if m := regexp.MustCompile(`(?i)progress (column|bar)|segmented|progress segments`).FindString(doc); m != "" {
+		if m := regexp.MustCompile(`(?i)progress (column|bar)|segmented|progress segments`).FindString(elapsedDoc); m != "" {
 			return fmt.Errorf("docs/web-dashboard.md still mentions %q", m)
 		}
 		return nil

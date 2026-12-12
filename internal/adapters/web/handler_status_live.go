@@ -60,7 +60,7 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 				id = q.RunID
 			}
 			snap.Queued = append(snap.Queued, StatusQueuedRun{
-				RunID: q.RunID, TaskID: id, Project: slugs[dir], ProjectSlug: slugs[dir], Waiting: wait,
+				RunID: q.RunID, TaskID: id, TaskTitle: h.queuedTitle(ctx, q), Project: slugs[dir], ProjectSlug: slugs[dir], Waiting: wait,
 				Repositories: h.repositoriesForRun(ctx, q.RunID, queuedRepos),
 			})
 		}
@@ -165,4 +165,26 @@ func execTokens(execs []*domain.StepExecution) int {
 		}
 	}
 	return int(n)
+}
+
+// queuedTitle is the title of a queued task: the Task record's, else the
+// title of its run (a resuming run). Empty when neither is known.
+func (h *Handler) queuedTitle(ctx context.Context, q QueuedItem) string {
+	// A failed lookup only means no title: the queued row falls back to the id,
+	// so the errors are deliberately ignored.
+	var task *domain.Task
+	if h.taskStore != nil && q.TaskID != "" {
+		task, _ = h.taskStore.GetTask(ctx, q.TaskID)
+	}
+	var run *domain.Run
+	if q.RunID != "" {
+		run, _ = h.store.GetRun(ctx, q.RunID)
+	}
+	if t := taskDisplayTitle(task, run); t != "" {
+		return t
+	}
+	if run != nil {
+		return run.Title
+	}
+	return ""
 }

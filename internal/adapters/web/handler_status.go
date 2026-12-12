@@ -30,6 +30,7 @@ type StatusRunningRun struct {
 type StatusQueuedRun struct {
 	RunID     string
 	TaskID    string
+	TaskTitle string // empty when the tracker has no title for the task
 	Project   string
 	Qualifier string // e.g. "user-initiated"; shown after the project
 	// ProjectSlug names the project in the release URL used to cancel a task
@@ -76,6 +77,7 @@ type statusRunRow struct {
 
 type statusQueuedRow struct {
 	Pill, Target, Project, CancelURL string
+	Title                            string // task title; empty falls back to the id alone
 	Detail                           string // follows the task id and project link
 	Repos                            []string
 }
@@ -188,6 +190,7 @@ func buildStatusView(s StatusSnapshot) statusView {
 		}
 		v.Queued = append(v.Queued, statusQueuedRow{
 			Pill:      fmt.Sprintf("Queued %d", i+1),
+			Title:     q.TaskTitle,
 			Project:   q.Project,
 			Detail:    detail,
 			Target:    q.TaskID,

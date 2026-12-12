@@ -78,7 +78,7 @@ URL:
 - **Tasks** (`/{project}`) — the Status page's Needs attention, Running and Recent
   sections for this project only, built from the same templates (`task_sections.html`).
   System rows never appear. Task titles link to the Task page (`/{project}/{task}` redirects to
-  `/{project}/tasks/{task}`). A Recent row for a run with no task
+  `/{project}/tasks/{task}`). Queued rows on the Tasks tab show the task title linking to the Task page, in the same style as the Running rows, with the task id and wait beside it (a queued task with no known title shows the id alone). A Recent row for a run with no task
   links to the run's own page, `/{project}/runs/{id}` (the Run page without a task: no task crumb, the run is its only attempt; `/runs/{id}` redirects there). The tab count is Needs attention + Running + queued, not finished
   tasks. The Running table (shared with the Status page) has the columns Task, Workflow,
   Current step, In step, **Elapsed**, Attempt, Tokens and Cancel. **In step** is the time since the

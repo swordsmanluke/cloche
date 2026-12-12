@@ -59,7 +59,7 @@
                 {{range .Queued}}
                 <div class="row status-queued">
                     <span><span class="pill p-info" tabindex="0">{{.Pill}}</span></span>
-                    <span class="mono">{{if $.Scoped}}<a class="proj-link" href="/{{.Project}}/{{.Target}}">{{.Target}}</a>{{else}}{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{end}}{{.Detail}}</span>
+                    {{if $.Scoped}}<span class="status-task">{{if .Title}}<a class="status-title" href="/{{.Project}}/{{.Target}}">{{.Title}}</a><span class="mono status-sub"><a class="proj-link" href="/{{.Project}}/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{else}}<span class="mono"><a class="proj-link" href="/{{.Project}}/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{end}}</span>{{else}}<span class="mono">{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{.Detail}}</span>{{end}}
                     <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-queued="true" data-stop-url="{{.CancelURL}}" aria-label="Cancel queued run {{.Target}}">Cancel</button></span>
                 </div>
                 {{end}}
