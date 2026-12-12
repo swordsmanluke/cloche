@@ -62,6 +62,7 @@ type runStepDetail struct {
 	Output      []runOutLine
 	OutputCount string // "8 lines"
 	HasFailure  bool
+	Running     bool // the step has started and not finished
 	LogIntro    string
 	Log         []runLogLine
 }
@@ -273,6 +274,7 @@ func buildRunStepsView(steps []runStep, detail func(string) stepInfo,
 			d.Output = append(d.Output, runOutLine{No: i + 1, Text: l.Text, Failed: l.Failed})
 			d.HasFailure = d.HasFailure || l.Failed
 		}
+		d.Running = s.Running
 		d.OutputCount = fmt.Sprintf("%d lines", len(d.Output))
 		if len(d.Output) == 1 {
 			d.OutputCount = "1 line"

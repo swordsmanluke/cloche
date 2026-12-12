@@ -1178,7 +1178,50 @@ func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, log
 			return data, true
 		}
 	}
+	if logType == "" {
+		return h.liveStepOutput(ctx, run, step)
+	}
 	return nil, false
+}
+
+// liveStepOutput is the output of step so far, from the log broadcaster's
+// history. A container step's log file is copied out of the container only
+// when the run ends, so until then the lines the agent streamed (and the
+// output host steps published) exist only there. Lines published under the
+// run or the host runs above it count, because a called workflow's steps may
+// be published to the run that called it.
+func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step string) ([]byte, bool) {
+	if h.logBroadcast == nil || runFinished(run) {
+		return nil, false
+	}
+	ids := map[string]bool{}
+	for r := run; r != nil && !ids[r.ID]; {
+		ids[r.ID] = true
+		if r.ParentRunID == "" {
+			break
+		}
+		parent, err := h.store.GetRun(ctx, r.ParentRunID)
+		if err != nil {
+			break
+		}
+		r = parent
+	}
+	var lines []string
+	for id := range ids {
+		for _, l := range h.logBroadcast.GetHistory(id) {
+			if l.StepName != step || l.Type == "status" || l.Content == "" {
+				continue
+			}
+			if l.RunID != "" && !ids[l.RunID] {
+				continue
+			}
+			lines = append(lines, strings.TrimRight(l.Content, "\n"))
+		}
+	}
+	if len(lines) == 0 {
+		return nil, false
+	}
+	return []byte(strings.Join(lines, "\n") + "\n"), true
 }
 
 func (h *Handler) handleAPIStopRun(w http.ResponseWriter, r *http.Request) {

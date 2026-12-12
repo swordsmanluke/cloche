@@ -94,7 +94,7 @@
                             </div>
                             <div class="run-out" tabindex="0">
                                 {{range .Output}}<div class="run-line{{if .Failed}} run-line-fail{{end}}"><span class="run-ts">{{.No}}</span><span class="run-text">{{.Text}}</span></div>
-                                {{else}}<p class="task-empty">Nothing was recorded for this step. Check that it writes to stdout or stderr, that it ran at all (see the Result), and the System log tab for what Cloche saw.</p>{{end}}
+                                {{else}}{{if .Running}}<p class="task-empty">No output yet. This step is still running; reload the page to see what it has printed since.</p>{{else}}<p class="task-empty">Nothing was recorded for this step. Check that it writes to stdout or stderr, that it ran at all (see the Result), and the System log tab for what Cloche saw.</p>{{end}}{{end}}
                             </div>
                         </div>
                         <div class="run-tab" data-pane="log" hidden>

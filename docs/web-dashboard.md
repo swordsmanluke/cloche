@@ -133,6 +133,15 @@ A project in a directory named
 `/acme--trends`), the form used for duplicate names, so those three paths always belong to
 the pages. Old links to `/system` for either of them change.
 
+### Run page step output
+
+The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's
+Output tab. A running attempt shows completed steps' output in full and the step in progress as
+far as it has got, including steps inside called workflows. Output is read when the page is
+requested, so reload the page to see what a running step has printed since. A container step's log
+file is copied out of the container only when the run ends; until then its output comes from the
+daemon's live log history. A running step that has printed nothing says "No output yet".
+
 ### Workflows
 
 The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflow, the
