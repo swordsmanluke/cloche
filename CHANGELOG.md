@@ -1,5 +1,16 @@
 # Cloche Changelog
 
+## v3.49.0 — 2026-12-12
+
+### Breaking changes
+
+- Domain Responsible Agents (DRAs) are removed: `cloche dra` and its subcommands, the `/api/dra` HTTP routes, the `CLOCHE_DRA_*` container credentials, the `cloche-dra` image and `make docker-dra`, and the `.cloche/dras/<name>/` charters. Migration: delete `.cloche/dras/`, drop `cloche dra` calls from scripts and prompts, and remove any `cloche-dra` image you built. Work a DRA did on a schedule belongs in an ordinary workflow, run by a step or a task loop.
+- The Ledger is removed: the Ledger endpoint and its dashboard view, and the Ledger backfill that filled in history for attempts recorded before a field existed. Migration: stop reading the endpoint; the data it joined stays available through `cloche status` and `cloche logs`. The backfill no longer runs on daemon start.
+- The signal `domain` field is removed (it only routed signals to a DRA). Signals that still set `domain` are accepted but the field is dropped. Migration: delete `domain` from signal producers.
+- The `profile`, `notes` and `dra` keys of `container { }` are removed, and `cloche validate` now rejects them as `unknown container key ... (removed)`; they were previously stored and silently ignored. Migration: delete the keys. To restrict a step's container, use the replacement `container { locked = true, network_allow = [...] }`; see [docs/SAFETY.md](docs/SAFETY.md).
+- The migration shims from 3.48.0 are removed: the `judge` migration shim (the `[questions] judge` warning and the reserved `judge` workflow name check) and the question migration shim (leftover `cloche questions` handling). Migration: finish the 3.48.0 steps (`ask` / `ask-async` steps, `env.SAGA_JUDGE = "off"`, JSON question files) before upgrading.
+- The engine's built-in `qa` contract is removed. Modules now declare their own `interface` in `module.toml`, and `bind qa = <module>` uses what the module declares. Migration: a custom `qa` module must declare `interface` with the workflows it exports (`ask`, `ask-async`, `await-answer`, `read-answer`, as in the [migration table](docs/modules.md#migrating-from-cloche-questions)); run `cloche validate` to find binds that no longer resolve.
+
 ## v3.48.0 — 2026-12-11
 
 ### Breaking changes
