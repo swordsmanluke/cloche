@@ -259,7 +259,7 @@ func TestCmdInit_NoLLMFlag_SkipsLLMPhase(t *testing.T) {
 	mockResponse := "```.cloche/Dockerfile\nFROM cloche-agent:latest\nUSER agent\n```\n"
 	mockCmd := writeMockLLMScript(t, mockResponse)
 
-	cmdInit([]string{"--new", "--no-llm", "--agent-command", mockCmd})
+	cmdInit([]string{"--new", "--no-llm", "--agent", mockCmd})
 
 	data, _ := os.ReadFile(filepath.Join(".cloche", "Dockerfile"))
 	if !strings.Contains(string(data), "TODO(cloche-init)") {
@@ -277,11 +277,11 @@ func TestCmdInit_AgentCommandFlag_UsedForLLM(t *testing.T) {
 	mockResponse := "```.cloche/Dockerfile\n" + mockDockerfile + "```\n"
 	mockCmd := writeMockLLMScript(t, mockResponse)
 
-	cmdInit([]string{"--new", "--agent-command", mockCmd})
+	cmdInit([]string{"--new", "--agent", mockCmd})
 
 	data, _ := os.ReadFile(filepath.Join(".cloche", "Dockerfile"))
 	if !strings.Contains(string(data), "nodejs") {
-		t.Error("Dockerfile should contain LLM-generated content when --agent-command is used")
+		t.Error("Dockerfile should contain LLM-generated content when --agent is used")
 	}
 }
 

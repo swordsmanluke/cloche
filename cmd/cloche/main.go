@@ -73,6 +73,13 @@ func main() {
 		}
 		cmdInit(os.Args[2:])
 		return
+	case "init-workflow":
+		if hasHelpFlag(os.Args[2:]) {
+			printSubcommandHelp("init-workflow")
+			return
+		}
+		cmdInitWorkflow(os.Args[2:])
+		return
 	case "health":
 		if hasHelpFlag(os.Args[2:]) {
 			printSubcommandHelp("health")

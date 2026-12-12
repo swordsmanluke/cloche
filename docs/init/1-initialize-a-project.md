@@ -22,6 +22,12 @@ This does five things:
    implement prompt. Skip it with `--no-llm` and fill them in by hand.
 5. **Commits the scaffold** — see below; skip with `--no-commit`.
 
+If your project already has agent prompts, skills or commands (`AGENTS.md`,
+`.claude/commands/`, `.claude/skills/`, ...), an interactive `--new` also
+offers to have an agent build the first workflow from them. In that case the
+files are left **uncommitted** for you to review and commit. Skipped with
+`--non-interactive`; run `cloche init-workflow` later to do it on its own.
+
 ## What was generated
 
 | File | Purpose |

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -618,7 +617,7 @@ func runSSHKeySetup(configPath, sshKeyFlag string, nonInteractive bool, projectN
 	if stdinOverride == nil && !isTerminal(os.Stdin) {
 		return
 	}
-	reader := bufio.NewReader(getStdin())
+	reader := sharedStdin()
 	fmt.Fprintf(os.Stderr, "\nConfigure a project-specific git push key for this project? [y/N] ")
 	line, _ := reader.ReadString('\n')
 	if strings.ToLower(strings.TrimSpace(line)) != "y" {
@@ -712,6 +711,16 @@ func ensureConfigTOML(path, imageName string) {
 // and other first-time project files. Individual files that already exist are
 // skipped with a warning rather than overwritten.
 func runNewProjectInit(clocheDir, workflow, baseImage string, noLLM bool, agentCommand string) {
+	scaffoldNewProject(clocheDir, workflow, baseImage)
+
+	// LLM-assisted init: fill in TODO(cloche-init) placeholders.
+	if !noLLM {
+		runLLMInitPhase(agentCommand, workflow)
+	}
+}
+
+// scaffoldNewProject writes the standard scaffold (everything except the LLM phase).
+func scaffoldNewProject(clocheDir, workflow, baseImage string) {
 	workflowFile := filepath.Join(clocheDir, workflow+".cloche")
 
 	// Create subdirectories needed by --new.
@@ -791,11 +800,6 @@ func runNewProjectInit(clocheDir, workflow, baseImage string, noLLM bool, agentC
 
 	// Bootstrap beads (bd) task tracking with the starter validation tasks.
 	runBeadsBootstrap()
-
-	// LLM-assisted init: fill in TODO(cloche-init) placeholders.
-	if !noLLM {
-		runLLMInitPhase(agentCommand, workflow)
-	}
 }
 
 // starterTasks are the validation tasks created in beads during --new
@@ -910,6 +914,7 @@ func cmdInit(args []string) {
 	nonInteractive := false
 	noCommit := false
 	sshKey := ""
+	includeHome := false
 
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -925,7 +930,7 @@ func cmdInit(args []string) {
 			}
 		case "--no-llm":
 			noLLM = true
-		case "--agent-command":
+		case "--agent":
 			if i+1 < len(args) {
 				i++
 				agentCommand = args[i]
@@ -943,6 +948,11 @@ func cmdInit(args []string) {
 				i++
 				sshKey = args[i]
 			}
+		case "--include-home-directory":
+			includeHome = true
+		default:
+			fmt.Fprintf(os.Stderr, "error: unknown flag %q\nRun 'cloche init --help' for usage.\n", args[i])
+			os.Exit(1)
 		}
 	}
 
@@ -984,9 +994,45 @@ func cmdInit(args []string) {
 		fmt.Fprintf(os.Stderr, "  create %s\n", cfgPath)
 	}
 
+	interactive := !nonInteractive && (stdinOverride != nil || isTerminal(os.Stdin))
+	cwd, _ := os.Getwd()
+	material := findAgentMaterial(cwd)
+
 	// === --new / -n flag ===
+	agentBuilt := false
 	if newProject {
-		runNewProjectInit(clocheDir, workflow, baseImage, noLLM, agentCommand)
+		// Questions come before any file is written.
+		var plan *workflowBuildPlan
+		if len(material) > 0 {
+			if !interactive {
+				printGenerateHint(material)
+			} else if yesNo(fmt.Sprintf("\nFound existing agent prompts, skills or commands (%s).\nBuild the initial workflow from them with an agent? [Y/n] ", strings.Join(material, ", ")), true) {
+				agent := agentCommand
+				if agent == "" {
+					agent = chooseAgent(agentsOnPath())
+				}
+				if agent != "" {
+					if !includeHome {
+						includeHome = askHomePermission()
+					}
+					plan = &workflowBuildPlan{agent: agent, workflow: workflow, includeHome: includeHome, interactive: true}
+				}
+			} else {
+				fmt.Fprintf(os.Stderr, "Skipped. You can run '%s' later.\n", initWorkflowHint)
+			}
+		}
+
+		preExisting := takeClocheSnapshot(clocheDir)
+		scaffoldNewProject(clocheDir, workflow, baseImage)
+		if plan != nil {
+			plan.protect = preExisting
+			agentBuilt = buildWorkflowWithAgent(*plan)
+		}
+		if !agentBuilt && !noLLM {
+			runLLMInitPhase(agentCommand, workflow)
+		}
+	} else if len(material) > 0 {
+		printGenerateHint(material)
 	}
 
 	// === --install-shell-helpers flag ===
@@ -999,12 +1045,14 @@ func cmdInit(args []string) {
 	}
 
 	// === SSH key setup (--ssh-key flag or interactive prompt) ===
-	cwd, _ := os.Getwd()
 	runSSHKeySetup(filepath.Join(clocheDir, "config.toml"), sshKey, nonInteractive, filepath.Base(cwd))
 
 	// === Commit the scaffold (after all file writes, including SSH config) ===
-	if newProject && !noCommit {
+	if newProject && !noCommit && !agentBuilt {
 		runScaffoldCommit()
+	}
+	if agentBuilt {
+		fmt.Fprint(os.Stderr, reviewAndCommitNote)
 	}
 
 	if newProject {

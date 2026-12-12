@@ -8,6 +8,34 @@ import (
 // subcommandHelp maps each subcommand to its detailed help text.
 // Help text is formatted for LLM consumption: structured, explicit, with examples.
 var subcommandHelp = map[string]string{
+	"init-workflow": `cloche init-workflow — Build the initial workflow from existing agent prompts
+
+Runs an agent as a full session (10 minute limit) that finds the project's
+existing agent prompts, skills and commands (AGENTS.md, CLAUDE.md,
+.claude/{skills,commands,agents}, .codex/prompts, .agents/skills,
+.cursor/rules, .cursorrules), copies what the workflow uses into
+.cloche/prompts/ and writes the workflow. Requires a project set up with
+'cloche init --new'. Files are left uncommitted: review with git and commit,
+because containers only see committed files. An invalid result is discarded.
+
+Usage:
+  cloche init-workflow [--agent <cmd>] [--include-home-directory]
+                       [--workflow <name>] [--non-interactive]
+
+Flags:
+  --agent <cmd>             Agent command to run (default: choose from agents
+                            on PATH in a terminal, else CLOCHE_AGENT_COMMAND,
+                            global llm_command or claude)
+  --include-home-directory  Also read ~/.claude/skills, ~/.claude/commands and
+                            installed plugins. Without it, a terminal session
+                            asks separately; otherwise home paths are not read.
+  --workflow <name>         Workflow file name (default: "develop")
+  --non-interactive         Never prompt; no progress bar
+
+Examples:
+  cloche init-workflow
+  cloche init-workflow --agent claude --include-home-directory
+`,
 	"init": `cloche init — Initialize or re-register a Cloche project
 
 The bare command is safe to run on any existing project: it ensures
@@ -22,7 +50,8 @@ machine to install shell tab-completion.
 Usage:
   cloche init [-n | --new] [--install-shell-helpers]
               [--workflow <name>] [--base-image <image>]
-              [--agent-command <cmd>] [--no-llm] [--no-commit]
+              [--agent <cmd>] [--include-home-directory]
+              [--no-llm] [--no-commit]
               [--ssh-key <path>] [--non-interactive]
 
 Flags:
@@ -35,8 +64,13 @@ Flags:
   --workflow <name>         Workflow file name for --new (default: "develop")
   --base-image <image>      Base Docker image for --new Dockerfile
                             (default: "cloche-agent:latest")
-  --agent-command <cmd>     LLM command for the --new analysis phase
+  --agent <cmd>             Agent command for the --new analysis phase and for
+                            building the workflow from existing prompts
                             (overrides config and env)
+  --include-home-directory  Let the workflow-building agent also read agent
+                            prompts under your home directory (~/.claude/...).
+                            Without it (and without answering y to the separate
+                            home directory question) home paths are not read.
   --no-llm                  Skip the LLM-assisted placeholder filling phase
   --no-commit               Skip the automatic scaffold commit (--new only)
   --ssh-key <path>          Configure a project-specific git push key from an
@@ -44,6 +78,14 @@ Flags:
   --non-interactive         Skip the interactive SSH key setup prompt entirely
                             (no key is configured unless --ssh-key is also
                             given). Useful for scripted/CI init runs.
+
+Existing agent material: with --new, in a terminal, when the project has
+AGENTS.md/CLAUDE.md or .claude/, .codex/, .agents/, .cursor/ prompts, skills or
+commands, init offers to have an agent build the initial workflow from them
+(10 minute limit, progress bar). The result is left uncommitted for review;
+an invalid or timed-out result falls back to the standard scaffold. With
+--non-interactive or no terminal this is skipped and 'cloche init-workflow' is
+named instead; plain 'cloche init' only prints that hint.
 
 SSH key setup: without --ssh-key or --non-interactive, and when stdin is a
 terminal, init interactively offers to configure a project-specific git push
@@ -88,7 +130,7 @@ the project at .cloche/docs/init/, walking through the generated setup one
 step at a time.
 
 LLM command resolution order (--new only):
-  1. --agent-command flag
+  1. --agent flag
   2. CLOCHE_AGENT_COMMAND environment variable
   3. Global config [daemon] llm_command
   4. claude if available on PATH
@@ -1017,6 +1059,7 @@ Usage:
 
 Project Setup:
   init       Initialize a Cloche project (.cloche/ directory and templates)
+  init-workflow  Build the initial workflow from existing agent prompts
   doctor     Diagnose infrastructure (Docker, base image, daemon, agent auth)
   health     Show project health summary (pass/fail counts)
   project    Show project info, config, loop state, and workflows

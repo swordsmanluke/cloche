@@ -1123,7 +1123,7 @@ already using Cloche — it will not overwrite existing files.
 ```
 cloche init [-n | --new] [--install-shell-helpers]
             [--workflow <name>] [--base-image <image>]
-            [--agent-command <cmd>] [--no-llm]
+            [--agent <cmd>] [--include-home-directory] [--no-llm]
             [--non-interactive] [--ssh-key <path>] [--no-commit]
 ```
 
@@ -1138,7 +1138,8 @@ the project with the daemon.
 | `--install-shell-helpers` | false | Install shell completion scripts and add sourcing lines to `.bashrc` / `.zshrc`. One-time per-machine setup. |
 | `--workflow <name>` | `develop` | Workflow name (only with `--new`). Creates `.cloche/<name>.cloche`. |
 | `--base-image <base>` | `cloche-agent:latest` | Base Docker image for the generated Dockerfile (only with `--new`). |
-| `--agent-command <cmd>` | _(see below)_ | LLM command for the init analysis phase (only with `--new`; overrides config and env). |
+| `--agent <cmd>` | _(see below)_ | Agent command for the init analysis phase and the workflow-building session (only with `--new`; overrides config and env). Renamed from `--agent-command`, which is now rejected as an unknown flag. |
+| `--include-home-directory` | false | Let the workflow-building agent also read `~/.claude/skills`, `~/.claude/commands` and installed plugins (only with `--new`). |
 | `--no-llm` | false | Skip the LLM-assisted placeholder filling phase (only with `--new`). |
 | `--no-commit` | false | Skip the automatic scaffold commit (only with `--new`). |
 | `--non-interactive` | false | Skip all interactive prompts (required for CI / scripted use). |
@@ -1184,7 +1185,7 @@ After scaffolding with `--new`, `cloche init` invokes the configured LLM client
 to analyze the project (reading `go.mod`, `package.json`, `Makefile`, etc.) and
 fill in these placeholders automatically. LLM command resolution order:
 
-1. `--agent-command` flag
+1. `--agent` flag
 2. `CLOCHE_AGENT_COMMAND` environment variable
 3. Global config `[daemon]` `llm_command`
 4. `claude` if available on PATH
@@ -1192,6 +1193,39 @@ fill in these placeholders automatically. LLM command resolution order:
 The LLM phase has a 30-second timeout and is non-fatal — if no LLM is available or
 the phase fails, a warning is printed and the placeholders are left for manual
 editing. Use `--no-llm` to skip the phase entirely (for CI or scripted setups).
+
+**Building the workflow from your existing agent material:** on an interactive
+`--new` (a terminal, no `--non-interactive`), if the project has `AGENTS.md` or
+`CLAUDE.md` (root or nested), `.claude/{skills,commands,agents}/`,
+`.codex/prompts/`, `.agents/skills/`, `.cursor/rules/` or `.cursorrules`, init
+offers to have an agent build the first workflow from them. Init lists the known
+agents (`claude`, `codex`, `opencode`) found on PATH and asks which to use,
+then runs it as a full session on the host with a built-in prompt (10 minute
+limit, progress bar). The agent copies only what the workflow uses into
+`.cloche/prompts/<origin>/` (e.g. `claude_commands/`, `claude_skills/<name>/`),
+adapts the copies as Cloche step prompts, and extends the standard
+`dev -> test -> [fix -> test, review] -> done` scaffold where it finds more
+task types or stages. Home directory paths are read only with
+`--include-home-directory` or after a separate yes/no question. The result is
+checked with the workflow parser; an invalid, failed or timed-out result is
+discarded (existing `.cloche/` files are never overwritten) and the standard
+scaffold is kept. Nothing is committed when the agent built the workflow:
+review with `git status`/`git diff` and commit, because containers only see
+committed files. With `--non-interactive` or no terminal this is skipped and
+init prints the `cloche init-workflow` command; plain `cloche init` prints the
+same hint when it finds such material.
+
+### `cloche init-workflow`
+
+```
+cloche init-workflow [--agent <cmd>] [--include-home-directory]
+                     [--workflow <name>] [--non-interactive]
+```
+
+Runs only the workflow-building session described above, in a project already
+set up with `cloche init --new`. Without `--agent`, a terminal session asks which
+agent on PATH to use; otherwise the `CLOCHE_AGENT_COMMAND` / `llm_command` /
+`claude` resolution applies. Output is left uncommitted.
 
 Use `grep -r 'TODO(cloche-init)' .cloche/` to find any remaining placeholders.
 

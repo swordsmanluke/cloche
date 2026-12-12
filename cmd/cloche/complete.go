@@ -16,7 +16,7 @@ import (
 // completionSubcommands is the canonical list of all cloche subcommands.
 var completionSubcommands = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
-	"get", "health", "help", "init", "list", "logs", "loop", "module",
+	"get", "health", "help", "init", "init-workflow", "list", "logs", "loop", "module",
 	"poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
 	"validate", "version", "workflow",
 }
@@ -215,7 +215,7 @@ func staticCompletions(subcommand string, index int, words []string, cur string)
 		case "--workflow":
 			// no static candidates
 		default:
-			candidates = []string{"--new", "-n", "--install-shell-helpers", "--workflow", "--base-image", "--no-llm"}
+			candidates = []string{"--new", "-n", "--install-shell-helpers", "--workflow", "--base-image", "--no-llm", "--agent", "--include-home-directory"}
 		}
 
 	case "validate":
