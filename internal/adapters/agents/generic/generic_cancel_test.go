@@ -56,14 +56,24 @@ func TestGenericAdapter_CancelReturnsPromptly(t *testing.T) {
 }
 
 func TestGenericAdapter_CancelKillsBackgroundChild(t *testing.T) {
+	// The delay makes the shell slow to write the pid file, proving the test
+	// waits for it rather than cancelling after a fixed sleep.
+	for _, tc := range []struct {
+		name  string
+		delay string
+	}{
+		{"no delay", ""},
+		{"delay 1s", "sleep 1; "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testCancelKillsBackgroundChild(t, tc.delay)
+		})
+	}
+}
+
+func testCancelKillsBackgroundChild(t *testing.T, delay string) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
-	// CLOCHE_TEST_PIDFILE_DELAY (seconds) makes the shell slow to write the
-	// pid file, to prove the test waits for it rather than sleeping.
-	delay := ""
-	if d := os.Getenv("CLOCHE_TEST_PIDFILE_DELAY"); d != "" {
-		delay = "sleep " + d + "; "
-	}
 	run := "sleep 30 & " + delay + "echo $! > " + pidFile + "; wait"
 	_, _, elapsed := executeAndCancel(t, run, dir, func() {
 		require.Eventually(t, func() bool {
