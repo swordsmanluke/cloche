@@ -18,7 +18,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-func executeAndCancel(t *testing.T, run, dir string, after time.Duration) (domain.StepResult, error, time.Duration) {
+func executeAndCancel(t *testing.T, run, dir string, ready func()) (domain.StepResult, error, time.Duration) {
 	t.Helper()
 	step := &domain.Step{
 		Name:    "cancel",
@@ -38,7 +38,7 @@ func executeAndCancel(t *testing.T, run, dir string, after time.Duration) (domai
 		sr, err := generic.New().Execute(ctx, step, dir)
 		ch <- out{sr, err}
 	}()
-	time.Sleep(after)
+	ready()
 	cancel()
 	select {
 	case o := <-ch:
@@ -50,7 +50,7 @@ func executeAndCancel(t *testing.T, run, dir string, after time.Duration) (domai
 }
 
 func TestGenericAdapter_CancelReturnsPromptly(t *testing.T) {
-	sr, err, elapsed := executeAndCancel(t, "sh -c 'sleep 30'", t.TempDir(), 300*time.Millisecond)
+	sr, err, elapsed := executeAndCancel(t, "sh -c 'sleep 30'", t.TempDir(), func() { time.Sleep(300 * time.Millisecond) })
 	assert.Less(t, elapsed, 5*time.Second)
 	assert.True(t, err != nil || sr.Result != "success", "cancelled step must not succeed")
 }
@@ -58,8 +58,23 @@ func TestGenericAdapter_CancelReturnsPromptly(t *testing.T) {
 func TestGenericAdapter_CancelKillsBackgroundChild(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
-	run := "sleep 30 & echo $! > " + pidFile + "; wait"
-	_, _, elapsed := executeAndCancel(t, run, dir, 500*time.Millisecond)
+	// CLOCHE_TEST_PIDFILE_DELAY (seconds) makes the shell slow to write the
+	// pid file, to prove the test waits for it rather than sleeping.
+	delay := ""
+	if d := os.Getenv("CLOCHE_TEST_PIDFILE_DELAY"); d != "" {
+		delay = "sleep " + d + "; "
+	}
+	run := "sleep 30 & " + delay + "echo $! > " + pidFile + "; wait"
+	_, _, elapsed := executeAndCancel(t, run, dir, func() {
+		require.Eventually(t, func() bool {
+			b, err := os.ReadFile(pidFile)
+			if err != nil {
+				return false
+			}
+			_, err = strconv.Atoi(strings.TrimSpace(string(b)))
+			return err == nil
+		}, 10*time.Second, 20*time.Millisecond, "pid file was never written")
+	})
 	assert.Less(t, elapsed, 5*time.Second)
 
 	data, err := os.ReadFile(pidFile)
