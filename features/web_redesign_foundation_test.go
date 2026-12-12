@@ -284,6 +284,12 @@ func (w *webRedesignWorld) projectConsoleShown(slug string) error {
 	if first := strings.SplitN(strings.TrimPrefix(w.path, "/"), "/", 2)[0]; strings.HasSuffix(first, "--"+slug) {
 		slug = first
 	}
+	// A project's Tasks tab is the Status sections now; the console opens on a task.
+	if !strings.Contains(w.page, `id="console-app"`) && !strings.Contains(w.path, "/user-") {
+		if err := w.open(strings.TrimRight(w.path, "/") + "/some-task"); err != nil {
+			return err
+		}
+	}
 	for _, want := range []string{`id="console-app"`, `data-project-slug="` + slug + `"`} {
 		if !strings.Contains(w.page, want) {
 			return fmt.Errorf("%s is not the %q console: missing %s", w.path, slug, want)

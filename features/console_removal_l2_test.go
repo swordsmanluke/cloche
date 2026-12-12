@@ -243,7 +243,7 @@ func (w *sweptWorld) openTab() error {
 		return err
 	}
 	w.tab = tab
-	if err := tab.open("/" + w.project); err != nil {
+	if err := tab.open("/" + w.project + "/" + sweptTask); err != nil {
 		return err
 	}
 	return tab.wait(`document.querySelector('.console-stack-row')`, "the task stack listing a task")

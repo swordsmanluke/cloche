@@ -75,8 +75,12 @@ then deletes the daemon's records of the project; files are untouched, and the d
 refuses while the loop or a run is active). Three tabs follow, each with a count and its own
 URL:
 
-- **Tasks** (`/{project}`, `/{project}/{task}`) — the console described below: a task stack
-  and a centre pane.
+- **Tasks** (`/{project}`) — the Status page's Needs attention, Running and Recent
+  sections for this project only, built from the same templates (`task_sections.html`).
+  System rows never appear. Task titles link to `/{project}/{task}`. The tab count is
+  Needs attention + Running + queued, not finished tasks. Recent loads
+  `GET /api/recent-runs?project={slug}`. `/{project}/{task}` still opens the console
+  described below until the old console is removed.
 - **Workflows** (`/{project}/workflows`) — see [Workflows](#workflows).
 - **Modules** (`/{project}/modules`) — not built yet.
 

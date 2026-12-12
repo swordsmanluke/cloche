@@ -51,6 +51,7 @@ type projectPage struct {
 	TaskID      string
 	Workflows   projectWorkflowData // Workflows tab
 	Modules     []projectModule     // Modules tab
+	Tasks       projectTasks        // Tasks tab
 	// ModulesError replaces the table when the modules cannot be loaded.
 	ModulesError string
 }
@@ -138,7 +139,7 @@ func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projec
 
 	base := "/" + url.PathEscape(slug)
 	head.Tabs = []projectTab{
-		{Key: projectTabTasks, Label: "Tasks", Href: base, Count: h.projectTaskCount(ctx, dir)},
+		{Key: projectTabTasks, Label: "Tasks", Href: base, Count: h.projectTaskCount(ctx, slug)},
 		// The same count as the System page's Projects table.
 		{Key: projectTabWorkflows, Label: "Workflows", Href: base + "/workflows", Count: projectWorkflowCount(dir)},
 		{Key: projectTabModules, Label: "Modules", Href: base + "/modules", Count: projectModuleCount(dir)},
@@ -149,15 +150,11 @@ func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projec
 	return head
 }
 
-// projectTaskCount is the number of tasks the Tasks tab first lists. The
-// console keeps the count in step as its stack changes.
-func (h *Handler) projectTaskCount(ctx context.Context, dir string) int {
-	s, err := h.buildTaskStack(ctx, dir, doneCursor{}, false, defaultDonePageSize, "")
-	if err != nil {
-		log.Printf("web: project page: counting tasks of %s: %v", dir, err)
-		return 0
-	}
-	return len(s.NeedsYou) + len(s.Running) + len(s.Queued) + len(s.Done)
+// projectTaskCount is the Tasks tab's label count: what is live, meaning
+// Needs attention plus Running plus queued, never the finished tasks.
+func (h *Handler) projectTaskCount(ctx context.Context, slug string) int {
+	t := h.projectTasks(ctx, slug)
+	return len(t.Attention) + len(t.Running) + len(t.Queued)
 }
 
 // renderProjectPage renders one tab of a resolved project.
@@ -172,6 +169,11 @@ func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, stat
 
 	page := "console"
 	switch tab {
+	case projectTabTasks:
+		if taskID == "" && slug != SystemProjectSlug {
+			page = "project_tasks"
+			data.Tasks = h.projectTasks(r.Context(), slug)
+		}
 	case projectTabWorkflows:
 		page = "project_workflows"
 		data.Workflows = h.projectWorkflows(r.Context(), dir, slug)

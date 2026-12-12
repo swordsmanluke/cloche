@@ -14,10 +14,13 @@ const { JSDOM } = require('jsdom');
 const SR = require('./static/status-recent.js');
 
 const req = JSON.parse(fs.readFileSync(0, 'utf8'));
-const raw = fs.readFileSync(path.join(__dirname, 'templates/status.html'), 'utf8');
-const start = raw.indexOf('{{define "content"}}') + '{{define "content"}}'.length;
-const html = raw.slice(start, raw.indexOf('{{end}}', raw.indexOf('</main>')))
-    .replace(/\{\{\/\*.*?\*\/\}\}/g, '').replace('{{template "header" .}}', '');
+// The Recent section is shared with the project Tasks tab.
+const html = (() => {
+    const raw = fs.readFileSync(path.join(__dirname, 'templates/task_sections.html'), 'utf8');
+    const start = raw.indexOf('{{define "recent-section"}}') + '{{define "recent-section"}}'.length;
+    const end = raw.indexOf('{{end}}', raw.indexOf('</section>', start));
+    return raw.slice(start, end).replace(/\{\{if \.Scoped\}\}.*?\{\{end\}\}/g, '');
+})();
 
 let dom, state;
 const stored = new Map();

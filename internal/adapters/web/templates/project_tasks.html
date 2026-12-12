@@ -1,0 +1,18 @@
+{{define "content"}}
+{{template "project-head" .Head}}
+<div class="rd">
+    <main class="rd-main">
+        {{with .Tasks}}
+        {{template "attention-section" .}}
+        {{template "running-section" .}}
+        {{template "recent-section" .}}
+        {{end}}
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}
+<script src="/static/project.js"></script>
+<script src="/static/status.js"></script>
+<script src="/static/status-recent.js"></script>
+<script src="/static/status-recent-boot.js"></script>
+{{end}}

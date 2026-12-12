@@ -41,8 +41,10 @@ func TestConsoleShell_NoTaskID(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	body := w.Body.String()
-	assert.Contains(t, body, `data-project-slug="myproj"`)
-	assert.Contains(t, body, `data-task-id=""`)
+	// The Tasks tab is the Status page's task sections, not the console.
+	assert.Contains(t, body, `data-recent-project="myproj"`)
+	assert.Contains(t, body, `id="running-title"`)
+	assert.NotContains(t, body, `id="console-app"`)
 }
 
 func TestConsoleShell_UnknownProject_NotFound(t *testing.T) {

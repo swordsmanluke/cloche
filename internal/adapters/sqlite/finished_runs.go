@@ -26,6 +26,10 @@ func (s *Store) ListFinishedRuns(ctx context.Context, q ports.FinishedRunQuery) 
 	if q.FailedOnly {
 		query += ` AND state = 'failed'`
 	}
+	if q.ProjectDir != "" {
+		query += ` AND project_dir = ?`
+		args = append(args, q.ProjectDir)
+	}
 	if q.BeforeMs != 0 {
 		query += ` AND (` + completedMsExpr + ` < ? OR (` + completedMsExpr + ` = ? AND id < ?))`
 		args = append(args, q.BeforeMs, q.BeforeMs, q.BeforeID)
@@ -43,9 +47,14 @@ func (s *Store) ListFinishedRuns(ctx context.Context, q ports.FinishedRunQuery) 
 }
 
 // CountFinishedSince implements ports.FinishedRunStore.
-func (s *Store) CountFinishedSince(ctx context.Context, sinceMs int64) (finished, failed int, err error) {
-	err = s.read.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0)
-		 FROM runs WHERE `+finishedRunsWhere+` AND `+completedMsExpr+` > ?`, sinceMs).Scan(&finished, &failed)
+func (s *Store) CountFinishedSince(ctx context.Context, sinceMs int64, projectDir string) (finished, failed int, err error) {
+	query := `SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), 0)
+		 FROM runs WHERE ` + finishedRunsWhere + ` AND ` + completedMsExpr + ` > ?`
+	args := []interface{}{sinceMs}
+	if projectDir != "" {
+		query += ` AND project_dir = ?`
+		args = append(args, projectDir)
+	}
+	err = s.read.QueryRowContext(ctx, query, args...).Scan(&finished, &failed)
 	return finished, failed, err
 }

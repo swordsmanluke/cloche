@@ -239,19 +239,21 @@ func formatTokens(n int) string {
 	return fmt.Sprintf("%.1fk", float64(n)/1000)
 }
 
+// statusSnapshot is the running and queued runs of every project.
+func (h *Handler) statusSnapshot(ctx context.Context) StatusSnapshot {
+	if h.statusRuns != nil {
+		return h.statusRuns.StatusRuns(ctx)
+	}
+	return h.liveStatusRuns(ctx)
+}
+
 func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	project := r.URL.Query().Get("project")
 	groupBy := r.URL.Query().Get("group")
 	if !validGroupBy(groupBy) {
 		groupBy = ""
 	}
-	var snap StatusSnapshot
-	if h.statusRuns != nil {
-		snap = h.statusRuns.StatusRuns(r.Context())
-	} else {
-		snap = h.liveStatusRuns(r.Context())
-	}
-	snap = filterStatusSnapshot(snap, project)
+	snap := filterStatusSnapshot(h.statusSnapshot(r.Context()), project)
 	st := h.engineStatus.EngineStatus(r.Context(), project)
 
 	view := buildStatusView(snap)
@@ -265,7 +267,9 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		GroupBy       string
 		GroupOpts     []struct{ Value, Label string }
 		Attention     []attentionRow
-	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions, h.liveAttentionRows(r.Context(), project)}
+		Scoped        bool   // a project's Tasks tab, never the Status page
+		ProjectSlug   string // the Tasks tab's project
+	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions, h.liveAttentionRows(r.Context(), project), false, ""}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.pages["status"].ExecuteTemplate(w, "layout", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

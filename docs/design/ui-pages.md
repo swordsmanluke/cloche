@@ -9,7 +9,8 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none); step performance and tokens by agent built from run history; engine capacity and host built from the samples the daemon records |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
-| `/{project}[/{task}]` | Project page, Tasks tab: the console (task stack, task detail and logs) | Built |
+| `/{project}` | Project page, Tasks tab: the Status page's Needs attention, Running and Recent sections for this project (`templates/task_sections.html`, `handler_project_tasks.go`) | Built |
+| `/{project}/{task}` | Project page, Tasks tab: the console (task stack, task detail and logs) | Built; stays until the old console is removed |
 | `/{project}/workflows` | Project page, Workflows tab: graph and step panel | Built on the project's files, modules and git history |
 | `/{project}/modules` | Project page, Modules tab | Table with workflow chips, built on sample data (see below) |
 

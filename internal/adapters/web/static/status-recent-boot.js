@@ -1,7 +1,9 @@
 // Wires the Recent panel to the Recent runs API.
 (function () {
     'use strict';
+    var scoped = document.querySelector('[data-recent-project]');
     StatusRecent.init({
+        project: scoped ? scoped.getAttribute('data-recent-project') : '',
         document: document,
         storage: window.localStorage,
         now: Date.now(),

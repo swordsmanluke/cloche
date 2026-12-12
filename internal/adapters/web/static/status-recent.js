@@ -80,16 +80,26 @@
 
     function cell(doc, cls, text) { var c = el(doc, 'span', cls, text); c.setAttribute('role', 'cell'); return c; }
 
-    function runRow(doc, run, isEarlier, nowMs) {
+    // project: the slug of the project page the list is on, if any. Its rows
+    // link to the Task page and do not repeat the project.
+    function runRow(doc, run, isEarlier, nowMs, project) {
         var row = el(doc, 'div', 'row rd-recent-row');
         row.setAttribute('role', 'row');
         row.dataset.outcome = run.outcome;
         row.dataset.id = run.id;
 
         var task = cell(doc, 'rd-recent-task' + (isEarlier ? ' rd-recent-earlier' : ''));
-        task.appendChild(el(doc, 'span', 'rd-recent-title', run.title));
-        var sub = el(doc, 'span', 'mono rd-recent-sub', run.id + ' · ');
-        if (run.projectSlug) {
+        if (project) {
+            var title = el(doc, 'a', 'rd-recent-title', run.title);
+            title.href = '/' + encodeURIComponent(project) + '/' + encodeURIComponent(run.id);
+            task.appendChild(title);
+        } else {
+            task.appendChild(el(doc, 'span', 'rd-recent-title', run.title));
+        }
+        var sub = el(doc, 'span', 'mono rd-recent-sub', project ? run.id : run.id + ' · ');
+        if (project) {
+            // the page is the project
+        } else if (run.projectSlug) {
             var link = el(doc, 'a', 'proj-link', run.project);
             link.href = '/' + encodeURIComponent(run.projectSlug);
             sub.appendChild(link);
@@ -131,9 +141,9 @@
         var split = splitRuns(runs, state.lastVisitMs);
         var body = doc.getElementById('recent-rows');
         body.textContent = '';
-        split.fresh.forEach(function (r) { body.appendChild(runRow(doc, r, false, state.nowMs)); });
+        split.fresh.forEach(function (r) { body.appendChild(runRow(doc, r, false, state.nowMs, state.project)); });
         if (split.fresh.length && split.earlier.length) body.appendChild(dividerRow(doc));
-        split.earlier.forEach(function (r) { body.appendChild(runRow(doc, r, true, state.nowMs)); });
+        split.earlier.forEach(function (r) { body.appendChild(runRow(doc, r, true, state.nowMs, state.project)); });
 
         // The counts come from the server over every run, so neither the filter
         // nor the pages loaded so far change them.
@@ -157,6 +167,7 @@
     function apiUrl(state, cursor) {
         var q = ['limit=' + PAGE_SIZE];
         if (state.failedOnly) q.push('failed=1');
+        if (state.project) q.push('project=' + encodeURIComponent(state.project));
         if (cursor) q.push('before=' + encodeURIComponent(cursor));
         else if (state.lastVisitMs != null) q.push('since=' + encodeURIComponent(new Date(state.lastVisitMs).toISOString()));
         return '/api/recent-runs?' + q.join('&');
@@ -169,7 +180,7 @@
         var doc = opts.document, nowMs = opts.now;
         var lastVisit = readLastVisit(opts.storage);
         var state = { runs: [], counts: null, cursor: '', lastVisitMs: lastVisit, failedOnly: false,
-            hasMore: false, status: 'loading', nowMs: nowMs, seq: 0, retry: null };
+            hasMore: false, project: opts.project || '', status: 'loading', nowMs: nowMs, seq: 0, retry: null };
         var visitWritten = false;
 
         // Loads the first page (replace) or the next older page (append). A newer

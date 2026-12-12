@@ -62,7 +62,7 @@ func parseRecentCursor(s string) (ms int64, id string, ok bool) {
 
 // handleAPIRecentRuns serves GET /api/recent-runs: finished runs across all
 // projects, newest first. Query: failed=1 (failed runs only), before=<cursor>
-// and limit=<n> (paging back), since=<RFC3339 last visit> (adds the counts of
+// and limit=<n> (paging back), project=<slug> (one project's runs only), since=<RFC3339 last visit> (adds the counts of
 // runs finished, and failed, after that time — over all runs, not just the
 // page or the failed filter).
 func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +92,14 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		fq.BeforeMs, fq.BeforeID = ms, id
 	}
+	if slug := q.Get("project"); slug != "" {
+		dir, _, ok := h.findProjectDir(r.Context(), slug)
+		if !ok || dir == "" {
+			fail(http.StatusNotFound, "project not found")
+			return
+		}
+		fq.ProjectDir = dir
+	}
 	var sinceMs int64
 	if raw := q.Get("since"); raw != "" {
 		t, err := time.Parse(time.RFC3339, raw)
@@ -114,7 +122,7 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 		resp.Cursor = recentCursor(runs[limit-1])
 	}
 	if sinceMs != 0 {
-		finished, failed, err := fs.CountFinishedSince(ctx, sinceMs)
+		finished, failed, err := fs.CountFinishedSince(ctx, sinceMs, fq.ProjectDir)
 		if err != nil {
 			fail(http.StatusInternalServerError, fmt.Sprintf("failed to count finished runs: %v", err))
 			return

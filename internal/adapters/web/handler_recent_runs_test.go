@@ -180,3 +180,19 @@ func TestAPIRecentRuns_FailedNoteWhileRetrying(t *testing.T) {
 	require.Len(t, resp.Runs, 1)
 	assert.Equal(t, "attempt 1 · retrying now", resp.Runs[0].Note)
 }
+
+func TestAPIRecentRuns_ProjectFilterScopesRunsAndCounts(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRecentRun(t, store, "mine", domain.RunStateFailed, time.Hour)
+	seedRecentRun(t, store, "other", domain.RunStateFailed, 2*time.Hour, func(r *domain.Run) { r.ProjectDir = "/work/other" })
+
+	since := recentBase.Add(-24 * time.Hour).Format(time.RFC3339)
+	code, resp := getRecent(t, h, "?project=cloche&since="+since)
+	require.Equal(t, http.StatusOK, code)
+	require.Len(t, resp.Runs, 1)
+	assert.Equal(t, "mine", resp.Runs[0].RunID)
+	assert.Equal(t, &recentRunsSince{Finished: 1, Failed: 1}, resp.Since)
+
+	code, _ = getRecent(t, h, "?project=nope")
+	assert.Equal(t, http.StatusNotFound, code)
+}

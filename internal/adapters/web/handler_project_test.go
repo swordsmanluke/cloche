@@ -33,7 +33,7 @@ func TestProjectTabs_URLsAndCurrentMarker(t *testing.T) {
 		code, body := getPage(t, h, path)
 		require.Equal(t, http.StatusOK, code, path)
 		assert.Contains(t, body, `aria-current="page">`+current+` <span class="pp-count"`, path)
-		assert.Equal(t, current == "Tasks", strings.Contains(body, `id="console-app"`), path)
+		assert.Equal(t, path == "/myproj/task-abc", strings.Contains(body, `id="console-app"`), path) // only a task still opens the console
 		assert.Contains(t, body, `id="pp-remove"`, path)
 	}
 	code, _ := getPage(t, h, "/nope/workflows")

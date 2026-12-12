@@ -19,10 +19,12 @@ const NOW = Date.parse('2026-12-09T12:00:00');
 const MIN = 60000;
 
 function page() {
-    const raw = fs.readFileSync(path.join(__dirname, 'templates/status.html'), 'utf8');
-    const start = raw.indexOf('{{define "content"}}') + '{{define "content"}}'.length;
-    const end = raw.indexOf('{{end}}', raw.indexOf('</main>'));
-    const html = raw.slice(start, end).replace(/\{\{\/\*.*?\*\/\}\}/g, '').replace('{{template "header" .}}', '');
+    const html = (() => {
+        const raw = fs.readFileSync(path.join(__dirname, 'templates/task_sections.html'), 'utf8');
+        const start = raw.indexOf('{{define "recent-section"}}') + '{{define "recent-section"}}'.length;
+        const end = raw.indexOf('{{end}}', raw.indexOf('</section>', start));
+        return raw.slice(start, end).replace(/\{\{if \.Scoped\}\}.*?\{\{end\}\}/g, '');
+    })();
     return new JSDOM('<body>' + html + '</body>', { url: 'http://localhost/' });
 }
 

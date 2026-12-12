@@ -220,6 +220,8 @@ type FinishedRunQuery struct {
 	BeforeMs int64
 	BeforeID string
 	Limit    int
+	// ProjectDir, when set, restricts the list to that project's runs.
+	ProjectDir string
 }
 
 // FinishedRunStore is an optional interface a RunStore may implement to back
@@ -230,8 +232,9 @@ type FinishedRunStore interface {
 	// ties broken by run ID descending.
 	ListFinishedRuns(ctx context.Context, q FinishedRunQuery) ([]*domain.Run, error)
 	// CountFinishedSince counts finished runs completed strictly after
-	// sinceMs (unix ms) and how many of them failed.
-	CountFinishedSince(ctx context.Context, sinceMs int64) (finished, failed int, err error)
+	// sinceMs (unix ms) and how many of them failed. projectDir, when set,
+	// counts only that project's runs.
+	CountFinishedSince(ctx context.Context, sinceMs int64, projectDir string) (finished, failed int, err error)
 }
 
 // HistoryStore reads the recorded engine and host samples.
