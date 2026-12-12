@@ -90,7 +90,10 @@ func initProjectTasksLayoutScenarios(ctx *godog.ScenarioContext) {
 		if err != nil {
 			return err
 		}
-		for _, sel := range []string{".rd .btn,\n.rd .lnk {", ".rd .pp-tabs a {", ".rd .pp-repotabs a {"} {
+		// Whitespace-insensitive: the selector list has been reformatted back and
+		// forth by tasks that each "fixed" this check from the other side.
+		css = strings.Join(strings.Fields(css), " ")
+		for _, sel := range []string{".rd .btn, .rd .lnk {", ".rd .pp-tabs a {", ".rd .pp-repotabs a {"} {
 			i := strings.Index(css, sel)
 			if i < 0 {
 				return fmt.Errorf("style.css lacks the rule %q", sel)
