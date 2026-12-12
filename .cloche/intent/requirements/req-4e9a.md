@@ -1,6 +1,7 @@
 ---
 id: req-4e9a
-status: active
+status: superseded
+superseded_by: req-b5c0
 scope:
     level: domain
     domains:

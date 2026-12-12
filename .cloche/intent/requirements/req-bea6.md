@@ -5,13 +5,13 @@ scope:
     level: domain
     domains:
         - container-runtime
-        - dras
+        - security-safety
 hints:
-    - leftover cloche-dra egress containers
+    - leftover egress sidecar containers
     - container kept with --keep-container still has proxy running
     - docker network cannot be removed while attached
 confidence: medium
-user_edited: false
+user_edited: true
 provenance:
     kind: prompt
     ref: bvb9-main
@@ -21,6 +21,6 @@ created: 2026-11-11T21:07:19.967474738Z
 updated: 2026-11-11T21:07:19.967474738Z
 ---
 
-A locked container's egress sidecar must be stopped and removed when the run ends, even if the main container is kept; the network is removed only with the main container, and teardownEgress must be safe to call twice.
+A locked container's egress sidecar must be stopped and removed when the run ends, even if the main container is kept. The egress network is removed with the main container, or earlier by RemoveEgressNetwork, which disconnects the kept container first; teardownEgress must be safe to call twice.
 
-**Why:** Kept or failed DRA runs otherwise leave proxies running that still forward to the daemon and Saga ports.
+**Why:** Kept or failed locked runs otherwise leave proxies running that still forward to the daemon ports.
