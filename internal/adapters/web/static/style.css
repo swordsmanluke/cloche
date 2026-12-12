@@ -863,3 +863,5 @@ h2 {
     .rd .pw-panel { grid-template-columns: minmax(0, 1fr); }
     .rd .pw-source { border-left: 0; border-top: 1px solid var(--ln); }
 }
+.rd .logs-note { padding: 6px 16px; font-size: 13px; }
+.rd .logs-note[hidden] { display: none; }

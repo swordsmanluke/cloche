@@ -11,6 +11,7 @@
     var well = panels.logs.querySelector('[data-well]');
     var stateBox = panels.logs.querySelector('[data-state]');
     var countEl = panels.logs.querySelector('[data-count]');
+    var noteEl = panels.logs.querySelector('[data-jump-note]');
     var errBtn = panels.logs.querySelector('[data-errors]');
     var loaded = false;
     var loading = false;
@@ -135,10 +136,11 @@
         var prev = '';
         lines.forEach(function (l, i) {
             var name = l.step_name || '';
-            if (name && name !== prev) {
-                // Which run of this step name this is: its starts up to here.
-                var idx = data.start + i;
-                var nth = Math.max(1, startList.filter(function (s) { return s.name === name && s.index <= idx; }).length);
+            // Which run of this step name this line belongs to: its starts up to here.
+            var idx = data.start + i;
+            var nth = name ? Math.max(1, startList.filter(function (s) { return s.name === name && s.index <= idx; }).length) : 0;
+            var key = name + '\u0000' + nth;
+            if (name && key !== prev) {
                 var side = sideFor(name, nth);
                 var when = side && side.getAttribute('data-started') && side.getAttribute('data-started') !== '\u2014'
                     ? side.getAttribute('data-started') : clock(l.timestamp);
@@ -147,7 +149,7 @@
                 d.setAttribute('data-step', name);
                 d.setAttribute('data-nth', String(nth));
                 well.appendChild(d);
-                prev = name;
+                prev = key;
             }
             var sys = l.type === 'status';
             var row = el('div', 'log-line ' + (sys ? 'log-sys' : 'hue-' + hueFor(name)));
@@ -205,13 +207,23 @@
         });
     }
 
+    function note(text) {
+        if (!noteEl) { return; }
+        noteEl.textContent = text;
+        noteEl.hidden = !text;
+    }
+
     function jump(id, updateHash) {
         var btn = sidebar().filter(function (b) { return b.getAttribute('data-log-step') === id; })[0];
         if (!btn) { return false; }
         var div = [].filter.call(well.querySelectorAll('.log-divider'), function (d) {
             return d.getAttribute('data-step') === btn.getAttribute('data-name') && d.getAttribute('data-nth') === btn.getAttribute('data-nth');
         })[0];
-        if (!div) { return false; }
+        if (!div) {
+            note('Try ' + btn.getAttribute('data-nth') + ' of ' + btn.getAttribute('data-name') + ' is not in the loaded lines.');
+            return false;
+        }
+        note('');
         sidebar().forEach(function (b) { b.removeAttribute('aria-current'); });
         btn.setAttribute('aria-current', 'true');
         if (div.scrollIntoView) { div.scrollIntoView({ block: 'start' }); }

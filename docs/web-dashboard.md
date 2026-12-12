@@ -180,12 +180,15 @@ a time and a source tag: system lines have a grey bar, the grey raised backgroun
 with the step's name (cut to 12 characters with `…`; the full name is in the tag's `title` and
 in a visually hidden label). The header shows the attempt's line count and the toggles
 **Follow tail** and **Errors only** (both `aria-pressed`) and **Copy link**. A divider row
-`<step> · started <time>` marks each step in the loaded lines.
+`<step> · started <time>` marks each try of a step in the loaded lines, including tries that
+run back to back.
 
 The 220px sidebar on the left lists the attempt's steps, each with its result pill, duration and
 the same hue bar as its lines; pressing one scrolls the log to that step's divider and sets
 `aria-current`. The jump uses the `step_starts` field of the logs response (the index of each
-step's first line in the whole log) to tell which run of a step name a divider belongs to.
+step's first line in the whole log) to tell which run of a step name a divider belongs to. If that try has no divider in the loaded
+lines, the jump does not move the log and a message under the header says
+"Try N of <step> is not in the loaded lines."
 The log well is `role="log"`, `aria-live="off"` and keyboard focusable. With no lines it says
 "No log lines yet"; if the API fails it says "Could not load the log" with a **Try again**
 button; while loading it shows 12 skeleton rows. Loading older lines, jumping to steps older
