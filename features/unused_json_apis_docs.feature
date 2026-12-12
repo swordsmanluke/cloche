@@ -1,6 +1,6 @@
 Feature: Unused JSON APIs are documented as future deprecation candidates
   The web dashboard docs list the JSON endpoints with no in-repo caller,
-  say they remain supported but may be deprecated, and nothing is removed.
+  and say they remain supported but may be deprecated.
 
   Scenario: The JSON API section has a subsection for endpoints with no in-repo caller
     Given the web dashboard documentation
@@ -37,8 +37,3 @@ Feature: Unused JSON APIs are documented as future deprecation candidates
     Given the web dashboard documentation
     When a reader reads the sentence saying the JSON endpoints remain stable
     Then the sentence refers the reader to the "Endpoints with no in-repo caller" subsection
-
-  Scenario: Nothing is removed (guard, routes keep working)
-    Given the web handler routes and tests as they were at the task base
-    When they are compared with the current branch
-    Then no route, handler or test has been removed

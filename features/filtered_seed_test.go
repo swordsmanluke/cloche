@@ -439,10 +439,18 @@ func (w *filteredSeedWorld) nothingOutsideChanged() error {
 	return nil
 }
 
+// trackedSearchScope, when set by a Given step, replaces the default pathspec
+// of the shared "they are searched for" step. Reset it after the scenario.
+var trackedSearchScope []string
+
 func (w *filteredSeedWorld) trackedSources() error { return nil }
 
 func (w *filteredSeedWorld) searchedFor(needle string) error {
-	cmd := exec.Command("git", "grep", "-l", "-e", needle, "--", ":/", ":(top,exclude)features")
+	scope := []string{":/", ":(top,exclude)features"}
+	if len(trackedSearchScope) > 0 {
+		scope = trackedSearchScope // a Given narrowed the search to specific tracked files
+	}
+	cmd := exec.Command("git", append([]string{"grep", "-l", "-e", needle, "--"}, scope...)...)
 	out, _ := cmd.Output() // exit 1 = no match
 	w.matches = strings.TrimSpace(string(out))
 	return nil

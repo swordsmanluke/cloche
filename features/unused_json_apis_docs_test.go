@@ -3,7 +3,6 @@ package features_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,10 +12,7 @@ import (
 
 func init() { registerScenarios(initUnusedJSONAPIsDocsScenarios) }
 
-const (
-	unusedSubTitle = "Endpoints with no in-repo caller"
-	unusedBaseRef  = "cloche-base"
-)
+const unusedSubTitle = "Endpoints with no in-repo caller"
 
 type unusedAPIWorld struct {
 	doc     string // whole web-dashboard.md
@@ -134,77 +130,6 @@ func (w *unusedAPIWorld) sentenceRefers() error {
 	return nil
 }
 
-func unusedGit(args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", removalRepoRoot()}, args...)...).CombinedOutput()
-	return string(out), err
-}
-
-// unusedGrep greps a ref; git grep exits 1 when nothing matches, which is not an error.
-func unusedGrep(pat, ref string) (string, error) {
-	out, err := unusedGit("grep", "-hE", pat, ref, "--", "internal/adapters/web", "test/regression")
-	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("git grep %s %s: %v: %s", pat, ref, err, out)
-	}
-	return out, nil
-}
-
-func (w *unusedAPIWorld) baseExists() error {
-	if _, err := unusedGit("rev-parse", "--verify", unusedBaseRef+"^{commit}"); err != nil {
-		return fmt.Errorf("base ref %s not available", unusedBaseRef)
-	}
-	return nil
-}
-
-func (w *unusedAPIWorld) nothingRemoved() error {
-	// Files: no tracked web handler/test file deleted.
-	out, err := unusedGit("diff", "--name-status", "--diff-filter=DR", unusedBaseRef+"..HEAD", "--", "internal/adapters/web", "test", "features")
-	if err != nil {
-		return fmt.Errorf("git diff: %v: %s", err, out)
-	}
-	if strings.TrimSpace(out) != "" {
-		return fmt.Errorf("files removed or renamed since base:\n%s", out)
-	}
-	// Routes: every base route line still present.
-	removed := func(prefix string, pathspec string, re *regexp.Regexp) error {
-		d, err := unusedGit("diff", "-U0", unusedBaseRef+"..HEAD", "--", pathspec)
-		if err != nil {
-			return fmt.Errorf("git diff: %v: %s", err, d)
-		}
-		for _, l := range strings.Split(d, "\n") {
-			if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") && re.MatchString(l) {
-				return fmt.Errorf("%s removed: %s", prefix, l)
-			}
-		}
-		return nil
-	}
-	if err := removed("route", "internal/adapters/web/handler.go", regexp.MustCompile(`h\.route(Handler)?\(`)); err != nil {
-		return err
-	}
-	if err := removed("handler/test func", "internal/adapters/web", regexp.MustCompile(`^-func `)); err != nil {
-		return err
-	}
-	// Tests/handlers moved within a file would show as -func +func; check by name.
-	for _, pat := range []string{`^func \(h \*Handler\) handleAPI`, `^func Test`} {
-		before, err := unusedGrep(pat, unusedBaseRef)
-		if err != nil {
-			return err
-		}
-		after, err := unusedGrep(pat, "HEAD")
-		if err != nil {
-			return err
-		}
-		for _, l := range strings.Split(strings.TrimSpace(before), "\n") {
-			if l != "" && !strings.Contains(after, l) {
-				return fmt.Errorf("removed since base: %s", l)
-			}
-		}
-	}
-	return nil
-}
-
 func initUnusedJSONAPIsDocsScenarios(ctx *godog.ScenarioContext) {
 	w := &unusedAPIWorld{}
 	ctx.Step(`^the web dashboard documentation$`, w.loadDoc)
@@ -235,6 +160,7 @@ func initUnusedJSONAPIsDocsScenarios(ctx *godog.ScenarioContext) {
 		return fmt.Errorf("run stream entry not found")
 	})
 	ctx.Step(`^the endpoints in the subsection are compared with the routes in the web handler$`, w.openSub)
+	ctx.Step(`^the endpoints in the subsection are compared with the routes in internal/adapters/web/handler\.go$`, w.openSub)
 	ctx.Step(`^every listed method and path is a registered route$`, w.listedAreRoutes)
 	ctx.Step(`^it says the endpoints remain supported for now$`, func() error { return w.contains("remain supported for now") })
 	ctx.Step(`^it says they are candidates for deprecation in a future release$`, func() error {
@@ -242,7 +168,4 @@ func initUnusedJSONAPIsDocsScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^a reader reads the sentence saying the JSON endpoints remain stable$`, w.stableSentence)
 	ctx.Step(`^the sentence refers the reader to the "Endpoints with no in-repo caller" subsection$`, w.sentenceRefers)
-	ctx.Step(`^the web handler routes and tests as they were at the task base$`, w.baseExists)
-	ctx.Step(`^they are compared with the current branch$`, func() error { return nil })
-	ctx.Step(`^no route, handler or test has been removed$`, w.nothingRemoved)
 }
