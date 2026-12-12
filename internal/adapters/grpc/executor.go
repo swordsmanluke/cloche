@@ -196,6 +196,14 @@ type DaemonExecutor struct {
 	// attempt's containers and services after a successful run too.
 	keepContainer bool
 
+	// mapMu guards poolKeys, workspaceOwners, worktrees, sessionErrs and
+	// sessionContainers: container steps of one run may run concurrently.
+	mapMu sync.Mutex
+
+	// lanes counts the in-flight calls of each container workflow, so
+	// parallel calls of one workflow get their own container (see claimLane).
+	lanes map[string][]bool
+
 	// closed tracks whether Close() has already been called.
 	closed bool
 }
@@ -394,7 +402,7 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 	if d.pool == nil {
 		return
 	}
-	for key := range d.poolKeys {
+	for _, key := range d.trackedPoolKeys() {
 		d.cleanupPoolKey(d.cleanupCtx(), key, succeeded)
 	}
 	ctx := context.Background()
@@ -410,9 +418,56 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 	if succeeded {
 		// The result branches hold the run's results and are consumed by later
 		// steps; there is no worktree to remove.
+		d.mapMu.Lock()
 		for key := range d.worktrees {
 			delete(d.worktrees, key)
 		}
+		d.mapMu.Unlock()
+	}
+}
+
+// worktreesFor returns the extraction worktrees recorded under slot.
+func (d *DaemonExecutor) worktreesFor(slot string) []repoWorktree {
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
+	return d.worktrees[slot]
+}
+
+// trackedPoolKeys returns a snapshot of the tracked pool keys.
+func (d *DaemonExecutor) trackedPoolKeys() []string {
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
+	keys := make([]string, 0, len(d.poolKeys))
+	for key := range d.poolKeys {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// claimLane reserves the lowest free lane of the container workflow ref and
+// returns its index (0 for the first) and a release func. Calls that overlap
+// get different lanes; a call after another finished reuses lane 0 and so its
+// container.
+func (d *DaemonExecutor) claimLane(ref string) (int, func()) {
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
+	if d.lanes == nil {
+		d.lanes = make(map[string][]bool)
+	}
+	l := d.lanes[ref]
+	i := 0
+	for i < len(l) && l[i] {
+		i++
+	}
+	if i == len(l) {
+		l = append(l, false)
+	}
+	l[i] = true
+	d.lanes[ref] = l
+	return i, func() {
+		d.mapMu.Lock()
+		d.lanes[ref][i] = false
+		d.mapMu.Unlock()
 	}
 }
 
@@ -424,14 +479,18 @@ func (d *DaemonExecutor) Close(succeeded bool) {
 // cleaned up earlier on a sub-workflow failure) is a no-op in the pool and
 // keeps nothing new.
 func (d *DaemonExecutor) cleanupPoolKey(ctx context.Context, key string, succeeded bool) {
+	d.mapMu.Lock()
 	_, live := d.sessionContainers[key]
+	d.mapMu.Unlock()
 	if err := d.pool.CleanupAttempt(ctx, key, d.keepContainer, succeeded); err != nil {
 		log.Printf("daemon executor: cleanup pool key %s: %v", key, err)
 	}
 	if live && (!succeeded || d.keepContainer) {
 		d.keptContainer = true
 	}
+	d.mapMu.Lock()
 	delete(d.sessionContainers, key)
+	d.mapMu.Unlock()
 }
 
 // imageKVReader returns the KV a templated container { image } resolves
@@ -492,7 +551,10 @@ func (d *DaemonExecutor) workspaceSlot(containerID string) string {
 // workspace owner (the container that ran its latest step), or the
 // workflow-level key before any step ran.
 func (d *DaemonExecutor) extractionKey(ctx context.Context, wf *domain.Workflow) string {
-	if key, ok := d.workspaceOwners[d.workspaceSlot(d.containerIDFor(ctx, wf))]; ok {
+	d.mapMu.Lock()
+	key, ok := d.workspaceOwners[d.workspaceSlot(d.containerIDFor(ctx, wf))]
+	d.mapMu.Unlock()
+	if ok {
 		return key
 	}
 	return d.workflowPoolKey(ctx, wf)
@@ -502,11 +564,15 @@ func (d *DaemonExecutor) extractionKey(ctx context.Context, wf *domain.Workflow)
 // containerID's current workspace in this attempt, or "" before any of its
 // steps ran.
 func (d *DaemonExecutor) WorkspaceOwner(containerID string) string {
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
 	return d.workspaceOwners[d.workspaceSlot(containerID)]
 }
 
 // trackPoolKey remembers key so Close cleans it up.
 func (d *DaemonExecutor) trackPoolKey(key string) {
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
 	if d.poolKeys == nil {
 		d.poolKeys = make(map[string]bool)
 	}
@@ -517,6 +583,8 @@ func (d *DaemonExecutor) trackPoolKey(key string) {
 // containerID in this attempt.
 func (d *DaemonExecutor) containerPoolKeys(containerID string) []string {
 	var keys []string
+	d.mapMu.Lock()
+	defer d.mapMu.Unlock()
 	for key := range d.poolKeys {
 		if att, cid, _ := splitPoolKey(key); att == d.poolAttempt() && cid == containerID {
 			keys = append(keys, key)
@@ -532,10 +600,12 @@ func (d *DaemonExecutor) containerPoolKeys(containerID string) []string {
 // run is driving. Pool sessions are reused across sub-workflows sharing a
 // container.id, so the row is only rewritten when the ID actually changes.
 func (d *DaemonExecutor) recordSessionContainer(ctx context.Context, poolKey, containerID string) {
+	d.mapMu.Lock()
 	if d.sessionContainers == nil {
 		d.sessionContainers = make(map[string]string)
 	}
 	d.sessionContainers[poolKey] = containerID
+	d.mapMu.Unlock()
 	d.updateHostRun(ctx, func(run *domain.Run) bool {
 		if run.ContainerID == containerID {
 			return false
@@ -964,6 +1034,17 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	if err != nil {
 		return domain.StepResult{}, fmt.Errorf("workflow step %q: %w", step.Name, err)
 	}
+	// Parallel calls of one container workflow each take their own lane, so
+	// each gets its own container, child run id and extract branch. A lone
+	// call is lane 0 and keeps the usual names.
+	if targetWF.Location == domain.LocationContainer {
+		lane, release := d.claimLane(targetName)
+		defer release()
+		ctx = withLane(ctx, lane)
+		if lane > 0 {
+			childName = fmt.Sprintf("%s-%d", childName, lane+1)
+		}
+	}
 	childRunID := domain.GenerateRunID(childName, d.attemptID)
 
 	log.Printf("daemon executor: running sub-workflow %q for step %q (childRunID=%s)", targetName, step.Name, childRunID)
@@ -1012,7 +1093,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		slot = d.workspaceSlot(containerID)
 		d.trackPoolKey(d.workflowPoolKey(ctx, targetWF))
 		for _, key := range d.containerPoolKeys(containerID) {
+			d.mapMu.Lock()
 			delete(d.sessionErrs, key)
+			d.mapMu.Unlock()
 		}
 		defer func() {
 			if !succeeded {
@@ -1038,7 +1121,10 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// the first sub-workflow that uses it. Subsequent sub-workflows reusing
 		// the same container share these same worktrees — each extraction adds
 		// a commit to the shared branch (one per repo).
-		if _, exists := d.worktrees[slot]; !exists {
+		d.mapMu.Lock()
+		_, exists := d.worktrees[slot]
+		d.mapMu.Unlock()
+		if !exists {
 			if err := d.prepareExtractWorktrees(ctx, slot, targetWF); err != nil {
 				// With nowhere to extract to, the step's fixes would be lost.
 				// Without a seed the container start fails on its own.
@@ -1168,7 +1254,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			d.writeSessionErrLog(ownerKey, stepID)
 		}
 
+		d.mapMu.Lock()
 		prepared, hasWorktrees := d.worktrees[slot]
+		d.mapMu.Unlock()
 		var refusals []string // why a repo's result was not published
 		if hasWorktrees && session != nil {
 			authorName, authorEmail := resolveGitIdentity(d.projectDir)
@@ -1263,7 +1351,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			return d.contractFailed(ctx, step, err), nil
 		}
 		if scope := stepScopeFrom(ctx); scope != nil && targetWF.Location == domain.LocationContainer {
-			if err := d.publishStepResult(ctx, scope, d.worktrees[slot]); err != nil {
+			if err := d.publishStepResult(ctx, scope, d.worktreesFor(slot)); err != nil {
 				succeeded = false // keeps the container
 				d.appendStepLog(step.Name, err.Error())
 				return domain.StepResult{Result: "fail"}, nil
@@ -1385,7 +1473,9 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 			created = append(created, p)
 		}
 	}
+	d.mapMu.Lock()
 	d.worktrees[key] = prepared
+	d.mapMu.Unlock()
 	// Under `repos` the branches are published only on success.
 	if !scoped {
 		d.writeRepoBranchKV(ctx, prepared)
@@ -1598,10 +1688,12 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	} else {
 		session, err = d.pool.SessionFor(ctx, poolKey, cfg)
 		if err != nil {
+			d.mapMu.Lock()
 			if d.sessionErrs == nil {
 				d.sessionErrs = make(map[string]error)
 			}
 			d.sessionErrs[poolKey] = err
+			d.mapMu.Unlock()
 			return domain.StepResult{}, fmt.Errorf("daemon executor: getting container session for step %q: %w", step.Name, err)
 		}
 	}
@@ -1667,19 +1759,25 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 // previous owner stays the owner.
 func (d *DaemonExecutor) syncWorkspace(ctx context.Context, containerID, poolKey, targetContainer string) (switched bool, err error) {
 	ownerSlot := d.workspaceSlot(containerID)
+	d.mapMu.Lock()
 	owner, hasOwner := d.workspaceOwners[ownerSlot]
 	if !hasOwner || owner == poolKey {
 		d.workspaceOwners[ownerSlot] = poolKey
+		d.mapMu.Unlock()
 		return false, nil
 	}
-	if ownerContainer, ok := d.sessionContainers[owner]; ok {
+	ownerContainer, ok := d.sessionContainers[owner]
+	d.mapMu.Unlock()
+	if ok {
 		if err := d.workspaceSyncer.Sync(ctx, ownerContainer, targetContainer); err != nil {
 			return true, err
 		}
 	} else {
 		log.Printf("daemon executor: workspace owner %s of %s has no live container; %s keeps its own workspace", owner, ownerSlot, poolKey)
 	}
+	d.mapMu.Lock()
 	d.workspaceOwners[ownerSlot] = poolKey
+	d.mapMu.Unlock()
 	return true, nil
 }
 
@@ -1788,7 +1886,9 @@ func (d *DaemonExecutor) appendStepLog(stepID, msg string) {
 // the host runner appends to the run log on step completion. Without it the
 // container's last output only reached the daemon's own log.
 func (d *DaemonExecutor) writeSessionErrLog(poolKey, stepID string) {
+	d.mapMu.Lock()
 	sessErr := d.sessionErrs[poolKey]
+	d.mapMu.Unlock()
 	if sessErr == nil || d.taskID == "" || d.attemptID == "" {
 		return
 	}

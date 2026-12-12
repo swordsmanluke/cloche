@@ -124,6 +124,11 @@ func (d *DaemonExecutor) repoSelectionFor(ctx context.Context) (*config.RepoSele
 // pool key, workspace and result branch. Empty for a host workflow.
 func (d *DaemonExecutor) containerIDFor(ctx context.Context, wf *domain.Workflow) string {
 	id := wf.ContainerID()
+	if id != "" {
+		if lane := laneFrom(ctx); lane > 0 {
+			id = fmt.Sprintf("%s-call%d", id, lane+1)
+		}
+	}
 	if scope := stepScopeFrom(ctx); scope != nil && id != "" {
 		return id + scope.containerSuffix
 	}
@@ -150,4 +155,17 @@ func (d *DaemonExecutor) repoFailed(ctx context.Context, step *domain.Step, err 
 	}
 	d.appendStepLog(engine.StepID(ctx, step.Name), err.Error())
 	return domain.StepResult{Result: "fail"}
+}
+
+type laneKey struct{}
+
+// withLane marks ctx as running in the given parallel-call lane (see
+// claimLane).
+func withLane(ctx context.Context, lane int) context.Context {
+	return context.WithValue(ctx, laneKey{}, lane)
+}
+
+func laneFrom(ctx context.Context) int {
+	lane, _ := ctx.Value(laneKey{}).(int)
+	return lane
 }

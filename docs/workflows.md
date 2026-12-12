@@ -900,6 +900,15 @@ workflow review {
 }
 ```
 
+### Parallel calls of one container workflow
+
+When steps of one run call the same container workflow at the same time (e.g. a fanout to
+several `workflow_name` steps), each overlapping call gets its own container, child run id
+and extract branch. The first call keeps the usual names; the others add a suffix to the
+child run id (`<attempt>-dream-2`, `-3`, ...) and to the container id (`-call2`, `-call3`,
+...), which also names the `cloche/<attempt>-<container>` branch. A call that starts after
+another finished reuses the first call's names, and so its container.
+
 ### Cross-Workflow Validation
 
 `cloche validate` enforces that all workflows sharing a container id **and image** have
