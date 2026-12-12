@@ -90,7 +90,7 @@ func initProjectTasksLayoutScenarios(ctx *godog.ScenarioContext) {
 		if err != nil {
 			return err
 		}
-		for _, sel := range []string{".rd .btn, .rd .lnk {", ".rd .pp-tabs a {", ".rd .pp-repotabs a {"} {
+		for _, sel := range []string{".rd .btn,\n.rd .lnk {", ".rd .pp-tabs a {", ".rd .pp-repotabs a {"} {
 			i := strings.Index(css, sel)
 			if i < 0 {
 				return fmt.Errorf("style.css lacks the rule %q", sel)
