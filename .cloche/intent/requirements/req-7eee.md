@@ -1,6 +1,6 @@
 ---
 id: req-7eee
-status: active
+status: disabled
 scope:
     level: domain
     domains:
@@ -18,7 +18,7 @@ provenance:
     extracted_at: 2026-11-11T19:21:22.374725056Z
     extracted_by: intent-scan
 created: 2026-11-11T19:21:22.425997778Z
-updated: 2026-11-11T19:21:22.425997778Z
+updated: 2026-12-12T00:54:22.142823814Z
 ---
 
 A DRA is a directory .cloche/dras/<name>/ with a required charter.md and notes.md; cloche never commits notes.md, leaving git handling to the project. DRA runs use a locked-down image: no compilers, no push credentials, no tracker CLI or data, read-only project except the DRA's own notes.md, and a narrow network allowlist.

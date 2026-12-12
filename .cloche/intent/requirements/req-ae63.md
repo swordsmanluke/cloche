@@ -1,6 +1,6 @@
 ---
 id: req-ae63
-status: active
+status: disabled
 scope:
     level: domain
     domains:
@@ -19,7 +19,7 @@ provenance:
     extracted_at: 2026-11-11T19:36:14.872604854Z
     extracted_by: intent-scan
 created: 2026-11-11T19:36:14.930263681Z
-updated: 2026-11-11T19:36:14.930263681Z
+updated: 2026-12-12T00:54:22.133120488Z
 ---
 
 Tasks created by a DRA always carry the DRA's domain label; a DRA may update or close only tasks bearing that label, cannot remove its own label, and cannot set the `ready` label (a person promotes the task).

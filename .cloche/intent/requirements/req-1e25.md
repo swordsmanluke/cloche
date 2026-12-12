@@ -1,6 +1,6 @@
 ---
 id: req-1e25
-status: active
+status: disabled
 scope:
     level: domain
     domains:
@@ -18,7 +18,7 @@ provenance:
     extracted_at: 2026-11-11T00:16:38.456159878Z
     extracted_by: intent-scan
 created: 2026-11-11T00:16:38.513330977Z
-updated: 2026-11-11T00:16:38.513330977Z
+updated: 2026-12-12T00:54:22.128812041Z
 ---
 
 A DRA (Domain Responsible Agent) manages work for its domain but never changes code, stops or deletes runs; it runs in a locked-down container with its own image, read-only project mount apart from its notes.md, and reaches the tracker only through the daemon. Its session is disposable and notes.md is the memory.
