@@ -91,7 +91,11 @@
         var task = cell(doc, 'rd-recent-task' + (isEarlier ? ' rd-recent-earlier' : ''));
         if (project) {
             var title = el(doc, 'a', 'rd-recent-title', run.title);
-            title.href = '/' + encodeURIComponent(project) + '/' + encodeURIComponent(run.id);
+            // The API sets id to the run ID when the run has no task; that is
+            // not a task page, so link to the run page instead.
+            title.href = run.runId && run.id === run.runId
+                ? '/runs/' + encodeURIComponent(run.runId)
+                : '/' + encodeURIComponent(project) + '/' + encodeURIComponent(run.id);
             task.appendChild(title);
         } else {
             task.appendChild(el(doc, 'span', 'rd-recent-title', run.title));

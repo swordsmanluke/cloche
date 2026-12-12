@@ -107,6 +107,7 @@ type srAction struct {
 
 type srRequest struct {
 	BaseURL     string     `json:"baseUrl"`
+	Project     string     `json:"project,omitempty"`
 	NowMs       int64      `json:"nowMs"`
 	LastVisitMs *int64     `json:"lastVisitMs"`
 	Actions     []srAction `json:"actions"`
@@ -118,6 +119,7 @@ type srRow struct {
 	Outcome string   `json:"outcome"`
 	Earlier bool     `json:"earlier"`
 	Cells   []string `json:"cells"`
+	Href    string   `json:"href"`
 	Pill    string   `json:"pill"`
 	Note    string   `json:"note"`
 }

@@ -61,11 +61,11 @@ function fakeServer(all, size, calls) {
 const RUNS = [6, 14, 22, 31, 44, 70, 95, 130, 185, 240, 300, 360]
     .map((m, i) => run('t' + i, i % 3 === 0 ? 'failed' : 'passed', m));
 
-async function boot(storedLastVisit, fetchJson) {
+async function boot(storedLastVisit, fetchJson, project) {
     const dom = page();
     const storage = dom.window.localStorage;
     if (storedLastVisit != null) storage.setItem(SR.STORAGE_KEY, String(storedLastVisit));
-    const state = SR.init({ document: dom.window.document, storage, now: NOW, fetchJson: fetchJson || fakeServer(RUNS, 8) });
+    const state = SR.init({ document: dom.window.document, storage, now: NOW, fetchJson: fetchJson || fakeServer(RUNS, 8), project: project || '' });
     await state.ready;
     const doc = dom.window.document;
     return { doc, storage, state, click: async (id) => { doc.getElementById(id).click(); await state.ready; await settle(); } };
@@ -227,4 +227,15 @@ test('formatters', () => {
 test('the Load earlier button is at least 44px tall in the stylesheet', () => {
     const css = fs.readFileSync(path.join(__dirname, 'static/style.css'), 'utf8');
     assert.match(css, /\.rd-recent-foot \.btn \{ min-height: 44px; \}/);
+});
+
+test('scoped rows link task runs to the task page and task-less runs to the run page', async () => {
+    const runs = [
+        run('alpha-12', 'passed', 5),
+        run('run-2', 'passed', 10, { runId: 'run-2' }), // no task: the API sets id to the run ID
+    ];
+    const { doc } = await boot(NOW - MIN, fakeServer(runs, 8), 'alpha');
+    const href = (id) => doc.querySelector('[data-id="' + id + '"] a.rd-recent-title').getAttribute('href');
+    assert.equal(href('alpha-12'), '/alpha/alpha-12');
+    assert.equal(href('run-2'), '/runs/run-2');
 });

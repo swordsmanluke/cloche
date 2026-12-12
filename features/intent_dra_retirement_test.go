@@ -113,6 +113,35 @@ func (w *retireWorld) lockedID() (string, error) {
 	return "", fmt.Errorf("no active requirement mentions locked = true:\n%s", w.listing)
 }
 
+// supersededByLocked reports whether the shown requirement names any active
+// locked-container requirement (more than one may describe the lock-down).
+func (w *retireWorld) supersededByLocked() error {
+	var ids []string
+	for _, line := range strings.Split(w.listing, "\n") {
+		if !strings.Contains(line, " active ") {
+			continue
+		}
+		m := lockedReqID.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		out, err := w.cloche("intent", "show", m[1])
+		if err != nil {
+			return err
+		}
+		if strings.Contains(out, "locked = true") {
+			if strings.Contains(w.shown, m[1]) {
+				return nil
+			}
+			ids = append(ids, m[1])
+		}
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("no active requirement mentions locked = true:\n%s", w.listing)
+	}
+	return fmt.Errorf("%s does not name any of %v:\n%s", w.shownID, ids, w.shown)
+}
+
 func (w *retireWorld) lockedText() (string, error) {
 	if w.listing == "" {
 		if err := w.list(); err != nil {
@@ -182,6 +211,7 @@ func initIntentDraRetirementScenarios(ctx *godog.ScenarioContext) {
 		if err != nil {
 			return err
 		}
+		out = strings.ReplaceAll(out, "`", "") // markdown code spans
 		for _, want := range []string{"read-only project", "--internal network", "egress sidecar", "network_allow", "no-new-privileges"} {
 			if !strings.Contains(out, want) {
 				return fmt.Errorf("locked requirement lacks %q:\n%s", want, out)
@@ -190,7 +220,7 @@ func initIntentDraRetirementScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^it states that CLOCHE_EXTRA_MOUNTS and CLOCHE_EXTRA_ENV are ignored$`, func() error {
-		re := regexp.MustCompile(`ignores CLOCHE_EXTRA_MOUNTS and CLOCHE_EXTRA_ENV`)
+		re := regexp.MustCompile("ignores `?CLOCHE_EXTRA_MOUNTS`? and `?CLOCHE_EXTRA_ENV`?")
 		if !re.MatchString(w.shown) {
 			return fmt.Errorf("requirement does not say they are ignored:\n%s", w.shown)
 		}
@@ -203,14 +233,7 @@ func initIntentDraRetirementScenarios(ctx *godog.ScenarioContext) {
 		if err := w.list(); err != nil {
 			return err
 		}
-		id, err := w.lockedID()
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(w.shown, id) {
-			return fmt.Errorf("%s does not name %s:\n%s", w.shownID, id, w.shown)
-		}
-		return nil
+		return w.supersededByLocked()
 	})
 	ctx.Step(`^it is still active$`, func() error {
 		if w.field("Status") != "active" {
@@ -262,14 +285,7 @@ func initIntentDraRetirementScenarios(ctx *godog.ScenarioContext) {
 		if err := w.list(); err != nil {
 			return err
 		}
-		id, err := w.lockedID()
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(w.shown, id) {
-			return fmt.Errorf("%s does not name %s:\n%s", w.shownID, id, w.shown)
-		}
-		return nil
+		return w.supersededByLocked()
 	})
 	ctx.Step(`^every other requirement keeps its status and text$`, func() error {
 		// req-1529 is the duplicate locked-container requirement retired later

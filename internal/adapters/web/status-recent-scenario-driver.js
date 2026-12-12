@@ -36,7 +36,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 async function boot(now) {
     dom = new JSDOM('<body>' + html + '</body>');
-    state = SR.init({ document: dom.window.document, storage, now, fetchJson });
+    state = SR.init({ document: dom.window.document, storage, now, fetchJson, project: req.project || '' });
     await state.ready;
     await settle(); // the empty state's project lookup
 }
@@ -57,6 +57,7 @@ async function boot(now) {
             ? { divider: r.textContent }
             : { id: r.dataset.id, outcome: r.dataset.outcome, earlier: !!r.querySelector('.rd-recent-earlier'),
                 cells: [...r.querySelectorAll('[role="cell"]')].map((c) => c.textContent),
+                href: r.querySelector('a.rd-recent-title')?.getAttribute('href') || '',
                 pill: r.querySelector('.pill').textContent, note: (r.querySelector('.rd-recent-note') || {}).textContent || '' })),
         headers: [...doc.querySelectorAll('[role="columnheader"]')].map((h) => h.textContent),
         allPressed: doc.getElementById('recent-filter-all').getAttribute('aria-pressed'),

@@ -253,6 +253,8 @@ is 900px), so the page never overflows from 375px to 1440px.
   project's console (under Failed only: "No failed runs", pointing back to All). Error: "Recent
   runs could not be loaded" with a "Try again" button that repeats the failed request; a failed
   view is not stored as a visit.
+- On a project's Tasks tab (scoped Recent) a title links to `/{project}/{task}`. When the API's
+  `id` equals `runId` (the run has no task), it links to `/runs/{runId}` instead.
 - The last-visit time is kept per browser in `localStorage` under `cloche.status.lastVisit`.
   It is read on load and written after the first successful render, so the next visit splits
   at this one. The server never stores it.

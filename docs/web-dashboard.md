@@ -77,7 +77,8 @@ URL:
 
 - **Tasks** (`/{project}`) — the Status page's Needs attention, Running and Recent
   sections for this project only, built from the same templates (`task_sections.html`).
-  System rows never appear. Task titles link to `/{project}/{task}`. The tab count is
+  System rows never appear. Task titles link to `/{project}/{task}`; a Recent row for a
+  run with no task links to `/runs/{runId}`. The tab count is
   Needs attention + Running + queued, not finished tasks. Recent loads
   `GET /api/recent-runs?project={slug}`. `/{project}/{task}` still opens the console
   described below until the old console is removed.
