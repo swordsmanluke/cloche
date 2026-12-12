@@ -157,6 +157,9 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	warns := append(includeWarns, validateWorkflowTimeouts(workflows)...)
 	for _, wfi := range workflows {
 		warns = append(warns, wfi.workflow.DeprecationWarnings()...)
+		for _, w := range validateContainerKeyWarnings(wfi.workflow) {
+			warns = append(warns, fmt.Sprintf("%s: %s", wfi.file, w))
+		}
 	}
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
 	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
@@ -807,5 +810,23 @@ func validateContainerKeys(wf *domain.Workflow) []string {
 			errs = append(errs, fmt.Sprintf("workflow %q: unknown container key %q (removed)", wf.Name, k))
 		}
 	}
+	// ApplyLockdown refuses any other value at run time; fail here instead.
+	if v, ok := wf.Config["container.locked"]; ok && v != "true" && v != "false" {
+		errs = append(errs, fmt.Sprintf("workflow %q: container.locked %q must be true or false", wf.Name, v))
+	}
 	return errs
+}
+
+// validateContainerKeyWarnings warns about a "*" in network_allow, which
+// ApplyLockdown silently drops: a locked container never gets open egress.
+func validateContainerKeyWarnings(wf *domain.Workflow) []string {
+	var warns []string
+	for _, h := range strings.Split(wf.Config["container.network_allow"], ",") {
+		if strings.TrimSpace(h) == "*" {
+			warns = append(warns, fmt.Sprintf("workflow %q: container.network_allow contains \"*\", which is ignored; "+
+				"a locked container only reaches the hosts you list", wf.Name))
+			break
+		}
+	}
+	return warns
 }

@@ -757,10 +757,11 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `locked = true` locks the container down: the project is read-only and the network is limited to the hosts in `network_allow` (default `api.anthropic.com`) through an egress sidecar; the daemon stays reachable. `network_allow` has no effect without `locked`. A locked workflow may not declare services.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `locked = true` locks the container down: the project is read-only and the network is limited to the hosts in `network_allow` (default `api.anthropic.com`) through an egress sidecar; the daemon stays reachable. Without `locked = true`, `network_allow` is not enforced. `cloche validate` rejects a `locked` value other than `true`/`false` and warns on `"*"` in `network_allow`, which is ignored. A locked workflow may not declare services.
 
-> **Note:** `network_allow` and `memory` are parsed and stored but have no effect at runtime —
-> containers currently run with unrestricted network access and no memory limit.
+> **Note:** without `locked = true`, `network_allow` is parsed and stored but not enforced —
+> the container runs with unrestricted network access. `memory` is parsed and stored but has
+> no effect at runtime: containers have no memory limit.
 
 A workflow may declare either a `host {}` block or a `container {}` block, not both;
 declaring both is a parse error (`workflow "<name>" has both "host" and "container" blocks`).

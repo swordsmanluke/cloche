@@ -92,11 +92,10 @@ workflow develop {
 }
 ```
 
-> **Note:** `network_allow` is currently parsed by the DSL but not enforced at runtime —
-> containers run with unrestricted network access. Until enforcement is implemented, use
-> the Docker-level controls described below to actually restrict egress. Declaring
-> `network_allow` in your workflow is still recommended as documentation of intent and to
-> be ready when enforcement lands.
+> **Note:** without `locked = true`, `network_allow` is parsed by the DSL but not enforced —
+> the container runs with unrestricted network access. Set `locked = true` to have cloche
+> enforce the list, or use the Docker-level controls described below. Declaring
+> `network_allow` without `locked` still documents intent.
 
 A good allowlist includes only:
 
@@ -114,9 +113,9 @@ web access, but the security tradeoff is worth it for tasks involving sensitive 
 
 ### Docker Network Isolation
 
-Since `network_allow` is not yet enforced, Docker-level network restrictions are
-currently the primary mechanism for limiting container egress. Configure them in your
-project's Dockerfile or via Docker runtime options:
+The in-cloche mechanism for limiting egress is `container { locked = true }`, which
+enforces `network_allow` (see [Locked-down containers](#locked-down-containers)).
+Without `locked = true`, `network_allow` is not enforced, so use Docker-level restrictions. Configure them in your project's Dockerfile or via Docker runtime options:
 
 **Drop all network by default.** If your workflow does not need any network (e.g. pure
 code editing with tests), override the container's network at the Docker level:
@@ -284,8 +283,8 @@ container {
 - **Enforced network allowlist.** The container joins a Docker `--internal` network with
   no route out. An egress sidecar relays only the hosts in `network_allow` (HTTPS CONNECT;
   default `api.anthropic.com`) and the daemon ports on the host (TCP forward). No
-  `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked`,
-  `network_allow` is documentation only.
+  `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked = true`,
+  `network_allow` is not enforced (documentation only).
 - `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers.
 - **Fails closed.** If any root-side lock-down step fails, the container exits non-zero
   without starting the agent, and the run fails with an error saying the lock-down could
@@ -299,7 +298,7 @@ container {
 | Risk | Mitigation |
 |------|-----------|
 | Host-side agent has full access | Use container workflows for agent steps; keep host workflows to scripts and dispatch |
-| Unrestricted network in container | Declare `network_allow`; enforce with Docker-level network controls until runtime enforcement lands |
+| Unrestricted network in container | Use `container { locked = true }` with `network_allow`; without `locked = true`, `network_allow` is not enforced, so use Docker-level network controls |
 | Long-lived or less-trusted agent | `container { locked = true }`: read-only project, enforced network allowlist |
 | Sensitive files in container | Rely on copy-based isolation; avoid bind mounts; audit overrides |
 | Credentials leaking | Pass via env vars at runtime, not in images or overrides |
