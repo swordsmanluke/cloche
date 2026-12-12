@@ -396,7 +396,7 @@ func (w *sweptWorld) addressesServed(document string) error {
 	}
 
 	values := strings.NewReplacer("{name}", w.project, "{slug}", w.project, "{project}", w.project, "{project-slug}", w.project,
-		"{taskId}", sweptTask, "{task-id}", sweptTask, "{task}", sweptTask, "{repo}", "all", "{run}", sweptRun,
+		"{taskId}", sweptTask, "{task-id}", sweptTask, "{task}", sweptTask, "{repo}", "all", "{run}", sweptRun, "{runId}", sweptRun,
 		"{step}", "main", "{workflow}", "main", "{container}", "no-such-container")
 	ids := func(path string) string {
 		id := sweptRun
