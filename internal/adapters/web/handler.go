@@ -1257,6 +1257,22 @@ func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step stri
 	for _, id := range ids {
 		inChain[id] = true
 	}
+	// The broadcaster evicts its oldest lines, so the earliest tries'
+	// step_started lines may be gone. Then the surviving starts are the last
+	// ones: offset the try number by the evicted count, and give a try whose
+	// start was evicted no output rather than a later try's.
+	offset := 0
+	if of > 1 {
+		total := 0
+		for _, id := range ids {
+			for _, l := range sn.lines(h, id) {
+				if name, ok := strings.CutPrefix(l.Content, "step_started: "); ok && l.Type == "status" && name == step {
+					total++
+				}
+			}
+		}
+		offset = max(of-total, 0)
+	}
 	var lines []string
 	for _, id := range ids {
 		started := 0
@@ -1273,8 +1289,13 @@ func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step stri
 			if l.RunID != "" && !inChain[l.RunID] {
 				continue
 			}
-			if of > 1 && max(started, 1) != try {
-				continue
+			if of > 1 {
+				if started == 0 && offset > 0 {
+					continue // belongs to a try whose start was evicted
+				}
+				if max(started, 1)+offset != try {
+					continue
+				}
 			}
 			lines = append(lines, strings.TrimRight(l.Content, "\n"))
 		}

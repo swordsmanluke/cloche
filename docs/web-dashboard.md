@@ -163,6 +163,8 @@ daemon's live log history. A running step that has printed nothing says "No outp
 Lines published under both a called run and its host run are shown host run first. A step that ran
 several times (try N of M) shows only the selected try's output while it is running: the live
 history is split at the step's `step_started:` status lines.
+The history is capped (see `logstream.DefaultHistoryCap`), so the oldest lines are evicted; a try
+whose `step_started:` line was evicted shows no live output rather than another try's.
 
 ### Run page Steps and Logs tabs
 
