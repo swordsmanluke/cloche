@@ -20,14 +20,14 @@ var staleDraRequirements = []string{
 	"req-2501", "req-1e25", "req-ae63", "req-e32c", "req-7eee",
 }
 
-type retireWorld struct {
+type retireReqsWorld struct {
 	root  string
 	store *intent.Store
 	reqs  map[string]*intent.Requirement
 	out   string
 }
 
-func (w *retireWorld) isStale(id string) bool {
+func (w *retireReqsWorld) isStale(id string) bool {
 	for _, s := range staleDraRequirements {
 		if s == id {
 			return true
@@ -36,7 +36,7 @@ func (w *retireWorld) isStale(id string) bool {
 	return false
 }
 
-func (w *retireWorld) load() error {
+func (w *retireReqsWorld) load() error {
 	w.root = removalRepoRoot()
 	w.store = intent.NewStore(w.root)
 	list, err := w.store.ListRequirements()
@@ -50,7 +50,7 @@ func (w *retireWorld) load() error {
 	return nil
 }
 
-func (w *retireWorld) stale(id string) (*intent.Requirement, error) {
+func (w *retireReqsWorld) stale(id string) (*intent.Requirement, error) {
 	r, ok := w.reqs[id]
 	if !ok {
 		return nil, fmt.Errorf("%s is missing: requirements must be retired, never deleted", id)
@@ -62,9 +62,9 @@ func retired(r *intent.Requirement) bool {
 	return r.Status == intent.StatusDisabled || r.Status == intent.StatusSuperseded
 }
 
-func (w *retireWorld) nop() error { return nil }
+func (w *retireReqsWorld) nop() error { return nil }
 
-func (w *retireWorld) noneHaveStatus(status string) error {
+func (w *retireReqsWorld) noneHaveStatus(status string) error {
 	for _, id := range staleDraRequirements {
 		r, err := w.stale(id)
 		if err != nil {
@@ -77,7 +77,7 @@ func (w *retireWorld) noneHaveStatus(status string) error {
 	return nil
 }
 
-func (w *retireWorld) runIntentList() error {
+func (w *retireReqsWorld) runIntentList() error {
 	bin, err := questionsBinary()
 	if err != nil {
 		return err
@@ -89,7 +89,7 @@ func (w *retireWorld) runIntentList() error {
 	return err
 }
 
-func (w *retireWorld) listedAsRetired() error {
+func (w *retireReqsWorld) listedAsRetired() error {
 	for _, id := range staleDraRequirements {
 		found := false
 		for _, line := range strings.Split(w.out, "\n") {
@@ -108,7 +108,7 @@ func (w *retireWorld) listedAsRetired() error {
 	return nil
 }
 
-func (w *retireWorld) filesRemain() error {
+func (w *retireReqsWorld) filesRemain() error {
 	for _, id := range staleDraRequirements {
 		out, err := exec.Command("git", "-C", w.root, "ls-files", "--", filepath.Join(".cloche/intent/requirements", id+".md")).Output()
 		if err != nil || strings.TrimSpace(string(out)) == "" {
@@ -118,7 +118,7 @@ func (w *retireWorld) filesRemain() error {
 	return nil
 }
 
-func (w *retireWorld) noSuccessors() error {
+func (w *retireReqsWorld) noSuccessors() error {
 	for _, id := range staleDraRequirements {
 		r, err := w.stale(id)
 		if err != nil {
@@ -136,7 +136,7 @@ func (w *retireWorld) noSuccessors() error {
 }
 
 // lockedRequirement finds the active requirement about locked containers.
-func (w *retireWorld) lockedRequirement() (*intent.Requirement, error) {
+func (w *retireReqsWorld) lockedRequirement() (*intent.Requirement, error) {
 	for _, r := range w.reqs {
 		if r.Status == intent.StatusActive && strings.Contains(r.Body, "locked = true") {
 			return r, nil
@@ -145,7 +145,7 @@ func (w *retireWorld) lockedRequirement() (*intent.Requirement, error) {
 	return nil, fmt.Errorf("no active requirement about `locked = true` containers")
 }
 
-func (w *retireWorld) lockedStates() error {
+func (w *retireReqsWorld) lockedStates() error {
 	r, err := w.lockedRequirement()
 	if err != nil {
 		return err
@@ -158,7 +158,7 @@ func (w *retireWorld) lockedStates() error {
 	return nil
 }
 
-func (w *retireWorld) lockedNoDra() error {
+func (w *retireReqsWorld) lockedNoDra() error {
 	r, err := w.lockedRequirement()
 	if err != nil {
 		return err
@@ -169,7 +169,7 @@ func (w *retireWorld) lockedNoDra() error {
 	return nil
 }
 
-func (w *retireWorld) inspect(id string) error {
+func (w *retireReqsWorld) inspect(id string) error {
 	r, err := w.stale(id)
 	if err != nil {
 		return err
@@ -180,14 +180,14 @@ func (w *retireWorld) inspect(id string) error {
 	return nil
 }
 
-func (w *retireWorld) lockedActive() error {
+func (w *retireReqsWorld) lockedActive() error {
 	_, err := w.lockedRequirement()
 	return err
 }
 
 // othersUnchanged compares every non-stale requirement file with the base
 // branch (cloche-base when it exists), so the retirement touched only its set.
-func (w *retireWorld) othersUnchanged() error {
+func (w *retireReqsWorld) othersUnchanged() error {
 	base := "HEAD"
 	if exec.Command("git", "-C", w.root, "rev-parse", "--verify", "-q", "cloche-base").Run() == nil {
 		base = "cloche-base"
@@ -211,7 +211,7 @@ func (w *retireWorld) othersUnchanged() error {
 }
 
 func initRetireDraRequirementsScenarios(ctx *godog.ScenarioContext) {
-	w := &retireWorld{}
+	w := &retireReqsWorld{}
 	ctx.Step(`^the project's intent requirements$`, w.load)
 	ctx.Step(`^the user lists the stale DRA requirements$`, w.nop)
 	ctx.Step(`^none of them has the status "([^"]*)"$`, w.noneHaveStatus)
