@@ -225,7 +225,10 @@
 
     function jumpFromHash() {
         var m = /^#step=(.*)$/.exec(window.location.hash || '');
-        if (m) { jump(decodeURIComponent(m[1]), false); }
+        if (!m) { return; }
+        var id;
+        try { id = decodeURIComponent(m[1]); } catch (e) { return; }
+        jump(id, false);
     }
 
     panels.logs.addEventListener('click', function (e) {

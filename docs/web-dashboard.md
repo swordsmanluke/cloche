@@ -169,7 +169,8 @@ history is split at the step's `step_started:` status lines.
 Below the Attempts table the Run page has a tab row with two tabs: **Steps** (the steps table
 and step detail) and **Logs**. The Logs tab has its own address, `?tab=logs`; the Steps tab has
 none, so Back from the Logs tab returns to Steps. Open `?tab=logs#step=<step id>` to land on the
-Logs tab scrolled to that step. The tabs follow the WAI-ARIA tab pattern (`tablist`, `tab`,
+Logs tab scrolled to that step; a hash that cannot be percent-decoded (such as `#step=%`) is ignored and the log still shows.
+The tabs follow the WAI-ARIA tab pattern (`tablist`, `tab`,
 `tabpanel`); the Left and Right arrow keys, Home and End move between them.
 
 The Logs tab shows the last 100 lines of the attempt, read from `GET /api/attempts/{id}/logs`.
