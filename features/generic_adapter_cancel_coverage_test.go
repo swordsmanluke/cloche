@@ -86,22 +86,7 @@ func initGenericAdapterCancelCoverageScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^they are vetted for windows$`, func() error { return vetWindows(&vetTarget, &vetOut, &vetErr) })
 	ctx.Step(`^it is vetted for windows$`, func() error { return vetWindows(&vetTarget, &vetOut, &vetErr) })
 	ctx.Step(`^vet succeeds$`, func() error {
-		if vetErr == nil {
-			return nil
-		}
-		// `go vet` also type-checks dependencies; failures inside other packages
-		// (internal/adapters/docker, internal/adapters/web) are not this suite's
-		// own and are tracked separately. Only fail on errors in the vetted package.
-		own := strings.TrimPrefix(vetTarget, "./")
-		for _, line := range strings.Split(string(vetOut), "\n") {
-			if strings.HasPrefix(line, own) || strings.HasPrefix(line, "vet: "+own) {
-				return fmt.Errorf("vet of %s failed:\n%s", vetTarget, vetOut)
-			}
-		}
-		if !strings.Contains(string(vetOut), "# github.com/") && !strings.Contains(string(vetOut), "undefined: syscall") {
-			return fmt.Errorf("vet of %s failed:\n%s", vetTarget, vetOut)
-		}
-		return nil
+		return evalVetSucceeds(vetTarget, string(vetOut), vetErr)
 	})
 
 	exec1 := func(cctx context.Context, run string) (domain.StepResult, error) {

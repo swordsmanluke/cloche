@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +27,7 @@ func TestReadWithin(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(root, "in", "a.md"), filepath.Join(root, "inside-link")))
 	require.NoError(t, os.Symlink("../secret", filepath.Join(root, "outside-link")))
 	require.NoError(t, os.Symlink(base, filepath.Join(root, "dir-link")))
-	require.NoError(t, syscall.Mkfifo(filepath.Join(root, "fifo"), 0o644))
+	require.NoError(t, mkfifo(filepath.Join(root, "fifo")))
 
 	data, _, rel, err := readWithin(root, "inside-link")
 	require.NoError(t, err)

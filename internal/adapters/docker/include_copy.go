@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 // TarIncludeCopier streams .clocheinclude files from the live project dir into
@@ -91,7 +90,7 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string) (string, error) {
 	if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
 		return "", nil // gone, a symlink, or special: never copied
 	}
-	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(full, os.O_RDONLY|openNoFollow, 0)
 	if err != nil {
 		return "", nil
 	}

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/version"
@@ -196,24 +195,6 @@ type procHostProbe struct {
 
 func (p *procHostProbe) HostStats(dataDir string) HostStats {
 	return HostStats{DiskPercent: diskPercent(dataDir), CPUPercent: p.cpuPercent(), MemPercent: memPercent()}
-}
-
-func diskPercent(dir string) int {
-	if dir == "" {
-		dir = "/"
-	}
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(dir, &fs); err != nil || fs.Blocks == 0 {
-		return 0
-	}
-	used := fs.Blocks - fs.Bfree
-	avail := fs.Bavail
-	// Same as df: used / (used + available to unprivileged users), rounded up.
-	den := used + avail
-	if den == 0 {
-		return 0
-	}
-	return int((used*100 + den - 1) / den)
 }
 
 func readCPU() (idle, all uint64, ok bool) {

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/cucumber/godog"
@@ -44,7 +43,7 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		if pidFile != "" {
 			if pid := readPid(pidFile); pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				killPID(pid)
 			}
 		}
 		_ = os.RemoveAll(workDir)
@@ -199,7 +198,7 @@ func readPid(path string) int {
 
 // processAlive reports whether pid is running (a zombie counts as dead).
 func processAlive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
+	if !pidExists(pid) {
 		return false
 	}
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {

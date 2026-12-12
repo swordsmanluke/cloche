@@ -279,8 +279,7 @@ h2 {
 
 .rd h1 { margin: 0; font-size: 22px; font-weight: 600; }
 
-.rd .btn,
-.rd .lnk {
+.rd .btn, .rd .lnk {
     display: inline-flex;
     align-items: center;
     justify-content: center;

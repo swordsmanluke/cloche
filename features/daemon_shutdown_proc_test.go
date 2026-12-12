@@ -378,7 +378,7 @@ func (p *daemonProc) cleanup() {
 		for _, e := range entries {
 			if strings.HasSuffix(e.Name(), ".pid") {
 				if pid, err := p.readPid(e.Name()); err == nil && pid > 0 {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+					killPID(pid)
 				}
 			}
 		}
