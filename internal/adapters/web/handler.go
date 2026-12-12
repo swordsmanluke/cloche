@@ -1108,7 +1108,7 @@ func (h *Handler) handleAPIStepOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, ok := h.readStepOutput(r.Context(), run, step, logType)
+	data, ok := h.readStepOutput(r.Context(), run, step, logType, 0, 0)
 	if !ok {
 		http.Error(w, "step output not found", http.StatusNotFound)
 		return
@@ -1123,7 +1123,7 @@ func (h *Handler) handleAPIStepOutput(w http.ResponseWriter, r *http.Request) {
 // readStepOutput returns the raw log of step in run: the log index first,
 // then the v2 and legacy file conventions. It never falls back to container
 // logs, which mix every step's output.
-func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, logType string) ([]byte, bool) {
+func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, logType string, try, of int) ([]byte, bool) {
 	id := run.ID
 	if h.logStore != nil {
 		logFiles, err := h.logStore.GetLogFilesByStep(ctx, id, step)
@@ -1179,24 +1179,37 @@ func (h *Handler) readStepOutput(ctx context.Context, run *domain.Run, step, log
 		}
 	}
 	if logType == "" {
-		return h.liveStepOutput(ctx, run, step)
+		return h.liveStepOutput(ctx, run, step, try, of)
 	}
 	return nil, false
 }
 
-// liveStepOutput is the output of step so far, from the log broadcaster's
-// history. A container step's log file is copied out of the container only
-// when the run ends, so until then the lines the agent streamed (and the
-// output host steps published) exist only there. Lines published under the
-// run or the host runs above it count, because a called workflow's steps may
-// be published to the run that called it.
-func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step string) ([]byte, bool) {
-	if h.logBroadcast == nil || runFinished(run) {
-		return nil, false
+// liveSnapshot is the broadcaster history read once for a page build: the
+// run chain (parent first) per run and the history per run id.
+type liveSnapshot struct {
+	chains  map[string][]string
+	history map[string][]logstream.LogLine
+}
+
+type liveSnapshotKey struct{}
+
+// withLiveSnapshot makes readStepOutput calls under ctx share one snapshot of
+// the broadcaster history instead of copying it for every step.
+func withLiveSnapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, liveSnapshotKey{}, &liveSnapshot{
+		chains: map[string][]string{}, history: map[string][]logstream.LogLine{}})
+}
+
+// chain is run's id preceded by the ids of the host runs above it, parent first.
+func (sn *liveSnapshot) chain(ctx context.Context, h *Handler, run *domain.Run) []string {
+	if c, ok := sn.chains[run.ID]; ok {
+		return c
 	}
-	ids := map[string]bool{}
-	for r := run; r != nil && !ids[r.ID]; {
-		ids[r.ID] = true
+	rev := []string{}
+	seen := map[string]bool{}
+	for r := run; r != nil && !seen[r.ID]; {
+		seen[r.ID] = true
+		rev = append(rev, r.ID)
 		if r.ParentRunID == "" {
 			break
 		}
@@ -1206,13 +1219,61 @@ func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step stri
 		}
 		r = parent
 	}
+	ids := make([]string, len(rev))
+	for i, id := range rev {
+		ids[len(rev)-1-i] = id
+	}
+	sn.chains[run.ID] = ids
+	return ids
+}
+
+func (sn *liveSnapshot) lines(h *Handler, id string) []logstream.LogLine {
+	l, ok := sn.history[id]
+	if !ok {
+		l = h.logBroadcast.GetHistory(id)
+		sn.history[id] = l
+	}
+	return l
+}
+
+// liveStepOutput is the output of step so far, from the log broadcaster's
+// history. A container step's log file is copied out of the container only
+// when the run ends, so until then the lines the agent streamed (and the
+// output host steps published) exist only there. Lines published under the
+// host runs above the run come first, then the run's own, because a called
+// workflow's steps may be published to the run that called it. When the step
+// ran of (>1) times, only the lines of the given try (1-based) are kept: the
+// history is split at the step's "step_started:" status lines.
+func (h *Handler) liveStepOutput(ctx context.Context, run *domain.Run, step string, try, of int) ([]byte, bool) {
+	if h.logBroadcast == nil || runFinished(run) {
+		return nil, false
+	}
+	sn, _ := ctx.Value(liveSnapshotKey{}).(*liveSnapshot)
+	if sn == nil {
+		sn, _ = withLiveSnapshot(ctx).Value(liveSnapshotKey{}).(*liveSnapshot)
+	}
+	ids := sn.chain(ctx, h, run)
+	inChain := map[string]bool{}
+	for _, id := range ids {
+		inChain[id] = true
+	}
 	var lines []string
-	for id := range ids {
-		for _, l := range h.logBroadcast.GetHistory(id) {
-			if l.StepName != step || l.Type == "status" || l.Content == "" {
+	for _, id := range ids {
+		started := 0
+		for _, l := range sn.lines(h, id) {
+			if l.Type == "status" {
+				if name, ok := strings.CutPrefix(l.Content, "step_started: "); ok && name == step {
+					started++
+				}
 				continue
 			}
-			if l.RunID != "" && !ids[l.RunID] {
+			if l.StepName != step || l.Content == "" {
+				continue
+			}
+			if l.RunID != "" && !inChain[l.RunID] {
+				continue
+			}
+			if of > 1 && max(started, 1) != try {
 				continue
 			}
 			lines = append(lines, strings.TrimRight(l.Content, "\n"))

@@ -44,6 +44,7 @@ func (d *runStepsData) detail(id string) stepInfo { return d.infos[id] }
 // collectRunSteps gathers the steps of the attempt whose top-level run is root.
 func (h *Handler) collectRunSteps(ctx context.Context, root *domain.Run) *runStepsData {
 	d := &runStepsData{infos: map[string]stepInfo{}}
+	ctx = withLiveSnapshot(ctx)
 	used := map[string]bool{}
 	d.addRun(ctx, h, root, true, 0, "", used)
 	d.log = readDaemonLog(fullLogPath(root))
@@ -167,7 +168,7 @@ func (d *runStepsData) addRun(ctx context.Context, h *Handler, run *domain.Run, 
 		s.Next = nextStep(wf, e, entries, i)
 		info := h.stepInfoFor(ctx, run, wf, def, in, s)
 		if child == nil { // a child run's output belongs to its own steps
-			lines, trunc := readStepLines(h, ctx, run, e.StepName)
+			lines, trunc := readStepLines(h, ctx, run, e.StepName, try, of[e.StepName])
 			s.ExitCode, s.HasExit = exitCodeOf(lines)
 			info.Output, info.Truncated = markFailures(lines, s.Result == "fail" || s.Result == "error" || s.Result == "give-up"), trunc
 		}
@@ -361,8 +362,8 @@ func (h *Handler) loadWorkflowDef(dir, name string) *domain.Workflow {
 
 // readStepLines is the step's output as display lines (agent streams are
 // rendered to text), limited to the last maxStepOutputLines.
-func readStepLines(h *Handler, ctx context.Context, run *domain.Run, step string) ([]string, bool) {
-	data, ok := h.readStepOutput(ctx, run, step, "")
+func readStepLines(h *Handler, ctx context.Context, run *domain.Run, step string, try, of int) ([]string, bool) {
+	data, ok := h.readStepOutput(ctx, run, step, "", try, of)
 	if !ok {
 		return nil, false
 	}

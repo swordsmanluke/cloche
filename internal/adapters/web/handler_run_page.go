@@ -235,7 +235,7 @@ func (h *Handler) firstErrorLine(ctx context.Context, s *apiStep) string {
 	if err != nil || run == nil {
 		return ""
 	}
-	data, ok := h.readStepOutput(ctx, run, s.StepName, "")
+	data, ok := h.readStepOutput(ctx, run, s.StepName, "", 0, 0)
 	if !ok {
 		return ""
 	}

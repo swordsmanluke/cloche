@@ -160,6 +160,9 @@ far as it has got, including steps inside called workflows. Output is read when 
 requested, so reload the page to see what a running step has printed since. A container step's log
 file is copied out of the container only when the run ends; until then its output comes from the
 daemon's live log history. A running step that has printed nothing says "No output yet".
+Lines published under both a called run and its host run are shown host run first. A step that ran
+several times (try N of M) shows only the selected try's output while it is running: the live
+history is split at the step's `step_started:` status lines.
 
 ### Run page Steps and Logs tabs
 
