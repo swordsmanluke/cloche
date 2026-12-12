@@ -55,7 +55,6 @@ Feature: Tasks tab states, repo sub-tabs and old console removal
     Given a tabstate project "cloche" with one failed task, one running task and one finished task
     When the operator opens the tabstate page "/cloche" at 375px wide
     Then the tabstate page has no page-level horizontal overflow
-    And the tabstate progress segments carry an image role with a step label
     And the tabstate All and Failed only toggle uses aria-pressed
     And the tabstate controls are at least 44px tall
 

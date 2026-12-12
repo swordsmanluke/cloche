@@ -104,15 +104,15 @@ func TestTasksTab_RepoSubTabsFilterAndTaskIDsRedirect(t *testing.T) {
 	seedRunWithProject(t, store, "p-1", "develop", domain.RunStateSucceeded, dir)
 	slug := filepath.Base(dir)
 	WithStatusRuns(fixedStatusRuns{StatusSnapshot{Running: []StatusRunningRun{
-		{RunID: "r-api", TaskID: "t-api", TaskTitle: "API task", Project: slug, Repositories: []string{"api"}, Steps: []string{StepCurrent}, CurrentStep: "code"},
-		{RunID: "r-web", TaskID: "t-web", TaskTitle: "Web task", Project: slug, Repositories: []string{"web"}, Steps: []string{StepCurrent}, CurrentStep: "code"},
+		{RunID: "r-api", TaskID: "t-api", TaskTitle: "API task", Project: slug, Repositories: []string{"api"}, CurrentStep: "code"},
+		{RunID: "r-web", TaskID: "t-web", TaskTitle: "Web task", Project: slug, Repositories: []string{"web"}, CurrentStep: "code"},
 	}}})(h)
 
 	body := tasksPage(t, h, "/"+slug+"/web")
 	assert.Contains(t, body, `<a href="/`+slug+`/web" aria-current="page">web</a>`)
 	assert.Contains(t, body, "Web task")
 	assert.NotContains(t, body, "API task")
-	assert.Contains(t, body, `aria-label="Step 1 of 1, code"`)
+	assert.NotContains(t, body, "Step 1 of 1")
 	assert.Contains(t, body, "<a href=\"/"+slug+"\">All</a>")
 	// The label counts the whole project whichever repository is open.
 	assert.Contains(t, body, `id="pp-count-tasks">2<`)

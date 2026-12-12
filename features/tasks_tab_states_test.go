@@ -113,7 +113,7 @@ func (w *tabStateWorld) tasks(prefix, repo string) error {
 		repos = []string{repo}
 	}
 	w.snap.Running = append(w.snap.Running, web.StatusRunningRun{RunID: "live-" + prefix, TaskTitle: "Title of " + prefix + "-running",
-		TaskID: prefix + "-running", Project: w.slug, Workflow: "develop", Steps: []string{web.StepDone, web.StepCurrent, web.StepTodo},
+		TaskID: prefix + "-running", Project: w.slug, Workflow: "develop",
 		CurrentStep: "code", InStep: time.Minute, Attempt: 1, Tokens: 900, Repositories: repos})
 	w.titles[repo] = append(w.titles[repo], "Title of "+prefix+"-running")
 	_, err = w.run(domain.RunStateSucceeded, prefix+"-finished", repo)
@@ -377,22 +377,6 @@ func (w *tabStateWorld) noOverflow() error {
 	return nil
 }
 
-var tabSegsRe = regexp.MustCompile(`<span class="segs" role="img"[^>]*aria-label="([^"]*)"`)
-
-func (w *tabStateWorld) segments() error {
-	n := strings.Count(w.page, `class="segs"`)
-	labels := tabSegsRe.FindAllStringSubmatch(w.page, -1)
-	if n == 0 || len(labels) != n {
-		return fmt.Errorf("%d progress bars, %d with an image role and label", n, len(labels))
-	}
-	for _, m := range labels {
-		if !regexp.MustCompile(`^Step \d+ of \d+, \w+`).MatchString(m[1]) {
-			return fmt.Errorf("progress label %q is not like \"Step 3 of 6, implement\"", m[1])
-		}
-	}
-	return nil
-}
-
 func (w *tabStateWorld) toggle() error {
 	for _, id := range []string{"recent-filter-all", "recent-filter-failed"} {
 		if !regexp.MustCompile(`id="` + id + `" aria-pressed="(true|false)"`).MatchString(w.page) {
@@ -469,7 +453,6 @@ func initTasksTabStatesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^every tabstate section lists only tasks of repository "([^"]*)"$`, w.onlyRepo)
 	ctx.Step(`^the tabstate page shows no repo sub-tabs$`, w.noSubTabs)
 	ctx.Step(`^the tabstate page has no page-level horizontal overflow$`, w.noOverflow)
-	ctx.Step(`^the tabstate progress segments carry an image role with a step label$`, w.segments)
 	ctx.Step(`^the tabstate All and Failed only toggle uses aria-pressed$`, w.toggle)
 	ctx.Step(`^the tabstate controls are at least 44px tall$`, w.controls44)
 	ctx.Step(`^the tabstate page has no detail pane, activity ticker, shortcut footer or density toggle$`, w.noConsoleChrome)

@@ -137,7 +137,7 @@ func (w *taskSectionsWorld) addAttention(slug, taskID, reason string) {
 
 func (w *taskSectionsWorld) addRunning(slug, taskID string) {
 	w.snap.Running = append(w.snap.Running, web.StatusRunningRun{RunID: "run-" + taskID, TaskTitle: "Title of " + taskID, TaskID: taskID,
-		Project: slug, Workflow: "develop", Steps: []string{web.StepDone, web.StepCurrent, web.StepTodo}, CurrentStep: "code",
+		Project: slug, Workflow: "develop", CurrentStep: "code",
 		InStep: 90 * time.Second, Attempt: 1, Tokens: 1200})
 }
 

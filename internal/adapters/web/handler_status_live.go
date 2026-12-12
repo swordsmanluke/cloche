@@ -105,8 +105,8 @@ func (h *Handler) liveRunningRow(ctx context.Context, sl OccupancySlot, slug str
 		current = run.ActiveSteps[0]
 	}
 	row.CurrentStep = current
-	if wf := lookupWorkflow(run.ProjectDir, run.WorkflowName); wf != nil {
-		row.Steps = stepStates(wf, h.captureList(ctx, run.ID), current)
+	if !run.StartedAt.IsZero() && now.After(run.StartedAt) {
+		row.Elapsed = now.Sub(run.StartedAt)
 	}
 
 	since := time.Time{}
@@ -137,63 +137,9 @@ func (h *Handler) captureList(ctx context.Context, runID string) []*domain.StepE
 	if h.captures == nil {
 		return nil
 	}
-	// Best effort: no captures renders all steps as todo with zero tokens.
+	// Best effort: no captures renders zero tokens.
 	caps, _ := h.captures.GetCaptures(ctx, runID)
 	return caps
-}
-
-// stepStates returns one state per workflow step, in execution order.
-func stepStates(wf *domain.Workflow, execs []*domain.StepExecution, current string) []string {
-	var states []string
-	for _, name := range orderedStepNames(wf) {
-		st := StepTodo
-		for _, e := range execs {
-			if e.StepName != name || e.Result == "" {
-				continue
-			}
-			if st != StepFailed {
-				st = StepDone
-			}
-			if e.Result == "fail" || e.Result == "error" {
-				st = StepFailed
-			}
-		}
-		if name == current {
-			st = StepCurrent
-		}
-		states = append(states, st)
-	}
-	return states
-}
-
-// orderedStepNames lists the workflow's steps breadth-first from the entry
-// step along its wires, followed by any unreachable steps by name.
-func orderedStepNames(wf *domain.Workflow) []string {
-	seen := map[string]bool{}
-	var order []string
-	queue := []string{wf.EntryStep}
-	for len(queue) > 0 {
-		n := queue[0]
-		queue = queue[1:]
-		if _, ok := wf.Steps[n]; !ok || seen[n] {
-			continue
-		}
-		seen[n] = true
-		order = append(order, n)
-		for _, w := range wf.Wiring {
-			if w.From == n {
-				queue = append(queue, w.To)
-			}
-		}
-	}
-	var rest []string
-	for n := range wf.Steps {
-		if !seen[n] {
-			rest = append(rest, n)
-		}
-	}
-	sort.Strings(rest)
-	return append(order, rest...)
 }
 
 func execTokens(execs []*domain.StepExecution) int {

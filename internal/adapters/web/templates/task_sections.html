@@ -38,7 +38,7 @@
             <div class="panel status-running">
                 {{if .Running}}
                 <div class="row status-row status-head" role="presentation">
-                    <span>Task</span><span>Workflow</span><span>Progress</span><span>Current step</span><span>In step</span><span>Attempt</span><span class="num">Tokens</span><span></span>
+                    <span>Task</span><span>Workflow</span><span>Current step</span><span>In step</span><span>Elapsed</span><span>Attempt</span><span class="num">Tokens</span><span></span>
                 </div>
                 {{range .Groups}}
                 {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{if .Href}}<a class="proj-link" href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span></div>{{end}}
@@ -46,12 +46,9 @@
                 <div class="row status-row">
                     <span class="status-task">{{if $.Scoped}}<a class="status-title" href="/{{.Project}}/{{.ID}}">{{.Title}}</a><span class="mono status-sub">{{.ID}}</span>{{else}}<span class="status-title">{{.Title}}</span><span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span>{{end}}</span>
                     <span>{{.Workflow}}</span>
-                    <span class="status-progress">
-                        <span class="segs" role="img" tabindex="0" aria-label="{{.ProgressLabel}}">{{range .Segments}}<span class="seg seg-{{.State}}" data-state="{{.State}}" title="{{.Title}}"></span>{{end}}</span>
-                        <span class="status-sub">{{.ProgressText}}</span>
-                    </span>
                     <span class="mono">{{.CurrentStep}}</span>
                     <span class="mono">{{.InStep}}</span>
+                    <span class="mono">{{.Elapsed}}</span>
                     <span><span class="pill {{.AttemptClass}}" tabindex="0">{{.AttemptLabel}}</span></span>
                     <span class="num">{{.Tokens}}</span>
                     <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-stop-url="{{.StopURL}}" aria-label="Cancel run {{.Target}}">Cancel</button></span>

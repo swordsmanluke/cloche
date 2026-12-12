@@ -34,15 +34,13 @@ func getStatus(t *testing.T, opts ...HandlerOption) string {
 
 func TestStatusPage_ProgressAndAttempt(t *testing.T) {
 	body := getStatus(t, WithStatusRuns(stubStatusRuns{Slots: 3, Running: []StatusRunningRun{
-		{TaskTitle: "T", TaskID: "t-1", Project: "p", Workflow: "develop", CurrentStep: "test", InStep: 90 * time.Second, Attempt: 1, Tokens: 950,
-			Steps: []string{StepDone, StepDone, StepCurrent, StepTodo, StepTodo, StepTodo}},
-		{TaskTitle: "U", TaskID: "t-2", Project: "p", Workflow: "develop", RunID: "run-9", Attempt: 3,
-			Steps: []string{StepDone, StepFailed, StepCurrent}},
+		{TaskTitle: "T", TaskID: "t-1", Project: "p", Workflow: "develop", CurrentStep: "test", InStep: 90 * time.Second, Attempt: 1, Tokens: 950, Elapsed: 5 * time.Minute},
+		{TaskTitle: "U", TaskID: "t-2", Project: "p", Workflow: "develop", RunID: "run-9", Attempt: 3},
 	}}))
 	assert.Contains(t, body, `Running <span class="sec-count">2 of 3 slots</span>`)
-	assert.Contains(t, body, `role="img" tabindex="0" aria-label="Step 3 of 6, test"`)
-	assert.Contains(t, body, `aria-label="Step 3 of 3, 1 failed"`)
-	assert.Contains(t, body, `data-state="failed"`)
+	assert.NotContains(t, body, "Progress")
+	assert.NotContains(t, body, "Step 3 of")
+	assert.Regexp(t, `<span class="mono">1m</span>\s*<span class="mono">5m</span>`, body)
 	assert.Contains(t, body, "First attempt")
 	assert.Contains(t, body, "Retry · attempt 3")
 	assert.Contains(t, body, `<span class="mono">1m</span>`)
@@ -168,12 +166,21 @@ func TestStatusPage_LiveRunningRun(t *testing.T) {
 	assert.Contains(t, body, "Fix the bug")
 	assert.Contains(t, body, `task-1 · <a class="proj-link" href="/myapp">myapp</a>`)
 	assert.Contains(t, body, `<span>develop</span>`)
-	assert.Contains(t, body, `aria-label="Step 2 of 3, test"`)
-	assert.Regexp(t, `data-state="done"[^>]*></span><span class="seg seg-current"[^>]*></span><span class="seg seg-todo"`, body)
+	assert.NotContains(t, body, "Step 2 of 3")
+	assert.NotContains(t, body, `class="seg`)
 	assert.Contains(t, body, `<span class="mono">4m</span>`)
 	assert.Contains(t, body, "First attempt")
 	assert.Contains(t, body, `<span class="num">1.5k</span>`)
 	assert.Contains(t, body, `data-stop-url="/api/runs/run-1/stop"`)
+}
+
+func TestStatusPage_LiveElapsedIsTheRunsAge(t *testing.T) {
+	f := newLiveFixture(t)
+	f.run("run-1", "task-1", "Fix", 1, "test",
+		&domain.StepExecution{StepName: "test", StartedAt: time.Now().Add(-20 * time.Second)})
+	body := f.get()
+	// The fixture run started 10 minutes ago; the step 20 seconds ago.
+	assert.Regexp(t, `<span class="mono">20s</span>\s*<span class="mono">10m</span>`, body)
 }
 
 func TestStatusPage_LiveRetryAndFailedStep(t *testing.T) {
@@ -183,8 +190,6 @@ func TestStatusPage_LiveRetryAndFailedStep(t *testing.T) {
 	body := f.get()
 
 	assert.Contains(t, body, "Retry · attempt 3")
-	assert.Contains(t, body, `aria-label="Step 3 of 3, ship, 1 failed"`)
-	assert.Contains(t, body, `data-state="current"`)
 	assert.NotContains(t, body, "First attempt")
 }
 
@@ -212,10 +217,4 @@ func TestStatusPage_LiveEmpty(t *testing.T) {
 	assert.Contains(t, body, "0 of 4 slots")
 	assert.Contains(t, body, "Review project loops")
 	assert.NotContains(t, body, "data-cancel-target")
-}
-
-func TestOrderedStepNames_FollowsWiresThenUnreachable(t *testing.T) {
-	wf := &domain.Workflow{EntryStep: "a", Steps: map[string]*domain.Step{"a": {}, "b": {}, "c": {}, "z": {}},
-		Wiring: []domain.Wire{{From: "a", To: "c"}, {From: "c", To: "b"}, {From: "b", To: "a"}, {From: "b", To: "done"}}}
-	assert.Equal(t, []string{"a", "c", "b", "z"}, orderedStepNames(wf))
 }

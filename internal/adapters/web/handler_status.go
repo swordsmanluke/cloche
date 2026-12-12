@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-// Step states of a run's progress segments.
-const (
-	StepDone    = "done"
-	StepFailed  = "failed"
-	StepCurrent = "current"
-	StepTodo    = "todo"
-)
-
 // StatusRunningRun is one row of the Status page's Running table.
 type StatusRunningRun struct {
 	RunID       string // run id; Cancel posts to its stop endpoint
@@ -24,10 +16,10 @@ type StatusRunningRun struct {
 	TaskID      string
 	Project     string
 	Workflow    string
-	Steps       []string // one state per step: StepDone, StepFailed, StepCurrent, StepTodo
 	CurrentStep string
 	InStep      time.Duration
-	Attempt     int // 1 = first attempt
+	Elapsed     time.Duration // since the current attempt (this run) started
+	Attempt     int           // 1 = first attempt
 	Tokens      int
 	// Repositories are the [[repositories]] names the run is attributed to;
 	// a project's repo sub-tabs filter on them.
@@ -72,14 +64,9 @@ func WithStatusRuns(p StatusRunsProvider) HandlerOption {
 
 // ---- view model ----
 
-type statusSegment struct{ State, Title string }
-
 type statusRunRow struct {
 	Title, ID, Project, Workflow string
-	Segments                     []statusSegment
-	ProgressLabel                string // aria-label of the progress image
-	ProgressText                 string // visible text under the segments
-	CurrentStep, InStep          string
+	CurrentStep, InStep, Elapsed string
 	AttemptLabel, AttemptClass   string
 	Tokens                       string
 	Target                       string // names the run in the cancel confirmation
@@ -173,31 +160,12 @@ func buildStatusView(s StatusSnapshot) statusView {
 	for _, r := range s.Running {
 		row := statusRunRow{
 			Title: r.TaskTitle, ID: r.TaskID, Project: r.Project, Workflow: r.Workflow,
-			CurrentStep: r.CurrentStep, InStep: formatWait(r.InStep),
+			CurrentStep: r.CurrentStep, InStep: formatWait(r.InStep), Elapsed: formatWait(r.Elapsed),
 			Tokens: formatTokens(r.Tokens),
 			Target: r.TaskID, Repos: r.Repositories,
 		}
 		if r.RunID != "" {
 			row.StopURL = "/api/runs/" + url.PathEscape(r.RunID) + "/stop"
-		}
-		cur, failed := 0, 0
-		for i, st := range r.Steps {
-			row.Segments = append(row.Segments, statusSegment{State: st, Title: fmt.Sprintf("Step %d: %s", i+1, st)})
-			if st == StepCurrent {
-				cur = i + 1
-			}
-			if st == StepFailed {
-				failed++
-			}
-		}
-		row.ProgressLabel = fmt.Sprintf("Step %d of %d", cur, len(r.Steps))
-		row.ProgressText = row.ProgressLabel
-		if r.CurrentStep != "" {
-			row.ProgressLabel += ", " + r.CurrentStep
-		}
-		if failed > 0 {
-			row.ProgressLabel += fmt.Sprintf(", %d failed", failed)
-			row.ProgressText += fmt.Sprintf(" · %d failed", failed)
 		}
 		if r.Attempt <= 1 {
 			row.AttemptLabel, row.AttemptClass = "First attempt", "p-mute"

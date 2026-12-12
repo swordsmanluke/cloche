@@ -1,7 +1,7 @@
 Feature: Status page Running table and queued rows
   The Status page (/) shows what is running right now as a table under the
   heading "Running N of M slots", with queued runs listed below it. Each running
-  row shows the task, workflow, step progress, current step, time in step,
+  row shows the task, workflow, current step, time in step, total elapsed time,
   attempt, tokens and a Cancel button.
 
   Scenario: The Running table lists every running run with its details
@@ -10,17 +10,6 @@ Feature: Status page Running table and queued rows
     Then the heading reads "Running 5 of 5 slots"
     And each running row shows the task title, "id · project", workflow, current step, time in step and tokens
     And each running row has a Cancel button
-
-  Scenario: Progress is readable without colour
-    Given a running run on step 3 of 6
-    When the user opens the Status page
-    Then its progress is an image labelled "Step 3 of 6"
-    And its segments are marked done, current and todo in the page itself, not by colour alone
-
-  Scenario: A failed step shows in the progress segments
-    Given a running run whose earlier step failed and was retried within the run
-    When the user opens the Status page
-    Then the failed segment is distinguishable from the done segments by label as well as colour
 
   Scenario: A first attempt is labelled as such
     Given a running run on its first attempt
@@ -66,4 +55,4 @@ Feature: Status page Running table and queued rows
   Scenario: Controls are reachable by keyboard
     Given 5 runs are running and 1 run is queued
     When the user tabs through the Status page
-    Then the progress segments, attempt pills and Cancel buttons each take focus with a visible focus indicator
+    Then the attempt pills and Cancel buttons each take focus with a visible focus indicator

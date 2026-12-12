@@ -49,11 +49,6 @@ func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the heading reads "([^"]*)"$`, w.headingReads)
 	ctx.Step(`^each running row shows the task title, "([^"]*)", workflow, current step, time in step and tokens$`, w.rowsShowDetails)
 	ctx.Step(`^each running row has a Cancel button$`, w.rowsHaveCancel)
-	ctx.Step(`^a running run on step (\d+) of (\d+)$`, w.runOnStep)
-	ctx.Step(`^its progress is an image labelled "([^"]*)"$`, w.progressLabelled)
-	ctx.Step(`^its segments are marked done, current and todo in the page itself, not by colour alone$`, w.segmentsMarked)
-	ctx.Step(`^a running run whose earlier step failed and was retried within the run$`, w.runWithFailedStep)
-	ctx.Step(`^the failed segment is distinguishable from the done segments by label as well as colour$`, w.failedSegmentLabelled)
 	ctx.Step(`^a running run on its first attempt$`, func() error { return w.runOnAttempt(1) })
 	ctx.Step(`^a running run on attempt (\d+)$`, func(n int) error { return w.runOnAttempt(n) })
 	ctx.Step(`^its attempt pill reads "([^"]*)"$`, w.attemptPillReads)
@@ -76,7 +71,7 @@ func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the user views the Status page at widths from 375px to 1440px$`, w.open)
 	ctx.Step(`^the page itself never scrolls horizontally$`, w.noPageScroll)
 	ctx.Step(`^the Running table scrolls inside its panel when it is too wide$`, w.tableScrollsInPanel)
-	ctx.Step(`^the progress segments, attempt pills and Cancel buttons each take focus with a visible focus indicator$`, w.focusable)
+	ctx.Step(`^the attempt pills and Cancel buttons each take focus with a visible focus indicator$`, w.focusable)
 }
 
 // statusWorld is one scenario's daemon state: real runs in a real store, a
@@ -336,45 +331,6 @@ func (w *statusWorld) rowsHaveCancel() error {
 	return nil
 }
 
-func (w *statusWorld) runOnStep(n, total int) error {
-	if w.ready || total > len(statusStepNames) {
-		return fmt.Errorf("cannot size the fixture workflow to %d steps", total)
-	}
-	w.steps = total
-	return w.addRun("t-step", total, n-1, 1)
-}
-
-func (w *statusWorld) progressLabelled(label string) error {
-	// The label goes on to name the current step: "Step 3 of 6, implement".
-	if !strings.Contains(w.rd.page, `role="img" tabindex="0" aria-label="`+label+`"`) && !strings.Contains(w.rd.page, `role="img" tabindex="0" aria-label="`+label+`, `) {
-		return fmt.Errorf("no progress image labelled %q", label)
-	}
-	return nil
-}
-
-func (w *statusWorld) segmentsMarked() error {
-	for _, state := range []string{"done", "current", "todo"} {
-		if !strings.Contains(w.rd.page, `data-state="`+state+`" title="Step `) {
-			return fmt.Errorf("no segment marked %s", state)
-		}
-	}
-	return nil
-}
-
-func (w *statusWorld) runWithFailedStep() error {
-	return w.addRun("t-fail", 6, 3, 1, 1)
-}
-
-func (w *statusWorld) failedSegmentLabelled() error {
-	if !strings.Contains(w.rd.page, `data-state="failed" title="Step 2: failed"`) {
-		return fmt.Errorf("failed segment has no text marker")
-	}
-	if !strings.Contains(w.rd.page, `1 failed`) {
-		return fmt.Errorf("progress label does not mention the failed step")
-	}
-	return w.rd.wantDeclared(".rd .seg-failed", "height", "14px")
-}
-
 func (w *statusWorld) runOnAttempt(n int) error {
 	return w.addRun("t-att", 6, 2, n)
 }
@@ -562,9 +518,6 @@ func (w *statusWorld) tableScrollsInPanel() error {
 
 func (w *statusWorld) focusable() error {
 	page := w.rd.page
-	if n := strings.Count(page, `class="segs" role="img" tabindex="0"`); n == 0 || n != len(w.rows()) {
-		return fmt.Errorf("%d progress images are focusable for %d rows", n, len(w.rows()))
-	}
 	if !strings.Contains(page, `class="pill p-warn" tabindex="0">Retry`) || !strings.Contains(page, `class="pill p-mute" tabindex="0">First attempt`) {
 		return fmt.Errorf("attempt pills are not focusable")
 	}

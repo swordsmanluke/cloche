@@ -356,20 +356,13 @@ h2 {
 .rd .sec-count { color: var(--mu); font-weight: 400; }
 
 .rd .status-row {
-    --cols: minmax(220px, 2.2fr) minmax(90px, 1fr) minmax(140px, 1.2fr) minmax(90px, 1fr) 70px 140px 80px 88px;
+    --cols: minmax(220px, 2.2fr) minmax(90px, 1fr) minmax(120px, 1.2fr) 70px 70px 140px 80px 88px;
     --row-min: 960px;
 }
 .rd .status-head { color: var(--mu); font-size: 12px; font-weight: 500; }
 .rd .status-task { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rd .status-sub { color: var(--mu); font-size: 12px; }
 .rd .status-task .status-sub { font-family: var(--mono); }
-
-.rd .status-progress { display: flex; flex-direction: column; gap: 4px; }
-.rd .segs { display: inline-flex; align-items: center; gap: 3px; height: 16px; width: fit-content; }
-.rd .seg { display: inline-block; width: 14px; height: 8px; border-radius: 2px; background: var(--ln-strong); }
-.rd .seg-done { background: var(--ok); }
-.rd .seg-failed { background: var(--bad); height: 14px; }
-.rd .seg-current { background: var(--run); width: 28px; }
 
 .rd .status-queued { --cols: 100px 1fr 88px; --row-min: 960px; }
 .rd .status-empty p + p { padding-top: 0; }

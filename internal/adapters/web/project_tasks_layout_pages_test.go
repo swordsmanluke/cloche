@@ -56,7 +56,7 @@ func TestWriteTasksLayoutPages(t *testing.T) {
 	running := fixedStatusRuns{StatusSnapshot{Slots: 5, Running: []StatusRunningRun{{
 		RunID: "r-1", TaskID: "cloche-wssh", TaskTitle: "Playwright layout test for the project Tasks tab",
 		Project: "cloche", Workflow: "develop-with-a-rather-long-workflow-name",
-		Steps: []string{StepDone, StepDone, StepCurrent, StepTodo, StepTodo}, CurrentStep: "implement", Attempt: 1, Tokens: 52000, InStep: 4 * time.Minute,
+		CurrentStep: "implement", Attempt: 1, Tokens: 52000, InStep: 4 * time.Minute,
 	}}}}
 	render("ready", WithStatusRuns(running), WithLoopStatusFunc(func(string) bool { return true }))
 	render("running-empty", WithStatusRuns(fixedStatusRuns{}), WithLoopStatusFunc(func(string) bool { return false }))

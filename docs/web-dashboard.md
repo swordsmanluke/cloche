@@ -80,7 +80,10 @@ URL:
   System rows never appear. Task titles link to the Task page (`/{project}/{task}` redirects to
   `/{project}/tasks/{task}`). A Recent row for a run with no task
   links to the run's own page, `/{project}/runs/{id}` (the Run page without a task: no task crumb, the run is its only attempt; `/runs/{id}` redirects there). The tab count is Needs attention + Running + queued, not finished
-  tasks. Recent loads `GET /api/recent-runs?project={slug}`. The old console's detail pane,
+  tasks. The Running table (shared with the Status page) has the columns Task, Workflow,
+  Current step, In step, **Elapsed**, Attempt, Tokens and Cancel. **In step** is the time since the
+  current step started; **Elapsed** is the total time the task's current attempt has been
+  running, so it restarts on a retry. Recent loads `GET /api/recent-runs?project={slug}`. The old console's detail pane,
   activity ticker, shortcut footer and density toggle are gone: the Task and Run pages own
   the step strip and log. States: while the data is slow to arrive (more than three
   seconds) the tab shows a skeleton of three rows per section and reloads itself when the
