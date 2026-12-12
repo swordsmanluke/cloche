@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -25,15 +26,6 @@ type retireReqsWorld struct {
 	store *intent.Store
 	reqs  map[string]*intent.Requirement
 	out   string
-}
-
-func (w *retireReqsWorld) isStale(id string) bool {
-	for _, s := range staleDraRequirements {
-		if s == id {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *retireReqsWorld) load() error {
@@ -135,14 +127,27 @@ func (w *retireReqsWorld) noSuccessors() error {
 	return nil
 }
 
-// lockedRequirement finds the active requirement about locked containers.
+// lockedRequirement finds the single active requirement about locked
+// containers; two active statements of the same guarantee is an error.
 func (w *retireReqsWorld) lockedRequirement() (*intent.Requirement, error) {
+	var found []*intent.Requirement
 	for _, r := range w.reqs {
 		if r.Status == intent.StatusActive && strings.Contains(r.Body, "locked = true") {
-			return r, nil
+			found = append(found, r)
 		}
 	}
-	return nil, fmt.Errorf("no active requirement about `locked = true` containers")
+	if len(found) == 0 {
+		return nil, fmt.Errorf("no active requirement about `locked = true` containers")
+	}
+	if len(found) > 1 {
+		ids := make([]string, len(found))
+		for i, r := range found {
+			ids[i] = r.ID
+		}
+		sort.Strings(ids)
+		return nil, fmt.Errorf("%d active requirements mention `locked = true`: %v", len(found), ids)
+	}
+	return found[0], nil
 }
 
 func (w *retireReqsWorld) lockedStates() error {
@@ -185,31 +190,6 @@ func (w *retireReqsWorld) lockedActive() error {
 	return err
 }
 
-// othersUnchanged compares every non-stale requirement file with the base
-// branch (cloche-base when it exists), so the retirement touched only its set.
-func (w *retireReqsWorld) othersUnchanged() error {
-	base := "HEAD"
-	if exec.Command("git", "-C", w.root, "rev-parse", "--verify", "-q", "cloche-base").Run() == nil {
-		base = "cloche-base"
-	}
-	out, err := exec.Command("git", "-C", w.root, "diff", "--name-status", base, "--", ".cloche/intent/requirements").Output()
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
-			continue
-		}
-		id := strings.TrimSuffix(filepath.Base(f[1]), ".md")
-		if f[0] == "A" || w.isStale(id) {
-			continue
-		}
-		return fmt.Errorf("%s changed (%s) but is not in the stale DRA set", id, f[0])
-	}
-	return nil
-}
-
 func initRetireDraRequirementsScenarios(ctx *godog.ScenarioContext) {
 	w := &retireReqsWorld{}
 	ctx.Step(`^the project's intent requirements$`, w.load)
@@ -226,6 +206,4 @@ func initRetireDraRequirementsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^it does not mention DRAs$`, w.lockedNoDra)
 	ctx.Step(`^the user inspects requirement "([^"]*)"$`, w.inspect)
 	ctx.Step(`^the locked-container requirement is active$`, w.lockedActive)
-	ctx.Step(`^the user lists requirements that are not in the stale DRA set$`, w.nop)
-	ctx.Step(`^their statuses are unchanged$`, w.othersUnchanged)
 }

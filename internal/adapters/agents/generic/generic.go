@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/agents/spill"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -33,6 +35,14 @@ func (a *Adapter) Execute(ctx context.Context, step *domain.Step, workDir string
 	cmdStr := step.Config["run"]
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdStr)
 	cmd.Dir = workDir
+	// Run in its own process group and kill the whole group on cancel, so
+	// children of sh (e.g. sleep) don't outlive a cancelled/parked step and
+	// keep the output pipe open.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 2 * time.Second
 
 	// Pass run context env vars so script steps can use "cloche get/set"
 	if a.RunID != "" {

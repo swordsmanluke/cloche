@@ -272,7 +272,9 @@ func initIntentDraRetirementScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^every other requirement keeps its status and text$`, func() error {
-		touched := map[string]bool{"req-f3f4": true, "req-4e9a": true, "req-bea6": true}
+		// req-1529 is the duplicate locked-container requirement retired later
+		// (wrapped_cloche-5u8r), superseded by the locked requirement.
+		touched := map[string]bool{"req-f3f4": true, "req-4e9a": true, "req-bea6": true, "req-1529": true}
 		root := removalRepoRoot()
 		ref := "HEAD"
 		if exec.Command("git", "-C", root, "rev-parse", "--verify", "-q", "cloche-base").Run() == nil {

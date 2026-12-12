@@ -33,8 +33,3 @@ Feature: Intent requirements describing removed DRAs are retired
     Given the project's intent requirements
     When the user inspects requirement "req-7eee"
     Then the locked-container requirement is active
-
-  Scenario: Requirements outside the retired set are untouched
-    Given the project's intent requirements
-    When the user lists requirements that are not in the stale DRA set
-    Then their statuses are unchanged
