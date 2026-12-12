@@ -57,16 +57,18 @@ const sagaScenarioRun = "scn"
 func (w *sagaWorld) runDir() string { return filepath.Join(w.dir, ".cloche", "runs", sagaScenarioRun) }
 
 type sagaWorld struct {
-	dir     string
-	feature string
-	ids     []string
-	out     string
-	rc      error
-	took    time.Duration
-	open    []string
-	answer  string
-	modules []string
-	section string
+	dir      string
+	feature  string
+	ids      []string
+	out      string
+	rc       error
+	took     time.Duration
+	open     []string
+	answer   string
+	modules  []string
+	section  string
+	extraEnv []string
+	args     []string
 }
 
 func (w *sagaWorld) mod() string {
@@ -105,7 +107,7 @@ func (w *sagaWorld) installStubBinaries(names ...string) error {
 }
 
 func (w *sagaWorld) env() []string {
-	return append(os.Environ(),
+	return append(append(os.Environ(), w.extraEnv...),
 		"PATH="+filepath.Join(w.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"SAGA_STUB_DIR="+filepath.Join(w.dir, "state"), "KV_DIR="+filepath.Join(w.dir, "kv"),
 		"CLOCHE_MODULE_DIR="+w.mod(), "SAGA_PROJECT=cloche", "TMPDIR="+w.dir,
@@ -124,7 +126,7 @@ func (w *sagaWorld) phase(script string, in map[string]string) (map[string]strin
 			return nil, err
 		}
 	}
-	cmd := exec.Command("bash", filepath.Join(w.mod(), "scripts", script))
+	cmd := exec.Command("bash", append([]string{filepath.Join(w.mod(), "scripts", script)}, w.args...)...)
 	cmd.Env = w.env()
 	start := time.Now()
 	out, err := cmd.CombinedOutput()

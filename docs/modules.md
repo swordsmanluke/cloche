@@ -370,12 +370,13 @@ human-only questions switch it off with `env.SAGA_JUDGE = "off"` on the bind, th
 block or the step. 
 
 **Restart.** A daemon restart fails a waiting run. `ask` records the ids it posted in
-`.cloche/runs/saga-asked/`, keyed by task and a hash of the question file. No container
-mounts that directory. A later attempt of the task that asks the identical file (also after
-a timeout) reuses the ids and posts nothing. A second identical ask within one attempt, a
-reworded file, and `ask-async` always post new questions. Runs with no task from a tracker
-each get a task of their own, so they never share ids. To force a new post, change the file
-or delete the directory.
+`.cloche/runs/saga-asked/`, keyed by task and a hash of the question file plus the content of every doc and attachment
+it names. No container mounts that directory. A later attempt of the task that asks the
+identical file with unchanged docs and attachments (also after a timeout) reuses the ids and
+posts nothing. A second identical ask within one attempt, a reworded file, an edited doc or
+attachment, and `ask-async` always post new questions. Runs with no task from a tracker
+each get a task of their own, so they never share ids. To force a new post, change the file,
+a doc or an attachment, or delete the directory.
 
 Requires `saga` and `jq` on the host `PATH`, and `claude` for the judge. See the module README.
 

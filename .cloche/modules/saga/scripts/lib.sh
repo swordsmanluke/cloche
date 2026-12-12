@@ -135,13 +135,19 @@ validate_question_file() {
   validate_question_paths "$1"
 }
 
+# question_paths <file> — every doc and attach path of a question file, one
+# JSON string per line.
+question_paths() {
+  jq -r '[(.docs // [])[], (.questions[] | (.docs // [])[], (.attach // empty))] | .[] | @json' "$1"
+}
+
 # validate_question_paths <file> — every "docs" and "attach" path in the (already
 # type-checked) question file is relative to the project, stays inside it, and
 # names a regular file, not a symlink or anything else a container could plant.
 # Needs CLOCHE_PROJECT_DIR.
 validate_question_paths() {
   local paths path root dir
-  paths="$(jq -r '[(.docs // [])[], (.questions[] | (.docs // [])[], (.attach // empty))] | .[] | @json' "$1")" || return 1
+  paths="$(question_paths "$1")" || return 1
   [ -n "$paths" ] || return 0
   [ -n "${CLOCHE_PROJECT_DIR:-}" ] || { echo "error: CLOCHE_PROJECT_DIR must be set" >&2; return 1; }
   root="$(cd -P -- "$CLOCHE_PROJECT_DIR" && pwd -P)" || return 1
@@ -175,12 +181,19 @@ sha256() {
 # Containers mount only their own run directory, so none can reach a record.
 # A record is the attempt that last used the ids, then one id per line.
 
-# asked_record <question-file> — the record's path; nothing outside a task.
+# asked_record <question-file> — the record's path; nothing outside a task. The
+# key covers the file and the content of every doc and attach it names (paths
+# already validated), so an edited document is posted again.
 asked_record() {
-  local sum key
+  local sum key path files=""
   [ -n "${CLOCHE_TASK_ID:-}" ] && [ -n "${CLOCHE_ATTEMPT_ID:-}" ] &&
     [ -n "${CLOCHE_PROJECT_DIR:-}" ] || return 0
   sum="$(sha256 < "$1")" || return 1
+  while IFS= read -r path; do
+    path="$(printf '%s' "$path" | jq -r .)"
+    files="$files$path $(sha256 < "$CLOCHE_PROJECT_DIR/$path")"$'\n'
+  done < <(question_paths "$1")
+  [ -z "$files" ] || sum="$(printf '%s\n%s' "$sum" "$files" | sha256)" || return 1
   key="$(printf '%s\n%s' "$CLOCHE_TASK_ID" "$sum" | sha256)" || return 1
   printf '%s\n' "$CLOCHE_PROJECT_DIR/.cloche/runs/saga-asked/$key"
 }
