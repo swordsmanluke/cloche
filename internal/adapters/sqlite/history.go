@@ -51,6 +51,10 @@ func migrateHistory(db *sql.DB) error {
 	return nil
 }
 
+// diskUnknownStored is how an unknown disk reading is stored: the disk column
+// is NOT NULL, and no real percentage is negative.
+const diskUnknownStored = -1
+
 // StartCollecting records when collection started; later calls keep the first.
 func (s *Store) StartCollecting(ctx context.Context, at time.Time) error {
 	_, err := s.write.ExecContext(ctx,
@@ -81,6 +85,9 @@ func (s *Store) SaveSample(ctx context.Context, sample domain.HistorySample) err
 
 	at := sample.At.UnixMilli()
 	h := sample.Host
+	if h.DiskUnknown {
+		h.DiskPercent = diskUnknownStored
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT OR REPLACE INTO history_samples (at, disk, cpu, memory, load) VALUES (?, ?, ?, ?, ?)`,
 		at, h.DiskPercent, h.CPUPercent, h.MemoryPercent, h.Load); err != nil {
@@ -123,6 +130,9 @@ func (s *Store) Samples(ctx context.Context, from, to time.Time) ([]domain.Histo
 		var h domain.HostSample
 		if err := rows.Scan(&at, &h.DiskPercent, &h.CPUPercent, &h.MemoryPercent, &h.Load); err != nil {
 			return nil, err
+		}
+		if h.DiskPercent < 0 { // diskUnknownStored, or a negative reading stored before it existed
+			h.DiskPercent, h.DiskUnknown = 0, true
 		}
 		times = append(times, at)
 		out = append(out, domain.HistorySample{At: time.UnixMilli(at), Host: h})

@@ -197,6 +197,9 @@ func newHostView(r HostResources, diskAlert int) hostView {
 		Memory: fmt.Sprintf("%.1f of %.0f GB · %d%%", float64(r.MemoryUsedBytes)/gb, float64(r.MemoryTotalBytes)/gb, memPct),
 		Load:   fmt.Sprintf("%.1f · %.1f · %.1f", r.Load1, r.Load5, r.Load15),
 	}
+	if r.DiskPercent == DiskUnknown {
+		v.Disk, v.DiskPct, v.DiskWarn, v.DiskLabel = "unknown", 0, false, "Disk usage unknown"
+	}
 	if v.DiskWarn {
 		v.DiskLabel += ", above the alert threshold"
 	}

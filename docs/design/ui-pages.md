@@ -309,6 +309,8 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 - Engine capacity and Host come from `ports.HistoryStore` (samples in a time range, `trends_history.go`;
   `WithHistoryStore`). The daemon records them every minute (`internal/history`, tables `history_*` in `cloche.db`)
   and keeps 180 days. Disk and memory "now" are the latest sample's.
+    Samples whose disk could not be read (Windows) are marked unknown, left out of the disk trend and average, and
+    "now" is the newest readable one; when none is readable the Disk used card reads "unknown", never a negative figure.
   - Concurrency is limited per orchestration loop, so a sample holds one entry per project with a running loop (or
     a run holding a slot). All projects adds up slots, limits and queues; "at the limit" is the share of samples
     with no free slot in any of them.

@@ -231,13 +231,17 @@ func computeHost(samples []domain.HistorySample, t hostThresholds, now time.Time
 	disk, cpu := make(daySeries, days), make(daySeries, days)
 	memory, load := make(daySeries, days), make(daySeries, days)
 	var latest *domain.HostSample
+	var latestDisk *domain.HostSample // the newest sample with a readable disk
 	for i, s := range samples {
 		day, ok := periodDay(s.At, now, days)
 		if !ok || day < 0 {
 			continue
 		}
 		latest = &samples[i].Host
-		disk.add(day, s.Host.DiskPercent)
+		if !s.Host.DiskUnknown && s.Host.DiskPercent >= 0 {
+			disk.add(day, s.Host.DiskPercent)
+			latestDisk = &samples[i].Host
+		}
 		cpu.add(day, s.Host.CPUPercent)
 		memory.add(day, s.Host.MemoryPercent)
 		load.add(day, s.Host.Load)
@@ -247,8 +251,11 @@ func computeHost(samples []domain.HistorySample, t hostThresholds, now time.Time
 	}
 	round := func(v float64) int { return int(math.Round(v)) }
 	h := &TrendsHost{Disk: disk.averages(), CPU: cpu.averages(), Memory: memory.averages(), Load: load.averages(),
-		DiskNow: round(latest.DiskPercent), MemoryNow: round(latest.MemoryPercent),
+		DiskUnknown: latestDisk == nil, MemoryNow: round(latest.MemoryPercent),
 		DiskAlert: t.Disk, CPUAlert: t.CPU, MemoryAlert: t.Memory, LoadAlert: t.Load}
+	if latestDisk != nil {
+		h.DiskNow = round(latestDisk.DiskPercent)
+	}
 	cpuAverage, cpuPeak := cpu.total()
 	h.CPUAverage, h.CPUPeak = round(cpuAverage), round(cpuPeak)
 	h.LoadAverage, h.LoadMax = load.total()

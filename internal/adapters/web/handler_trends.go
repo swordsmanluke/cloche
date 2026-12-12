@@ -122,6 +122,7 @@ type TrendsHost struct {
 	Disk, CPU, Memory, Load []TrendsPoint
 
 	DiskNow, MemoryNow   int     // percent used now
+	DiskUnknown          bool    // no sample of the period could read the disk
 	CPUAverage, CPUPeak  int     // percent
 	LoadAverage, LoadMax float64 // load average
 

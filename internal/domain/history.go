@@ -23,6 +23,7 @@ type ProjectSample struct {
 // HostSample is the machine's health. Disk, CPU and memory are percentages.
 type HostSample struct {
 	DiskPercent   float64
+	DiskUnknown   bool // the host could not read disk usage; DiskPercent is then 0 and meaningless
 	CPUPercent    float64
 	MemoryPercent float64
 	Load          float64 // load average

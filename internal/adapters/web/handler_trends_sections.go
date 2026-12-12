@@ -368,8 +368,13 @@ func buildHostCards(days int, h TrendsHost) []trendsMetricView {
 			Threshold: fmt.Sprintf("alert at %d%%", alert) + extra, Chart: metricChart(series, float64(alert), label)}
 	}
 	load := strconv.FormatFloat(h.LoadAlert, 'f', -1, 64)
+	disk := percent("Disk used", "now", h.DiskNow, h.DiskAlert, h.Disk, "")
+	if h.DiskUnknown {
+		disk.Reading = "unknown"
+		disk.Chart.Label = fmt.Sprintf("Disk used unknown over the last %d days: the host cannot read disk usage.", days)
+	}
 	return []trendsMetricView{
-		percent("Disk used", "now", h.DiskNow, h.DiskAlert, h.Disk, ""),
+		disk,
 		percent("CPU", "daily average", h.CPUAverage, h.CPUAlert, h.CPU, fmt.Sprintf(" (peak %d%%)", h.CPUPeak)),
 		percent("Memory used", "now", h.MemoryNow, h.MemoryAlert, h.Memory, ""),
 		{Name: "Load", Kind: "daily average", Reading: fmt.Sprintf("%.1f", h.LoadAverage),
