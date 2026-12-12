@@ -628,7 +628,6 @@ repos:
             docs/design/ui-pages.md: 6c19d97546b020665068852781b7441dfb277915458aa0296ff0e5c4ac219129
             docs/design/vertical-workflow.md: 012bdedffb6d83497f47c6cf43eb3063e5641ff70771318afee9f5fa850d919f
             docs/design/working-dir-sync.md: 64abf42913c796fb03c3649408c7cfc06ed82e97466a6ec740aa19bf01e2c56d
-            docs/dras.md: 6491242909a751011a144d57de7bc3f9ae78ad7e8b01a69414b104c5d6504a7d
             docs/guide/1-what-cloche-gives-you.md: 5648dadef8a231070228909ce817125bcfb5d979dc8ecf104927096424452422
             docs/guide/2-steps.md: 2ec14ad12c651a48c2ce5e92e314a289c42490d2a54fb253db151e3b81ce2cec
             docs/guide/3-workflows.md: b76b6a26cd3234376986f04f632216f2edfc8efc45ac44074b10e0d9ad73ba85

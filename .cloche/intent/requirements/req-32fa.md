@@ -6,10 +6,8 @@ scope:
     domains:
         - web-dashboard
         - security-safety
-        - dras
 hints:
     - how is the signals endpoint authenticated
-    - can a DRA call dashboard APIs
     - which token does /mcp accept
 confidence: high
 user_edited: false
@@ -22,6 +20,6 @@ created: 2026-11-11T19:53:14.541496898Z
 updated: 2026-11-11T19:53:14.541496898Z
 ---
 
-Credentials that remain after the dashboard token removal: the per-project signal token (signals and tasks/create|update), the per-run /mcp token, and the per-wake-up DRA credential; each is separate and none accepts another's token.
+Credentials that remain after the dashboard token removal: the per-project signal token (signals and tasks/create|update), the per-run /mcp token; each is separate and none accepts another's token.
 
-**Why:** Routes that carry their own credential stay guarded even though the rest of the dashboard is open; the DRA limits currently hold only for a DRA that uses the CLI it is given, since the dashboard and gRPC port are unauthenticated.
+**Why:** Routes that carry their own credential stay guarded even though the rest of the dashboard is open. The dashboard and gRPC port themselves are unauthenticated.

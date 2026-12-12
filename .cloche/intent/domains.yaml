@@ -116,10 +116,3 @@ domains:
       description: External signal intake — received signals, dispatch to the handle-notification host workflow, and the default tracker-updating handler.
       paths:
         - internal/signal/**
-    - name: dras
-      description: 'Designated Responsible Agents (DRAs): charters, notes, and their runtime support.'
-      paths:
-        - internal/dra/**
-        - docs/dras.md
-        - .cloche/dras/**
-        - internal/draauth/**

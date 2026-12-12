@@ -43,12 +43,28 @@ type removalWorld struct {
 // are the changelogs and the historical plans.
 var removalScan = regexp.MustCompile(`(?i)\bdras?\b|\bdra[-_/.]|[-_/.]dra\b|draauth|CLOCHE_DRA`)
 
-// .cloche/intent/ holds the recorded standing requirements; curating them is
-// the intent scan's job (wrapped_cloche-1re), not this removal's.
+// The retired DRA requirements keep their files (retired through `cloche
+// intent`, never deleted), so those files, and only those, still say "DRA".
 var removalScanExempt = []string{
-	"CHANGELOG.md", "docs/CHANGELOG-DETAILED.md", "docs/plans/", ".cloche/intent/",
+	"CHANGELOG.md", "docs/CHANGELOG-DETAILED.md", "docs/plans/",
+	".cloche/intent/requirements/req-1e25.md",
+	".cloche/intent/requirements/req-2501.md",
+	".cloche/intent/requirements/req-4188.md",
+	".cloche/intent/requirements/req-4e9a.md",
+	".cloche/intent/requirements/req-5565.md",
+	".cloche/intent/requirements/req-72ff.md",
+	".cloche/intent/requirements/req-7869.md",
+	".cloche/intent/requirements/req-7b6d.md",
+	".cloche/intent/requirements/req-7eee.md",
+	".cloche/intent/requirements/req-998a.md",
+	".cloche/intent/requirements/req-ae63.md",
+	".cloche/intent/requirements/req-e32c.md",
+	".cloche/intent/requirements/req-f3f4.md",
 	"cmd/cloche/validate.go", "cmd/cloche/validate_container_keys_test.go",
 	"features/dra_removal.feature", "features/dra_removal_test.go",
+	"features/retire_dra_requirements.feature", "features/retire_dra_requirements_test.go",
+	"docs/investigations/wrapped_cloche-9hq.md", "docs/investigations/wrapped_cloche-grj.md",
+	"docs/investigations/wrapped_cloche-i75.md",
 }
 
 func removalRepoRoot() string {

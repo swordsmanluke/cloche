@@ -127,6 +127,11 @@ func (w *dupLockedWorld) compareWithParent() error {
 	}
 	args := []string{"-C", w.root, "diff", "--name-only", "HEAD", "--", dir}
 	if shas := strings.Fields(string(out)); len(shas) > 0 {
+		// In a shallow or squashed history the retirement commit can be the
+		// root, so there is no parent to compare against.
+		if err := exec.Command("git", "-C", w.root, "rev-parse", "--verify", "--quiet", shas[0]+"^").Run(); err != nil {
+			return godog.ErrSkip
+		}
 		args = []string{"-C", w.root, "diff", "--name-only", shas[0] + "^", shas[0], "--", dir}
 	}
 	out, err = exec.Command("git", args...).Output()
