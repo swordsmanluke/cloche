@@ -92,9 +92,9 @@
         if (project) {
             var title = el(doc, 'a', 'rd-recent-title', run.title);
             // The API sets id to the run ID when the run has no task; that is
-            // not a task page, so link to the run page instead.
+            // not a task page, so link to the project's run page instead.
             title.href = run.runId && run.id === run.runId
-                ? '/runs/' + encodeURIComponent(run.runId)
+                ? '/' + encodeURIComponent(project) + '/runs/' + encodeURIComponent(run.runId)
                 : '/' + encodeURIComponent(project) + '/' + encodeURIComponent(run.id);
             task.appendChild(title);
         } else {

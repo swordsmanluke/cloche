@@ -5,8 +5,8 @@
         <nav class="crumbs" aria-label="Breadcrumb">
             <a href="{{.StatusURL}}">Status</a> <span aria-hidden="true">/</span>
             <a href="/{{.Project}}">{{.Project}}</a> <span aria-hidden="true">/</span>
-            <a class="mono" href="{{.TaskURL}}">{{.TaskID}}</a> <span aria-hidden="true">/</span>
-            <span aria-current="page">Attempt {{.AttemptNum}}</span>
+            {{if .TaskID}}<a class="mono" href="{{.TaskURL}}">{{.TaskID}}</a> <span aria-hidden="true">/</span>
+            {{end}}            <span aria-current="page">Attempt {{.AttemptNum}}</span>
         </nav>
         <div class="page-head">
             <h1>{{.TaskTitle}}</h1>

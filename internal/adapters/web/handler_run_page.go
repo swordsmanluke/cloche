@@ -84,7 +84,12 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 		run = parent
 	}
 
-	runs, _ := h.store.ListRunsFiltered(ctx, domain.RunListFilter{ProjectDir: dir, TaskID: taskID})
+	// A task-less run has no task to list attempts from: the page shows the
+	// run alone, under /{project}/runs/{run}.
+	var runs []*domain.Run
+	if taskID != "" {
+		runs, _ = h.store.ListRunsFiltered(ctx, domain.RunListFilter{ProjectDir: dir, TaskID: taskID})
+	}
 	_, topLevel := h.attemptsFromRuns(ctx, runs)
 	cur := -1
 	for i, tr := range topLevel {
@@ -101,6 +106,15 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 		title = taskID
 	}
 	taskURL := "/" + url.PathEscape(slug) + "/tasks/" + url.PathEscape(taskID)
+	runsBase := taskURL + "/runs/"
+	if taskID == "" {
+		taskURL = ""
+		runsBase = "/" + url.PathEscape(slug) + "/runs/"
+		title = run.Title
+		if title == "" {
+			title = run.ID
+		}
+	}
 	d := runPageData{
 		Title: "Run", Project: slug, StatusURL: "/", TaskURL: taskURL,
 		TaskID: taskID, TaskTitle: title, AttemptNum: cur + 1,
@@ -108,6 +122,9 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 	d.Actions = []runAction{
 		{Label: "Open task", Href: taskURL},
 		{Label: "Run again", Note: "This action is not connected yet."},
+	}
+	if taskID == "" {
+		d.Actions = d.Actions[1:] // no task to open
 	}
 
 	var rows []runAttemptSummary
@@ -118,7 +135,7 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 		pill, cls := outcomePill(domain.RunState(sm.state))
 		d.Attempts = append(d.Attempts, runAttemptRow{
 			Num: i + 1, RunID: sm.run.ID,
-			RunURL:  taskURL + "/runs/" + url.PathEscape(sm.run.ID),
+			RunURL:  runsBase + url.PathEscape(sm.run.ID),
 			Current: i == cur, Pill: pill, PillCls: cls,
 			Step: sm.stopped, FirstError: sm.firstError,
 			Duration: sm.duration, Tokens: sm.tokens, PromptUsed: sm.prompt,
@@ -148,7 +165,7 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 		{"Base revision", orUnknown(shortRev(run.BaseSHA)), true},
 	}
 	data := h.collectRunSteps(ctx, run)
-	runURL := taskURL + "/runs/" + url.PathEscape(run.ID)
+	runURL := runsBase + url.PathEscape(run.ID)
 	d.Steps = buildRunStepsView(data.steps, data.detail, data.log, runURL, step,
 		"/"+url.PathEscape(slug)+"/trends")
 	return d, true
@@ -385,6 +402,16 @@ func (h *Handler) handleRunPage(w http.ResponseWriter, r *http.Request, taskID, 
 	if err := h.pages["run"].ExecuteTemplate(w, "layout", data); err != nil {
 		fmt.Fprintf(w, "<!-- template error: %v -->", err)
 	}
+}
+
+// taskLessRunPageID extracts the run id from "runs/{run}", the Run page of a
+// run that has no task.
+func taskLessRunPageID(sub string) (runID string, ok bool) {
+	id, found := strings.CutPrefix(sub, "runs/")
+	if !found || id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
 }
 
 // runPageIDs extracts the task and run ids from "tasks/{task}/runs/{run}".

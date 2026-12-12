@@ -237,5 +237,5 @@ test('scoped rows link task runs to the task page and task-less runs to the run 
     const { doc } = await boot(NOW - MIN, fakeServer(runs, 8), 'alpha');
     const href = (id) => doc.querySelector('[data-id="' + id + '"] a.rd-recent-title').getAttribute('href');
     assert.equal(href('alpha-12'), '/alpha/alpha-12');
-    assert.equal(href('run-2'), '/runs/run-2');
+    assert.equal(href('run-2'), '/alpha/runs/run-2');
 });

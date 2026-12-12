@@ -104,6 +104,23 @@ func TestLegacyProjectRedirect(t *testing.T) {
 	assert.Equal(t, "/myproj", w.Header().Get("Location"))
 }
 
+func TestTaskLessRunPage_UnknownRunIs404(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "run-no-task", "develop", domain.RunStateSucceeded, "/home/user/myproj")
+
+	req := httptest.NewRequest("GET", "/myproj/runs/nope", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	// A run of another project is not shown under this one.
+	seedRunWithProject(t, store, "run-other", "develop", domain.RunStateSucceeded, "/home/user/other")
+	req = httptest.NewRequest("GET", "/myproj/runs/run-other", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
 func TestLegacyProjectRedirect_NotFound(t *testing.T) {
 	h, _ := setupHandler(t)
 
@@ -146,7 +163,15 @@ func TestLegacyRunRedirect_WithoutTaskID(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Equal(t, "/myproj", w.Header().Get("Location"))
+	assert.Equal(t, "/myproj/runs/run-no-task", w.Header().Get("Location"))
+
+	// Following the redirect lands on a page that shows the run, not the
+	// project's Tasks page.
+	req = httptest.NewRequest("GET", w.Header().Get("Location"), nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "run-no-task")
 }
 
 func TestLegacyFailedTasksRedirect(t *testing.T) {

@@ -13,8 +13,12 @@ func init() { registerScenarios(initScopedRecentTasklessLinksScenarios) }
 // Steps for scoped_recent_taskless_links.feature. The real handler serves
 // /api/recent-runs over a seeded sqlite store and the real status-recent.js
 // renders it in jsdom (via the status_recent_runs driver).
+// tasklessLinksWorld is shared with taskless_run_link_destination_test.go,
+// which reuses this file's "has a recent run ... for task" step.
+var tasklessLinksWorld = &statusRecentWorld{}
+
 func initScopedRecentTasklessLinksScenarios(ctx *godog.ScenarioContext) {
-	w := &statusRecentWorld{}
+	w := tasklessLinksWorld
 	rowIDs := map[string]string{} // run name -> data-id of its row (task ID, or the run ID)
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
 		*w = statusRecentWorld{}
@@ -38,7 +42,7 @@ func initScopedRecentTasklessLinksScenarios(ctx *godog.ScenarioContext) {
 		}
 		rowIDs[run] = task
 		r := mkRun(task, "Task "+task, "passed", "", 1, w.at("11:00"))
-		r.Project = proj
+		r.Project, r.RunID = proj, run
 		return w.seedAll([]srRun{r})
 	})
 	ctx.Step(`^the project "([^"]*)" has a recent run "([^"]*)" with no task$`, func(proj, run string) error {

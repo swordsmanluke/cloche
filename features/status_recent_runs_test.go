@@ -88,6 +88,7 @@ func initStatusRecentRunsScenarios(ctx *godog.ScenarioContext) {
 }
 
 type srRun struct {
+	RunID      string `json:"-"` // the stored run's ID when set; default is ID + "-run"
 	ID         string `json:"id"`
 	Title      string `json:"title"`
 	Project    string `json:"project"`
@@ -231,7 +232,11 @@ func (w *statusRecentWorld) seed(r srRun) error {
 			return err
 		}
 	}
-	run := domain.NewRun(r.ID+"-run", r.Workflow)
+	runID := r.RunID
+	if runID == "" {
+		runID = r.ID + "-run"
+	}
+	run := domain.NewRun(runID, r.Workflow)
 	run.ProjectDir, run.TaskID, run.TaskTitle, run.AttemptID = dir, r.ID, r.Title, attemptID
 	run.State = map[string]domain.RunState{"passed": domain.RunStateSucceeded, "failed": domain.RunStateFailed}[r.Outcome]
 	run.CompletedAt = finished

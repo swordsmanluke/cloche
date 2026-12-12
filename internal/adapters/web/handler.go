@@ -1896,7 +1896,8 @@ func (h *Handler) handleLegacyRunsRedirect(w http.ResponseWriter, r *http.Reques
 }
 
 // handleLegacyRunRedirect redirects GET /runs/{id} to the console shell for
-// the run's project and task, e.g. GET /{slug}/{task-id}.
+// the run's project and task, e.g. GET /{slug}/{task-id}. A run with no task
+// redirects to its own page, GET /{slug}/runs/{run-id}.
 func (h *Handler) handleLegacyRunRedirect(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	run, err := h.store.GetRun(r.Context(), id)
@@ -1913,6 +1914,9 @@ func (h *Handler) handleLegacyRunRedirect(w http.ResponseWriter, r *http.Request
 	dest := "/" + url.PathEscape(slug)
 	if run.TaskID != "" {
 		dest += "/" + url.PathEscape(run.TaskID)
+	} else {
+		// No task page exists for it: land on the run's own page.
+		dest += "/runs/" + url.PathEscape(run.ID)
 	}
 	http.Redirect(w, r, dest, http.StatusFound)
 }

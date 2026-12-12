@@ -253,7 +253,7 @@ is 900px), so the page never overflows from 375px to 1440px.
   runs could not be loaded" with a "Try again" button that repeats the failed request; a failed
   view is not stored as a visit.
 - On a project's Tasks tab (scoped Recent) a title links to `/{project}/{task}`. When the API's
-  `id` equals `runId` (the run has no task), it links to `/runs/{runId}` instead.
+  `id` equals `runId` (the run has no task), it links to `/{project}/runs/{runId}` instead: the Run page of a task-less run, which shows the run alone (no task crumb or "Open task" action).
 - The last-visit time is kept per browser in `localStorage` under `cloche.status.lastVisit`.
   It is read on load and written after the first successful render, so the next visit splits
   at this one. The server never stores it.
@@ -345,7 +345,7 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 
 ## Old URLs
 
-`/projects/{name}[/runs]`, `/runs/{id}` and `/tasks/{id}` redirect into the console.
+`/projects/{name}[/runs]`, `/runs/{id}` and `/tasks/{id}` redirect into the console. `/runs/{id}` goes to `/{project}/{task}` for a run with a task and to `/{project}/runs/{id}` (task-less Run page) otherwise.
 `/runs` and `/failed-tasks` redirect to `/`.
 
 ## Known gaps
@@ -397,7 +397,7 @@ the row shows a message under its reason (`.attn-msg`, a polite live region) and
 come back; a 501 reads "Not available: ..." and any other failure "Failed (status): ...".
 
 The title links to the Task page (`/{project}/{task}`, the console) or the Run page
-(`/runs/{id}`, which redirects to the console until the Run page is built); items with neither
+(`/runs/{id}`, which redirects to the run's page); items with neither
 show plain text. Actions that change something are `.btn`, those that only navigate are `.lnk`;
 both are at least 44px tall with a focus ring. Below 720px the row stacks (pill and age, then
 title and reason, then actions) so nothing scrolls sideways. An empty list shows "Nothing needs
