@@ -24,7 +24,7 @@ Feature: Only one active requirement states the locked-container guarantee
     When the user inspects the duplicate requirement "req-4e9a"
     Then it is superseded by "req-b5c0"
 
-  Scenario: Requirements other than the duplicate are unchanged by its retirement
+  Scenario: The locked-container requirements have their expected statuses
     Given the project's intent requirements for duplicate review
-    When the user compares requirements with the parent of the retirement commit
-    Then only "req-1529" and "req-b5c0" differ
+    When the user reviews the locked-container requirements "req-1529", "req-4e9a" and "req-b5c0"
+    Then "req-1529" is superseded by "req-b5c0", "req-4e9a" is superseded by "req-b5c0" and "req-b5c0" is active

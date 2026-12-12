@@ -33,7 +33,7 @@ func init() { registerScenarios(initRevertedBehaviourRestoredScenarios) }
 var revertedRestart func() error
 
 const (
-	rbLocked    = "rb-locked"    // a locked run's container name
+	rbLocked = "rb-locked" // a locked run's container name
 	rbNormal = "rb-normal" // a normal run's
 	rbBase   = "rb-base:1" // the project image's base
 	rbImage  = "rb-project:latest"

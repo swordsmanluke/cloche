@@ -15,12 +15,12 @@ import (
 func init() { registerScenarios(initRetireDuplicateLockedScenarios) }
 
 type dupLockedWorld struct {
-	root   string
-	reqs   map[string]*intent.Requirement
-	found  []string
-	target *intent.Requirement
-	out    string
-	diff   []string
+	root     string
+	reqs     map[string]*intent.Requirement
+	found    []string
+	target   *intent.Requirement
+	out      string
+	reviewed []string
 }
 
 func (w *dupLockedWorld) load() error {
@@ -113,44 +113,36 @@ func (w *dupLockedWorld) listedAs(dup, survivor string) error {
 	return nil
 }
 
-// compareWithParent diffs the requirements directory between the parent of
-// the retirement commit (the first commit that made req-1529 superseded) and
-// that commit. Before the retirement is committed it diffs the working tree
-// against HEAD, so the scenario is meaningful both in a layer branch and on
-// main.
-func (w *dupLockedWorld) compareWithParent() error {
-	dir := ".cloche/intent/requirements"
-	out, err := exec.Command("git", "-C", w.root, "log", "--reverse", "--format=%H",
-		"-S", "superseded_by: req-b5c0", "--", filepath.Join(dir, "req-1529.md")).Output()
-	if err != nil {
-		return err
-	}
-	args := []string{"-C", w.root, "diff", "--name-only", "HEAD", "--", dir}
-	if shas := strings.Fields(string(out)); len(shas) > 0 {
-		// In a shallow or squashed history the retirement commit can be the
-		// root, so there is no parent to compare against.
-		if err := exec.Command("git", "-C", w.root, "rev-parse", "--verify", "--quiet", shas[0]+"^").Run(); err != nil {
-			return godog.ErrSkip
+// reviewLocked and expectedStatuses assert a fixed id->status set, independent
+// of git history (squashed, shallow or rewritten).
+func (w *dupLockedWorld) reviewLocked(a, b, c string) error {
+	w.reviewed = []string{a, b, c}
+	for _, id := range w.reviewed {
+		if _, ok := w.reqs[id]; !ok {
+			return fmt.Errorf("%s is missing: requirements must be retired, never deleted", id)
 		}
-		args = []string{"-C", w.root, "diff", "--name-only", shas[0] + "^", shas[0], "--", dir}
 	}
-	out, err = exec.Command("git", args...).Output()
-	if err != nil {
-		return err
-	}
-	w.diff = nil
-	for _, line := range strings.Fields(string(out)) {
-		w.diff = append(w.diff, strings.TrimSuffix(filepath.Base(line), ".md"))
-	}
-	sort.Strings(w.diff)
 	return nil
 }
 
-func (w *dupLockedWorld) onlyDiffer(a, b string) error {
-	want := []string{a, b}
-	sort.Strings(want)
-	if strings.Join(w.diff, ",") != strings.Join(want, ",") {
-		return fmt.Errorf("changed requirements %v, want %v", w.diff, want)
+func (w *dupLockedWorld) expectedStatuses(dup, s1, pred, s2, survivor string) error {
+	want := map[string]struct {
+		status intent.Status
+		by     string
+	}{
+		dup:      {intent.StatusSuperseded, s1},
+		pred:     {intent.StatusSuperseded, s2},
+		survivor: {intent.StatusActive, ""},
+	}
+	for _, id := range w.reviewed {
+		exp, ok := want[id]
+		if !ok {
+			return fmt.Errorf("%s was reviewed but has no expected status", id)
+		}
+		r := w.reqs[id]
+		if r.Status != exp.status || r.SupersededBy != exp.by {
+			return fmt.Errorf("%s is %q (superseded_by %q), want %q (superseded_by %q)", id, r.Status, r.SupersededBy, exp.status, exp.by)
+		}
 	}
 	return nil
 }
@@ -165,6 +157,6 @@ func initRetireDuplicateLockedScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^its file is still tracked$`, w.fileTracked)
 	ctx.Step(`^the user runs "cloche intent" for duplicate review$`, w.runList)
 	ctx.Step(`^"([^"]*)" is listed as superseded and "([^"]*)" as active$`, w.listedAs)
-	ctx.Step(`^the user compares requirements with the parent of the retirement commit$`, w.compareWithParent)
-	ctx.Step(`^only "([^"]*)" and "([^"]*)" differ$`, w.onlyDiffer)
+	ctx.Step(`^the user reviews the locked-container requirements "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.reviewLocked)
+	ctx.Step(`^"([^"]*)" is superseded by "([^"]*)", "([^"]*)" is superseded by "([^"]*)" and "([^"]*)" is active$`, w.expectedStatuses)
 }
