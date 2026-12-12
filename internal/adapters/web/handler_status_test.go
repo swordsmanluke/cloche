@@ -124,7 +124,7 @@ func (f *liveFixture) run(id, taskID, title string, attempts int, active string,
 	var attID string
 	for i := 1; i <= attempts; i++ {
 		attID = taskID + "-att" + string(rune('0'+i))
-		require.NoError(f.t, f.store.SaveAttempt(ctx, &domain.Attempt{ID: attID, TaskID: taskID, StartedAt: time.Now().Add(time.Duration(i-10) * time.Minute), Result: domain.AttemptResultRunning}))
+		require.NoError(f.t, f.store.SaveAttempt(ctx, &domain.Attempt{ID: attID, TaskID: taskID, StartedAt: time.Now().Add(time.Duration(i-attempts-10) * time.Minute), Result: domain.AttemptResultRunning}))
 	}
 	r := domain.NewRun(id, "develop")
 	r.ProjectDir, r.TaskID, r.AttemptID, r.State, r.StartedAt = f.dir, taskID, attID, domain.RunStateRunning, time.Now().Add(-10*time.Minute)
@@ -174,13 +174,35 @@ func TestStatusPage_LiveRunningRun(t *testing.T) {
 	assert.Contains(t, body, `data-stop-url="/api/runs/run-1/stop"`)
 }
 
-func TestStatusPage_LiveElapsedIsTheRunsAge(t *testing.T) {
+func TestStatusPage_LiveElapsedWithoutLaterRunIsTheAttemptsAge(t *testing.T) {
 	f := newLiveFixture(t)
 	f.run("run-1", "task-1", "Fix", 1, "test",
 		&domain.StepExecution{StepName: "test", StartedAt: time.Now().Add(-20 * time.Second)})
 	body := f.get()
-	// The fixture run started 10 minutes ago; the step 20 seconds ago.
+	// The fixture attempt and run both started 10 minutes ago; the step 20 seconds ago.
 	assert.Regexp(t, `<span class="mono">20s</span>\s*<span class="mono">10m</span>`, body)
+}
+
+func TestStatusPage_LiveElapsedUsesAttemptStartNotRunStart(t *testing.T) {
+	f := newLiveFixture(t)
+	f.run("run-1", "task-1", "Fix", 1, "test")
+	// The attempt began 10m ago; move its run to 1m ago.
+	ctx := context.Background()
+	r, err := f.store.GetRun(ctx, "run-1")
+	require.NoError(t, err)
+	r.StartedAt = time.Now().Add(-time.Minute)
+	require.NoError(t, f.store.UpdateRun(ctx, r))
+	assert.Regexp(t, `<span class="mono">10m</span>`, f.get())
+}
+
+func TestAttemptStart_FallsBackToRunStart(t *testing.T) {
+	runStart := time.Now().Add(-4 * time.Minute)
+	attStart := time.Now().Add(-10 * time.Minute)
+	run := &domain.Run{AttemptID: "a2", StartedAt: runStart}
+	task := &domain.Task{Attempts: []*domain.Attempt{{ID: "a1", StartedAt: attStart.Add(-time.Hour)}, {ID: "a2", StartedAt: attStart}}}
+	assert.Equal(t, attStart, attemptStart(task, run))
+	assert.Equal(t, runStart, attemptStart(nil, run))
+	assert.Equal(t, runStart, attemptStart(task, &domain.Run{AttemptID: "zz", StartedAt: runStart}))
 }
 
 func TestStatusPage_LiveRetryAndFailedStep(t *testing.T) {

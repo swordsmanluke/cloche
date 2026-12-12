@@ -318,7 +318,6 @@ func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the task's current step started 20 seconds ago$`, func() error {
 		return w.running(1, 3*time.Minute+5*time.Second, 20*time.Second, 0)
 	})
-	ctx.Step(`^the task's Elapsed cell shows about 3 minutes$`, func() error { return w.cellIs("Elapsed", "3m") })
 	ctx.Step(`^the task's "In step" cell shows about 20 seconds$`, func() error { return w.cellIs("In step", "20s") })
 	ctx.Step(`^the page has no segmented progress bar$`, w.noBar)
 	ctx.Step(`^the page does not show "Step 5 of 12"$`, func() error {

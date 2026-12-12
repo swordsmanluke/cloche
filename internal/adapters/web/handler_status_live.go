@@ -105,8 +105,10 @@ func (h *Handler) liveRunningRow(ctx context.Context, sl OccupancySlot, slug str
 		current = run.ActiveSteps[0]
 	}
 	row.CurrentStep = current
-	if !run.StartedAt.IsZero() && now.After(run.StartedAt) {
-		row.Elapsed = now.Sub(run.StartedAt)
+	// Elapsed is the whole attempt's age; an attempt can span several runs.
+	elapsedFrom := attemptStart(task, run)
+	if !elapsedFrom.IsZero() && now.After(elapsedFrom) {
+		row.Elapsed = now.Sub(elapsedFrom)
 	}
 
 	since := time.Time{}
@@ -131,6 +133,19 @@ func (h *Handler) liveRunningRow(ctx context.Context, sl OccupancySlot, slug str
 		row.Tokens += execTokens(h.captureList(ctx, id))
 	}
 	return row, true
+}
+
+// attemptStart is when run's attempt began, or the run's own start when the
+// task or attempt is unknown.
+func attemptStart(task *domain.Task, run *domain.Run) time.Time {
+	if task != nil {
+		for _, a := range task.Attempts {
+			if a.ID == run.AttemptID && !a.StartedAt.IsZero() {
+				return a.StartedAt
+			}
+		}
+	}
+	return run.StartedAt
 }
 
 func (h *Handler) captureList(ctx context.Context, runID string) []*domain.StepExecution {
