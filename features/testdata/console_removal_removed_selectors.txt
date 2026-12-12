@@ -101,3 +101,35 @@
 .container-task-group-title
 .container-scan-status
 .rd .sec
+.log-viewer
+.log-viewer pre
+.load-earlier-btn
+.load-earlier-btn:hover
+.load-earlier-btn:disabled
+.log-line
+.log-line-prefix
+.log-line-content
+.log-line-l
+.log-line-g
+.log-line-b
+.log-line-w
+.log-line-st
+.log-line-tool
+.log-line-expand
+.log-date-divider
+.log-line-section
+.console-app
+.pp-console
+.badge-failed
+.run-dot
+.run-dot-succeeded
+.run-dot-failed
+.run-dot-running
+.run-dot-parked
+.btn-secondary
+.btn-secondary:hover
+.btn-primary
+.btn-primary:hover
+.btn-danger
+.btn-danger:hover
+.btn-sm

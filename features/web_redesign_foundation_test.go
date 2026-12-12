@@ -338,7 +338,6 @@ func (w *webRedesignWorld) consoleControlsKeepSizes() error {
 		{".btn", "padding", "0.35em 0.75em"},
 		{".btn", "font-size", "var(--fs-sm)"},
 		{".btn", "min-height", ""},
-		{".btn-sm", "padding", "0.15em 0.45em"},
 		{".mono", "font-size", "var(--fs-sm)"},
 	} {
 		if err := w.wantDeclared(want.selector, want.prop, want.value); err != nil {
