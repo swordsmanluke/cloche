@@ -25,7 +25,7 @@ const (
 	labelService = "cloche.service"
 	// labelServiceNet is set on agent containers started on an attempt's
 	// service network, so Runtime.Remove can drop the network with the last
-	// of them (as labelEgressNet does for the DRA egress network).
+	// of them (as labelEgressNet does for the egress network).
 	labelServiceNet = "cloche.service-network"
 
 	// readyPollInterval is how often a service's ready command runs.

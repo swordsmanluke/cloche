@@ -18,7 +18,7 @@ import (
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/module/qaconformance"
+	"github.com/swordsmanluke/cloche/internal/module/sagatest"
 )
 
 // Step definitions for features/saga_ask_workflows.feature (bead
@@ -780,7 +780,7 @@ func (w *sagaflow) register(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^every sagaflow conformance check passes, including a blocking "ask" answered while it waits$`, func() error {
-		for _, c := range qaconformance.Checks() {
+		for _, c := range sagatest.Checks() {
 			if !strings.Contains(w.suite, "--- PASS: TestSagaModulePassesQAConformance/"+c.Name+" ") {
 				return fmt.Errorf("check %s did not pass:\n%s", c.Name, w.suite)
 			}

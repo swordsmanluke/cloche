@@ -22,7 +22,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/adapters/web/systemtest"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/draauth"
 	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/signal"
@@ -35,11 +34,9 @@ const (
 	sweptTask      = "cloche-sw1"
 	sweptTaskTitle = "Sweep the old console"
 	sweptRun       = "swept-run-1"
-	sweptLiveRun   = "swept-run-live" // active, for the DRA credentials
+	sweptLiveRun   = "swept-run-live" // an active run
 	sweptRequire   = "Swept requirements stay listed by the command line."
 )
-
-var sweptSecret = []byte("swept-secret")
 
 // sweptTracker is the daemon's task provider with the tracker phases answered
 // in memory.
@@ -164,7 +161,6 @@ func (w *sweptWorld) start(project string) error {
 		web.WithStopLoopFunc(srv.StopLoop),
 		web.WithSignalIntake(w.tokens, &signal.Dispatcher{Store: store,
 			Handler: func(context.Context, string, signal.Signal, *signal.InFlight) error { return nil }}),
-		web.WithDRAAccess(sweptSecret),
 	)
 	if err != nil {
 		return err
@@ -478,7 +474,6 @@ func (w *sweptWorld) machineRequests(table *godog.Table) error {
 	}
 	base := "/api/projects/" + w.project
 	requests := map[string]struct{ method, path, token, body, want string }{
-		"DRA": {"GET", "/api/dra/runs", draauth.Token(sweptSecret, draauth.Claims{RunID: sweptLiveRun, Project: dir, DRA: "swept"}), "", sweptLiveRun},
 		"signal": {"POST", base + "/signals", token,
 			`{"source":"ci-main","key":"main-red","severity":"urgent","title":"main is red"}`, ""},
 		"task create": {"POST", base + "/tasks/create", token, `{"inputs":{"title":"t"}}`, "new-1"},

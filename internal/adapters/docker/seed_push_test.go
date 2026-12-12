@@ -482,15 +482,12 @@ func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsAFilteredPack(t *testing.T
 
 func TestRuntimeStart_LockedContainerIsSeededBeforeTheLockDown(t *testing.T) {
 	repo, tip := seedRepo(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".cloche/dras/perf"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".cloche/dras/perf/notes.md"), []byte("earlier notes\n"), 0o644))
 	ws, calls, _, err := seededStart(t, repo, tip, func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
-		c.Locked = &ports.LockedConfig{WritablePaths: []string{".cloche/dras/perf/notes.md"}}
+		c.Locked = &ports.LockedConfig{}
 	})
 	require.NoError(t, err)
 
 	assert.Equal(t, "three", mustRead(t, filepath.Join(ws, "a.txt")))
-	assert.Equal(t, "earlier notes\n", mustRead(t, filepath.Join(ws, ".cloche/dras/perf/notes.md")), "the untracked notes file is copied in")
 	var create, release string
 	for _, c := range calls {
 		joined := strings.Join(c, " ")

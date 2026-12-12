@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,7 +27,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
-	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -97,14 +95,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: failed %d run(s) parked on a help thread (%s)\n", len(threadRuns), sqlite.ThreadParkedFailure)
 		staleRuns = append(staleRuns, threadRuns...)
 	}
-	// A DRA wake interrupted by the restart never recorded its outcome in the
-	// project's session file; settle it from the (now failed) run.
-	if n, err := dra.SettleInterruptedWakes(context.Background(), store); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to settle interrupted DRA wakes: %v\n", err)
-	} else if n > 0 {
-		fmt.Fprintf(os.Stderr, "startup: marked %d interrupted DRA wake(s) as ended\n", n)
-	}
-
 	// Signals only need to live long enough to dedupe and audit; drop old rows
 	// (each can hold up to 64 KB of evidence).
 	if n, err := store.PruneSignalsOlderThan(context.Background(), time.Now().Add(-30*24*time.Hour)); err != nil {
@@ -120,17 +110,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: marked %d stale attempt(s) as failed\n", n)
 	}
 
-	// Backfill historical prompt revisions once, in the background: attempts
-	// that predate dispatch-time recording (see recordPromptRevisionKV) would
-	// otherwise show no prompt revision on the Run page. Runs off the main
-	// startup path and resumes across restarts; see ledger_backfill.go.
-	ledgerBackfillCtx, ledgerBackfillCancel := context.WithCancel(context.Background())
-	defer ledgerBackfillCancel()
-	go store.RunLedgerPromptRevisionBackfill(ledgerBackfillCtx, 0)
+	purgeCtx, purgeCancel := context.WithCancel(context.Background())
+	defer purgeCancel()
 
 	// One-off: drop the list-tasks poll history written before polls became
 	// silent, then vacuum. Background and batched so startup is not blocked.
-	go store.RunPurgeListTasksRuns(ledgerBackfillCtx)
+	go store.RunPurgeListTasksRuns(purgeCtx)
 
 	runtime, err := initRuntime(globalCfg)
 	if err != nil {
@@ -144,13 +129,13 @@ func main() {
 			docker.StoreRunningCheck(context.Background(), store))
 		docker.ReportServiceSweep(os.Stderr, n, err)
 	}
-	// The egress sidecars and networks of wakes the restart interrupted were
-	// owned by the old daemon's pool; remove them before any new wake starts.
+	// The egress sidecars and networks of locked runs the restart interrupted were
+	// owned by the old daemon's pool; remove them before any new run starts.
 	if _, ok := runtime.(*docker.Runtime); ok {
 		if swept, err := docker.SweepOrphanedEgress(context.Background()); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to sweep orphaned egress resources: %v\n", err)
 		} else if len(swept) > 0 {
-			fmt.Fprintf(os.Stderr, "startup: removed %d orphaned DRA egress network(s): %s\n", len(swept), strings.Join(swept, ", "))
+			fmt.Fprintf(os.Stderr, "startup: removed %d orphaned egress network(s): %s\n", len(swept), strings.Join(swept, ", "))
 		}
 	}
 
@@ -192,19 +177,6 @@ func main() {
 	attentionCtx, attentionCancel := context.WithCancel(context.Background())
 	defer attentionCancel()
 	srv.StartAttentionCache(attentionCtx, attentionInterval, attentionParallel)
-	srv.ResumeDRAWaits()
-
-	// Mint the daemon-lifetime secret that signs DRA wake-up credentials.
-	// Only docker containers get them; the web dashboard must also be enabled
-	// (CLOCHE_HTTP) for the DRA API to be reachable.
-	mcpSecret := make([]byte, 32)
-	if _, err := rand.Read(mcpSecret); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to generate secret, DRA access disabled: %v\n", err)
-		mcpSecret = nil
-	}
-	if dockerRuntime, ok := runtime.(*docker.Runtime); ok && mcpSecret != nil {
-		dockerRuntime.SetMCPSecret(mcpSecret)
-	}
 
 	grpcServer := grpc.NewServer()
 	pb.RegisterClocheServiceServer(grpcServer, srv)
@@ -237,8 +209,7 @@ func main() {
 	defer webCancel()
 	if httpAddr := envOrConfig("CLOCHE_HTTP", globalCfg.Daemon.HTTP, ""); httpAddr != "" {
 		// Ensure docker.Runtime sees the resolved address even when it only
-		// came from the config file, since it reads CLOCHE_HTTP directly to
-		// build each DRA container's CLOCHE_DRA_URL.
+		// came from the config file, since it reads CLOCHE_HTTP directly.
 		os.Setenv("CLOCHE_HTTP", httpAddr)
 
 		signalDispatcher := &clochesignal.Dispatcher{
@@ -279,9 +250,6 @@ func main() {
 				_, err := srv.StopRun(ctx, &pb.StopRunRequest{TaskId: taskID})
 				return err
 			}),
-		}
-		if mcpSecret != nil {
-			webOpts = append(webOpts, web.WithDRAAccess(mcpSecret), web.WithDRAWaits(srv))
 		}
 		webOpts = append(webOpts, web.WithStartTimingsSource(store),
 			web.WithHistoryStore(store),

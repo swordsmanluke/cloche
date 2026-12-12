@@ -3,7 +3,7 @@ package docker
 import "strings"
 
 // ImageGitProbeScript is run by `cloche doctor` in a throwaway container of the
-// project image, and of the DRA image in a project with a DRA. It exercises what the filtered seed (seedFiltered) needs of
+// project image. It exercises what the filtered seed (seedFiltered) needs of
 // the container's git: cone-mode sparse checkout, a --filter=sparse:oid pack,
 // and indexing that pack as a promisor pack. Each capability that works prints
 // its name on a line of its own; the script stops at the first that fails.

@@ -50,7 +50,7 @@ Docs live in `repos/cloche/docs/`. Line numbers are approximate. Source paths ar
 - **~L229**: Implies doc globs are configurable. `IntentConfig` has no such key (`internal/config/config.go:115-121`); globs are hardcoded (`internal/intent/scan/collect.go:27-32`).
 - Omission (~L316-325): post-task scan is also skipped when the daily budget cap is reached (`internal/adapters/grpc/server.go:~4095`).
 
-## docs/INSTALL.md, docs/agent-setup-claude.md, docs/dras.md
+## docs/INSTALL.md, docs/agent-setup-claude.md
 - No inaccuracies found.
 
 ## docs/agent-setup-codex.md

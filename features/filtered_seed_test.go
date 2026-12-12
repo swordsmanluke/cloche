@@ -442,7 +442,7 @@ func (w *filteredSeedWorld) nothingOutsideChanged() error {
 func (w *filteredSeedWorld) trackedSources() error { return nil }
 
 func (w *filteredSeedWorld) searchedFor(needle string) error {
-	cmd := exec.Command("git", "grep", "-l", "-e", needle, "--", ".", ":(exclude)features")
+	cmd := exec.Command("git", "grep", "-l", "-e", needle, "--", ":/", ":(top,exclude)features")
 	out, _ := cmd.Output() // exit 1 = no match
 	w.matches = strings.TrimSpace(string(out))
 	return nil

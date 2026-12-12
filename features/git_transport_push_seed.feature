@@ -54,10 +54,10 @@ Feature: Git transport 4 - push-seeded container workspace
     When the push-seed run is resumed from that image
     Then the push-seed resumed container starts with its workspace intact
 
-  Scenario: A read-only project container (DRA) still starts
-    Given a push-seed project mounted read-only for a DRA container
-    When a push-seed DRA container starts
-    Then the push-seed DRA container is running and the project on the host is unchanged
+  Scenario: A read-only project container (locked) still starts
+    Given a push-seed project mounted read-only for a locked container
+    When a push-seed locked container starts
+    Then the push-seed locked container is running and the project on the host is unchanged
 
   Scenario: The removed snapshot and live-tree fallback no longer exist
     Given the repository's tracked source files

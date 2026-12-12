@@ -853,6 +853,17 @@ func (p *Parser) parseWorkflowConfig(wf *domain.Workflow) error {
 			return err
 		}
 
+		// A string list (network_allow = ["a", "b"]) is stored comma-joined,
+		// as in a step's container block.
+		if p.current.Type == TokenLBracket {
+			values, err := p.parseStringList()
+			if err != nil {
+				return err
+			}
+			wf.Config[prefix+"."+keyTok.Literal] = strings.Join(values, ",")
+			continue
+		}
+
 		val, err := p.parseValue()
 		if err != nil {
 			return err
@@ -880,7 +891,7 @@ func (p *Parser) atService() bool {
 // are image, ready, ready_timeout and env.NAME, all quoted strings, each set
 // at most once. ready_timeout must be a positive Go duration ("90s", "2m")
 // and defaults to domain.DefaultServiceReadyTimeout. A missing image,
-// duplicate service names and the DRA rule are left to `cloche validate`
+// duplicate service names and the locked-container rule are left to `cloche validate`
 // (domain.Workflow.ValidateServices).
 func (p *Parser) parseService() (domain.Service, error) {
 	p.advance() // consume "service"

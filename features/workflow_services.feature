@@ -6,7 +6,7 @@ Feature: Workflow support services
   host ports and get no project files, auth files, KV or volumes. They are torn
   down when the attempt ends; `--keep-container` keeps them. A service that
   fails to start or never becomes ready fails the step with its log tail.
-  Workflows with profile = "dra" may not declare services.
+  Workflows with locked = true may not declare services.
 
   # Layer map: L1 = parse, validate, docs and pool wiring behind a stub starter;
   #            L2 = real Docker network, service start, readiness and teardown.
@@ -39,11 +39,11 @@ Feature: Workflow support services
       | no image key                                      | image         |
       | image "postgres:16" and ready_timeout "soonish"   | ready_timeout |
 
-  Scenario: a DRA workflow may not declare services
+  Scenario: a locked workflow may not declare services
     Given a services project whose workflow "watcher" declares:
       """
       workflow watcher {
-        container { profile = "dra" }
+        container { locked = true }
         service db {
           image = "postgres:16"
         }
@@ -51,7 +51,7 @@ Feature: Workflow support services
       }
       """
     When the services user runs "cloche validate"
-    Then the services validation fails with an error naming workflow "watcher" and mentioning "dra"
+    Then the services validation fails with an error naming workflow "watcher" and mentioning "locked"
 
   Scenario: services are started once per attempt, before the first step
     Given a services project with a workflow "develop" declaring service "db" and steps "seed" and "test"

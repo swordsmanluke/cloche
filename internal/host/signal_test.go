@@ -63,7 +63,7 @@ func runDefaultHandler(t *testing.T, sig signal.Signal, openTask string) (calls 
 
 func TestDefaultHandleNotification_NoOpenTaskCreates(t *testing.T) {
 	sig := signal.Signal{Source: "ci-main", Key: "main-red", Severity: "urgent",
-		Title: "main is red", Evidence: "FAIL internal/host\nexit 1", Domain: "ci"}
+		Title: "main is red", Evidence: "FAIL internal/host\nexit 1"}
 	calls, err := runDefaultHandler(t, sig, "")
 	require.NoError(t, err)
 
@@ -77,12 +77,11 @@ func TestDefaultHandleNotification_NoOpenTaskCreates(t *testing.T) {
 	assert.Contains(t, createCall, "ARG:main is red")        // title as-is
 	assert.Contains(t, createCall, "ARG:FAIL internal/host") // evidence as-is (first line)
 	assert.Contains(t, createCall, "ARG:0")                  // urgent -> priority 0
-	assert.Contains(t, createCall, "ARG:ci")                 // domain as a label
-	assert.Contains(t, createCall, "ARG:--label")
+	assert.NotContains(t, createCall, "--label")             // no domain label
 	assert.NotContains(t, createCall, "ARG:update")
 }
 
-func TestDefaultHandleNotification_NoDomainNoLabel(t *testing.T) {
+func TestDefaultHandleNotification_NoLabelNoBody(t *testing.T) {
 	sig := signal.Signal{Source: "s", Key: "k", Severity: "low", Title: "t"}
 	calls, err := runDefaultHandler(t, sig, "")
 	require.NoError(t, err)
@@ -108,11 +107,13 @@ func TestDefaultHandleNotification_OpenTaskGetsComment(t *testing.T) {
 }
 
 func TestSignalKV(t *testing.T) {
-	kv := signalKV(signal.Signal{Source: "s", Key: "k", Severity: "high", Title: "T", Evidence: "E", Domain: "d"}, 1)
+	kv := signalKV(signal.Signal{Source: "s", Key: "k", Severity: "high", Title: "T", Evidence: "E"}, 1)
 	assert.Equal(t, "s", kv["signal_source"])
 	assert.Equal(t, "1", kv["signal_priority"])
 	assert.Equal(t, "1", kv["signal_count"])
 	assert.Contains(t, kv["signal_json"], `"key":"k"`)
+	assert.NotContains(t, kv, "signal_domain")
+	assert.NotContains(t, kv["signal_json"], "domain")
 }
 
 // A handler that fails leaves a failed run behind, so the lost signal shows in

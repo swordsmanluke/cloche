@@ -13,7 +13,7 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/swordsmanluke/cloche/internal/module/qaconformance"
+	"github.com/swordsmanluke/cloche/internal/module/sagatest"
 )
 
 func init() { registerScenarios(initSagaQAScenarios) }
@@ -186,24 +186,24 @@ func (w *sagaWorld) runAwait() error {
 }
 
 // readEntry is the single entry of the answers file read.sh wrote.
-func (w *sagaWorld) readEntry() (qaconformance.Answer, error) {
+func (w *sagaWorld) readEntry() (sagatest.Answer, error) {
 	if err := w.checkRC(); err != nil {
-		return qaconformance.Answer{}, err
+		return sagatest.Answer{}, err
 	}
 	path, err := os.ReadFile(filepath.Join(w.dir, "kv", "answers_path"))
 	if err != nil {
-		return qaconformance.Answer{}, err
+		return sagatest.Answer{}, err
 	}
 	data, err := os.ReadFile(filepath.Join(w.dir, string(path)))
 	if err != nil {
-		return qaconformance.Answer{}, err
+		return sagatest.Answer{}, err
 	}
-	var entries []qaconformance.Answer
+	var entries []sagatest.Answer
 	if err := json.Unmarshal(data, &entries); err != nil {
-		return qaconformance.Answer{}, err
+		return sagatest.Answer{}, err
 	}
 	if len(entries) != 1 {
-		return qaconformance.Answer{}, fmt.Errorf("want one entry, got %s", data)
+		return sagatest.Answer{}, fmt.Errorf("want one entry, got %s", data)
 	}
 	return entries[0], nil
 }

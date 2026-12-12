@@ -55,7 +55,6 @@ Feature: The old console UI is gone and every page still works
       | /failed-tasks          |
     And the swept dashboard still accepts these machine requests:
       | request     |
-      | DRA         |
       | signal      |
       | task create |
       | task update |

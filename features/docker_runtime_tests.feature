@@ -33,22 +33,11 @@ Feature: Real-Docker tests are green on a machine with Docker
     When the developer runs the container runtime tests
     Then each container runtime test is reported as skipped
 
-  # L2 (wrapped_cloche-z3j.2): DRA tests on a rebuilt image, then the whole suite
-
-  Scenario: The DRA tests pass on a rebuilt DRA image
-    Given a Docker daemon is available
-    And the image "cloche-dra:latest" has been rebuilt from the current source
-    When the developer runs the DRA container tests
-    Then each of these tests is reported as passed:
-      | TestDRAImage_HasNoBuildTools             |
-      | TestLockedContainer_ProjectWriteFails    |
-      | TestDRAWake_ReachesHTTPAPIThroughSidecar |
-      | TestDRAWake_LeavesNoNetworkBehind        |
+  # L2 (wrapped_cloche-z3j.2): the whole test suite
 
   Scenario: The whole test suite is green with Docker
     Given a Docker daemon is available
     And the image "cloche-base:latest" is built
-    And the image "cloche-dra:latest" has been rebuilt from the current source
     When the developer runs the whole test suite
     Then the test run succeeds
-    And none of the container runtime or DRA container tests is skipped
+    And none of the container runtime tests is skipped

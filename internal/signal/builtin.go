@@ -57,17 +57,15 @@ cloche tasks update "$id" --project "${CLOCHE_PROJECT_DIR:-.}" --comment "$comme
 `
 
 // createScript creates a task from the signal's title and evidence as they
-// are, priority from severity, domain (if any) as a label. The source and key
+// are, priority from severity. The source and key
 // are recorded on the task so the next occurrence finds it.
 const createScript = `set -eu
 evidence=$(cloche get signal_evidence 2>/dev/null || true)
-domain=$(cloche get signal_domain 2>/dev/null || true)
 set -- tasks create --project "${CLOCHE_PROJECT_DIR:-.}" \
   --title "$(cloche get signal_title)" \
   --priority "$(cloche get signal_priority)" \
   --source "$(cloche get signal_source)" --key "$(cloche get signal_key)"
 if [ -n "$evidence" ]; then set -- "$@" --body "$evidence"; fi
-if [ -n "$domain" ]; then set -- "$@" --label "$domain"; fi
 id=$(cloche "$@")
 echo "created task $id"
 `

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,16 +122,6 @@ func cmdDoctor(args []string) {
 			results = append(results, r)
 		}
 		if r, ok := dr.checkClocheInclude(); ok {
-			results = append(results, r)
-		}
-		if r, ok := dr.checkDRAImage(); ok {
-			results = append(results, r)
-			// A missing image has nothing to probe.
-			if r.status != checkFail {
-				results = append(results, dr.checkDRAImageGit())
-			}
-		}
-		if r, ok := dr.checkDRAHTTPReach(resolveHTTPAddr()); ok {
 			results = append(results, r)
 		}
 		results = append(results, dr.checkIntentStore())
@@ -254,99 +243,6 @@ func (dr *doctorRunner) checkBaseImage() checkResult {
 		remediation: "Build the base image with: make docker-base\n" +
 			"Or pull it from your registry if distributed separately.",
 	}
-}
-
-var draProfileRe = regexp.MustCompile(`(?m)(?:^|[{;])\s*profile\s*=\s*"dra"`)
-
-// projectUsesDRAProfile reports whether any .cloche/*.cloche workflow file
-// declares `container { profile = "dra" }`.
-func projectUsesDRAProfile(projectDir string) bool {
-	files, _ := filepath.Glob(filepath.Join(projectDir, ".cloche", "*.cloche"))
-	more, _ := filepath.Glob(filepath.Join(projectDir, ".cloche", "*", "*.cloche"))
-	for _, f := range append(files, more...) {
-		if data, err := os.ReadFile(f); err == nil && draProfileRe.Match(data) {
-			return true
-		}
-	}
-	return false
-}
-
-// checkDRAImage verifies cloche-dra:latest exists when a workflow uses the
-// "dra" container profile. The second result is false when the check does not apply.
-func (dr *doctorRunner) checkDRAImage() (checkResult, bool) {
-	if !projectUsesDRAProfile(dr.projectDir) {
-		return checkResult{}, false
-	}
-	label := "Checking DRA image"
-	cmd := exec.Command("docker", "image", "inspect", docker.DRAImage)
-	if err := cmd.Run(); err != nil {
-		return checkResult{
-			label:  label,
-			status: checkFail,
-			detail: docker.DRAImage + " not found",
-			remediation: "A workflow uses container profile \"dra\" but " + docker.DRAImage + " is missing.\n" +
-				"Build it with: make docker-dra",
-		}, true
-	}
-	return checkResult{label: label, status: checkOK, detail: docker.DRAImage}, true
-}
-
-// checkDRAImageGit runs the image git probe in cloche-dra:latest: an image
-// built before git was added (CLOCHE-A366) exists but cannot be seeded. The
-// caller has already established that a DRA is in use and the image is there.
-func (dr *doctorRunner) checkDRAImageGit() checkResult {
-	ctx, cancel := context.WithTimeout(context.Background(), dr.timeout)
-	defer cancel()
-	out, runErr := runImageGitProbe(ctx, docker.DRAImage)
-	r := imageGitResult("Checking DRA image git", docker.DRAImage, out, runErr)
-	if r.status == checkFail {
-		r.remediation = "A DRA container's workspace is seeded by a git push, and " + docker.DRAImage + " has no usable git\n" +
-			"(an image built before git was added to it, for one).\n" +
-			"Rebuild it with: make docker-dra\n" +
-			"Probe output:\n" + probeTail(out)
-	}
-	return r
-}
-
-// checkDRAHTTPReach warns when a project uses the "dra" container profile but
-// the daemon's HTTP listener (the DRA API behind `cloche tasks ...`) cannot be
-// reached from a DRA container: it is disabled, or bound to loopback only. The
-// egress sidecar forwards to host.docker.internal, which on Linux is Docker's
-// host gateway, not the host's loopback. The gRPC default (0.0.0.0) avoids
-// this; the HTTP default ("localhost:8080") does not, and is left as it is
-// because widening it exposes the dashboard. The second result is false when
-// the check does not apply.
-func (dr *doctorRunner) checkDRAHTTPReach(httpAddr string) (checkResult, bool) {
-	if !projectUsesDRAProfile(dr.projectDir) {
-		return checkResult{}, false
-	}
-	label := "Checking DRA access to the HTTP API"
-	if httpAddr == "" {
-		return checkResult{
-			label:  label,
-			status: checkWarning,
-			detail: "the daemon HTTP listener is disabled",
-			remediation: "DRAs use the daemon HTTP API for cloche tasks/questions.\n" +
-				"Set [daemon] http in ~/.config/cloche/config (or CLOCHE_HTTP) and restart the daemon.",
-		}, true
-	}
-	host, port, err := net.SplitHostPort(httpAddr)
-	if err != nil {
-		return checkResult{label: label, status: checkWarning, detail: fmt.Sprintf("cannot parse HTTP address %q: %v", httpAddr, err)}, true
-	}
-	ip := net.ParseIP(host)
-	if host == "localhost" || (ip != nil && ip.IsLoopback()) {
-		return checkResult{
-			label:  label,
-			status: checkWarning,
-			detail: "daemon HTTP listens on " + httpAddr + " (loopback only)",
-			remediation: "A DRA container reaches the HTTP API through its egress sidecar at host.docker.internal:" + port + ",\n" +
-				"which on Linux is Docker's host gateway and cannot reach a loopback-only listener.\n" +
-				"Bind it where the gateway can reach it, e.g. http = \"0.0.0.0:" + port + "\" in ~/.config/cloche/config\n" +
-				"(this also exposes the dashboard on your other interfaces), then restart the daemon.",
-		}, true
-	}
-	return checkResult{label: label, status: checkOK, detail: httpAddr}, true
 }
 
 // checkDaemon verifies the daemon is reachable by calling GetVersion over gRPC.

@@ -26,16 +26,6 @@ const (
 	SlotUpdateTask  = "update-task"
 )
 
-// Slot names of the qa (questions) contract; see docs/modules.md §Questions.
-const (
-	SlotAsk         = "ask"
-	SlotAwaitAnswer = "await-answer"
-	SlotReadAnswer  = "read-answer"
-)
-
-// ErrNoQABind is returned when a questions slot resolves to nothing.
-var ErrNoQABind = errors.New("no qa backend is bound for this project; add `bind qa = <module>` to .cloche/project.cloche (install one with 'cloche module add')")
-
 // ErrPhaseFailed is wrapped by RunTrackerPhase when the phase's workflow ran
 // but ended in a failure state (e.g. read-answer with no answer yet).
 var ErrPhaseFailed = errors.New("phase workflow failed")
@@ -328,51 +318,10 @@ func RunTrackerPhase(ctx context.Context, runner *Runner, projectDir, slot strin
 	}
 	out := map[string]string{}
 	keys := []string{"new_task_id", "found_task_id", "task_found", "task_labels", "task_status"}
-	if k, ok := qaOutputKeys[slot]; ok {
-		keys = k
-	}
 	for _, k := range keys {
 		if v, ok := get(k); ok {
 			out[k] = v
 		}
 	}
 	return out, nil
-}
-
-// qaOutputKeys is each qa slot's contract output; await-answer's input
-// question_ids must not be echoed back as an output.
-var qaOutputKeys = map[string][]string{
-	SlotAsk:         {"question_ids"},
-	SlotAwaitAnswer: {"questions_open"},
-	SlotReadAnswer:  {"answer_path"},
-}
-
-// RunQuestionPhase runs a qa slot (ask, await-answer, read-answer) through the
-// project's bound module. An unbound slot reports ErrNoQABind.
-func RunQuestionPhase(ctx context.Context, runner *Runner, projectDir, slot string, inputs map[string]string) (map[string]string, error) {
-	out, err := RunTrackerPhase(ctx, runner, projectDir, slot, inputs)
-	if errors.Is(err, module.ErrSlotNotFound) {
-		return nil, ErrNoQABind
-	}
-	return out, err
-}
-
-// QAModule returns the module bound to the qa group, or ErrNoQABind.
-func QAModule(projectDir string) (*module.Module, error) {
-	res, err := resolvePhase(projectDir, SlotAsk)
-	if err != nil {
-		if errors.Is(err, module.ErrSlotNotFound) {
-			return nil, ErrNoQABind
-		}
-		return nil, err
-	}
-	reg, err := module.Load(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	m := reg.ModuleFor(res.Workflow)
-	if m == nil {
-		return nil, fmt.Errorf("the %q slot is not provided by a module (%s)", SlotAsk, res.Source)
-	}
-	return m, nil
 }

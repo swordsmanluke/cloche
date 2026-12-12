@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -19,73 +18,16 @@ import (
 
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/draauth"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-type Runtime struct {
-	// mcpSecret is the daemon-generated HMAC key used to mint DRA wake-up
-	// credentials. Empty disables them. (Name kept from the removed /mcp tool.)
-	mcpSecret []byte
-}
+type Runtime struct{}
 
 func NewRuntime() (*Runtime, error) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil, fmt.Errorf("docker not found in PATH: %w", err)
 	}
 	return &Runtime{}, nil
-}
-
-// SetMCPSecret configures the HMAC key used to mint DRA credentials for
-// containers started by this runtime. Must match the secret the daemon's web
-// handler validates against (see web.WithDRAAccess).
-func (r *Runtime) SetMCPSecret(secret []byte) {
-	r.mcpSecret = secret
-}
-
-// draEnvArgs returns the docker create flags giving a DRA wake-up container
-// its credential for the daemon's DRA API: CLOCHE_DRA_URL (the API base),
-// CLOCHE_DRA_TOKEN (valid only while the run is active) and CLOCHE_DRA_NAME.
-// It returns nil for any other container.
-func draEnvArgs(secret []byte, httpAddr string, cfg ports.ContainerConfig) []string {
-	if cfg.DRA == "" || cfg.RunID == "" || len(secret) == 0 || httpAddr == "" {
-		return nil
-	}
-	project := cfg.HostProjectDir
-	if project == "" {
-		project = cfg.ProjectDir
-	}
-	tok := draauth.Token(secret, draauth.Claims{RunID: cfg.RunID, Project: project, DRA: cfg.DRA})
-	if tok == "" {
-		return nil
-	}
-	return []string{
-		"-e", "CLOCHE_DRA_URL=http://" + draContainerHTTPAddr(httpAddr),
-		"-e", "CLOCHE_DRA_TOKEN=" + tok,
-		"-e", "CLOCHE_DRA_NAME=" + cfg.DRA,
-	}
-}
-
-// draContainerHTTPAddr maps the daemon's HTTP listen address to the address
-// a DRA container dials. A listen address on this host (loopback, a wildcard
-// or no host: "127.0.0.1:8080", "localhost:8080", "0.0.0.0:8080", ":8080")
-// means nothing inside the container; there host.docker.internal resolves to
-// the egress sidecar, which forwards the same port to the daemon (DRAProfile).
-// Any other host is returned unchanged.
-func draContainerHTTPAddr(httpAddr string) string {
-	addr := strings.TrimPrefix(httpAddr, "http://")
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return addr
-	}
-	switch host {
-	case "", "localhost", "0.0.0.0", "::":
-	default:
-		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-			return addr
-		}
-	}
-	return net.JoinHostPort("host.docker.internal", port)
 }
 
 func (r *Runtime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
@@ -195,8 +137,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	containerAddr = strings.Replace(containerAddr, "0.0.0.0:", "host.docker.internal:", 1)
 	args = append(args, "-e", "CLOCHE_ADDR="+containerAddr)
 
-	args = append(args, draEnvArgs(r.mcpSecret, os.Getenv("CLOCHE_HTTP"), cfg)...)
-
 	// Claude auth files are copied (not mounted) after docker create so each
 	// container gets its own copy — avoids concurrent write conflicts.
 
@@ -213,10 +153,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		if err := os.MkdirAll(hostRunDir, 0755); err == nil {
 			args = append(args, "-v", hostRunDir+":/workspace/.cloche/runs/"+cfg.RunID)
 		}
-	}
-
-	for _, v := range cfg.Volumes {
-		args = append(args, "-v", v)
 	}
 
 	// Support extra volume mounts via CLOCHE_EXTRA_MOUNTS (comma-separated host:container pairs).
@@ -273,7 +209,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// the copies that follow hand their own files to the agent user.
 	if cfg.Locked != nil {
 		args = append(args, "--user", "root", cfg.Image, "sh", "-c",
-			workspaceGate+lockedWrapperCmd(containerCmd, cfg.Locked.WritablePaths))
+			workspaceGate+lockedWrapperCmd(containerCmd))
 	} else if useAgentWrapper {
 		// Start as root, then drop to the agent user via gosu (direct
 		// setuid+exec, no intermediate shell — avoids stdout buffering issues
@@ -1123,15 +1059,6 @@ func copyIncludes(ctx context.Context, cfg ports.ContainerConfig, containerID st
 	files, err := includeFilesFor(GitIncludeResolver{}, srcDir, cfg.RepoPaths, scope)
 	if err != nil {
 		return nil, fmt.Errorf("resolving .clocheinclude: %w", err)
-	}
-	// A locked container's writable files (a DRA's notes.md) are usually
-	// untracked, so the pushed base lacks them: copy in what is on the host.
-	if cfg.Locked != nil {
-		for _, w := range cfg.Locked.WritablePaths {
-			if fi, err := os.Lstat(filepath.Join(srcDir, filepath.FromSlash(w))); err == nil && fi.Mode().IsRegular() {
-				files = append(files, w)
-			}
-		}
 	}
 	if len(files) == 0 {
 		return nil, nil

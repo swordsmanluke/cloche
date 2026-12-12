@@ -20,8 +20,8 @@ Feature: Per-phase container start-up timings in run metrics
     When the user views the run's metrics
     Then the start-up section has no "egress" phase
 
-  Scenario: A locked DRA start includes the egress phase
-    Given a finished run whose container started in locked DRA mode
+  Scenario: A locked start includes the egress phase
+    Given a finished run whose container started in locked mode
     When the user views the run's metrics
     Then the start is labelled as a locked start
     And the "egress" phase appears after "freshness" and before "create"

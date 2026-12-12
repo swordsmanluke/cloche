@@ -90,8 +90,8 @@ func (e *egressRuntime) RemoveEgressNetwork(_ context.Context, id string) {
 func TestSessionForEarlyExitReleasesEgress(t *testing.T) {
 	rt := &egressRuntime{}
 	p := NewContainerPool(rt)
-	cfg := ports.ContainerConfig{Locked: DRAProfile("n.md"), HostProjectDir: t.TempDir()}
-	_, err := p.SessionFor(context.Background(), "a1:dra", cfg)
+	cfg := ports.ContainerConfig{Locked: lockedConfig(nil), HostProjectDir: t.TempDir()}
+	_, err := p.SessionFor(context.Background(), "a1:locked", cfg)
 	if err == nil || !strings.Contains(err.Error(), "lock-down failed") {
 		t.Fatalf("err = %v, want early-exit error with logs", err)
 	}
@@ -107,8 +107,8 @@ func TestSessionForReadyTimeoutReleasesEgress(t *testing.T) {
 	rt := &egressRuntime{neverReady: true}
 	p := NewContainerPool(rt)
 	p.SetAgentReadyTimeout(50 * time.Millisecond)
-	cfg := ports.ContainerConfig{Locked: DRAProfile("n.md")}
-	if _, err := p.SessionFor(context.Background(), "a1:dra", cfg); err == nil {
+	cfg := ports.ContainerConfig{Locked: lockedConfig(nil)}
+	if _, err := p.SessionFor(context.Background(), "a1:locked", cfg); err == nil {
 		t.Fatal("want ready-timeout error")
 	}
 	if fmt.Sprint(rt.torn) != "[c1]" || fmt.Sprint(rt.nets) != "[c1]" {

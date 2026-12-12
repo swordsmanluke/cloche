@@ -380,7 +380,7 @@ func (c *pushSeedCtx) agentLeftWorkspaceAlone() error {
 // isCopiedIn names the paths a start copies in after the seed.
 func (c *pushSeedCtx) isCopiedIn(path string) bool {
 	switch path {
-	case "local.env", "override.txt", ".cloche/runs/task1/prompt.txt", ".cloche/dras/perf/notes.md":
+	case "local.env", "override.txt", ".cloche/runs/task1/prompt.txt":
 		return true
 	}
 	return strings.HasPrefix(path, "mods/")
@@ -507,43 +507,38 @@ func (c *pushSeedCtx) resumedIntact() error {
 	return nil
 }
 
-// draProject builds a locked (read-only project) start. The project is seeded
+// lockedProject builds a locked (read-only project) start. The project is seeded
 // by push like any other: the wrapper waits for the seed, then locks /workspace.
-func (c *pushSeedCtx) draProject() error {
+func (c *pushSeedCtx) lockedProject() error {
 	if err := c.project("src/main.go", "", false); err != nil {
 		return err
 	}
-	// The DRA's notes are untracked: they reach the container as a named file.
-	if err := c.write(c.repo, ".cloche/dras/perf/notes.md", "earlier notes\n"); err != nil {
+	if err := docker.ApplyLockdown(&c.cfg, map[string]string{"container.locked": "true"}); err != nil {
 		return err
 	}
-	c.cfg.Locked = docker.DRAProfile(".cloche/dras/perf/notes.md")
 	c.locked = true
 	out, err := c.git(c.repo, "ls-files")
 	c.hostLines = out
 	return err
 }
 
-func (c *pushSeedCtx) draStarts() error {
+func (c *pushSeedCtx) lockedStarts() error {
 	if err := c.fake.ResetCalls(); err != nil {
 		return err
 	}
 	return c.start()
 }
 
-func (c *pushSeedCtx) draRunning() error {
+func (c *pushSeedCtx) lockedRunning() error {
 	if c.err != nil {
 		return c.err
 	}
 	cont, ok := c.fake.Container(psContainer)
 	if !ok || !cont.Running {
-		return fmt.Errorf("the DRA container is not running: %+v", cont)
+		return fmt.Errorf("the locked container is not running: %+v", cont)
 	}
 	if err := c.workspaceHas("src/main.go"); err != nil {
 		return err
-	}
-	if got, err := c.readWS(".cloche/dras/perf/notes.md"); err != nil || got != "earlier notes\n" {
-		return fmt.Errorf("the DRA's notes did not reach the workspace: %q %v", got, err)
 	}
 	// The lock-down waits for the seed: the wrapper gates on the marker the
 	// runtime creates last.
@@ -889,9 +884,9 @@ func initGitTransportPushSeedScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a push-seed run that was committed to an image after its first step$`, c.committedRun)
 	ctx.Step(`^the push-seed run is resumed from that image$`, c.resume)
 	ctx.Step(`^the push-seed resumed container starts with its workspace intact$`, c.resumedIntact)
-	ctx.Step(`^a push-seed project mounted read-only for a DRA container$`, c.draProject)
-	ctx.Step(`^a push-seed DRA container starts$`, c.draStarts)
-	ctx.Step(`^the push-seed DRA container is running and the project on the host is unchanged$`, c.draRunning)
+	ctx.Step(`^a push-seed project mounted read-only for a locked container$`, c.lockedProject)
+	ctx.Step(`^a push-seed locked container starts$`, c.lockedStarts)
+	ctx.Step(`^the push-seed locked container is running and the project on the host is unchanged$`, c.lockedRunning)
 	ctx.Step(`^the repository's tracked source files$`, c.lookAtTrackedGo)
 	ctx.Step(`^no tracked Go file references materializeCleanSnapshot, cloneAt, shallowFetch or the seed-dir memo$`, c.noRemovedReferences)
 	ctx.Step(`^the container wrapper no longer runs a recursive chown of the workspace$`, c.noRecursiveChown)

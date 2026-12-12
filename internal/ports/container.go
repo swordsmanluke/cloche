@@ -116,16 +116,8 @@ type ContainerConfig struct {
 	RepoPaths   []string
 	Interactive bool // allocate TTY and keep stdin open (-it flags)
 	// Locked, when set, runs the container in the locked-down profile used
-	// by DRAs: read-only project, narrow enforced network.
+	// by `container { locked = true }`: read-only project, narrow enforced network.
 	Locked *LockedConfig
-	// DRA, when set, names the DRA this container is a wake-up of. The runtime
-	// then gives the container a credential for the daemon's DRA API (see
-	// internal/draauth), tied to this run, the project and the DRA's name.
-	DRA string
-	// Volumes are extra "source:/container/path" mounts the daemon itself
-	// chose (e.g. a DRA's named session volume). Unlike CLOCHE_EXTRA_MOUNTS
-	// they apply to locked containers too.
-	Volumes []string
 	// ImageSpec, when set, tells the container pool how to obtain Image
 	// (build a declared image or pull a raw reference) before starting the
 	// container. Nil means Image is used as-is.
@@ -156,13 +148,9 @@ type ContainerConfig struct {
 	GitHistory string
 }
 
-// LockedConfig is the locked-down container profile (autonomous-loop design,
+// LockedConfig is the locked-down container mode (autonomous-loop design,
 // Part 5; CLOCHE-A118).
 type LockedConfig struct {
-	// WritablePaths are the only project-relative paths the agent user can
-	// write (a DRA's own notes.md). Everything else under /workspace is
-	// root-owned and not writable. Created empty if absent.
-	WritablePaths []string
 	// AllowHosts are "host[:port]" (port defaults to 443) destinations
 	// reachable through the egress proxy, e.g. the model API.
 	AllowHosts []string

@@ -69,8 +69,4 @@ func TestPinBaseSeed_Default(t *testing.T) {
 	assert.Equal(t, "main", d.containerSeed.Branch)
 	assert.NotEqual(t, head.SHA, d.containerSeed.SHA)
 
-	// A DRA wake-up reads the checkout.
-	d = &DaemonExecutor{projectDir: dir, containerSeed: head, seedFromHEAD: true}
-	require.NoError(t, d.pinBaseSeed(context.Background()))
-	assert.Equal(t, head, d.containerSeed)
 }

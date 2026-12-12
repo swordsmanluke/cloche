@@ -225,7 +225,7 @@ func initContainerStartTimingsScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^every phase shows a duration$`, c.durations)
 	ctx.Step(`^the start\-up section has no \"egress\" phase$`, c.noEgress)
-	ctx.Step(`^a finished run whose container started in locked DRA mode$`, func() error {
+	ctx.Step(`^a finished run whose container started in locked mode$`, func() error {
 		return c.givenRun(sampleStart(true))
 	})
 	ctx.Step(`^the start is labelled as a locked start$`, func() error { return c.label("locked") })

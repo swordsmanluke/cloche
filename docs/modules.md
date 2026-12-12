@@ -276,9 +276,9 @@ The daemon's orchestration loop resolves these phases through `project.cloche`:
 | `close-task` | `task_id` | — | Also the dashboard's "Close in tracker". |
 | `release-task` | `task_id` | — | Also the dashboard's release action, and run at daemon startup for tasks whose loop runs the restart orphaned. |
 | `create-task` | `title` | `new_task_id` | Optional `kv:` inputs: `body`, `priority` (0–4, 0 most urgent), `labels` (comma-separated; priority `0` adds the `urgent` label), `signal_source`, `signal_key`. A source+key is stored on the task (a `signal:<source>:<hash>` label) so `update-task` can find it again. Writes the new task's id as `new_task_id`. |
-| `update-task` | `action` | `task_found` | `action = update`: needs `target_task_id`; optional `comment`, `priority`, `add_labels`, `remove_labels`. `action = find`: needs `signal_source` and `signal_key`; writes `task_found` (`true`/`false`) and, when found, the open task's `found_task_id`, so a repeat signal attaches instead of creating. `action = get`: needs `target_task_id`; read-only; writes `task_found` and, when found, `task_labels` (comma-separated) and `task_status` (the daemon uses it to check a DRA's domain label). |
+| `update-task` | `action` | `task_found` | `action = update`: needs `target_task_id`; optional `comment`, `priority`, `add_labels`, `remove_labels`. `action = find`: needs `signal_source` and `signal_key`; writes `task_found` (`true`/`false`) and, when found, the open task's `found_task_id`, so a repeat signal attaches instead of creating. `action = get`: needs `target_task_id`; read-only; writes `task_found` and, when found, `task_labels` (comma-separated) and `task_status`. |
 
-`create-task` and `update-task` are for callers outside the loop (signal handling, DRAs).
+`create-task` and `update-task` are for callers outside the loop (signal handling).
 (These key names avoid `task_id`, which the host executor seeds with the phase's own name.) They are run on demand through the daemon: `cloche tasks create`, `cloche tasks update`
 and `cloche tasks find` (HTTP API `POST /api/projects/{name}/tasks/create|update`, which needs the project's
 signal token as a bearer token; the CLI reads it from `~/.config/cloche/signal-tokens/`). A `signal_source` input that isn't 1–128 characters of letters, digits, `.`, `_` or `-` is rejected with `400`.
@@ -302,10 +302,11 @@ Transition fallbacks (removed in a future minor release): without `tasks_path` t
 daemon parses `list-tasks` stdout; without a resolvable `claim-task` phase, `main` claims
 the task itself.
 
-## Questions (the `qa` contract)
+## Asking questions: the Saga module's interface
 
-A question backend declares `interface = "qa"`; `bind qa = <module>` fills its four slots.
-A workflow calls them as ordinary sub-workflow steps:
+Cloche itself does not know how to ask a question. The Saga module (`.cloche/modules/saga`)
+declares `interface = "qa"` with four workflows in its own `module.toml`, and
+`bind qa = saga` fills them. A workflow calls them as ordinary sub-workflow steps:
 
 ```
 step ask {
@@ -330,68 +331,20 @@ step ask {
   `{id, prompt, selected, other, text, author}`. `selected` lists the chosen option labels
   (`[]` when unused), `other` and `text` are `""` when unused, and `author` is the
   backend's own author string. When a human and a judge both answered, it is the human's.
-- **DRAs:** a project with a DRA must resolve a bare `ask` at the project root through a
-  bind or a project workflow; it must need no `kv:` beyond `questions_file` and declare
-  `out: answers_path`. `cloche validate` checks it (see [dras.md](dras.md#asking)).
 - **File safety:** a container can write the run directory. A backend copies the question
   file without following links and refuses anything but a regular file there, and writes
   the answers file outside the run directory, then renames it into place.
 
-### Migrating from `cloche questions`
+## Asking in Saga: the `saga` module
 
-The question-asking commands moved into workflows. These are **removed**:
-
-- `cloche questions ask|await|read|guide`, `.cloche/questions.ids`, and the daemon routes
-  `/api/projects/{name}/questions/*` and `/api/dra/questions/*` (they now return 404).
-- `cloche dra wait questions`, and its built-in poll. A questions wait still pending when the daemon
-  is upgraded ends with a failed wait event that tells the DRA to use `ask`.
-- The built-in `judge` workflow and the launcher that started it after a question was asked.
-- `[questions] judge` in `.cloche/config.toml`, and the project `judge` workflow that replaced the
-  built-in judge. `cloche validate` warns about both and says what to use instead.
-
-Asking is a workflow step now: `workflow_name = "ask"` (see the table above), or `"ask-async"` to
-post without waiting. A module's `asking.md` stays a file that prompts may reference; nothing serves it.
-
-**What a project must change:**
-
-| If it has… | Change it to… |
-|---|---|
-| A vendored `saga`, `beads-tasks` or `github-tasks` | Update it, so it declares `interface` |
-| A module used without a bind | Add `module <name> { }` |
-| A script calling `cloche questions ask` | A `workflow_name = "ask"` step, or `"ask-async"` if the run should not wait |
-| `--no-judge` or `[questions] judge = false` | `env.SAGA_JUDGE = "off"` on the bind or step |
-| A poll step or script calling `cloche questions await` / `read` | Delete it if using `ask`; otherwise an `await-answer` or `read-answer` step |
-| A project `judge` workflow | Move its prompt into the question module |
-| A prompt or charter mentioning `cloche questions` | End the step with a question file and `asked` |
-| Its own `qa` module | Declare `interface = "qa"` and provide the four workflows in section 4 of the [design](plans/2026-12-06-module-workflows-design.md) |
-
-A slot whose workflow ends in a failed state is still reported as a failure, not as "no answer
-yet". With no module bound to `qa`, an `ask` step fails with "no qa backend is bound ... add
-`bind qa = <module>`".
-
-### Conformance
-
-`internal/module/qaconformance` is a shared suite every backend module should pass:
-ask-async, open, answer, none-open, read, human-beside-judge and blocking-ask (the `ask`
-workflow, answered while it waits). Embed its `Runner`, which walks the module's `qa.cloche`
-without a daemon, add `Answer` (answering through the module's own tool), and call
-`qaconformance.Run(t, newBackend)`. Its embedded `stubmodule/` (scripts over a `qa-stub`
-tool) is the suite's own test; it leaves out the file safety above.
-
-## Asking in Saga: the `saga` qa backend
-
-`.cloche/modules/saga` is a `qa` backend over Saga. Bind it as `qa` and give it
-the Saga project:
+Bind it as `qa` and give it the Saga project:
 
 ```
 bind qa = saga { env.SAGA_PROJECT = "cloche" }
 ```
 
-A DRA's wake-up asks through it the same way (set `env.SAGA_FEATURE` on the bind, since the
-DRA's question file names no feature); see [dras.md](dras.md#asking).
-
 Design: [`docs/plans/2026-12-06-module-workflows-design.md`](plans/2026-12-06-module-workflows-design.md) §4.
-It implements the [`qa` contract](#questions-the-qa-contract):
+Its four workflows:
 
 | Workflow | Notes |
 |---|---|
@@ -403,7 +356,7 @@ It implements the [`qa` contract](#questions-the-qa-contract):
 **Bad files.** `ask` and `ask-async` fail, posting nothing, on a file that is not one JSON
 object of the shape above with a title, at least one question, a prompt in each, a label on
 every option and no other keys (`description` and `recommended` are allowed on an option).
-YAML, which the removed `cloche questions` accepted, is refused.
+YAML is refused.
 
 **Judge.** `ask` and `ask-async` run a host agent step (`claude`) over the new questions
 before they wait or return. Its prompt holds the judging rules (cite sources; never replace a
@@ -413,8 +366,7 @@ module's judge guide file; it reads the ids with `cloche get question_ids`. It i
 and the budget park treats it like any agent step. A judge that fails, times out or hits
 its token limit never fails the ask. The judge reads question text an agent wrote; for
 human-only questions switch it off with `env.SAGA_JUDGE = "off"` on the bind, the `module`
-block or the step. The removed `--no-judge`, `[questions] judge` and project `judge` workflow do not
-affect it.
+block or the step. 
 
 **Restart.** A daemon restart fails a waiting run. `ask` records the ids it posted in
 `.cloche/runs/saga-asked/`, keyed by task and a hash of the question file. No container

@@ -175,7 +175,6 @@ func (w *hcrWorld) startContainer() error {
 		})
 	}
 	rt := &docker.Runtime{}
-	rt.SetMCPSecret([]byte("hcr-secret"))
 	pool := docker.NewContainerPool(rt)
 	// A start seeds the container from a committed base.
 	for _, args := range [][]string{{"init", "-q", "-b", "master"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"}} {
@@ -587,7 +586,7 @@ func initHelpChannelRemovalScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the tracked files are searched for the removed help channel$`, func() error {
 		w.mentions = nil
 		for _, term := range []string{"ask_user", "clo ask", "cloche threads"} {
-			out, err := exec.Command("git", "-C", qrRepoRoot(), "grep", "-lIF", term, "--", ".",
+			out, err := exec.Command("git", "-C", removalRepoRoot(), "grep", "-lIF", term, "--", ".",
 				":!features", ":!node_modules", ":!CHANGELOG.md", ":!docs/CHANGELOG-DETAILED.md", ":!docs/plans").CombinedOutput()
 			if err != nil {
 				if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {

@@ -16,55 +16,51 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-func TestApplyProfile_DRA(t *testing.T) {
+func TestApplyLockdown_Locked(t *testing.T) {
 	cfg := ports.ContainerConfig{Image: "proj:latest"}
-	require.NoError(t, ApplyProfile(&cfg, "dra-perf", map[string]string{"container.profile": "dra"}))
-	assert.Equal(t, DRAImage, cfg.Image)
-	require.NotNil(t, cfg.Locked)
-	assert.Equal(t, []string{".cloche/dras/dra-perf/notes.md"}, cfg.Locked.WritablePaths)
-	assert.Contains(t, cfg.Locked.AllowHosts, "api.anthropic.com")
-}
-
-func TestApplyProfile_ExplicitImageAndNotes(t *testing.T) {
-	cfg := ports.ContainerConfig{Image: "proj:latest"}
-	require.NoError(t, ApplyProfile(&cfg, "w", map[string]string{
-		"container.profile": "dra", "container.image": "my-dra:1", "container.notes": ".cloche/dras/x/notes.md",
+	require.NoError(t, ApplyLockdown(&cfg, map[string]string{
+		"container.locked": "true", "container.network_allow": "api.example.com, github.com",
 	}))
-	assert.Equal(t, "proj:latest", cfg.Image, "explicit image is chosen by the caller's resolution, not overridden")
-	assert.Equal(t, []string{".cloche/dras/x/notes.md"}, cfg.Locked.WritablePaths)
+	assert.Equal(t, "proj:latest", cfg.Image, "the workflow's own image is kept")
+	require.NotNil(t, cfg.Locked)
+	assert.Equal(t, []string{"api.example.com", "github.com"}, cfg.Locked.AllowHosts)
 }
 
-func TestApplyProfile_NoProfileIsNoop(t *testing.T) {
-	cfg := ports.ContainerConfig{Image: "proj:latest"}
-	require.NoError(t, ApplyProfile(&cfg, "w", map[string]string{}))
-	assert.Nil(t, cfg.Locked)
-}
-
-func TestApplyProfile_Rejects(t *testing.T) {
-	for _, notes := range []string{"../x", "/etc/passwd", "a/../../b", ".", "a'b"} {
+func TestApplyLockdown_DefaultsToModelAPI(t *testing.T) {
+	for _, allow := range []string{"", "*"} {
 		cfg := ports.ContainerConfig{}
-		err := ApplyProfile(&cfg, "w", map[string]string{"container.profile": "dra", "container.notes": notes})
-		assert.Error(t, err, notes)
-		assert.Nil(t, cfg.Locked)
+		require.NoError(t, ApplyLockdown(&cfg, map[string]string{"container.locked": "true", "container.network_allow": allow}))
+		assert.Equal(t, []string{"api.anthropic.com"}, cfg.Locked.AllowHosts, allow)
 	}
-	err := ApplyProfile(&ports.ContainerConfig{}, "w", map[string]string{"container.profile": "typo"})
-	assert.ErrorContains(t, err, "unknown container profile")
 }
 
-func TestDRAProfile_Forwards(t *testing.T) {
+func TestApplyLockdown_NotLockedIsNoop(t *testing.T) {
+	for _, wf := range []map[string]string{{}, {"container.locked": "false"}, {"container.network_allow": "github.com"}} {
+		cfg := ports.ContainerConfig{Image: "proj:latest"}
+		require.NoError(t, ApplyLockdown(&cfg, wf))
+		assert.Nil(t, cfg.Locked, "%v", wf)
+	}
+}
+
+func TestApplyLockdown_RejectsOtherValues(t *testing.T) {
+	cfg := ports.ContainerConfig{}
+	err := ApplyLockdown(&cfg, map[string]string{"container.locked": "yes"})
+	assert.ErrorContains(t, err, "must be true or false")
+	assert.Nil(t, cfg.Locked, "never a silent fall-back to an unrestricted container")
+}
+
+func TestLockedConfig_Forwards(t *testing.T) {
 	t.Setenv("CLOCHE_ADDR", "127.0.0.1:50051")
 	t.Setenv("CLOCHE_HTTP", "")
-	lc := DRAProfile(".cloche/dras/a/notes.md")
-	assert.Equal(t, []string{"host.docker.internal:50051"}, lc.ForwardAddrs)
+	assert.Equal(t, []string{"host.docker.internal:50051"}, lockedConfig(nil).ForwardAddrs)
 }
 
-// The DRA API (`cloche tasks ...`) lives on the HTTP listener, so the sidecar
-// must forward that port as well as gRPC, once each.
-func TestDRAProfile_ForwardsHTTPPort(t *testing.T) {
+// The sidecar must forward the daemon's HTTP port as well as gRPC, once each.
+func TestLockedConfig_ForwardsHTTPPort(t *testing.T) {
 	t.Setenv("CLOCHE_ADDR", "0.0.0.0:50051")
 	for _, httpAddr := range []string{"127.0.0.1:8080", "0.0.0.0:8080", "localhost:8080", ":8080", "http://localhost:8080"} {
 		t.Setenv("CLOCHE_HTTP", httpAddr)
-		argv, err := egressCmd(DRAProfile("n.md"))
+		argv, err := egressCmd(lockedConfig(nil))
 		require.NoError(t, err, httpAddr)
 		assert.Contains(t, strings.Join(argv, " "),
 			"--forward :50051=host.docker.internal:50051 --forward :8080=host.docker.internal:8080", httpAddr)
@@ -73,16 +69,15 @@ func TestDRAProfile_ForwardsHTTPPort(t *testing.T) {
 	// Same port for both: one sidecar listener, not two.
 	t.Setenv("CLOCHE_ADDR", "0.0.0.0:8080")
 	t.Setenv("CLOCHE_HTTP", "localhost:8080")
-	argv, err := egressCmd(DRAProfile("n.md"))
+	argv, err := egressCmd(lockedConfig(nil))
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(strings.Join(argv, " "), "--forward"), argv)
 }
 
 func TestLockedWrapperCmd(t *testing.T) {
-	cmd := lockedWrapperCmd([]string{"cloche-agent"}, []string{".cloche/dras/a/notes.md"})
+	cmd := lockedWrapperCmd([]string{"cloche-agent"})
 	assert.Contains(t, cmd, "-exec chown -h root:root {} +")
 	assert.Contains(t, cmd, "! -type l -exec chmod go-w,u-w {} +")
-	assert.Contains(t, cmd, "chown agent:agent '/workspace/.cloche/dras/a/notes.md'")
 	assert.NotContains(t, cmd, "chown -R agent:agent /workspace ")
 	assert.NotContains(t, cmd, "; exec")
 	assert.Contains(t, cmd, " && exec gosu agent cloche-agent")
@@ -107,7 +102,7 @@ func TestLockedWrapperCmd_FailsClosed(t *testing.T) {
 
 	run := func(chownBody string) (string, error) {
 		stub("chown", chownBody)
-		cmd := exec.Command("/bin/sh", "-c", lockedWrapperCmd([]string{"cloche-agent"}, []string{"n.md"}))
+		cmd := exec.Command("/bin/sh", "-c", lockedWrapperCmd([]string{"cloche-agent"}))
 		cmd.Env = []string{"PATH=" + dir}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -150,46 +145,20 @@ func TestLockedNetworkArgs_NoPrivilegesNoDefaultRoute(t *testing.T) {
 	assert.NotContains(t, args, "cap-add")
 }
 
-// The DRA image must not ship build tools, a tracker CLI or git (CLOCHE-A128).
-func TestDRADockerfile_NoBuildTools(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docker", "cloche-dra", "Dockerfile"))
-	require.NoError(t, err)
-	// Only the final stage ships; the stages before the last FROM are builders.
-	text := string(data)
-	final := text[strings.LastIndex(text, "\nFROM "):]
-	for _, banned := range []string{" golang", "gcc", "build-essential", " make", "/usr/local/go", " gh ", " bd ", "openssh", "id_ed25519", "gh_token"} {
-		assert.NotContains(t, final, banned, "final DRA image stage must not include %q", banned)
-	}
-	for _, want := range []string{"cloche-agent", "/cloche ", "claude-code", "ca-certificates git "} {
-		assert.Contains(t, final, want)
-	}
-	assert.NotContains(t, strings.ToLower(text), "saga", "the DRA image ships no saga binary")
-}
-
-func draImageOrSkip(t *testing.T) {
+// lockedImageOrSkip skips unless docker and the agent image (which has the
+// agent user and gosu the lock-down wrapper needs) are available.
+func lockedImageOrSkip(t *testing.T) string {
 	t.Helper()
 	skipDockerIfUnavailable(t)
-	if err := exec.Command("docker", "image", "inspect", DRAImage).Run(); err != nil {
-		t.Skip(DRAImage + " not built; run `make docker-dra`")
+	const image = "cloche-agent:latest"
+	if err := exec.Command("docker", "image", "inspect", image).Run(); err != nil {
+		t.Skip(image + " not built; run `make docker-build`")
 	}
-}
-
-func TestDRAImage_HasNoBuildTools(t *testing.T) {
-	draImageOrSkip(t)
-	for _, tool := range []string{"go", "gcc", "cc", "make", "bd", "gh"} {
-		out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v "+tool).CombinedOutput()
-		assert.Error(t, err, "%s must not be in the DRA image (found: %s)", tool, out)
-	}
-	out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v saga").CombinedOutput()
-	assert.Error(t, err, "saga must not be in the DRA image (found: %s)", out)
-	for _, tool := range []string{"cloche-agent", "cloche", "clo", "claude", "git"} {
-		out, err := exec.Command("docker", "run", "--rm", "--entrypoint", "sh", DRAImage, "-c", "command -v "+tool).CombinedOutput()
-		assert.NoError(t, err, "%s must be in the DRA image: %s", tool, out)
-	}
+	return image
 }
 
 func TestLockedContainer_ProjectWriteFails(t *testing.T) {
-	draImageOrSkip(t)
+	image := lockedImageOrSkip(t)
 	proj := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(proj, "CLAUDE.md"), []byte("x"), 0o644))
 	// A container is seeded from a committed base (CLOCHE-A236), so the
@@ -202,24 +171,21 @@ func TestLockedContainer_ProjectWriteFails(t *testing.T) {
 	rt, err := NewRuntime()
 	require.NoError(t, err)
 	ctx := context.Background()
-	locked := &ports.LockedConfig{WritablePaths: []string{"notes.md"}}
+	locked := &ports.LockedConfig{}
 	// The run ID names the container, and the features suite runs this test
 	// too, possibly at the same time.
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
-	// run runs cmd as the agent user in a fresh locked container, passes the
-	// stopped container to after (if any) and returns the exit code.
-	run := func(id string, after func(cid string), cmd ...string) int {
+	// run runs cmd as the agent user in a fresh locked container and returns
+	// the exit code.
+	run := func(id string, _ func(cid string), cmd ...string) int {
 		cid, err := rt.Start(ctx, ports.ContainerConfig{
-			Image: DRAImage, RunID: id + suffix, ProjectDir: proj, SeedPush: seed, Cmd: cmd, Locked: locked,
+			Image: image, RunID: id + suffix, ProjectDir: proj, SeedPush: seed, Cmd: cmd, Locked: locked,
 		})
 		require.NoError(t, err)
 		defer rt.Remove(ctx, cid)
 		code, err := rt.Wait(ctx, cid)
 		require.NoError(t, err)
 		require.NotEqual(t, lockdownFailedExitCode, code, "lock-down failed")
-		if after != nil {
-			after(cid)
-		}
 		return code
 	}
 	// The refusals below mean something only if the files are there.
@@ -231,16 +197,6 @@ func TestLockedContainer_ProjectWriteFails(t *testing.T) {
 	assert.NotEqual(t, 0, run("lock-g2", nil, "touch", "/workspace/.git/new-file"), "new file in .git must fail")
 	assert.NotEqual(t, 0, run("lock-g3", nil, "touch", "/workspace/.git/objects/new-file"), "new git object must fail")
 	assert.NotEqual(t, 0, run("lock-g4", nil, "mv", "/workspace/.git", "/workspace/.git-moved"), "replacing .git must fail")
-
-	writeBack := func(cid string) {
-		sess := &ContainerSession{ContainerID: cid, hostProjectDir: proj, locked: locked}
-		require.NoError(t, copyWritableOut(ctx, rt, sess))
-	}
-	// Cmd is joined into the wrapper's shell script, hence the quotes.
-	assert.Equal(t, 0, run("lock-w3", writeBack, "sh", "-c", "'echo remembered > /workspace/notes.md'"), "notes.md is writable")
-	got, err := os.ReadFile(filepath.Join(proj, "notes.md"))
-	require.NoError(t, err)
-	assert.Equal(t, "remembered\n", string(got), "notes.md is written back to the host")
 }
 
 // fakeDockerLog installs a fake docker that logs argv and reports an egress
@@ -248,7 +204,7 @@ func TestLockedContainer_ProjectWriteFails(t *testing.T) {
 func fakeDockerLog(t *testing.T) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")
-	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in inspect) echo cloche-dra-x;; esac\nexit 0\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1\" in inspect) echo cloche-locked-x;; esac\nexit 0\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
@@ -262,7 +218,7 @@ func TestStop_RemovesSidecarKeepsContainerAndNetwork(t *testing.T) {
 	data, _ := os.ReadFile(log)
 	calls := string(data)
 	assert.Contains(t, calls, "stop main1")
-	assert.Contains(t, calls, "rm -f cloche-dra-x-egress")
+	assert.Contains(t, calls, "rm -f cloche-locked-x-egress")
 	assert.NotContains(t, calls, "rm -f main1")
 	assert.NotContains(t, calls, "network rm")
 }
@@ -272,7 +228,7 @@ func TestRemove_RemovesNetworkAfterSidecarGone(t *testing.T) {
 	log := fakeDockerLog(t)
 	require.NoError(t, (&Runtime{}).Remove(context.Background(), "main1"))
 	data, _ := os.ReadFile(log)
-	assert.Contains(t, string(data), "network rm cloche-dra-x")
+	assert.Contains(t, string(data), "network rm cloche-locked-x")
 	assert.Contains(t, string(data), "rm -f main1")
 }
 
@@ -283,27 +239,27 @@ func TestRemoveEgressNetwork_KeepsContainer(t *testing.T) {
 	(&Runtime{}).RemoveEgressNetwork(context.Background(), "main1")
 	data, _ := os.ReadFile(log)
 	calls := string(data)
-	assert.Contains(t, calls, "rm -f cloche-dra-x-egress")
-	assert.Contains(t, calls, "network disconnect -f cloche-dra-x main1")
-	assert.Contains(t, calls, "network rm cloche-dra-x")
+	assert.Contains(t, calls, "rm -f cloche-locked-x-egress")
+	assert.Contains(t, calls, "network disconnect -f cloche-locked-x main1")
+	assert.Contains(t, calls, "network rm cloche-locked-x")
 	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm"))
 	assert.NotContains(t, calls, "rm -f main1")
 }
 
 // fakeDockerSweep installs a fake docker that logs argv and reports two
-// leftover egress networks: cloche-dra-dead (stopped main container "dead",
-// plus a sidecar) and cloche-dra-live (main container "live" still running),
-// and a stray sidecar cloche-dra-gone-egress whose network is already gone.
+// leftover egress networks: cloche-locked-dead (stopped main container "dead",
+// plus a sidecar) and cloche-locked-live (main container "live" still running),
+// and a stray sidecar cloche-locked-gone-egress whose network is already gone.
 func fakeDockerSweep(t *testing.T) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")
 	script := `#!/bin/sh
 echo "$*" >> ` + log + `
 case "$1 $2 $4" in
-"network ls "*) printf 'cloche-dra-dead\ncloche-dra-live\nbridge\n' ;;
-"ps -a name=cloche-dra-") printf 'cloche-dra-dead-egress\ncloche-dra-live-egress\ncloche-dra-gone-egress\n' ;;
-"ps -a label=cloche.egress-network=cloche-dra-dead") echo "dead exited" ;;
-"ps -a label=cloche.egress-network=cloche-dra-live") echo "live running" ;;
+"network ls "*) printf 'cloche-locked-dead\ncloche-locked-live\nbridge\n' ;;
+"ps -a name=cloche-locked-") printf 'cloche-locked-dead-egress\ncloche-locked-live-egress\ncloche-locked-gone-egress\n' ;;
+"ps -a label=cloche.egress-network=cloche-locked-dead") echo "dead exited" ;;
+"ps -a label=cloche.egress-network=cloche-locked-live") echo "live running" ;;
 esac
 exit 0
 `
@@ -319,44 +275,17 @@ func TestSweepOrphanedEgress(t *testing.T) {
 	log := fakeDockerSweep(t)
 	swept, err := SweepOrphanedEgress(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cloche-dra-dead", "cloche-dra-gone"}, swept)
+	assert.Equal(t, []string{"cloche-locked-dead", "cloche-locked-gone"}, swept)
 
 	data, _ := os.ReadFile(log)
 	calls := string(data)
-	assert.Contains(t, calls, "network disconnect -f cloche-dra-dead dead")
-	assert.Contains(t, calls, "rm -f cloche-dra-dead-egress")
-	assert.Contains(t, calls, "network rm cloche-dra-dead")
-	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm cloche-dra-dead"))
-	assert.Contains(t, calls, "rm -f cloche-dra-gone-egress")
+	assert.Contains(t, calls, "network disconnect -f cloche-locked-dead dead")
+	assert.Contains(t, calls, "rm -f cloche-locked-dead-egress")
+	assert.Contains(t, calls, "network rm cloche-locked-dead")
+	assert.Less(t, strings.Index(calls, "network disconnect"), strings.Index(calls, "network rm cloche-locked-dead"))
+	assert.Contains(t, calls, "rm -f cloche-locked-gone-egress")
 	assert.NotContains(t, calls, "rm -f dead")
-	assert.NotContains(t, calls, "rm -f cloche-dra-live-egress")
-	assert.NotContains(t, calls, "network rm cloche-dra-live")
+	assert.NotContains(t, calls, "rm -f cloche-locked-live-egress")
+	assert.NotContains(t, calls, "network rm cloche-locked-live")
 	assert.NotContains(t, calls, "network rm bridge")
-}
-
-// symlinkCopyRuntime stands in for a container that wrote a symlink where the
-// host expects a regular file: CopyFrom leaves a symlink at dst.
-type symlinkCopyRuntime struct {
-	ports.ContainerRuntime
-	target string
-}
-
-func (r symlinkCopyRuntime) CopyFrom(_ context.Context, _, _, dst string) error {
-	if err := os.Remove(dst); err != nil {
-		return err
-	}
-	return os.Symlink(r.target, dst)
-}
-
-func TestCopyWritableOut_RefusesContainerWrittenSymlink(t *testing.T) {
-	dir := t.TempDir()
-	secret := filepath.Join(dir, "secret")
-	require.NoError(t, os.WriteFile(secret, []byte("host secret"), 0o600))
-	proj := t.TempDir()
-	sess := &ContainerSession{ContainerID: "c", hostProjectDir: proj,
-		locked: &ports.LockedConfig{WritablePaths: []string{"notes.md"}}}
-	err := copyWritableOut(context.Background(), symlinkCopyRuntime{target: secret}, sess)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "refusing notes.md from container")
-	assert.NoFileExists(t, filepath.Join(proj, "notes.md"), "nothing may be published to the host")
 }

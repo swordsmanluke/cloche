@@ -9,13 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/images"
@@ -93,9 +90,6 @@ func validateProject(projectDir, workflowFilter string) []string {
 		errs = append(errs, err.Error())
 	}
 
-	// 1c. DRAs: each needs a charter and a label-style name.
-	errs = append(errs, dra.Validate(projectDir)...)
-
 	// 2. Parse and validate workflow files
 	workflows, parseErrs := parseAllWorkflowFiles(clocheDir)
 	errs = append(errs, parseErrs...)
@@ -149,7 +143,6 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 		return validateLeftoverIgnoreWarnings(projectDir)
 	}
 	includeWarns := append(validateLeftoverIgnoreWarnings(projectDir), validateIncludeWarnings(projectDir)...)
-	includeWarns = append(includeWarns, validateQuestionsConfigWarnings(projectDir)...)
 
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
@@ -167,7 +160,7 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	}
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
 	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
-	return append(warns, validateJudgeWorkflowWarnings(workflows)...)
+	return warns
 }
 
 // validateLeftoverIgnoreWarnings warns about a .clocheignore left at the
@@ -189,36 +182,6 @@ func validateProjectNotes(projectDir string) []string {
 	return imageNotes(loadProjectImages(clocheDir))
 }
 
-// validateQuestionsConfigWarnings warns about a [questions] judge = false
-// setting in .cloche/config.toml: the built-in judge no longer starts, so the
-// setting has no effect. See docs/modules.md, "Migrating from cloche questions".
-func validateQuestionsConfigWarnings(projectDir string) []string {
-	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", "config.toml"))
-	if err != nil {
-		return nil
-	}
-	// The config package no longer knows [questions]; read just this key.
-	var raw struct {
-		Questions struct {
-			Judge *bool `toml:"judge"`
-		} `toml:"questions"`
-	}
-	if _, err := toml.Decode(string(data), &raw); err != nil || raw.Questions.Judge == nil || *raw.Questions.Judge {
-		return nil // unreadable config is reported elsewhere; judge on is the default
-	}
-	return []string{`.cloche/config.toml sets [questions] judge = false, which no longer has an effect; use env.SAGA_JUDGE = "off" on the bind or step instead`}
-}
-
-// validateJudgeWorkflowWarnings warns about a project workflow named "judge":
-// the built-in judge it customised is gone, so nothing runs it.
-func validateJudgeWorkflowWarnings(workflows map[string]*workflowFileInfo) []string {
-	wfi, ok := workflows["judge"]
-	if !ok {
-		return nil
-	}
-	return []string{fmt.Sprintf("%s: workflow \"judge\" is no longer run by cloche; move its prompt into the question module (see docs/modules.md, \"Migrating from cloche questions\")", wfi.file)}
-}
-
 // validateModules runs the module, bind and contract checks.
 func validateModules(projectDir string, workflows map[string]*workflowFileInfo) *module.Report {
 	project := make(map[string]*domain.Workflow, len(workflows))
@@ -226,16 +189,6 @@ func validateModules(projectDir string, workflows map[string]*workflowFileInfo) 
 		project[name] = wfi.workflow
 	}
 	rep := module.Check(projectDir, project, builtin.Lookup)
-	var dras []string
-	ds, err := dra.List(projectDir)
-	if err != nil {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("error: listing DRAs: %v", err))
-	}
-	for _, d := range ds {
-		dras = append(dras, d.Name)
-	}
-	// DRAs ask through the project's "ask" workflow (design §6).
-	rep.Errors = append(rep.Errors, module.CheckDRAAsk(projectDir, project, dras)...)
 	return rep
 }
 
@@ -350,7 +303,11 @@ func validateWorkflow(wfi *workflowFileInfo, clocheDir string) []string {
 		errs = append(errs, fmt.Sprintf("%s: %v", wfi.file, w))
 	}
 
-	// Service blocks: duplicates, missing image, DRA and host workflows.
+	for _, e := range validateContainerKeys(wf) {
+		errs = append(errs, fmt.Sprintf("%s: %s", wfi.file, e))
+	}
+
+	// Service blocks: duplicates, missing image and host workflows.
 	for _, e := range wf.ValidateServices() {
 		errs = append(errs, fmt.Sprintf("%s: %s", wfi.file, e))
 	}
@@ -836,4 +793,19 @@ func componentConfigErrors(cfg *config.Config, projectDir string) []string {
 		}
 	}
 	return out
+}
+
+// removedContainerKeys are container { } keys cloche no longer reads.
+var removedContainerKeys = []string{"profile", "notes", "dra"}
+
+// validateContainerKeys reports the removed container keys a workflow still
+// sets; they would otherwise be stored and silently ignored.
+func validateContainerKeys(wf *domain.Workflow) []string {
+	var errs []string
+	for _, k := range removedContainerKeys {
+		if _, ok := wf.Config["container."+k]; ok {
+			errs = append(errs, fmt.Sprintf("workflow %q: unknown container key %q (removed)", wf.Name, k))
+		}
+	}
+	return errs
 }

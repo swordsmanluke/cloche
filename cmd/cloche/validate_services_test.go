@@ -24,12 +24,12 @@ func TestValidateProject_ServiceBlockValid(t *testing.T) {
 	}
 }
 
-func TestValidateProject_ServiceInDRAWorkflow(t *testing.T) {
+func TestValidateProject_ServiceInLockedWorkflow(t *testing.T) {
 	dir := setupValidProject(t)
 	writeCloche(t, dir, "watcher.cloche", `workflow watcher {
-  container { profile = "dra" }
+  container { locked = true }
   service db { image = "postgres:16" }`+svcValidateSteps)
-	onlyError(t, validateProject(dir, ""), "watcher.cloche:", `workflow "watcher"`, `profile = "dra"`, "may not declare services")
+	onlyError(t, validateProject(dir, ""), "watcher.cloche:", `workflow "watcher"`, `locked = true`, "may not declare services")
 }
 
 func TestValidateProject_ServiceMissingImage(t *testing.T) {

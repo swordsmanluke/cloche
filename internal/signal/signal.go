@@ -25,7 +25,6 @@ const (
 	MaxSourceLen   = 128
 	MaxKeyLen      = 512
 	MaxTitleLen    = 300
-	MaxDomainLen   = 64
 	MaxEvidenceLen = 64 * 1024
 	// MaxBodyBytes bounds a whole request body.
 	MaxBodyBytes = 128 * 1024
@@ -33,7 +32,6 @@ const (
 
 var (
 	sourceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	domainRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // Signal is one feedback event in cloche's signal format.
@@ -43,7 +41,6 @@ type Signal struct {
 	Severity string `json:"severity"`
 	Title    string `json:"title"`
 	Evidence string `json:"evidence,omitempty"`
-	Domain   string `json:"domain,omitempty"`
 }
 
 // ValidateSource checks a signal source name.
@@ -87,9 +84,6 @@ func (s *Signal) Validate() error {
 	}
 	if len(s.Evidence) > MaxEvidenceLen {
 		return fmt.Errorf("evidence must be at most %d bytes", MaxEvidenceLen)
-	}
-	if s.Domain != "" && (len(s.Domain) > MaxDomainLen || !domainRe.MatchString(s.Domain)) {
-		return fmt.Errorf("domain must be 1-%d characters of letters, digits, '.', '_' or '-'", MaxDomainLen)
 	}
 	for name, v := range map[string]string{"key": s.Key, "title": s.Title, "evidence": s.Evidence} {
 		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {

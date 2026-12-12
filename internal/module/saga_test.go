@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/swordsmanluke/cloche/internal/module/qaconformance"
+	"github.com/swordsmanluke/cloche/internal/module/sagatest"
 )
 
 // stubSaga is a fake saga binary for the qa backend module. State lives in
@@ -50,7 +50,7 @@ esac
 `
 
 type sagaBackend struct {
-	qaconformance.Runner
+	sagatest.Runner
 	t   *testing.T
 	dir string
 }
@@ -65,7 +65,7 @@ func newSagaBackend(t *testing.T) *sagaBackend {
 	require.NoError(t, os.Chmod(filepath.Join(bin, "cloche"), 0o755))
 	mod, err := filepath.Abs(filepath.Join("..", "..", ".cloche", "modules", "saga"))
 	require.NoError(t, err)
-	return &sagaBackend{t: t, dir: dir, Runner: qaconformance.Runner{
+	return &sagaBackend{t: t, dir: dir, Runner: sagatest.Runner{
 		ModuleDir:  mod,
 		ProjectDir: filepath.Join(dir, "project"),
 		KVDir:      filepath.Join(dir, "kv"),
@@ -87,7 +87,7 @@ func (b *sagaBackend) Answer(id, who, text string) error {
 }
 
 func TestSagaModulePassesQAConformance(t *testing.T) {
-	qaconformance.Run(t, func(t *testing.T) qaconformance.Backend { return newSagaBackend(t) })
+	sagatest.Run(t, func(t *testing.T) sagatest.Backend { return newSagaBackend(t) })
 }
 
 func TestSagaModule_AskUsesBindProjectAndFileFeature(t *testing.T) {
@@ -130,10 +130,10 @@ func (b *sagaBackend) runDir() string { return filepath.Join(b.ProjectDir, ".clo
 
 func TestSagaModule_QuestionsFileMustBeAPlainFileInTheRunDir(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "q.json")
-	write(t, outside, qaconformance.QuestionsFileBody)
+	write(t, outside, sagatest.QuestionsFileBody)
 	cases := map[string]func(t *testing.T, dir string) string{
 		"relative escape": func(t *testing.T, dir string) string {
-			write(t, filepath.Join(dir, "..", "q.json"), qaconformance.QuestionsFileBody)
+			write(t, filepath.Join(dir, "..", "q.json"), sagatest.QuestionsFileBody)
 			return ".cloche/runs/r1/../q.json"
 		},
 		"symlinked subdirectory": func(t *testing.T, dir string) string {
@@ -213,7 +213,7 @@ func TestSagaModule_FilesShip(t *testing.T) {
 // readRealShape runs read.sh against a saga stub that prints the given JSON
 // verbatim for `saga show`, i.e. the shape real Saga emits (string author,
 // possibly null status), and returns the one entry of the answers file.
-func readRealShape(t *testing.T, showJSON string) (qaconformance.Answer, error) {
+func readRealShape(t *testing.T, showJSON string) (sagatest.Answer, error) {
 	b := newSagaBackend(t)
 	fixture := filepath.Join(b.dir, "show.json")
 	write(t, fixture, showJSON)
@@ -221,7 +221,7 @@ func readRealShape(t *testing.T, showJSON string) (qaconformance.Answer, error) 
 	require.NoError(t, os.Chmod(filepath.Join(b.dir, "bin", "saga"), 0o755))
 	got, err := b.Read([]string{"Q1"})
 	if err != nil {
-		return qaconformance.Answer{}, err
+		return sagatest.Answer{}, err
 	}
 	require.Len(t, got, 1)
 	return got[0], nil
@@ -232,7 +232,7 @@ func TestSagaModule_ReadPrefersHumanOverAgent(t *testing.T) {
 		`{"author":"human","status":null,"text":"human says"},`+
 		`{"author":"agent","status":null,"text":"agent says"}]}`)
 	require.NoError(t, err)
-	assert.Equal(t, qaconformance.Answer{ID: "Q1", Prompt: "p", Selected: []string{}, Text: "human says", Author: "human"}, got)
+	assert.Equal(t, sagatest.Answer{ID: "Q1", Prompt: "p", Selected: []string{}, Text: "human says", Author: "human"}, got)
 }
 
 func TestSagaModule_ReadSkipsDeprecatedAndFailsWithoutAnswers(t *testing.T) {
@@ -348,7 +348,7 @@ func TestSagaModule_BadQuestionFilesPostNothing(t *testing.T) {
 func TestSagaModule_ReuseIsPerTaskAndOnlyAcrossAttempts(t *testing.T) {
 	b := newSagaBackend(t)
 	ask := func(task, attempt string, args ...string) string {
-		ids, out, err := b.askFile(qaconformance.QuestionsFileBody, task, attempt, args...)
+		ids, out, err := b.askFile(sagatest.QuestionsFileBody, task, attempt, args...)
 		require.NoError(t, err, out)
 		return ids
 	}

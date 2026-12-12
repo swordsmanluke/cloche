@@ -267,8 +267,6 @@ type Handler struct {
 	stopRunFn         func(ctx context.Context, taskID string) error
 	signalTokens      *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
 	signalDispatcher  *signal.Dispatcher      // stores signals and runs handle-notification
-	draWaits          DRAWaitService          // DRA wait routes; see WithDRAWaits
-	draSecret         []byte                  // enables /api/dra/... when non-empty; see WithDRAAccess
 	history           *promptrev.HistoryCache // per-file git history cache for the Trends page
 	samples           ports.HistoryStore      // engine and host samples for Trends; nil = none
 	thresholds        TrendsThresholds        // see WithTrendsThresholds
@@ -384,7 +382,6 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/attempts/{id}/logs", h.handleAPIAttemptLogs)
 	h.route("GET /tasks/{taskID}", h.handleLegacyTaskRedirect)
 	h.route("GET /failed-tasks", h.handleLegacyFailedTasksRedirect)
-	h.registerDRARoutes()
 	h.routeHandler("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
 
 	return h, nil

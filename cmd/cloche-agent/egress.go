@@ -17,7 +17,7 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 // runEgress runs the allowlisting egress proxy that fronts a locked-down
-// (DRA) container's network. See internal/adapters/egress.
+// container's network. See internal/adapters/egress.
 //
 //	cloche-agent egress --listen :3128 --allow api.anthropic.com:443 \
 //	    --forward :50051=host.docker.internal:50051

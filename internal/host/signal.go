@@ -13,7 +13,7 @@ import (
 
 // signalKV renders sig as the KV keys a handle-notification workflow reads
 // with `cloche get`: signal_source, signal_key, signal_severity,
-// signal_priority, signal_title, signal_evidence, signal_domain, and
+// signal_priority, signal_title, signal_evidence, and
 // signal_json (the whole object). signal_count starts at 1 and grows as
 // identical signals join the running handler.
 func signalKV(sig signal.Signal, count int) map[string]string {
@@ -25,7 +25,6 @@ func signalKV(sig signal.Signal, count int) map[string]string {
 		"signal_priority": signal.Priority(sig.Severity),
 		"signal_title":    sig.Title,
 		"signal_evidence": sig.Evidence,
-		"signal_domain":   sig.Domain,
 		"signal_json":     string(obj),
 		"signal_count":    strconv.Itoa(count),
 	}

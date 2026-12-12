@@ -307,7 +307,7 @@ func (d *DaemonExecutor) stepBaseSeed(ctx context.Context, scope *stepScope) (st
 		return stepSeed{}, err
 	}
 	pinned := stepSeed{root: d.containerSeed, children: d.containerSeedChildren}
-	if d.containerSeed.SHA == "" || (d.baseBranch == "" && d.seedFromHEAD) {
+	if d.containerSeed.SHA == "" {
 		return pinned, nil
 	}
 

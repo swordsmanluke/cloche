@@ -79,8 +79,6 @@ setup. The registry (`internal/builtin`) holds `intent-scan` (see
 [`docs/intent.md`](intent.md)), its per-repository sub-workflow `intent-scan-repo` (not
 meant to be run on its own), `handle-notification` (the default handler for
 [feedback signals](USAGE.md#handle-notification--receiving-feedback-signals)).
-The built-in `judge` workflow was removed with `cloche questions`; see
-[modules.md](modules.md#migrating-from-cloche-questions).
 The daemon labels automatically dispatched runs of a built-in with a fixed task title,
 e.g. "Incremental intent scan (post-task)" for the post-task `intent-scan`.
 
@@ -759,7 +757,7 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `profile`, `notes`, `dra`. Unknown keys are silently ignored. `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `profile = "dra"` selects the locked-down DRA container (`notes` names its one writable file); `dra = "<name>"` names the DRA a wake-up workflow belongs to. The generated wake-up workflows call the project's `ask` workflow when their agent ends `asked`; see `docs/dras.md`.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `locked = true` locks the container down: the project is read-only and the network is limited to the hosts in `network_allow` (default `api.anthropic.com`) through an egress sidecar; the daemon stays reachable. `network_allow` has no effect without `locked`. A locked workflow may not declare services.
 
 > **Note:** `network_allow` and `memory` are parsed and stored but have no effect at runtime —
 > containers currently run with unrestricted network access and no memory limit.
@@ -905,7 +903,7 @@ All values are quoted strings.
 - The same service name declared twice in one workflow.
 - A `ready_timeout` that is not a positive duration.
 - An unknown key (for example `ports` or `files`), or a key set twice.
-- Any service in a `container { profile = "dra" }` workflow: DRA containers run on the
+- Any service in a `container { locked = true }` workflow: locked containers run on the
   egress sidecar's internal network, which services cannot join.
 - Any service in a host workflow.
 

@@ -3,7 +3,7 @@ package features_test
 // Step definitions for reverted_behaviour_restored.feature (wrapped_cloche-m3c).
 // Starts run through the real Runtime and ContainerPool against the fake docker
 // CLI. The lock-down scenarios reuse the harness of
-// dra_lockdown_symlinks_test.go (real find/chmod, stubbed chown/gosu).
+// lockdown_symlinks_test.go (real find/chmod, stubbed chown/gosu).
 
 import (
 	"context"
@@ -33,7 +33,7 @@ func init() { registerScenarios(initRevertedBehaviourRestoredScenarios) }
 var revertedRestart func() error
 
 const (
-	rbDRA    = "rb-dra"    // a locked run's container name
+	rbLocked    = "rb-locked"    // a locked run's container name
 	rbNormal = "rb-normal" // a normal run's
 	rbBase   = "rb-base:1" // the project image's base
 	rbImage  = "rb-project:latest"
@@ -385,7 +385,7 @@ func (w *revertedWorld) rebuiltBeforeStart() error {
 
 func lockedRunConfig(name string) ports.ContainerConfig {
 	return ports.ContainerConfig{
-		Image: "cloche-dra:latest", RunID: name, WorkflowName: "dra",
+		Image: "cloche-agent:latest", RunID: name, WorkflowName: "locked",
 		Locked: &ports.LockedConfig{AllowHosts: []string{"api.anthropic.com"}},
 	}
 }
@@ -409,7 +409,7 @@ func (w *revertedWorld) startBoth() error {
 		return err
 	}
 	t = time.Now()
-	if _, err := rt.Start(context.Background(), lockedRunConfig(rbDRA)); err != nil {
+	if _, err := rt.Start(context.Background(), lockedRunConfig(rbLocked)); err != nil {
 		return fmt.Errorf("locked start: %w", err)
 	}
 	w.lockedTook = time.Since(t)
@@ -433,7 +433,7 @@ func (w *revertedWorld) lockedWatchedFully() error {
 		if slices.Contains(c, "touch") {
 			released = true
 		}
-		if released && c[0] == "inspect" && slices.Contains(c, rbDRA) {
+		if released && c[0] == "inspect" && slices.Contains(c, rbLocked) {
 			looks++
 		}
 	}
@@ -468,10 +468,10 @@ func (w *revertedWorld) lockedRunWithProject() error {
 	if err != nil {
 		return err
 	}
-	if _, err := w.fake.EnableWorkspace(rbDRA); err != nil {
+	if _, err := w.fake.EnableWorkspace(rbLocked); err != nil {
 		return err
 	}
-	w.cfg = lockedRunConfig(rbDRA)
+	w.cfg = lockedRunConfig(rbLocked)
 	w.cfg.ProjectDir, w.cfg.SeedPush = proj, seed
 	return nil
 }
@@ -499,7 +499,7 @@ func (w *revertedWorld) slowEgress() error {
 }
 
 func rbEgressNames() (network, sidecar string) {
-	return "cloche-dra-" + rbDRA, "cloche-dra-" + rbDRA + "-egress"
+	return "cloche-locked-" + rbLocked, "cloche-locked-" + rbLocked + "-egress"
 }
 
 func (w *revertedWorld) failingEgress() error {
@@ -510,7 +510,7 @@ func (w *revertedWorld) failingEgress() error {
 	return w.fake.FailStart(sidecar)
 }
 
-func (w *revertedWorld) startDRAContainer() error {
+func (w *revertedWorld) startLockedContainer() error {
 	w.started = make(chan error, 1)
 	cfg, done := w.cfg, w.started
 	go func() {
@@ -539,7 +539,7 @@ func (w *revertedWorld) preparationProceeds() error {
 }
 
 func (w *revertedWorld) agentWaitsForEgress() error {
-	created := dockerCall("create", rbDRA)
+	created := dockerCall("create", rbLocked)
 	if i, err := w.callIndex(created); err != nil || i >= 0 {
 		return fmt.Errorf("agent container created before egress was in place (call %d, err %v)", i, err)
 	}
@@ -574,7 +574,7 @@ func (w *revertedWorld) startFailsAgentNeverRuns() error {
 		return fmt.Errorf("start error = %v, want the egress failure", w.err)
 	}
 	for _, verb := range []string{"create", "start"} {
-		if i, err := w.callIndex(dockerCall(verb, rbDRA)); err != nil || i >= 0 {
+		if i, err := w.callIndex(dockerCall(verb, rbLocked)); err != nil || i >= 0 {
 			return fmt.Errorf("docker %s of the agent container ran (call %d, err %v)", verb, i, err)
 		}
 	}
@@ -604,10 +604,10 @@ func initRevertedBehaviourRestoredScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^a locked DRA project with a dangling symlink in a nested folder$`, w.projectWithDanglingLink)
-	ctx.Step(`^the user starts the DRA on that project$`, lockdownRuns)
-	ctx.Step(`^the DRA agent starts$`, func() error { return errors.Join(lockdownSucceeds(), lockdownAgentStarted()) })
-	ctx.Step(`^a locked DRA project with a symlink pointing outside the workspace$`, w.projectWithOutwardLink)
+	ctx.Step(`^a locked project with a dangling symlink in a nested folder$`, w.projectWithDanglingLink)
+	ctx.Step(`^the user starts the locked container on that project$`, lockdownRuns)
+	ctx.Step(`^the locked agent starts$`, func() error { return errors.Join(lockdownSucceeds(), lockdownAgentStarted()) })
+	ctx.Step(`^a locked project with a symlink pointing outside the workspace$`, w.projectWithOutwardLink)
 	ctx.Step(`^the outside target of that symlink keeps its owner and mode$`, w.outsideTargetUntouched)
 
 	ctx.Step(`^a run with support services and a network died with the previous daemon$`, w.orphanedRun)
@@ -624,16 +624,16 @@ func initRevertedBehaviourRestoredScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^another run starts for that project$`, w.startFromImage)
 	ctx.Step(`^the image is rebuilt before the container starts$`, w.rebuiltBeforeStart)
 
-	ctx.Step(`^a normal run and a locked DRA run$`, w.normalAndLockedRun)
+	ctx.Step(`^a normal run and a locked run$`, w.normalAndLockedRun)
 	ctx.Step(`^both containers are started$`, w.startBoth)
 	ctx.Step(`^the normal start is confirmed running without waiting out a settle window$`, w.normalConfirmedQuickly)
 	ctx.Step(`^the locked start is still watched for the full settle window$`, w.lockedWatchedFully)
 
-	ctx.Step(`^a locked DRA run whose egress setup is slow$`, w.slowEgress)
-	ctx.Step(`^the DRA container is started$`, w.startDRAContainer)
+	ctx.Step(`^a locked run whose egress setup is slow$`, w.slowEgress)
+	ctx.Step(`^the locked container is started$`, w.startLockedContainer)
 	ctx.Step(`^the rest of the start preparation proceeds without waiting for egress$`, w.preparationProceeds)
 	ctx.Step(`^the agent does not start until egress is in place$`, w.agentWaitsForEgress)
-	ctx.Step(`^a locked DRA run whose egress setup fails$`, w.failingEgress)
+	ctx.Step(`^a locked run whose egress setup fails$`, w.failingEgress)
 	ctx.Step(`^the start fails and the agent never runs$`, w.startFailsAgentNeverRuns)
 	ctx.Step(`^no egress sidecar or network is left behind$`, w.nothingLeftBehind)
 }

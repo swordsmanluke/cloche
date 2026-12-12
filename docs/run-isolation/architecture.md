@@ -62,7 +62,7 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
   `merge` module lands on.
 - **Default.** With no base branch, `applyDefaultBase` (`repo_seed.go`) moves each selected
   or depended-on repository that has a local `main` to its tip; one without keeps HEAD. The `merge` module
-  applies the same rule when `run_base_branch` is unset. DRA wake-ups keep HEAD.
+  applies the same rule when `run_base_branch` is unset.
 - `docker.SeedWorkspace` (`internal/adapters/docker/seed_push.go`) runs after
   `docker start`: `git init` as the agent user, a host `git push` from a throwaway
   scoped repo (alternates to the live object store, a `shallow` file naming the pushed
@@ -91,7 +91,7 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
 - **Start order.** create, start, running check, seed, then the small copies
   (`.clocheinclude` files, overrides and their manifest, external-module dirs, the
   prompt, auth), each handed to the agent user, and last the ready marker. The start
-  wrapper waits for that marker before it locks a DRA's `/workspace` down or execs
+  wrapper waits for that marker before it locks a locked container's `/workspace` down or execs
   `cloche-agent`, so the agent touches nothing in `/workspace` before its first step.
   The wrapper no longer runs `chown -R agent:agent /workspace`.
 - Resume from a committed image has no project dir: the image holds the workspace, and

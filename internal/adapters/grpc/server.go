@@ -28,7 +28,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
@@ -83,10 +82,6 @@ type ClocheServer struct {
 	runIDs          map[string]string              // run_id -> container_id
 	containerRun    map[string]string              // container_id -> run_id
 	hostCancels     map[string]context.CancelFunc  // run_id -> cancel fn (for host runs)
-	draTrig         draTriggers                    // DRA wake-up triggers (dra_triggers.go)
-	draWaits        draWaitState                   // DRA waits (dra_waits.go)
-	wakeActive      map[string]string              // project+DRA -> run id of its running wake-up (see WakeDRA)
-	draTeardownWait time.Duration                  // bound on a stopped wake-up's teardown holding the DRA; 0 = default (dra_wake.go)
 	attemptCancels  map[string]context.CancelFunc  // attempt_id -> cancel fn (loop-dispatched main runs)
 	daemonStop      daemonStop                     // daemon-wide shutdown signal for host runs (shutdown.go)
 	loops           map[string]*host.Loop          // project_dir -> orchestration loop
@@ -826,13 +821,6 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 
 	// Parse optional step from workflow_name ("workflow:step" format).
 	workflowName, startStep, _ := strings.Cut(req.WorkflowName, ":")
-
-	if workflowName == dra.WakeRequest {
-		return s.runDRAWake(ctx, req)
-	}
-	if workflowName == dra.NotifyRequest {
-		return s.runDRANotify(req)
-	}
 
 	// Resolve the workflow (project-defined, or a built-in if not overridden)
 	// once: used both for host-workflow routing and to tag the run below.
@@ -4448,7 +4436,6 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	}
 	loop.SetOnAttemptComplete(s.TriggerAttentionRefresh)
 	loop.SetOnAttemptFailed(s.signalRepeatFailure)
-	loop.SetOnTaskResult(s.onTaskResult)
 	return loop
 }
 
@@ -4839,8 +4826,7 @@ func (s *ClocheServer) ReleaseTask(ctx context.Context, projectDir string, taskI
 // RunTrackerPhase runs the create-task or update-task tracker phase with the
 // given inputs and returns its outputs (new_task_id, found_task_id, task_found).
 func (s *ClocheServer) RunTrackerPhase(ctx context.Context, projectDir, slot string, inputs map[string]string) (map[string]string, error) {
-	isQA := slot == host.SlotAsk || slot == host.SlotAwaitAnswer || slot == host.SlotReadAnswer
-	if slot != host.SlotCreateTask && slot != host.SlotUpdateTask && !isQA {
+	if slot != host.SlotCreateTask && slot != host.SlotUpdateTask {
 		return nil, fmt.Errorf("unsupported tracker phase %q", slot)
 	}
 	runner := &host.Runner{
@@ -4849,9 +4835,6 @@ func (s *ClocheServer) RunTrackerPhase(ctx context.Context, projectDir, slot str
 		LogBroadcast: s.logBroadcast,
 	}
 	s.useModuleExecutor(runner, projectDir, slot)
-	if isQA {
-		return host.RunQuestionPhase(ctx, runner, projectDir, slot, inputs)
-	}
 	return host.RunTrackerPhase(ctx, runner, projectDir, slot, inputs)
 }
 
@@ -4865,7 +4848,6 @@ func (s *ClocheServer) HandleSignal(ctx context.Context, projectDir string, sig 
 	}
 	s.useModuleExecutor(runner, projectDir, signal.WorkflowName)
 	err := host.RunSignalHandler(ctx, runner, projectDir, sig, run)
-	s.notifySignalDRA(projectDir, sig, err)
 	return err
 }
 

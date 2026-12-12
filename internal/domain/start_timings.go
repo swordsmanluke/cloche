@@ -15,7 +15,7 @@ type StartPhase string
 const (
 	PhaseSnapshot   StartPhase = "snapshot"
 	PhaseFreshness  StartPhase = "freshness"
-	PhaseEgress     StartPhase = "egress" // locked DRA starts only
+	PhaseEgress     StartPhase = "egress" // locked starts only
 	PhaseCreate     StartPhase = "create"
 	PhaseCopy       StartPhase = "copy"
 	PhaseOverrides  StartPhase = "overrides/auth"
@@ -34,7 +34,7 @@ type PhaseTiming struct {
 // StartTimings is the record of one container start: its phases in the order
 // they ran. Observational only.
 type StartTimings struct {
-	Locked bool // true for a locked DRA start
+	Locked bool // true for a locked start
 	Phases []PhaseTiming
 }
 
@@ -101,7 +101,7 @@ func (t *StartTimer) End() {
 	t.mu.Unlock()
 }
 
-// SetLocked marks the start as a locked DRA start.
+// SetLocked marks the start as a locked start.
 func (t *StartTimer) SetLocked(locked bool) {
 	if t == nil {
 		return

@@ -17,7 +17,7 @@ import (
 var completionSubcommands = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
 	"get", "health", "help", "init", "intent", "list", "logs", "loop", "module",
-	"dra", "poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
+	"poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
 	"validate", "version", "workflow",
 }
 
@@ -190,13 +190,6 @@ func staticCompletions(subcommand string, index int, words []string, cur string)
 	case "workflow":
 		// Try reading from local .cloche/
 		candidates = localWorkflowNames()
-
-	case "dra":
-		if index == 2 {
-			candidates = []string{"list"}
-		} else {
-			candidates = []string{"--project"}
-		}
 
 	case "signals":
 		if index == 2 {

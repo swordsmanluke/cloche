@@ -40,7 +40,7 @@ type ContainerSession struct {
 	// started it. Nil for a container started from a committed image.
 	seed *ports.PushSeed
 
-	// locked/hostProjectDir are set for locked-down (DRA) containers so the
+	// locked/hostProjectDir are set for locked-down containers so the
 	// writable paths can be copied back to the host when the attempt ends.
 	locked         *ports.LockedConfig
 	hostProjectDir string
@@ -474,10 +474,8 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	// may not contain an uncommitted Dockerfile). A failed build aborts the
 	// attempt here rather than falling through to Start, whose "image not
 	// found" error would otherwise mask the real build failure.
-	// A locked profile's image (cloche-dra) is built by `make install`, not
-	// from the project Dockerfile; ensuring it would overwrite it. A nil spec
-	// (a committed resume image) is used as-is.
-	if ensurer, ok := p.runtime.(ports.ImageEnsurer); ok && cfg.Locked == nil && cfg.ImageSpec != nil {
+	// A nil spec (a committed resume image) is used as-is.
+	if ensurer, ok := p.runtime.(ports.ImageEnsurer); ok && cfg.ImageSpec != nil {
 		buildDir := cfg.HostProjectDir
 		if buildDir == "" {
 			buildDir = cfg.ProjectDir
@@ -513,9 +511,6 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		delete(p.attempts, attemptID)
 		p.mu.Unlock()
 		p.releaseServices(context.WithoutCancel(ctx), attemptID, entry, false)
-		if cfg.Locked != nil && cfg.Image == DRAImage && strings.Contains(strings.ToLower(err.Error()), "no such image") {
-			return nil, fmt.Errorf("starting container for attempt %s: image %s is missing; build it with `make docker-dra`: %w", attemptID, DRAImage, err)
-		}
 		return nil, fmt.Errorf("starting container for attempt %s: %w", attemptID, err)
 	}
 
@@ -1102,13 +1097,8 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 		if err := p.runtime.Stop(ctx, sess.ContainerID); err != nil {
 			log.Printf("pool: stopping container %s: %v", sess.ContainerID, err)
 		}
-		// A DRA's notes.md is its memory: copy it back out before the
-		// container can be removed. The stopped container needs no egress.
+		// The stopped container needs no egress.
 		if sess.locked != nil {
-			if err := copyWritableOut(ctx, p.runtime, sess); err != nil {
-				log.Printf("pool: copying writable paths out of %s: %v", sess.ContainerID, err)
-				errs = append(errs, err)
-			}
 			p.releaseEgress(context.WithoutCancel(ctx), sess.ContainerID)
 		}
 		// Only remove on success; keep stopped containers for debugging on failure.

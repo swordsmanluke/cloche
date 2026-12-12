@@ -23,14 +23,14 @@ func TestStart_LockedPrepFailureLeavesNoEgressAndNoContainer(t *testing.T) {
 	require.NoError(t, os.WriteFile(bad, []byte("{not json"), 0o644))
 
 	_, err := (&Runtime{}).Start(context.Background(), ports.ContainerConfig{
-		Image: "dra", RunID: "run-1", ProjectDir: proj,
+		Image: "locked", RunID: "run-1", ProjectDir: proj,
 		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"},
 		Locked:   &ports.LockedConfig{},
 	})
 	require.ErrorContains(t, err, "applying .cloche/overrides")
 
-	assert.False(t, fake.HasNetwork("cloche-dra-run-1"))
-	_, sidecar := fake.Container("cloche-dra-run-1-egress")
+	assert.False(t, fake.HasNetwork("cloche-locked-run-1"))
+	_, sidecar := fake.Container("cloche-locked-run-1-egress")
 	assert.False(t, sidecar, "egress sidecar left behind")
 	_, main := fake.Container("run-1")
 	assert.False(t, main, "the agent container must not be created")

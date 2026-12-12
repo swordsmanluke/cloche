@@ -47,8 +47,7 @@ func (s *ClocheServer) withShutdownSignal(ctx context.Context) context.Context {
 // BeginShutdown stops all host-side work so that no host step starts after
 // it returns: it fires the shutdown signal (cancelling every host run's
 // context, including runs dispatched later), calls each registered host-run
-// and loop-run cancel func (DRA wake-ups use theirs to tear down their
-// container), and stops every orchestration loop. It does not wait; see
+// and loop-run cancel func, and stops every orchestration loop. It does not wait; see
 // WaitHostRuns. Safe to call more than once.
 func (s *ClocheServer) BeginShutdown() {
 	s.daemonStop.init()
@@ -66,7 +65,7 @@ func (s *ClocheServer) BeginShutdown() {
 	s.loops = make(map[string]*host.Loop)
 	s.mu.Unlock()
 
-	// Outside s.mu: a cancel func may itself take it (DRA wake teardown).
+	// Outside s.mu: a cancel func may itself take it.
 	for _, cancel := range cancels {
 		cancel()
 	}
@@ -75,8 +74,8 @@ func (s *ClocheServer) BeginShutdown() {
 	}
 }
 
-// WaitHostRuns waits up to timeout for every host run (direct, resumed, DRA
-// wake-up, and loop-dispatched main) to finish and record its end. It
+// WaitHostRuns waits up to timeout for every host run (direct, resumed
+// and loop-dispatched main) to finish and record its end. It
 // returns the IDs still running when it gave up — host run IDs, and
 // "attempt:<id>" for loop runs — or nil once all have finished. A step that
 // ignores cancellation can hold its run past the timeout; the caller exits

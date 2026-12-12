@@ -20,7 +20,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dra"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
@@ -175,12 +174,9 @@ type DaemonExecutor struct {
 	// one; baseMu guards that and basePinned. baseErr is why the branch could
 	// not be read.
 	baseBranch string
-	// seedFromHEAD keeps an executor with no base branch on the captured
-	// HEADs. Only WakeDRA sets it: a wake-up lands no work.
-	seedFromHEAD bool
-	baseErr      error
-	baseMu       sync.Mutex
-	basePinned   bool
+	baseErr    error
+	baseMu     sync.Mutex
+	basePinned bool
 
 	// seedMu makes seedScriptBaseKeys' check-then-write atomic.
 	seedMu sync.Mutex
@@ -204,28 +200,11 @@ type DaemonExecutor struct {
 
 	// closed tracks whether Close() has already been called.
 	closed bool
-
-	// haltDispatch, when set, is the run's own context: once it is done no
-	// further sub-workflow starts. The engine keeps walking fail wires after
-	// a cancel (with a fresh context, so cleanup steps like unclaim run);
-	// for a DRA wake-up the fail wire of "resume" leads to "fresh", a new
-	// agent, which a stopped wake must not launch. Only WakeDRA sets it.
-	haltDispatch context.Context
-
-	// teardownCtx, when set, is the context container cleanup runs with
-	// instead of context.Background(). WakeDRA sets it to one carrying a
-	// docker.WriteBackGate, cancelled (and the gate closed) when a stopped
-	// wake-up's teardown outlives its bounded wait, so the abandoned
-	// teardown cannot copy notes.md over a newer wake-up's.
-	teardownCtx context.Context
 }
 
-// cleanupCtx is the context container cleanup runs with: teardownCtx if set,
-// else context.Background() (the run's own ctx may already be cancelled).
+// cleanupCtx is the context container cleanup runs with: the run's own ctx may
+// already be cancelled, so it is a fresh one.
 func (d *DaemonExecutor) cleanupCtx() context.Context {
-	if d.teardownCtx != nil {
-		return d.teardownCtx
-	}
 	return context.Background()
 }
 
@@ -364,7 +343,7 @@ func (d *DaemonExecutor) pinBaseSeed(ctx context.Context) error {
 	d.baseMu.Lock()
 	defer d.baseMu.Unlock()
 	// No captured seed means the start fails anyway (CLOCHE-A236).
-	if d.basePinned || d.containerSeed.SHA == "" || (d.baseBranch == "" && d.seedFromHEAD) {
+	if d.basePinned || d.containerSeed.SHA == "" {
 		return nil
 	}
 	root, children, err := applyRunBase(d.projectDir, d.baseBranch, attemptRepos(ctx, d.store, d.attemptID), d.containerSeed, d.containerSeedChildren)
@@ -713,7 +692,7 @@ func (d *DaemonExecutor) publishRunBaseBranch(ctx context.Context) error {
 // A value already there is kept. Mixed repositories get no key, as one name
 // cannot cover them.
 func (d *DaemonExecutor) publishDefaultBaseBranch(ctx context.Context) error {
-	if d.seedFromHEAD || d.store == nil || d.taskID == "" {
+	if d.store == nil || d.taskID == "" {
 		return nil
 	}
 	repos, err := selectedRepos(d.projectDir, attemptRepos(ctx, d.store, d.attemptID))
@@ -941,11 +920,6 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	if targetName == "" {
 		return domain.StepResult{}, fmt.Errorf("workflow step %q missing workflow_name config", step.Name)
 	}
-	if d.haltDispatch != nil {
-		if err := d.haltDispatch.Err(); err != nil {
-			return domain.StepResult{}, fmt.Errorf("workflow step %q: run stopped: %w", step.Name, err)
-		}
-	}
 
 	// Resolve the slot through the bind scopes of the call stack carried by
 	// ctx, then push this call's frame so the child run (host or container)
@@ -1066,8 +1040,7 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// the first sub-workflow that uses it. Subsequent sub-workflows reusing
 		// the same container share these same worktrees — each extraction adds
 		// a commit to the shared branch (one per repo).
-		// A DRA never changes code, so a DRA container has nothing to extract.
-		if _, exists := d.worktrees[slot]; !exists && targetWF.Config["container.profile"] != "dra" {
+		if _, exists := d.worktrees[slot]; !exists {
 			if err := d.prepareExtractWorktrees(ctx, slot, targetWF); err != nil {
 				// With nowhere to extract to, the step's fixes would be lost.
 				// Without a seed the container start fails on its own.
@@ -1584,13 +1557,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	if d.pool == nil {
 		return domain.StepResult{}, fmt.Errorf("daemon executor: no container pool configured")
 	}
-	// A stopped wake-up starts no further agent: the engine walks a cancelled
-	// "ask" step's fail wire, which leads to "answered".
-	if d.haltDispatch != nil {
-		if err := d.haltDispatch.Err(); err != nil {
-			return domain.StepResult{}, fmt.Errorf("container step %q: run stopped: %w", step.Name, err)
-		}
-	}
 	if d.attemptID == "" {
 		return domain.StepResult{}, fmt.Errorf("daemon executor: attemptID not set for container step %q", step.Name)
 	}
@@ -1638,7 +1604,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		Cmd:    []string{"cloche-agent"},
 		Prompt: d.prompt,
 	}
-	if err := docker.ApplyProfile(&cfg, wf.Name, wf.Config); err != nil {
+	if err := docker.ApplyLockdown(&cfg, wf.Config); err != nil {
 		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
 	}
 	// The workflow's service blocks start once per attempt (in the pool) on
@@ -1654,14 +1620,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		if d.taskID != "" {
 			cfg.RunLogDir = filepath.Join(d.projectDir, ".cloche", "logs", d.taskID, d.attemptID)
 		}
-	}
-	// A DRA wake-up workflow names its DRA via `container { dra = "<name>" }`;
-	// the runtime then mints the per-run DRA credential for the container.
-	cfg.DRA = wf.Config["container.dra"]
-	if cfg.DRA != "" {
-		// The DRA's Claude Code session files outlive the run, so a later
-		// wake-up can resume the named session.
-		cfg.Volumes = append(cfg.Volumes, dra.VolumeName(d.projectDir, cfg.DRA)+":"+dra.SessionHome)
 	}
 	sel, selErr := d.repoSelectionFor(ctx)
 	if selErr != nil {
@@ -1766,13 +1724,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	sent := *step
 	sent.Config = maps.Clone(step.Config)
 	sent.Config[domain.StepCallPathKey] = strings.Join(engine.CallPath(ctx), domain.CallPathSep)
-	// A DRA's "answered" step is told when its ask brought no answer.
-	if noAnswer, ok := sent.Config[dra.NoAnswerPromptKey]; ok && wf.Builtin && cfg.DRA != "" {
-		delete(sent.Config, dra.NoAnswerPromptKey)
-		if t, _ := engine.GetStepTrigger(ctx); t.PrevResult != "success" {
-			sent.Config["prompt"] = noAnswer
-		}
-	}
 	// A poll step's wait in the container does not count against enclosing
 	// workflow_name steps, as on the host (host.Executor.executePollStep). Its
 	// skip command is script time, so with one the pause waits for the agent

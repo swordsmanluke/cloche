@@ -108,9 +108,9 @@ Everything else — documentation sites, third-party APIs, general internet — 
 excluded unless the task specifically requires it. The agent may be less capable without
 web access, but the security tradeoff is worth it for tasks involving sensitive code.
 
-> **Exception:** the locked-down DRA profile (`container { profile = "dra" }`) *does*
-> enforce its allowlist, through an egress sidecar on a Docker `--internal` network.
-> See [Locked-down DRA containers](#locked-down-dra-containers) below and `docs/dras.md`.
+> **Exception:** a locked container (`container { locked = true }`) *does* enforce its
+> `network_allow` list, through an egress sidecar on a Docker `--internal` network.
+> See [Locked-down containers](#locked-down-containers) below.
 
 ### Docker Network Isolation
 
@@ -214,7 +214,7 @@ ENV DATABASE_URL=postgres://...
 The dashboard's HTTP listener has no authentication of its own: anyone who can reach
 the port can stop, delete and start runs. Bind it to loopback (`http = "127.0.0.1:8080"`)
 unless you trust the network. The exceptions carry their own credential: signals and
-`tasks/create|update` (below) and the DRA API (per wake-up).
+`tasks/create|update` (below).
 
 `POST /api/projects/{name}/signals` requires a per-project bearer token. A signal can create a
 tracker task, and a task spends budget, so anyone who can post one can direct your spend
@@ -264,28 +264,35 @@ This review step is your final safeguard. Automated agents are powerful but not
 infallible — treat their output with the same scrutiny you would give any external
 contribution.
 
-## Locked-down DRA containers
+## Locked-down containers
 
-A DRA (Domain Responsible Agent) is a long-lived agent, the riskiest kind, so its wake-up
-runs under tighter limits than a workflow run (see `docs/dras.md`):
+A workflow that runs a long-lived or less-trusted agent can lock its container down with
+keys in its `container { }` block:
 
-- **Its own image** (`cloche-dra`): `cloche-agent`, `cloche`, `clo`, the model
-  CLI and `git` (for the workspace seed only); it asks questions through the wake-up's
-  [`ask` step](dras.md#asking), which runs the project's `ask` workflow on the host. No
-  compilers, `make`, tracker CLI, push credentials or tracker data.
+```
+container {
+  locked        = true
+  network_allow = ["api.anthropic.com", "github.com"]
+}
+```
+
+`locked = true` puts the container under tighter limits than a normal run:
+
 - **Read-only project.** Everything under `/workspace` is root-owned and not writable by
-  the agent user, except the DRA's own `notes.md` (copied in at start, back out at end).
-  Symlinks are locked as links (the link becomes root-owned); their targets are never
-  followed or touched, so a dangling link does not stop the DRA from starting.
+  the agent user. Symlinks are locked as links (the link becomes root-owned); their targets
+  are never followed or touched, so a dangling link does not stop the agent from starting.
 - **Enforced network allowlist.** The container joins a Docker `--internal` network with
-  no route out. An egress sidecar relays only the model API (HTTPS CONNECT) and the
-  daemon port on the host (TCP forward). No `--privileged`, no extra
-  capabilities, `no-new-privileges`.
+  no route out. An egress sidecar relays only the hosts in `network_allow` (HTTPS CONNECT;
+  default `api.anthropic.com`) and the daemon ports on the host (TCP forward). No
+  `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked`,
+  `network_allow` is documentation only.
 - `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers.
 - **Fails closed.** If any root-side lock-down step fails, the container exits non-zero
   without starting the agent, and the run fails with an error saying the lock-down could
   not be applied (with the container's output). Only the chown of `/home/agent/.claude`
   may fail silently.
+- A locked workflow may not declare services, and nothing it writes under `/workspace`
+  is copied back to the host.
 
 ## Summary
 
@@ -293,7 +300,7 @@ runs under tighter limits than a workflow run (see `docs/dras.md`):
 |------|-----------|
 | Host-side agent has full access | Use container workflows for agent steps; keep host workflows to scripts and dispatch |
 | Unrestricted network in container | Declare `network_allow`; enforce with Docker-level network controls until runtime enforcement lands |
-| Long-lived DRA agent | `container { profile = "dra" }`: own image, read-only project, enforced network allowlist |
+| Long-lived or less-trusted agent | `container { locked = true }`: read-only project, enforced network allowlist |
 | Sensitive files in container | Rely on copy-based isolation; avoid bind mounts; audit overrides |
 | Credentials leaking | Pass via env vars at runtime, not in images or overrides |
 | Prompt injection | Sanitize untrusted inputs in script steps; keep prompt templates explicit |

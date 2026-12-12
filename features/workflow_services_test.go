@@ -30,7 +30,7 @@ import (
 // "Multi-image 4/5: workflow support services").
 //
 // L1 (wrapped_cloche-uhb.1): service block parsing, `cloche validate` errors
-// (incl. DRA rejection), and pool wiring behind the stub service starter.
+// (incl. locked-workflow rejection), and pool wiring behind the stub service starter.
 // L2 (wrapped_cloche-uhb.2): docker/services.go — real network, service start,
 // readiness, log tail on failure, teardown and --keep-container labels,
 // exercised against the fakedocker harness.

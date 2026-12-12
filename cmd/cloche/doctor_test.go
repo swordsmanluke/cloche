@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 )
 
 // TestCheckResult_statusString verifies status label mapping.
@@ -698,33 +696,5 @@ func TestCheckImageGit_RunsTheProbeInTheProjectImage(t *testing.T) {
 	}
 	if !strings.HasSuffix(gotImage, "-cloche-agent:latest") {
 		t.Errorf("probed image %q", gotImage)
-	}
-}
-
-func TestCheckDRAImageGit(t *testing.T) {
-	orig := runImageGitProbe
-	t.Cleanup(func() { runImageGitProbe = orig })
-	var gotImage, out string
-	var runErr error
-	runImageGitProbe = func(_ context.Context, image string) (string, error) {
-		gotImage = image
-		return out, runErr
-	}
-	dr := &doctorRunner{timeout: time.Second}
-
-	// An image built before git was added to it.
-	out, runErr = "sh: 1: git: not found\n", errors.New("exit status 127")
-	r := dr.checkDRAImageGit()
-	if gotImage != docker.DRAImage {
-		t.Errorf("probed image %q, want %q", gotImage, docker.DRAImage)
-	}
-	if r.status != checkFail || !strings.Contains(r.remediation, "make docker-dra") ||
-		!strings.Contains(r.remediation, "git: not found") {
-		t.Errorf("no git: %+v", r)
-	}
-
-	out, runErr = "cone\nsparse-oid\npromisor\n", nil
-	if r := dr.checkDRAImageGit(); r.status != checkOK {
-		t.Errorf("rebuilt image: %+v", r)
 	}
 }

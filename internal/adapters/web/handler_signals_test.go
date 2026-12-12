@@ -82,7 +82,7 @@ func (e *signalEnv) post(t *testing.T, project, auth, body string) *httptest.Res
 	return w
 }
 
-const validSignal = `{"source":"ci-main","key":"main-red","severity":"urgent","title":"main is red","evidence":"FAIL x","domain":"ci"}`
+const validSignal = `{"source":"ci-main","key":"main-red","severity":"urgent","title":"main is red","evidence":"FAIL x"}`
 
 func TestSignals_AcceptedStoredAndHandled(t *testing.T) {
 	e := setupSignals(t)
@@ -101,7 +101,7 @@ func TestSignals_AcceptedStoredAndHandled(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, recs, 1)
 	assert.Equal(t, signal.Signal{Source: "ci-main", Key: "main-red", Severity: "urgent",
-		Title: "main is red", Evidence: "FAIL x", Domain: "ci"}, recs[0].Signal)
+		Title: "main is red", Evidence: "FAIL x"}, recs[0].Signal)
 
 	<-e.started
 	e.mu.Lock()
@@ -170,7 +170,7 @@ func TestSignals_Validation(t *testing.T) {
 		{"bad source chars", `{"source":"a b","key":"k","severity":"low","title":"t"}`, "source must be"},
 		{"title too long", `{"source":"s","key":"k","severity":"low","title":"` + long + `"}`, "title must be at most"},
 		{"multiline title", `{"source":"s","key":"k","severity":"low","title":"a\nb"}`, "single line"},
-		{"bad domain", `{"source":"s","key":"k","severity":"low","title":"t","domain":"a/b"}`, "domain must be"},
+		{"removed domain field", `{"source":"s","key":"k","severity":"low","title":"t","domain":"ci"}`, "unknown field"},
 		{"unknown field", `{"source":"s","key":"k","severity":"low","title":"t","extra":1}`, "unknown field"},
 		{"wrong type", `{"source":1,"key":"k","severity":"low","title":"t"}`, "invalid JSON"},
 		{"trailing data", validSignal + `{}`, "unexpected data"},

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -23,13 +22,6 @@ func init() { registerScenarios(initDockerRuntimeTestsScenarios) }
 // run includes this package, and nested in `go test ./...` it would outlast the
 // package's 10 minute timeout.
 const wholeSuiteEnv = "CLOCHE_TEST_WHOLE_SUITE"
-
-var draContainerTests = []string{
-	"TestDRAImage_HasNoBuildTools",
-	"TestLockedContainer_ProjectWriteFails",
-	"TestDRAWake_ReachesHTTPAPIThroughSidecar",
-	"TestDRAWake_LeavesNoNetworkBehind",
-}
 
 var containerRuntimeTests = []string{
 	"TestDockerRuntime_StartAndStop",
@@ -183,12 +175,6 @@ func initDockerRuntimeTestsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	// Whether the image is current cannot be read off it; a stale one fails the
-	// tests themselves.
-	ctx.Step(`^the image "(cloche-dra:latest)" has been rebuilt from the current source$`, w.imageBuilt)
-	ctx.Step(`^the developer runs the DRA container tests$`, func() error {
-		return w.goTest("^(" + strings.Join(draContainerTests, "|") + ")$")
-	})
 	ctx.Step(`^the developer runs the whole test suite$`, w.wholeSuite)
 	ctx.Step(`^the test run succeeds$`, func() error {
 		if w.suiteErr != nil {
@@ -196,8 +182,8 @@ func initDockerRuntimeTestsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^none of the container runtime or DRA container tests is skipped$`, func() error {
-		for _, name := range slices.Concat(containerRuntimeTests, draContainerTests) {
+	ctx.Step(`^none of the container runtime tests is skipped$`, func() error {
+		for _, name := range containerRuntimeTests {
 			if err := w.reported("PASS", name); err != nil {
 				return err
 			}

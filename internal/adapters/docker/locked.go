@@ -3,14 +3,11 @@ package docker
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/exec"
-	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -19,11 +16,11 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-// Locked-down containers (DRAs, CLOCHE-A118). Three limits on top of a normal
+// Locked-down containers (`container { locked = true }`, CLOCHE-A118). Three limits on top of a normal
 // run, none needing extra capabilities (req-b8f2):
 //
 //   - the project is read-only: everything under /workspace is root-owned and
-//     not writable by the agent user, except the declared WritablePaths;
+//     not writable by the agent user;
 //   - the network is an allowlist: the container joins a Docker --internal
 //     network whose only member besides itself is an egress sidecar
 //     (`cloche-agent egress`), which relays the allowed destinations;
@@ -34,17 +31,19 @@ const (
 	labelEgressNet  = "cloche.egress-network"
 )
 
-// DRAProfile builds the locked profile for a DRA: writable notes.md, network
-// to the model API and the daemon. DRAs ask questions through the daemon
-// (their wake-up's `ask` step), so there is no other egress route. The daemon is
-// forwarded on both its gRPC port (CLOCHE_ADDR) and its HTTP port
-// (CLOCHE_HTTP): `cloche tasks ...` uses the DRA API on the HTTP listener,
-// at the CLOCHE_DRA_URL draEnvArgs points into the sidecar.
-func DRAProfile(notesPath string) *ports.LockedConfig {
-	lc := &ports.LockedConfig{
-		WritablePaths: []string{notesPath},
-		AllowHosts:    []string{"api.anthropic.com"},
+// defaultLockedHosts are reachable from a locked container when the workflow
+// sets no network_allow: the model API.
+var defaultLockedHosts = []string{"api.anthropic.com"}
+
+// lockedConfig builds the lock-down for a workflow's `container { locked =
+// true }` block: allowHosts is its network_allow list (empty = the model API).
+// The daemon is always forwarded, on both its gRPC port (CLOCHE_ADDR) and its
+// HTTP port (CLOCHE_HTTP), since the agent reports to it.
+func lockedConfig(allowHosts []string) *ports.LockedConfig {
+	if len(allowHosts) == 0 {
+		allowHosts = defaultLockedHosts
 	}
+	lc := &ports.LockedConfig{AllowHosts: allowHosts}
 	daemon := os.Getenv("CLOCHE_ADDR")
 	if daemon == "" {
 		daemon = config.DefaultAddr()
@@ -77,24 +76,18 @@ const lockdownFailedExitCode = 97
 
 // lockedWrapperCmd is the root-side setup + privilege drop for a locked
 // container. Project files become root-owned and non-writable; the agent user
-// owns only the writable paths and the run's own state dirs.
+// owns only the run's own state dirs.
 //
 // Symlinks in the project are locked as links, never followed (CLOCHE-A164):
 // `chown -h` changes the link itself, and the mode pass skips links, because
 // GNU chmod dereferences them and fails on a dangling one (Linux has no mode
 // on a symlink; in-tree targets are visited by find on their own).
-func lockedWrapperCmd(containerCmd []string, writable []string) string {
+func lockedWrapperCmd(containerCmd []string) string {
 	var b strings.Builder
 	b.WriteString("find /workspace -path /workspace/.cloche/runs -prune -o -exec chown -h root:root {} +")
 	b.WriteString(" && find /workspace -path /workspace/.cloche/runs -prune -o ! -type l -exec chmod go-w,u-w {} +")
 	b.WriteString(" && mkdir -p /workspace/.cloche/output /workspace/.cloche/runs")
 	b.WriteString(" && chown -R agent:agent /workspace/.cloche/output /workspace/.cloche/runs")
-	for _, w := range writable {
-		p := path.Join("/workspace", w)
-		fmt.Fprintf(&b, " && mkdir -p '%s' && touch '%s' && chown agent:agent '%s' && chmod u+w '%s'", path.Dir(p), p, p, p)
-		// The parent directory stays root-owned: the file can be edited in
-		// place but not replaced, and siblings stay untouchable.
-	}
 	// The .claude dir may not exist; that is the only step allowed to fail.
 	b.WriteString(" && { chown -R agent:agent /home/agent/.claude 2>/dev/null || true; }")
 	// Fail closed: the agent is only exec'd when every lock step succeeded.
@@ -106,14 +99,14 @@ func lockedWrapperCmd(containerCmd []string, writable []string) string {
 }
 
 // LockedWrapperCmd exposes lockedWrapperCmd to the BDD features
-// (features/dra_lockdown_symlinks_test.go), which run it against a temp
+// (features/lockdown_symlinks_test.go), which run it against a temp
 // project with stubbed chown/gosu.
-func LockedWrapperCmd(containerCmd []string, writable []string) string {
-	return lockedWrapperCmd(containerCmd, writable)
+func LockedWrapperCmd(containerCmd []string) string {
+	return lockedWrapperCmd(containerCmd)
 }
 
 func egressNames(containerName string) (network, sidecar string) {
-	return "cloche-dra-" + containerName, "cloche-dra-" + containerName + "-egress"
+	return "cloche-locked-" + containerName, "cloche-locked-" + containerName + "-egress"
 }
 
 // egressCmd builds the sidecar's argv.
@@ -232,108 +225,40 @@ func egressNetworkOf(ctx context.Context, containerID string) string {
 	return out
 }
 
-// DRAImage is the image `make install` builds from docker/cloche-dra.
-const DRAImage = "cloche-dra:latest"
-
-// ApplyProfile applies a workflow's `container { profile = ... }` selection to
-// a container config. Profile "dra" selects the DRA image (unless the
-// workflow names an image) and the locked-down limits; the only writable
-// project path is `container.notes` (default .cloche/dras/<workflow>/notes.md).
-// An empty profile leaves cfg alone; an unknown one is an error rather than a
-// silent fall-back to an unrestricted container.
-func ApplyProfile(cfg *ports.ContainerConfig, workflow string, wfConfig map[string]string) error {
-	switch profile := wfConfig["container.profile"]; profile {
-	case "":
+// ApplyLockdown applies a workflow's `container { locked = true }` selection
+// to a container config: the project is read-only and the network is limited
+// to network_allow through the egress sidecar. Without `locked` cfg is left
+// alone (network_allow is then documentation only). A locked value other than
+// true or false is an error rather than a silent fall-back to an unrestricted
+// container.
+func ApplyLockdown(cfg *ports.ContainerConfig, wfConfig map[string]string) error {
+	switch v := wfConfig["container.locked"]; v {
+	case "", "false":
 		return nil
-	case "dra":
-		notes := wfConfig["container.notes"]
-		if notes == "" {
-			notes = path.Join(".cloche", "dras", workflow, "notes.md")
+	case "true":
+		var hosts []string
+		for _, h := range strings.Split(wfConfig["container.network_allow"], ",") {
+			if h = strings.TrimSpace(h); h != "" && h != "*" {
+				hosts = append(hosts, h)
+			}
 		}
-		clean := path.Clean(notes)
-		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || clean == "." {
-			return fmt.Errorf("container.notes %q must be a file path inside the project", notes)
-		}
-		if strings.ContainsAny(clean, "'\n") {
-			return fmt.Errorf("container.notes %q contains an unsupported character", notes)
-		}
-		if wfConfig["container.image"] == "" {
-			cfg.Image = DRAImage
-		}
-		cfg.Locked = DRAProfile(clean)
+		cfg.Locked = lockedConfig(hosts)
 		return nil
 	default:
-		return fmt.Errorf("unknown container profile %q (known: dra)", profile)
+		return fmt.Errorf("container.locked %q must be true or false", v)
 	}
-}
-
-// copyWritableOut copies each of the session's writable paths from the
-// (stopped) container back to the same project-relative path on the host.
-// A path the agent never wrote comes back as the empty file the wrapper
-// created, which does not clobber existing notes: empty results are skipped.
-// A WriteBackGate carried by ctx (WithWriteBackGate) that is closed stops
-// the copy: nothing more is written to the host.
-func copyWritableOut(ctx context.Context, rt ports.ContainerRuntime, sess *ContainerSession) error {
-	if sess.locked == nil || sess.hostProjectDir == "" {
-		return nil
-	}
-	gate := writeBackGateFrom(ctx)
-	var firstErr error
-	for _, w := range sess.locked.WritablePaths {
-		if gate.isClosed() {
-			return ErrWriteBackClosed
-		}
-		dst := filepath.Join(sess.hostProjectDir, filepath.FromSlash(w))
-		tmp, err := os.CreateTemp("", "cloche-writable-*")
-		if err != nil {
-			return err
-		}
-		tmp.Close()
-		defer os.Remove(tmp.Name())
-		if err := rt.CopyFrom(ctx, sess.ContainerID, "/workspace/"+w, tmp.Name()); err != nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("copying %s out: %w", w, err)
-			}
-			continue
-		}
-		// The container wrote this file: only a regular, non-symlink file is
-		// read (req-a308). A symlink there could point at any host file.
-		if err := requireRegularFile(tmp.Name()); err != nil {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("refusing %s from container: %w", w, err)
-			}
-			continue
-		}
-		data, err := os.ReadFile(tmp.Name())
-		if err != nil || len(data) == 0 {
-			continue
-		}
-		err = gate.do(func() error {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(dst, data, 0o644)
-		})
-		if errors.Is(err, ErrWriteBackClosed) {
-			return err
-		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
 }
 
 // SweepOrphanedEgress removes the egress sidecars and networks that wakes
 // interrupted by a daemon restart left behind: the pool that would have torn
 // them down died with the old daemon, and each leaked network brings docker
-// closer to running out of address pools. A cloche-dra-* network (or a
+// closer to running out of address pools. A cloche-locked-* network (or a
 // sidecar whose network is gone) is removed unless a main container on it is
 // still running. Stopped main containers are kept for debugging but
 // disconnected first, as RemoveEgressNetwork does. It returns the networks
 // swept; err reports only a failure to list docker's networks or containers.
 func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
-	const prefix = "cloche-dra-"
+	const prefix = "cloche-locked-"
 	candidates := map[string]bool{}
 	out, err := dockerRun(ctx, "network", "ls", "--filter", "name="+prefix, "--format", "{{.Name}}")
 	if err != nil {
@@ -387,17 +312,4 @@ func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(swept)
 	return swept, nil
-}
-
-// requireRegularFile fails unless p is a regular file and not a symlink
-// (the Go equivalent of `[ -f p ] && [ ! -L p ]`).
-func requireRegularFile(p string) error {
-	fi, err := os.Lstat(p)
-	if err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() { // Lstat: a symlink is not regular
-		return fmt.Errorf("%s is not a regular file", p)
-	}
-	return nil
 }

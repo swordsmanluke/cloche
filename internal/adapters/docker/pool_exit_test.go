@@ -146,7 +146,7 @@ func TestContainerExitMidStepFailsPendingStep(t *testing.T) {
 	assert.Equal(t, "fail", awaitResult(t, executeAsync(sess), time.Second).Result)
 }
 
-// The watcher outlives the SessionFor call's context: a DRA session spans
+// The watcher outlives the SessionFor call's context: a long-lived session spans
 // steps, each with its own context.
 func TestContainerExitDetectedAfterSessionForContextEnds(t *testing.T) {
 	rt := newCrashRuntime("")

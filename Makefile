@@ -1,4 +1,4 @@
-.PHONY: build test lint clean proto docker-base docker-build docker-dra install
+.PHONY: build test lint clean proto docker-base docker-build install
 
 PREFIX ?= $(HOME)/.local
 VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo "dev")
@@ -37,12 +37,6 @@ docker-build: docker-base
 	@# create an empty placeholder so the COPY always has a source.
 	@mkdir -p .cloche/credentials
 	docker build -t cloche-agent:latest -f .cloche/Dockerfile .
-	@$(MAKE) --no-print-directory docker-dra
-
-# Locked-down image for DRAs (docs/dras.md).
-docker-dra:
-	docker build -f docker/cloche-dra/Dockerfile \
-		-t cloche-dra:latest -t cloche-dra:$(VERSION) .
 
 install-sh: build docker-build
 	@# Install binaries

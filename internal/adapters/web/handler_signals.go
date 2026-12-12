@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/signal"
 )
@@ -99,4 +100,15 @@ func (h *Handler) handleAPISignals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONStatus(w, http.StatusAccepted, map[string]any{"id": res.ID, "coalesced": res.Coalesced})
+}
+
+// bearerToken is the token of an "Authorization: Bearer <token>" header, or ""
+// when the request carries none.
+func bearerToken(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return ""
+	}
+	return strings.TrimPrefix(auth, prefix)
 }
