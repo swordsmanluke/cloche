@@ -19,8 +19,6 @@ plugins) reaches an agent: inside a workflow an agent is driven by its step prom
 (plus `--model` and any flags in `agent_args`).
 
 1. On the host, run `claude setup-token` and copy the token it prints (it is shown once).
-   Each project gets its own token this way: generate a new one rather than copying a
-   `claude.env` from another project, so that rotating one does not break the other.
 2. Create `.cloche/credentials/claude.env` holding that token on one line, readable
    only by you:
 
@@ -29,8 +27,7 @@ plugins) reaches an agent: inside a workflow an agent is driven by its step prom
    ( umask 077; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' 'sk-ant-oat01-...' > .cloche/credentials/claude.env )
    ```
 
-   The file is a live credential. Keep it out of git (add `.cloche/credentials/` to
-   `.gitignore` if it is not there already) and never paste it into a prompt or a log.
+   The file is a live credential: keep `.cloche/credentials/` gitignored.
 
 3. Bake it into the image. The image must export the variable to `claude` even though
    agent steps run through `docker exec` (no login shell, no profile files), so install
@@ -50,9 +47,7 @@ plugins) reaches an agent: inside a workflow an agent is driven by its step prom
    Place it after the `npm install -g @anthropic-ai/claude-code` line. Nothing does
    this step for you: the `.cloche/setup-credentials.sh` helper in Cloche's own
    repository sets up only the git identity, SSH key and `gh` token, and ignores
-   `claude.env`. If your Dockerfile already copies `.cloche/credentials/` to a staging
-   directory for such a helper, read `claude.env` from there instead of adding a second
-   `COPY`, and delete the staging directory in the same `RUN`.
+   `claude.env`.
 
 Rotate the token by editing `claude.env` and rebuilding the image. `cloche doctor`
 checks that the file exists, holds a token and is not readable by others.
