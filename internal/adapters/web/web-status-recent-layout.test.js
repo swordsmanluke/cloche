@@ -75,7 +75,7 @@ async function open(width) {
 }
 
 for (const width of [375, 600, 1024, 1440]) {
-    test(`Recent has no page overflow at ${width}px and scrolls inside its panel when narrow`, async () => {
+    test(`Recent has no page overflow at ${width}px and scrolls inside its panel between 720px and 900px`, async () => {
         const page = await open(width);
         const m = await page.evaluate(() => {
             const panel = document.querySelector('.rd-recent .panel');
@@ -84,7 +84,9 @@ for (const width of [375, 600, 1024, 1440]) {
         });
         assert.ok(m.rows >= 12, 'rows are rendered');
         assert.equal(m.doc, m.win, 'page overflows sideways');
-        if (width < 900) assert.ok(m.scroll > m.box, 'the table scrolls inside the panel');
+        // Phones (<= 720px) stack each row; wider than 900px the table fits.
+        if (width <= 720) assert.ok(m.scroll <= m.box, 'the stacked table does not scroll sideways');
+        else if (width < 900) assert.ok(m.scroll > m.box, 'the table scrolls inside the panel');
         await page.close();
     });
 }

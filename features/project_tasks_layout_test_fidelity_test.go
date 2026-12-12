@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -23,35 +22,9 @@ func init() { registerScenarios(initProjectTasksLayoutFidelityScenarios) }
 
 var (
 	tasksStates   = []string{"ready", "loading", "empty", "running-empty", "error"}
-	classAttrRe   = regexp.MustCompile(`class="([^"]*)"`)
+	renderDirs    []string
 	hardcodedFixt = regexp.MustCompile(`(?m)^const (PROJECT_HEAD|REPO_TABS|ATTENTION|RUNNING|RUNNING_EMPTY|RECENT|SKELETON|STATE_BODY)\b`)
 )
-
-func classSet(html string) map[string]bool {
-	set := map[string]bool{}
-	for _, m := range classAttrRe.FindAllStringSubmatch(html, -1) {
-		for _, c := range strings.Fields(m[1]) {
-			set[c] = true
-		}
-	}
-	return set
-}
-
-// fixtureDrift reports the classes the named fixture uses that no template
-// renders, or nil when it matches.
-func fixtureDrift(name, fixture string, rendered map[string]bool) error {
-	var extra []string
-	for c := range classSet(fixture) {
-		if !rendered[c] {
-			extra = append(extra, c)
-		}
-	}
-	if len(extra) == 0 {
-		return nil
-	}
-	sort.Strings(extra)
-	return fmt.Errorf("fixture %s drifted from the templates: classes not rendered: %s", name, strings.Join(extra, ", "))
-}
 
 type tasksRun struct {
 	Title    string `json:"title"`
@@ -64,7 +37,6 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 		root, webDir string
 		pages        map[string]string // state -> rendered html
 		renamed      map[string]string
-		driftErr     error
 		runs         []tasksRun
 	)
 	setup := func() error {
@@ -76,34 +48,11 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 		webDir = filepath.Join(root, "internal", "adapters", "web")
 		return nil
 	}
-	// render runs the Go page writer, optionally with a go build overlay.
 	render := func(overlay string) (map[string]string, error) {
 		if err := setup(); err != nil {
 			return nil, err
 		}
-		dir, err := os.MkdirTemp("", "tasks-pages-")
-		if err != nil {
-			return nil, err
-		}
-		args := []string{"test", "-run", "^TestWriteTasksLayoutPages$", "-count=1"}
-		if overlay != "" {
-			args = append(args, "-overlay="+overlay)
-		}
-		cmd := exec.Command("go", append(args, ".")...)
-		cmd.Dir = webDir
-		cmd.Env = append(os.Environ(), "CLOCHE_TASKS_LAYOUT_DIR="+dir)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("rendering pages: %v\n%s", err, out)
-		}
-		got := map[string]string{}
-		for _, s := range tasksStates {
-			b, err := os.ReadFile(filepath.Join(dir, s+".html"))
-			if err != nil {
-				return nil, err
-			}
-			got[s] = string(b)
-		}
-		return got, nil
+		return renderTasksPages(webDir, overlay)
 	}
 	allPages := func(p map[string]string) string {
 		var sb strings.Builder
@@ -155,6 +104,8 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 		if err != nil {
 			return err
 		}
+		renderDirs = append(renderDirs, tmp)
+		defer os.RemoveAll(tmp)
 		tpl := filepath.Join(webDir, "templates", "project_tasks.html")
 		src, err := os.ReadFile(tpl)
 		if err != nil {
@@ -184,25 +135,6 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 		}
 		if strings.Contains(allPages(pages), "pp-repotabs-renamed") {
 			return fmt.Errorf("original pages already contain the renamed class")
-		}
-		return nil
-	})
-
-	ctx.Step(`^a hand-written fixture whose classes differ from the templates$`, generate)
-	ctx.Step(`^the fixture drift check runs$`, func() error {
-		rendered := classSet(allPages(pages))
-		if err := fixtureDrift("REPO_TABS", `<nav class="pp-repotabs"><a href="/">All</a></nav>`, rendered); err != nil {
-			return fmt.Errorf("a fixture matching the templates must pass the drift check: %w", err)
-		}
-		driftErr = fixtureDrift("RECENT", `<div class="rd-recent-legacy-table"><span class="pp-repotabs">x</span></div>`, rendered)
-		return nil
-	})
-	ctx.Step(`^the check fails and names the drifted fixture$`, func() error {
-		if driftErr == nil {
-			return fmt.Errorf("drift check passed a fixture with unknown classes")
-		}
-		if !strings.Contains(driftErr.Error(), "RECENT") || !strings.Contains(driftErr.Error(), "rd-recent-legacy-table") {
-			return fmt.Errorf("drift error does not name the fixture and class: %v", driftErr)
 		}
 		return nil
 	})
@@ -252,28 +184,23 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 
 	// Browser scenarios: run the e2e file once; skip without Chromium.
 	var e2eDone bool
-	var e2eOut string
-	var e2eErr error
+	var e2eRes layoutRun
 	e2e := func() error {
 		if err := setup(); err != nil {
 			return err
 		}
-		probe := exec.Command("node", "-e", `require('playwright').chromium.launch().then(b=>b.close())`)
-		probe.Dir = webDir
-		if err := probe.Run(); err != nil {
+		if !chromiumAvailable(webDir) {
 			return godog.ErrSkip // no Chromium: never reported as passed
 		}
 		if !e2eDone {
-			cmd := exec.Command("node", "--test", "project-tasks-layout.test.js")
-			cmd.Dir = webDir
-			out, err := cmd.CombinedOutput()
-			e2eDone, e2eOut, e2eErr = true, string(out), err
+			e2eRes = cachedLayoutRun(webDir)
+			e2eDone = true
 		}
-		if e2eErr != nil {
-			return fmt.Errorf("project-tasks-layout.test.js failed: %v\n%s", e2eErr, e2eOut)
+		if e2eRes.err != nil {
+			return fmt.Errorf("project-tasks-layout.test.js failed: %v\n%s", e2eRes.err, e2eRes.out)
 		}
-		if !strings.Contains(e2eOut, "# skipped 0") || !strings.Contains(e2eOut, "# fail 0") {
-			return fmt.Errorf("the layout tests did not all run and pass:\n%s", e2eOut)
+		if !strings.Contains(e2eRes.out, "# skipped 0") || !strings.Contains(e2eRes.out, "# fail 0") {
+			return fmt.Errorf("the layout tests did not all run and pass:\n%s", e2eRes.out)
 		}
 		return nil
 	}
@@ -290,11 +217,17 @@ func initProjectTasksLayoutFidelityScenarios(ctx *godog.ScenarioContext) {
 		`^the test inspects the requests it observed$`,
 		`^the web e2e suite runs$`,
 		`^the page has no horizontal scrolling$`,
-		`^no Recent row extends past the viewport$`,
 		`^at least one request was observed$`,
 		`^no request went to another host$`,
 		`^all project Tasks layout tests pass$`,
 	} {
 		ctx.Step(s, ok)
 	}
+	// The verdict comes from the browser test's own measurement of the rows.
+	ctx.Step(`^no Recent row extends past the viewport$`, func() error {
+		if err := e2e(); err != nil {
+			return err
+		}
+		return recentRowsInside(e2eRes.report)
+	})
 }

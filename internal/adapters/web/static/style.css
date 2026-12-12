@@ -609,6 +609,18 @@ h2 {
 .rd .rd-recent-foot:has(> [hidden]) { display: none; }
 .rd .rd-recent-foot .btn { min-height: 44px; }
 
+/* On phones each Recent row stacks: task, workflow and outcome on their own
+   lines, then the four numbers in one line. The column header is hidden and
+   the table never scrolls sideways. */
+@media (max-width: 720px) {
+    .rd .rd-recent-table { --recent-min: 0; }
+    .rd .rd-recent-colhead { display: none; }
+    .rd .rd-recent-row { --cols: repeat(4, minmax(0, 1fr)); --row-min: 0; row-gap: 4px; align-items: start; }
+    .rd .rd-recent-row > * { min-width: 0; overflow-wrap: anywhere; }
+    .rd .rd-recent-row > :nth-child(-n+3) { grid-column: 1 / -1; }
+    .rd .rd-recent-row .num { text-align: left; }
+}
+
 /* ---------- Task page ---------- */
 .rd .task-page { display: flex; flex-direction: column; gap: 20px; }
 .rd .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--mu); font-size: 13px; }

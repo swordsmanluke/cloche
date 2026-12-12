@@ -7,9 +7,15 @@
 // with the real stylesheet and fonts from a route-mocked backend (nothing
 // leaves localhost). Recent has long-title, long-workflow and failed rows.
 //
+// At 375px in the ready and running-empty states every Recent row stays inside
+// the viewport and the Recent table does not scroll sideways.
+//
 // Needs `npx playwright install chromium`. Without the playwright package or a
 // Chromium it SKIPS instead of failing, so `node --test` works in the dev
-// container. Not part of `npm test`; run with `npm run test:e2e`.
+// container. With a Chromium, a failure to render the pages FAILS the run.
+// Test hooks (used by features/): CLOCHE_TASKS_LAYOUT_GO replaces the go
+// command, CLOCHE_RECENT_FORCE_OVERFLOW=1 widens one Recent row, and
+// CLOCHE_RECENT_REPORT=<file> receives the Recent measurements as JSON. Not part of `npm test`; run with `npm run test:e2e`.
 'use strict';
 
 const test = require('node:test');
@@ -34,11 +40,11 @@ const WIDTHS = [375, 1440];
 
 // The pages are rendered by the real handler and templates: the Go test
 // TestWriteTasksLayoutPages writes <state>.html into PAGES_DIR, so a template
-// change reaches this test. Skipped (like a missing Chromium) without `go`.
+// change reaches this test. Removed when the run ends.
 const PAGES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tasks-layout-'));
 let pagesError = '';
 try {
-    execFileSync('go', ['test', '-run', '^TestWriteTasksLayoutPages$', '-count=1', '.'], {
+    execFileSync(process.env.CLOCHE_TASKS_LAYOUT_GO || 'go', ['test', '-run', '^TestWriteTasksLayoutPages$', '-count=1', '.'], {
         cwd: __dirname, env: { ...process.env, CLOCHE_TASKS_LAYOUT_DIR: PAGES_DIR }, stdio: 'pipe',
     });
 } catch (e) {
@@ -82,19 +88,35 @@ test.before(async () => {
         launchError = 'no Chromium available (npx playwright install chromium): ' + String(e.message).split('\n')[0];
     }
 });
-test.after(async () => { if (browser) await browser.close(); });
 
-// Skips, rather than fails, when there is no browser to render in.
+// Measurements of the Recent rows, written to CLOCHE_RECENT_REPORT at the end.
+const recentReport = {};
+const removePages = () => fs.rmSync(PAGES_DIR, { recursive: true, force: true });
+test.after(async () => {
+    if (browser) await browser.close();
+    removePages();
+    if (process.env.CLOCHE_RECENT_REPORT) {
+        fs.writeFileSync(process.env.CLOCHE_RECENT_REPORT, JSON.stringify({ pagesDir: PAGES_DIR, pagesError, recent: recentReport }));
+    }
+});
+process.on('exit', removePages);
+
+// Skips only when there is no browser to render in. With a browser, a page
+// generation error fails the test.
 const needBrowser = (t) => {
-    const why = skipReason || pagesError || launchError;
-    if (why) t.skip(why);
-    return !why;
+    const why = skipReason || launchError;
+    if (why) { t.skip(why); return false; }
+    assert.ok(!pagesError, pagesError);
+    return true;
 };
 
 async function open(state, width) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
     await mock(page, state);
     await page.goto('http://localhost/cloche');
+    if (process.env.CLOCHE_RECENT_FORCE_OVERFLOW === '1') {
+        await page.addStyleTag({ content: '.rd .rd-recent-row { min-width: 600px !important; }' });
+    }
     if (state === 'ready' || state === 'running-empty') await page.waitForSelector('#recent-rows .rd-recent-row');
     await page.evaluate(() => document.fonts.ready);
     return page;
@@ -114,6 +136,35 @@ for (const state of STATES) {
             await page.close();
         });
     }
+}
+
+// Every Recent row's right edge is inside the window and the Recent table does
+// not scroll sideways. Returns the failures, naming the row.
+async function measureRecent(page) {
+    return page.evaluate(() => {
+        const table = document.querySelector('.rd-recent-table');
+        const rows = [...document.querySelectorAll('.rd-recent-row')].map((r) => ({
+            name: r.dataset.id || r.textContent.trim().replace(/\s+/g, ' ').slice(0, 30),
+            title: (r.querySelector('.rd-recent-title') || {}).textContent || '',
+            workflow: ((r.querySelectorAll('[role=cell]')[1]) || {}).textContent || '',
+            right: r.getBoundingClientRect().right,
+        }));
+        return { inner: window.innerWidth, rows, tableScroll: table.scrollWidth, tableClient: table.clientWidth };
+    });
+}
+
+for (const state of ['ready', 'running-empty']) {
+    test(`Tasks tab "${state}" keeps every Recent row inside the viewport at 375px`, async (t) => {
+        if (!needBrowser(t)) return;
+        const page = await open(state, 375);
+        const m = await measureRecent(page);
+        recentReport[state] = m;
+        await page.close();
+        assert.ok(m.rows.length > 0, 'no Recent row was measured');
+        const outside = m.rows.filter((r) => r.right > m.inner).map((r) => `Recent row ${r.name} right edge ${r.right} > innerWidth ${m.inner}`);
+        assert.deepEqual(outside, [], 'Recent rows extend past the viewport');
+        assert.ok(m.tableScroll <= m.tableClient, `Recent table scrollWidth ${m.tableScroll} > clientWidth ${m.tableClient}`);
+    });
 }
 
 for (const state of STATES) {

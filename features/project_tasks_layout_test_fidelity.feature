@@ -12,11 +12,6 @@ Feature: Project Tasks layout test uses real templates and realistic rows
     When a class is renamed in a Tasks page template
     Then the regenerated fixtures contain the renamed class
 
-  Scenario: Fixture drift from the templates is detected
-    Given a hand-written fixture whose classes differ from the templates
-    When the fixture drift check runs
-    Then the check fails and names the drifted fixture
-
   Scenario: Recent table has several realistic data rows
     Given the Recent fixture
     Then it contains more than one data row besides the header

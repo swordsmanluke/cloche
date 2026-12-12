@@ -237,7 +237,9 @@ child container runs. Tests can override the source with `WithStatusRuns`.
 (Status item 4). Columns: Task (title, then mono `id · project`), Workflow, Outcome (pill and
 note such as "on the retry" or "at develop > test"), Attempts, Duration, Tokens, Finished; the
 last four are right-aligned mono. The table scrolls inside its `.panel` (its `--recent-min`
-is 900px), so the page never overflows from 375px to 1440px.
+is 900px), so the page never overflows from 375px to 1440px. At 720px and below each row
+stacks instead: task, workflow and outcome on their own lines, then the four numbers in one
+line; the column header is hidden and the table does not scroll sideways.
 
 - The header line reads "N finished since your last visit at HH:MM · M failed". The server
   counts every finished run after the last visit (the page sends it as `since`), so the count
