@@ -101,3 +101,51 @@ Title, pill "Sample data" (while data is not real), pickers Project, Workflow, a
 - **Tokens per passed task, by agent**: two lines with legend "claude · 86k now", "codex · 73k now", y axis 0 to 120k. Pick a pair that also differs in lightness.
 - **Engine capacity** ("Is the engine or the work the bottleneck?"): cards Slots busy daily average "4.2 of 5, at the limit 61% of the time"; Queue depth daily peak "3, average 0.8"; Wait for a slot median "2m 10s, longest 14m". Each has a 90px chart, a dotted threshold line, and a one-line note.
 - **Host** ("The dotted line is the alert threshold."): cards Disk used 91% (alert at 90%), CPU daily average 34% (peak 96%), Memory used 61% (alert at 90%), Load daily average 2.4 (peak 7.8).
+
+## Run page: Logs tab (wrapped_cloche-xd6h)
+
+Scope note: this task adds a section here and changes the Run page's lower section only: the **Steps** block gains a tab switcher (Steps | Logs). The rest of the Run page, and every other page's section, are unchanged. Layout questions Q407 and Q408 are answered and applied below; nothing is open.
+
+Findings: `GET /api/attempts/{id}/logs?end=&limit=` already returns paginated lines for an attempt (host run plus child runs) as `{lines, total, start, end}`, default tail `defaultLogTail`, each line `{timestamp, type: status|script|llm, content, step_name}`; `GET /api/attempts/{id}/stream` is the live SSE feed. Step names are inferred from `step_started` / `step_completed` status lines. So no new data source is needed. Mockups: `mockups/logs-sidebar-left-bg.html`, `logs-sidebar-right-bg.html`, `logs-colour-bar.html`, `logs-colour-tag.html`.
+
+### Tabs
+- The lower section has a tab row **Steps | Logs** (`role="tablist"`, current tab bold with the 2px accent underline, like the nav). Each tab has its own URL: `.../runs/{run}` (Steps) and `.../runs/{run}?tab=logs` (Logs); Back works between them. The "Logs" link on every task view (wrapped_cloche-3cg5) targets `?tab=logs`. A `#step=<path>` fragment opens Logs scrolled to that step.
+- Step detail's existing Input / Output / System log toggles stay on the Steps tab; Logs is the whole-attempt view.
+
+### Logs tab layout (CLOCHE-Q407, CLOCHE-Q408)
+Mockup: `mockups/logs-combined.html` (the four earlier option mockups are superseded and can be dropped).
+- Header line: line count ("1,284 lines"), toggles [Follow tail] (`aria-pressed`) and [Errors only] (jumps/filters to failed lines), [Copy link].
+- **Log well** (bg token, mono 12px/1.6): rows are timestamp (64px, `<time>`), source tag (96px column), text. System lines (type `status`/engine) and step output (`script`, `llm`) are interleaved by timestamp. Failed lines use the bad colour as on Step output.
+- **Source distinction: three cues combined (Q408).**
+  1. *Left bar* (3px): coloured by source: grey `text-3` for system, one hue per step name for step output (for example implement, test, fix each get their own), so a run of dev / test / system lines reads at a glance. Step hues come from a fixed palette of 6 that avoids the ok and bad colours (violet `#8e7cf0`, teal `#2fd0a0`, accent `#e0a458`, info `#5aa9ff`, pink, sand) assigned in order of the step's first appearance and reused modulo 6. The sidebar item carries the same bar colour.
+  2. *Background*: the same `bg` for every step's output; a subtle grey (`raised` `#1b2320`) for system lines only.
+  3. *Source tag*: small bordered tag per line, `system` or the step's own short name (`test`, not `develop > test`). Names over 12 characters are truncated with an ellipsis (full name in `title` and a visually hidden label). Tag text is the source, so meaning is never colour alone.
+  The selected-row accent bar in the sidebar is drawn inset so it does not hide the step hue. Hues sit on `bg` and `raised`; tag text meets 4.5:1.
+- **Step sidebar, on the left, 220px (Q407).** Lists the attempt's step history in order (child steps indented 20px, "fix · try 1 of 2" names), each with its hue bar, result pill and duration. Items are buttons named by step; clicking scrolls the log to that step's first line and marks it selected. While scrolling, the step containing the top line is highlighted. Below 900px the sidebar stacks above the log as a collapsed disclosure "Jump to step".
+- Step-start rows: a divider row "develop > test · started 09:19:15" at each step's first line, which is the jump target.
+
+### Loading and pagination
+- Initial load fetches the last 100 lines (`limit=100`) and starts at the bottom.
+- Scrolling up near the top (within ~300px) fetches the previous 100 (`end=<start of loaded>`), prepended without moving the viewport; a "Loading earlier lines" row shows meanwhile; at line 0 the row reads "Start of log".
+- Jumping to a step older than the loaded range loads the range from that step's first line to the loaded start (may take several pages); the sidebar item shows a spinner and the viewport lands on the step divider. Needs the step's start index: dev task adds `step_starts` (name, index) to the logs response.
+- Skeleton: 12 grey rows while the first page loads.
+
+### Running attempts (wrapped_cloche-nq31, -3cg5, -t6et)
+- Opens in follow mode: the tail is pinned and new lines from the SSE stream append, interleaved by time. Scrolling up by hand turns Follow off and shows a pill "N new lines ↓" at the bottom of the well; clicking it, or [Follow tail], resumes. Sidebar gets new steps live, current step has the info pill "running".
+- Output blank on running attempts (nq31) is the same bug class: the Logs tab must show live step output from the stream, not only archived `full.log`; the dev slice covers it.
+- Stop control (t6et) belongs to the page actions in the header, not the tab; its confirm dialog names the attempt. When the attempt ends, the stream closes, Follow turns off, and a final row "Attempt failed at develop > test · 09:20:03" appears.
+- Stream drops: banner "Live updates paused" with [Reconnect]; lines are refetched from the last seen index with no duplicates.
+
+### States
+- Empty (attempt just queued/no lines yet): "No log lines yet" and "Lines appear here once the attempt starts." For a finished attempt with no log: "No log was kept for this attempt" with [Open Steps].
+- Error: "Could not load the log" with [Try again]. Partial error on a page fetch: inline row with [Retry] in place of the loading row.
+- Filter with no matches ([Errors only]): "No failed lines".
+
+### Accessibility
+- Tabs use `role="tablist"`/`tab`/`tabpanel` with arrow-key navigation; toggles use `aria-pressed`; controls at least 44px.
+- Log well is `role="log"` with `aria-live="off"` (a screen-reader flood otherwise); the "N new lines" pill is a button and announces its count politely. Timestamps in `<time>`. Well is keyboard-focusable and scrolls with arrow/PageUp/PageDown; sidebar items are real buttons with `aria-current`.
+- Source is in text (the `engine` prefix or a visually hidden "system" label), never only colour. Contrast: all text on `#1b2320` meets 4.5:1 with `text-2`/`text`.
+- No page-level horizontal overflow 375 to 1440px; long lines wrap (`white-space: pre-wrap`, `overflow-wrap: anywhere`).
+
+### Doc changes by the dev slices
+`docs/web-dashboard.md`: Run page section (tabs, `?tab=logs`), the logs API (`step_starts`), live behaviour. Do not edit it in this ticket.
