@@ -1669,7 +1669,7 @@ func (h *Handler) handleAPIAttemptLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		lines = nil
 	}
-	lines = mergeLiveLines(lines, h.liveAttemptLines(runs))
+	lines = h.mergeAttemptLive(lines, hostRun, runs)
 	if lines == nil {
 		lines = []logstream.LogLine{}
 	}
@@ -1788,54 +1788,77 @@ func stepStarts(lines []logstream.LogLine) []stepStart {
 	return out
 }
 
-// mergeLiveLines appends to the archived lines the live (broadcast) lines of
-// steps that the archive has not caught up with. Per step, the archive's
-// lines come first and only live lines beyond that count are added, so a
-// step whose output has been archived is never listed twice.
+// mergeLiveLines appends to the archived lines the live (broadcast) lines
+// that the archive does not hold yet. Live lines are matched to archive lines
+// in order, by type and content, never by step name or count: the archive is
+// the full log while the live window may be trimmed from the front by the
+// broadcaster's history cap, may carry lines with no step (or an inferred
+// step differing from the archive's), and may hold a step's earlier
+// execution next to its re-run. A live line is already archived when an equal
+// archived line sits at or after the position of the last matched one.
 func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
-	have := map[string]int{}
-	for _, l := range archived {
-		have[l.StepName]++
+	type key struct{ typ, content string }
+	pos := make(map[key][]int, len(archived))
+	for i, l := range archived {
+		k := key{l.Type, l.Content}
+		pos[k] = append(pos[k], i)
 	}
-	seen := map[string]int{}
+	next := 0 // archived[:next] are matched or behind a matched line
 	merged := archived
 	for _, l := range live {
-		seen[l.StepName]++
-		if seen[l.StepName] > have[l.StepName] {
-			merged = append(merged, l)
+		idx := pos[key{l.Type, l.Content}]
+		j := sort.SearchInts(idx, next)
+		if j < len(idx) {
+			next = idx[j] + 1
+			continue
 		}
+		merged = append(merged, l)
 	}
 	return merged
 }
 
-// liveAttemptLines returns the visible lines still held by the broadcaster
-// for the attempt's active runs, with step names inferred per run.
-func (h *Handler) liveAttemptLines(runs []*domain.Run) []logstream.LogLine {
-	if h.logBroadcast == nil {
+// liveRunLines returns the visible lines still held by the broadcaster for
+// one active run, with step names inferred.
+func (h *Handler) liveRunLines(runID string) []logstream.LogLine {
+	if h.logBroadcast == nil || !h.logBroadcast.IsActive(runID) {
 		return nil
 	}
 	var out []logstream.LogLine
-	for _, rr := range runs {
-		if !h.logBroadcast.IsActive(rr.ID) {
-			continue
+	current := ""
+	for _, l := range h.logBroadcast.GetHistory(runID) {
+		if l.StepName == "" {
+			l = inferStepName(l, &current)
+		} else if l.Type == "status" {
+			current = l.StepName
+			if strings.HasPrefix(l.Content, "step_completed: ") {
+				current = ""
+			}
 		}
-		current := ""
-		for _, l := range h.logBroadcast.GetHistory(rr.ID) {
-			if l.StepName == "" {
-				l = inferStepName(l, &current)
-			} else if l.Type == "status" {
-				current = l.StepName
-				if strings.HasPrefix(l.Content, "step_completed: ") {
-					current = ""
-				}
-			}
-			l = parseLLMLogLine(l)
-			if l.Type != "" {
-				out = append(out, l)
-			}
+		l = parseLLMLogLine(l)
+		if l.Type != "" {
+			out = append(out, l)
 		}
 	}
 	return out
+}
+
+// mergeAttemptLive adds the live lines of an attempt's runs to the archived
+// host log. Only the host run's lines can be in the archive, so only they are
+// deduplicated against it; every other run's live lines are appended whole,
+// run after run in run-ID order so the order is stable across fetches.
+func (h *Handler) mergeAttemptLive(archived []logstream.LogLine, hostRun *domain.Run, runs []*domain.Run) []logstream.LogLine {
+	merged := mergeLiveLines(archived, h.liveRunLines(hostRun.ID))
+	var others []*domain.Run
+	for _, rr := range runs {
+		if rr.ID != hostRun.ID {
+			others = append(others, rr)
+		}
+	}
+	sort.Slice(others, func(i, j int) bool { return others[i].ID < others[j].ID })
+	for _, rr := range others {
+		merged = append(merged, h.liveRunLines(rr.ID)...)
+	}
+	return merged
 }
 
 // streamFullLog reads the archived full.log file and sends its entries as SSE events.

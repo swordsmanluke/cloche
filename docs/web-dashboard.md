@@ -250,8 +250,12 @@ the CLI (`cloche health`, `cloche tasks`, etc.):
   The logs response is `{lines, total, start, end, step_starts}`; `step_starts` is a list of
   `{name, index}` giving the index of each started step's first line in the whole log, so it
   stays valid when `limit`/`end` page the lines. Output of still-running steps is included
-  (merged from the live broadcaster; a step's lines are never listed twice once archived).
-  `from=<index>` returns only lines at or after that index.
+  (merged from the live broadcaster). Live lines are matched to archived lines in order by type
+  and content, not by step name, so archived lines are never listed twice, a trimmed live window
+  doesn't drop newer lines, and a re-run of a step shows both executions. Child runs' live lines
+  are appended after the host's, run after run in run-ID order, so ordering is stable across fetches.
+  `from=<index>` returns only lines at or after that index (overriding `limit`; `end` still caps),
+  and an index past the total returns no lines.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
   workflow structure and step content.
 - `DELETE /api/runs/{id}/container` — deletes the retained container of one run.
