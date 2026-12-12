@@ -51,7 +51,8 @@ if [ -n "$record" ]; then
   fi
 fi
 
-out="$("$SAGA_BIN" ask -p "$project" -f "$feature" --file "$batch" --json)" || {
+# Doc and attach paths are relative to the project, so saga runs from there.
+out="$(cd -- "$CLOCHE_PROJECT_DIR" && "$SAGA_BIN" ask -p "$project" -f "$feature" --file "$batch" --json)" || {
   echo "error: saga ask failed" >&2
   exit 1
 }

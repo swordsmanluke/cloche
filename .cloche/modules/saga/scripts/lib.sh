@@ -105,9 +105,15 @@ validate_question_file() {
         (.description | want("string"; "\($where) description")),
         (.recommended | want("boolean"; "\($where) recommended"))
       end;
+    def strings($what):
+      if . == null then empty
+      elif type != "array" or any(.[]; type != "string") then "\($what) must be a list of strings"
+      else empty end;
     def question($where):
       if type != "object" then "\($where) is missing a prompt"
-      else only(["prompt", "detail", "options"]; "\($where): "),
+      else only(["prompt", "detail", "options", "docs", "attach"]; "\($where): "),
+        (.docs | strings("\($where) docs")),
+        (.attach | want("string"; "\($where) attach")),
         (if .prompt | blank then "\($where) is missing a prompt" else empty end),
         (.detail | want("string"; "\($where) detail")),
         (.options | want("array"; "\($where) options")),
@@ -115,7 +121,8 @@ validate_question_file() {
       end;
     def problems:
       if type != "object" then "not a JSON object"
-      else only(["title", "context", "questions", "backend"]; ""),
+      else only(["title", "context", "questions", "backend", "docs"]; ""),
+        (.docs | strings("docs")),
         (if .title | blank then "missing title" else empty end),
         (.context | want("string"; "context")),
         (.backend | want("object"; "backend")),
@@ -125,6 +132,38 @@ validate_question_file() {
       end;
     first(problems)' "$1")" || { echo "error: cannot check the question file" >&2; return 1; }
   [ -z "$problem" ] || { echo "error: question file: $problem" >&2; return 1; }
+  validate_question_paths "$1"
+}
+
+# validate_question_paths <file> — every "docs" and "attach" path in the (already
+# type-checked) question file is relative to the project, stays inside it, and
+# names a regular file, not a symlink or anything else a container could plant.
+# Needs CLOCHE_PROJECT_DIR.
+validate_question_paths() {
+  local paths path root dir
+  paths="$(jq -r '[(.docs // [])[], (.questions[] | (.docs // [])[], (.attach // empty))] | .[] | @json' "$1")" || return 1
+  [ -n "$paths" ] || return 0
+  [ -n "${CLOCHE_PROJECT_DIR:-}" ] || { echo "error: CLOCHE_PROJECT_DIR must be set" >&2; return 1; }
+  root="$(cd -P -- "$CLOCHE_PROJECT_DIR" && pwd -P)" || return 1
+  while IFS= read -r path; do
+    path="$(printf '%s' "$path" | jq -r .)"
+    case "/$path/" in
+      //*|*/../*|*/./*|*//*) echo "error: question file: paths must be relative to the project and stay inside it: $path" >&2; return 1 ;;
+    esac
+    [ -n "$path" ] || { echo "error: question file: empty doc or attach path" >&2; return 1; }
+    if [ ! -e "$root/$path" ] && [ ! -L "$root/$path" ]; then
+      echo "error: question file: file not found in the project: $path" >&2; return 1
+    fi
+    if [ ! -f "$root/$path" ] || [ -L "$root/$path" ]; then
+      echo "error: question file: $path must be a regular file (not a symlink)" >&2; return 1
+    fi
+    # A symlinked directory on the way could still lead out of the project.
+    dir="$(cd -P -- "$(dirname -- "$root/$path")" 2>/dev/null && pwd -P)" || dir=""
+    case "$dir/" in
+      "$root"/*) ;;
+      *) echo "error: question file: $path must be a regular file inside the project (no symlinks)" >&2; return 1 ;;
+    esac
+  done <<<"$paths"
 }
 
 sha256() {

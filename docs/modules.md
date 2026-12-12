@@ -321,11 +321,13 @@ step ask {
 | `await-answer` | `question_ids` | `questions_open` | **Non-blocking.** `question_ids` is one id per line; `questions_open` lists those with no answer (empty when all are answered). |
 | `read-answer` | `question_ids` | `answers_path` | Writes the same answers file as `ask`. **Ends `fail` when any id is unanswered.** |
 
-- **Question file:** JSON `{title, context, questions: [{prompt, detail, options}], backend}`
+- **Question file:** JSON `{title, context, docs, questions: [{prompt, detail, options, docs, attach}], backend}`
   (`backend` is opaque to cloche), directly inside the calling run's `temp_file_dir`. One
   question is created per entry; `question_ids` is one id per line, in order. A backend
   refuses a bad file before posting anything: it needs a `title`, at least one question, a
-  `prompt` in each, a `label` on every option, and no other keys.
+  `prompt` in each, a `label` on every option, and no other keys. The saga module also accepts `docs`
+  (list of strings, on the batch or a question) and `attach` (one string, on a question):
+  existing regular files (no symlinks), as paths relative to the project.
 - **Answers file:** `answers-<first id>.json` in `temp_file_dir`, a list in id order of
   `{id, prompt, selected, other, text, author}`. `selected` lists the chosen option labels
   (`[]` when unused), `other` and `text` are `""` when unused, and `author` is the

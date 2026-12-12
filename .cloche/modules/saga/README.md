@@ -40,7 +40,7 @@ the directory to force a new post.
 
 ## The question file
 
-JSON `{title, context, questions: [{prompt, detail, options}], backend}`. It needs a title,
+JSON `{title, context, docs, questions: [{prompt, detail, options, docs, attach}], backend}`. It needs a title,
 at least one question, a prompt in each and a label on every option (`description` and
 `recommended` are optional), with no other keys; anything else fails the ask before
 anything is posted. It is posted as one
@@ -53,6 +53,13 @@ dir=$(clo get temp_file_dir)
 # write $dir/questions.json
 clo set questions_file "$dir/questions.json"
 ```
+
+`docs` (on the batch and on a question) and `attach` (on a question) link documents and
+attach a file, as `saga ask` batch files do. `docs` is a list of strings and `attach` is
+one string. Each is a path relative to the project (no absolute path, no `..`), and the
+file must exist and be a regular file, not a symlink. A bad one fails the ask before
+anything is posted. They are passed through to `saga ask`, which runs from the project
+directory. Both are optional.
 
 ## The answers file
 
