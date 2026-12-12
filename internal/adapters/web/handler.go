@@ -1879,6 +1879,12 @@ func stepStarts(lines []logstream.LogLine) []stepStart {
 // execution next to its re-run. A live line is already archived when an equal
 // archived line sits at or after the position of the last matched one.
 func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
+	return append(archived, unarchivedLiveLines(archived, live)...)
+}
+
+// unarchivedLiveLines returns the live lines the archive does not hold yet
+// (see mergeLiveLines for the matching rules), leaving archived untouched.
+func unarchivedLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
 	type key struct{ typ, content string }
 	pos := make(map[key][]int, len(archived))
 	for i, l := range archived {
@@ -1886,7 +1892,7 @@ func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
 		pos[k] = append(pos[k], i)
 	}
 	next := 0 // archived[:next] are matched or behind a matched line
-	merged := archived
+	var fresh []logstream.LogLine
 	for _, l := range live {
 		idx := pos[key{l.Type, l.Content}]
 		j := sort.SearchInts(idx, next)
@@ -1894,9 +1900,9 @@ func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
 			next = idx[j] + 1
 			continue
 		}
-		merged = append(merged, l)
+		fresh = append(fresh, l)
 	}
-	return merged
+	return fresh
 }
 
 // liveRunLines returns the visible lines still held by the broadcaster for
@@ -1925,11 +1931,12 @@ func (h *Handler) liveRunLines(runID string) []logstream.LogLine {
 }
 
 // mergeAttemptLive adds the live lines of an attempt's runs to the archived
-// host log. Only the host run's lines can be in the archive, so only they are
-// deduplicated against it; every other run's live lines are appended whole,
-// run after run in run-ID order so the order is stable across fetches.
+// log. All runs of an attempt share one full.log, so any run's live lines may
+// already be in the archive: each run's live lines are deduplicated against
+// the archive as read (not against each other's additions), then appended
+// host first, then the other runs in run-ID order so the order is stable
+// across fetches and from=<index> stays valid as lines move into the archive.
 func (h *Handler) mergeAttemptLive(archived []logstream.LogLine, hostRun *domain.Run, runs []*domain.Run) []logstream.LogLine {
-	merged := mergeLiveLines(archived, h.liveRunLines(hostRun.ID))
 	var others []*domain.Run
 	for _, rr := range runs {
 		if rr.ID != hostRun.ID {
@@ -1937,8 +1944,9 @@ func (h *Handler) mergeAttemptLive(archived []logstream.LogLine, hostRun *domain
 		}
 	}
 	sort.Slice(others, func(i, j int) bool { return others[i].ID < others[j].ID })
+	merged := append(archived, unarchivedLiveLines(archived, h.liveRunLines(hostRun.ID))...)
 	for _, rr := range others {
-		merged = append(merged, h.liveRunLines(rr.ID)...)
+		merged = append(merged, unarchivedLiveLines(archived, h.liveRunLines(rr.ID))...)
 	}
 	return merged
 }

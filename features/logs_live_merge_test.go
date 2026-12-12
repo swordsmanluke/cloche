@@ -48,6 +48,7 @@ type lmWorld struct {
 	first    logsResp
 	repeated []logsResp
 	status   int
+	step     string
 }
 
 func (w *lmWorld) setup() error {

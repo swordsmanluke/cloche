@@ -63,3 +63,11 @@ func TestMergeLiveLines_EmptyStepNameLinesAreNotCounted(t *testing.T) {
 func TestMergeLiveLines_NoArchiveKeepsAllLive(t *testing.T) {
 	assert.Equal(t, []string{"a", "a"}, contents(mergeLiveLines(nil, []logstream.LogLine{ll("a"), ll("a")})))
 }
+
+func TestUnarchivedLiveLines_DoesNotMutateArchive(t *testing.T) {
+	archived := make([]logstream.LogLine, 1, 8)
+	archived[0] = ll("a")
+	got := unarchivedLiveLines(archived, []logstream.LogLine{ll("a"), ll("b")})
+	assert.Equal(t, []string{"b"}, contents(got))
+	assert.Len(t, archived, 1)
+}

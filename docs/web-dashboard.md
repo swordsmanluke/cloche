@@ -261,8 +261,10 @@ the CLI (`cloche health`, `cloche tasks`, etc.):
   stays valid when `limit`/`end` page the lines. Output of still-running steps is included
   (merged from the live broadcaster). Live lines are matched to archived lines in order by type
   and content, not by step name, so archived lines are never listed twice, a trimmed live window
-  doesn't drop newer lines, and a re-run of a step shows both executions. Child runs' live lines
-  are appended after the host's, run after run in run-ID order, so ordering is stable across fetches.
+  doesn't drop newer lines, and a re-run of a step shows both executions. All runs of an
+  attempt share one `full.log`, so every run's live lines (host and child) are deduplicated against
+  the archive; only unarchived ones are appended, host first, then child runs in run-ID order, so
+  ordering and `from=<index>` stay stable as lines move from live to archive.
   `from=<index>` returns only lines at or after that index (overriding `limit`; `end` still caps),
   and an index past the total returns no lines.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
