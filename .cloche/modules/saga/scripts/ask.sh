@@ -51,8 +51,20 @@ if [ -n "$record" ]; then
   fi
 fi
 
-# Doc and attach paths are relative to the project, so saga runs from there.
-out="$(cd -- "$CLOCHE_PROJECT_DIR" && "$SAGA_BIN" ask -p "$project" -f "$feature" --file "$batch" --json)" || {
+# Doc and attach paths are relative to the project, so a batch with any runs
+# saga from there; otherwise saga keeps the directory the step started in. A
+# relative SAGA_BIN (one with a slash) is resolved against the start directory
+# first, so the cd cannot change what it names.
+saga_bin="$SAGA_BIN"
+case "$saga_bin" in
+  /*) ;;
+  */*) saga_bin="$PWD/$saga_bin" ;;
+esac
+run_dir="$PWD"
+if jq -e '[.docs, (.questions[]? | .docs, .attach)] | any(. != null)' "$batch" >/dev/null; then
+  run_dir="$CLOCHE_PROJECT_DIR"
+fi
+out="$(cd -- "$run_dir" && "$saga_bin" ask -p "$project" -f "$feature" --file "$batch" --json)" || {
   echo "error: saga ask failed" >&2
   exit 1
 }

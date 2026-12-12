@@ -59,7 +59,8 @@ attach a file, as `saga ask` batch files do. `docs` is a list of strings and `at
 one string. Each is a path relative to the project (no absolute path, no `..`), and the
 file must exist and be a regular file, not a symlink. A bad one fails the ask before
 anything is posted. They are passed through to `saga ask`, which runs from the project
-directory. Both are optional.
+directory when the batch has any `docs` or `attach`, and otherwise from the directory the
+step started in. Both are optional.
 
 ## The answers file
 
