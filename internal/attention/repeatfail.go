@@ -40,7 +40,7 @@ func TaskFailureStreak(runs []*domain.Run, taskID string) FailureStreak {
 		}
 		if fs.Count == 0 {
 			fs.LatestRunID = r.ID
-			fs.FailedStep = failedStep(r, parentMap[r.ID])
+			fs.FailedStep = failedStep(r, parentMap)
 			fs.Error = r.ErrorMessage
 		}
 		fs.Count++
@@ -48,13 +48,34 @@ func TaskFailureStreak(runs []*domain.Run, taskID string) FailureStreak {
 	return fs
 }
 
-// failedStep returns the last failing step of the newest failed child run,
-// falling back to the host run's own last failing step.
-func failedStep(host *domain.Run, children []*domain.Run) string {
-	sorted := append([]*domain.Run(nil), children...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].StartedAt.After(sorted[j].StartedAt) })
-	for _, c := range sorted {
-		if c.State == domain.RunStateFailed {
+// failedStep returns the last failing step of the deepest failed descendant
+// run (newest first within a depth), falling back to the host run's own last
+// failing step.
+func failedStep(host *domain.Run, parentMap map[string][]*domain.Run) string {
+	var levels [][]*domain.Run
+	seen := map[string]bool{host.ID: true}
+	current := []*domain.Run{host}
+	for len(current) > 0 {
+		var next []*domain.Run
+		for _, r := range current {
+			for _, c := range parentMap[r.ID] {
+				if !seen[c.ID] {
+					seen[c.ID] = true
+					next = append(next, c)
+				}
+			}
+		}
+		if len(next) > 0 {
+			sort.SliceStable(next, func(i, j int) bool { return next[i].StartedAt.After(next[j].StartedAt) })
+			levels = append(levels, next)
+		}
+		current = next
+	}
+	for d := len(levels) - 1; d >= 0; d-- {
+		for _, c := range levels[d] {
+			if c.State != domain.RunStateFailed {
+				continue
+			}
 			if s := lastFailingStep(c); s != "" {
 				return s
 			}

@@ -855,7 +855,8 @@ repeat-failure threshold (`[attention] repeat_failure_threshold`, default 3 — 
 `handle-notification` then creates that task (or comments on the open one with the same
 key). A single failed run is not a signal, and only the attempt that reaches the threshold
 signals, so further failures don't repeat it. The failed step is the deepest failing step of
-the latest attempt (a child workflow's step if one failed, else the host step).
+the latest attempt: the last failing step of the deepest failed descendant run (newest
+first at the same depth), else the host's own failing step.
 
 **`check-main` (timer workflow).** A host workflow in `.cloche/host.cloche` that runs the
 full suite against `main`'s HEAD in a container (`check-main-suite`) on a timer, and on red

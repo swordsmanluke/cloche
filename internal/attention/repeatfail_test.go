@@ -47,3 +47,28 @@ func TestTaskFailureStreak(t *testing.T) {
 		State: domain.RunStateSucceeded, StartedAt: t0.Add(3 * time.Minute)}
 	assert.Equal(t, 0, TaskFailureStreak(append(runs, ok), "T-1").Count)
 }
+
+func TestTaskFailureStreakNestedAndFallback(t *testing.T) {
+	t0 := time.Now().Add(-time.Hour)
+	// host -> develop (no failing step of its own) -> grandchild fails at publish.
+	runs := failedAttempt("n1", "T-3", t0, "develop", "")
+	runs = append(runs,
+		&domain.Run{ID: "n1-c", TaskID: "T-3", ParentRunID: "n1", WorkflowName: "develop",
+			State: domain.RunStateFailed, StartedAt: t0},
+		&domain.Run{ID: "n1-g", TaskID: "T-3", ParentRunID: "n1-c", WorkflowName: "publish",
+			State: domain.RunStateFailed, StartedAt: t0,
+			StepExecutions: []*domain.StepExecution{{StepName: "build", Result: "success"}, {StepName: "publish", Result: "fail"}}})
+	st := TaskFailureStreak(runs, "T-3")
+	assert.Equal(t, 1, st.Count)
+	assert.Equal(t, "publish", st.FailedStep)
+
+	// No descendant records a failing step: fall back to the host's own step.
+	runs = failedAttempt("n2", "T-4", t0, "develop", "")
+	runs = append(runs, &domain.Run{ID: "n2-c", TaskID: "T-4", ParentRunID: "n2", WorkflowName: "develop",
+		State: domain.RunStateFailed, StartedAt: t0})
+	assert.Equal(t, "develop", TaskFailureStreak(runs, "T-4").FailedStep)
+
+	// Nothing failing anywhere: empty.
+	bare := &domain.Run{ID: "n3", TaskID: "T-5", IsHost: true, WorkflowName: "main", State: domain.RunStateFailed, StartedAt: t0}
+	assert.Equal(t, "", TaskFailureStreak([]*domain.Run{bare}, "T-5").FailedStep)
+}
