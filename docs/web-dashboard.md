@@ -109,6 +109,18 @@ show no sub-tabs. A segment after the project is read as a repository only when 
 one of the project's configured repository names; any other segment is taken as a task id
 and redirects to `/{project}/tasks/{id}`.
 
+### Task page: Stop
+
+The Task page (`/{project}/tasks/{task}`) header has a **Stop** button while the task has an
+active attempt (pending, running or parked). It asks for confirmation, then sends
+`POST /api/runs/{id}/stop` for that attempt's run: the same endpoint as **Cancel** in the Tasks
+table, so both have the same effect. The daemon's `StopRun` first marks the task's runs and the
+attempt **cancelled**, then stops the containers and cancels the run contexts. Order matters:
+stopping a container fails the workflow step, and the failure path (such as releasing the
+claim) must already see the attempt as cancelled. A failed request is shown in the banner
+under the header and the attempt is left as it was. A cancelled task stays stopped; it is not
+put back in the queue.
+
 Which repository a task appears under is decided by `internal/domain.ResolveRunRepositories`
 (see the `[[repositories]]` reference in [USAGE.md](USAGE.md#repositories-1)): a task can
 appear under more than one repository, and **All** shows the union. A task attributed to no

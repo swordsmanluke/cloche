@@ -150,13 +150,14 @@ func (h *Handler) buildTaskPage(ctx context.Context, dir, slug, taskID string) (
 	} else {
 		data.CompareNote = "Compare needs at least two attempts."
 	}
-	data.Actions = h.taskActions(entry, workflow, len(topLevel) > 0)
+	data.Actions = h.taskActions(entry, workflow, topLevel)
 	return data, true
 }
 
 // taskActions are the header buttons. A button the daemon cannot serve right
 // now is disabled with the reason.
-func (h *Handler) taskActions(entry *TaskEntry, workflow string, hasRuns bool) []taskAction {
+func (h *Handler) taskActions(entry *TaskEntry, workflow string, topLevel []*domain.Run) []taskAction {
+	hasRuns := len(topLevel) > 0
 	acts := []taskAction{
 		{Label: "Run once", Key: "run-once"},
 		{Label: "Release claim", Key: "release", Confirm: "Release the claim on this task? Cloche will stop working on it and the tracker will list it as open."},
@@ -165,17 +166,37 @@ func (h *Handler) taskActions(entry *TaskEntry, workflow string, hasRuns bool) [
 	if hasRuns {
 		acts[0].Workflow = workflow
 	}
+	// Stop is offered only while an attempt is active. It posts to the same
+	// run stop endpoint as Cancel in the Tasks table.
+	for i := len(topLevel) - 1; i >= 0; i-- {
+		switch topLevel[i].State {
+		case domain.RunStatePending, domain.RunStateRunning, domain.RunStateParked:
+			acts = append([]taskAction{{Label: "Stop", Key: "stop",
+				Confirm: "Stop the running attempt for this task?",
+				StopURL: "/api/runs/" + url.PathEscape(topLevel[i].ID) + "/stop"}}, acts...)
+		default:
+			continue
+		}
+		break
+	}
 	if h.taskProvider == nil {
 		for i := range acts {
+			if acts[i].StopURL != "" {
+				continue
+			}
 			acts[i].Note = "The daemon's task provider is not connected, so actions are unavailable."
 		}
 		return acts
 	}
+	rel, cls := 1, 2
+	if acts[0].StopURL != "" {
+		rel, cls = 2, 3
+	}
 	if entry == nil || !entry.Assigned {
-		acts[1].Note = "Cloche does not hold a claim on this task."
+		acts[rel].Note = "Cloche does not hold a claim on this task."
 	}
 	if entry == nil {
-		acts[2].Note = "The tracker no longer lists this task as active."
+		acts[cls].Note = "The tracker no longer lists this task as active."
 	}
 	return acts
 }

@@ -82,6 +82,7 @@ type taskAction struct {
 	Confirm  string
 	Workflow string // default workflow for run-once
 	Note     string
+	StopURL  string // when set, the button POSTs here (the run stop endpoint the Tasks table Cancel uses)
 }
 
 // taskHistorySource supplies the claim events (claimed, released, closed) of

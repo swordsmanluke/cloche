@@ -225,3 +225,23 @@ func TestTaskHistory_LogSourceShowsClaimReleaseClose(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Closed in tracker", "Attempt 1 passed", "Attempt 1 started", "Claimed by the cloche loop", "Claim released", "Claimed by the cloche loop"}, texts)
 }
+
+// Stop appears only while an attempt is active, targets the run stop
+// endpoint the Tasks table Cancel uses, and does not shift the claim-based
+// notes of Release claim / Close in tracker.
+func TestTaskPage_StopButtonOnlyForActiveAttempt(t *testing.T) {
+	entry := TaskEntry{ID: "ck-42", Status: "open"}
+	_, active := taskPageSetup{
+		runs:  []*domain.Run{taskRun("done-1", domain.RunStateFailed, t0, 5), taskRun("live-2", domain.RunStateRunning, t0.Add(time.Hour), 0)},
+		tasks: []TaskEntry{entry},
+	}.get(t, "/rocket/tasks/ck-42")
+	assert.Contains(t, active, `data-action="stop"`)
+	assert.Contains(t, active, `data-stop-url="/api/runs/live-2/stop"`)
+	assert.Contains(t, active, "Cloche does not hold a claim on this task.")
+
+	_, idle := taskPageSetup{
+		runs:  []*domain.Run{taskRun("done-1", domain.RunStateFailed, t0, 5)},
+		tasks: []TaskEntry{entry},
+	}.get(t, "/rocket/tasks/ck-42")
+	assert.NotContains(t, idle, `data-action="stop"`)
+}

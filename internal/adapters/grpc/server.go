@@ -3989,22 +3989,19 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 		attemptCancel, isLoopRun := s.attemptCancels[run.AttemptID]
 		s.mu.Unlock()
 
-		if ok {
-			if stopErr := s.container.Stop(ctx, containerID); stopErr != nil {
-				log.Printf("server: stop task %s: stopping container for run %s: %v", taskID, run.ID, stopErr)
-			}
-		}
 		if !ok && !isHostRun && !isLoopRun {
 			log.Printf("server: stop task %s: run %s has no container or cancel registered; marking cancelled only", taskID, run.ID)
 		}
 
+		// Mark the run and attempt cancelled BEFORE stopping anything.
+		// Stopping the container fails the workflow step, and the failure
+		// path (e.g. unclaim) reads the attempt's result; it must already
+		// see "cancelled".
 		run.Complete(domain.RunStateCancelled)
 		_ = s.store.UpdateRun(ctx, run)
 		s.TriggerAttentionRefresh(run.ProjectDir)
 
-		// Also mark the associated attempt as cancelled so the task
-		// status is updated immediately (task status derives from the
-		// latest attempt result).
+		// Task status derives from the latest attempt result.
 		if run.AttemptID != "" {
 			if attempt, aErr := s.store.GetAttempt(ctx, run.AttemptID); aErr == nil {
 				attempt.Complete(domain.AttemptResultCancelled)
@@ -4012,6 +4009,11 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 			}
 		}
 
+		if ok {
+			if stopErr := s.container.Stop(ctx, containerID); stopErr != nil {
+				log.Printf("server: stop task %s: stopping container for run %s: %v", taskID, run.ID, stopErr)
+			}
+		}
 		if isHostRun {
 			cancelFn()
 		}
@@ -5933,4 +5935,18 @@ func workflowGitHistory(projectDir, workflowName string) string {
 		return domain.GitHistoryShallow
 	}
 	return wf.ResolveGitHistory()
+}
+
+// TrackContainerRun registers a running run's container and, optionally, the cancel
+// func of its host context, exactly as StopRun later looks them up. It lets
+// out-of-package scenarios (features/) stand in for the daemon's dispatch.
+func (s *ClocheServer) TrackContainerRun(runID, containerID string, cancel context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if containerID != "" {
+		s.runIDs[runID] = containerID
+	}
+	if cancel != nil {
+		s.hostCancels[runID] = cancel
+	}
 }

@@ -1,4 +1,4 @@
-// Task page actions: Run once, Release claim and Close in tracker call the
+// Task page actions: Stop, Run once, Release claim and Close in tracker call the
 // daemon's task API, then reload so the page shows the new state. Destructive
 // actions ask first. A failure is shown with what to do next.
 (function () {
@@ -8,6 +8,7 @@
     var status = document.getElementById('task-action-status');
 
     var recovery = {
+        'stop': 'The attempt may still be running. Reload the page to see its state, then try again.',
         'run-once': 'Nothing was started. Check that the workflow name exists in this project, then try again.',
         'release': 'The claim is unchanged. Reload the page to see the current state, then try again.',
         'close': 'The task is still open in the tracker. Close it in the tracker directly, or try again.'
@@ -36,7 +37,7 @@
             return;
         }
         btn.disabled = true;
-        fetch(base + key, opts).then(function (r) {
+        fetch(btn.dataset.stopUrl || (base + key), opts).then(function (r) {
             return r.json().catch(function () { return {}; }).then(function (body) {
                 if (!r.ok) { btn.disabled = false; fail(key, label, body.hint || body.error); return; }
                 window.location.reload();
