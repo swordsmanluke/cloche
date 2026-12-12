@@ -158,8 +158,10 @@ Retained containers are managed on the System page.
 
 ## JSON API
 
-The dashboard's JSON endpoints remain stable and are also used by the CLI
-(`cloche health`, `cloche tasks`, etc.):
+The dashboard's JSON endpoints remain stable, except that some have no caller in this
+repository and are candidates for future deprecation (see
+[Endpoints with no in-repo caller](#endpoints-with-no-in-repo-caller)). They are also used by
+the CLI (`cloche health`, `cloche tasks`, etc.):
 
 - `GET /api/projects` — per-project health, active-run count, attention count
   (`attention_count`/`attention_computed_at`, read from the background attention cache —
@@ -196,3 +198,17 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
 
 These are unchanged by the console-shell rework; only the HTML pages that used to render
 around them were replaced.
+
+### Endpoints with no in-repo caller
+
+These endpoints are not called by the dashboard, the CLI or any other code in this repository:
+
+- `GET /api/runs/{id}/steps/{step}/output` and `GET /api/runs/{id}/steps/{step}/input` — step output and input.
+- `GET /api/projects/{name}/workflows` and `GET /api/projects/{name}/workflows/{workflow}/steps/{step}/content` — project workflows and workflow step content.
+- `GET /api/runs/{id}/logs` — run logs.
+- `GET /api/attempts/{id}/stream` and `GET /api/attempts/{id}/logs` — attempt stream and attempt logs.
+- `GET /api/projects/{name}/attention` — project attention list.
+- `GET /api/runs/{id}/stream` — run stream; used only by `test/regression/testenv.go` (the regression harness).
+
+They remain supported for now, but they are candidates for deprecation and removal in a
+future release, so external clients should not rely on them long-term.
