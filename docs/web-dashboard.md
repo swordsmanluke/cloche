@@ -161,6 +161,33 @@ requested, so reload the page to see what a running step has printed since. A co
 file is copied out of the container only when the run ends; until then its output comes from the
 daemon's live log history. A running step that has printed nothing says "No output yet".
 
+### Run page Steps and Logs tabs
+
+Below the Attempts table the Run page has a tab row with two tabs: **Steps** (the steps table
+and step detail) and **Logs**. The Logs tab has its own address, `?tab=logs`; the Steps tab has
+none, so Back from the Logs tab returns to Steps. Open `?tab=logs#step=<step id>` to land on the
+Logs tab scrolled to that step. The tabs follow the WAI-ARIA tab pattern (`tablist`, `tab`,
+`tabpanel`); the Left and Right arrow keys, Home and End move between them.
+
+The Logs tab shows the last 100 lines of the attempt, read from `GET /api/attempts/{id}/logs`.
+System lines and step output are interleaved in timestamp order. Each line carries a left bar,
+a time and a source tag: system lines have a grey bar, the grey raised background and the tag
+`system`; a step's output lines have the step's own hue bar, the normal background and a tag
+with the step's name (cut to 12 characters with `…`; the full name is in the tag's `title` and
+in a visually hidden label). The header shows the attempt's line count and the toggles
+**Follow tail** and **Errors only** (both `aria-pressed`) and **Copy link**. A divider row
+`<step> · started <time>` marks each step in the loaded lines.
+
+The 220px sidebar on the left lists the attempt's steps, each with its result pill, duration and
+the same hue bar as its lines; pressing one scrolls the log to that step's divider and sets
+`aria-current`. The jump uses the `step_starts` field of the logs response (the index of each
+step's first line in the whole log) to tell which run of a step name a divider belongs to.
+The log well is `role="log"`, `aria-live="off"` and keyboard focusable. With no lines it says
+"No log lines yet"; if the API fails it says "Could not load the log" with a **Try again**
+button; while loading it shows 12 skeleton rows. Loading older lines, jumping to steps older
+than the loaded lines, and following the tail are not part of this view yet: the **Follow tail**
+toggle is a placeholder.
+
 ### Workflows
 
 The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflow, the

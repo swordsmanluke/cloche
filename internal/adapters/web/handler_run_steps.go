@@ -27,7 +27,16 @@ type runStepRow struct {
 	Tokens   string
 	Selected bool
 	URL      string // ?step= link, so a row works without script
+	// Logs tab sidebar: the step's own name (no try suffix), which time it
+	// ran under that name (1-based) and the hue its log lines carry.
+	Base string
+	Nth  int
+	Hue  int
+	Ran  bool
 }
+
+// logHues is how many step hues the stylesheet defines (.hue-0 ... .hue-N).
+const logHues = 6
 
 type runOutLine struct {
 	No     int // 1-based line number; the step log carries no timestamps
@@ -206,6 +215,8 @@ func buildRunStepsView(steps []runStep, detail func(string) stepInfo,
 		v.Default = pageURL
 	}
 	pathOf := map[int]string{}
+	nth := map[string]int{}
+	hue := map[string]int{}
 	for _, s := range steps {
 		pill, cls := stepResultPill(s)
 		row := runStepRow{
@@ -213,6 +224,12 @@ func buildRunStepsView(steps []runStep, detail func(string) stepInfo,
 			Type: stepTypeLabel(s), Result: pill, ResultCl: cls, Selected: s.ID == sel,
 			URL: pageURL + "?step=" + url.QueryEscape(s.ID),
 		}
+		nth[s.Name]++
+		if _, ok := hue[s.Name]; !ok {
+			hue[s.Name] = len(hue) % logHues
+		}
+		// A workflow row is a container of steps: it has no log lines of its own.
+		row.Base, row.Nth, row.Hue, row.Ran = s.Name, nth[s.Name], hue[s.Name], (s.Result != "" || s.Running) && s.Kind != "workflow"
 		d := runStepDetail{
 			ID: s.ID, Name: row.Name, Hidden: s.ID != sel, Result: pill, ResultCl: cls,
 			URL: row.URL, ChangesURL: changesURL,

@@ -41,6 +41,11 @@
         </section>
         <section aria-labelledby="steps-title">
             <h2 id="steps-title" class="sec-title">Steps <span class="sec-count">{{len .Steps.Rows}}</span></h2>
+            <div class="run-maintabs" role="tablist" aria-label="Run detail" data-tablist>
+                <button type="button" role="tab" id="tab-steps" class="run-maintab" data-main-tab="steps" aria-controls="panel-steps" aria-selected="{{if .LogsTab}}false{{else}}true{{end}}" tabindex="{{if .LogsTab}}-1{{else}}0{{end}}">Steps</button>
+                <button type="button" role="tab" id="tab-logs" class="run-maintab" data-main-tab="logs" aria-controls="panel-logs" aria-selected="{{if .LogsTab}}true{{else}}false{{end}}" tabindex="{{if .LogsTab}}0{{else}}-1{{end}}">Logs</button>
+            </div>
+            <div role="tabpanel" id="panel-steps" aria-labelledby="tab-steps"{{if .LogsTab}} hidden{{end}}>
             <div class="run-cols">
                 <div class="run-steps">
                     <div class="panel" role="region" aria-label="Steps" tabindex="0">
@@ -108,9 +113,34 @@
                     {{end}}
                 </div>
             </div>
+            </div>
+            <div role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" class="logs-panel" data-logs data-api="/api/attempts/{{.AttemptID}}/logs"{{if not .LogsTab}} hidden{{end}}>
+                <div class="logs-cols">
+                    <nav class="logs-side" aria-label="Step history">
+                        <div class="logs-side-h">Step history</div>
+                        {{range .Steps.Rows}}{{if .Ran}}<button type="button" class="logs-step hue-{{.Hue}}" data-log-step="{{.ID}}" data-name="{{.Base}}" data-nth="{{.Nth}}" data-hue="{{.Hue}}" data-started="{{.Started}}">
+                            <span class="logs-step-name">{{.Name}}</span>
+                            <span class="logs-step-meta"><span class="pill {{.ResultCl}}">{{.Result}}</span> <span class="mono">{{.Duration}}</span></span>
+                        </button>
+                        {{end}}{{end}}
+                    </nav>
+                    <div class="logs-main">
+                        <div class="logs-head">
+                            <span class="logs-count" data-count></span>
+                            <span class="logs-toggles">
+                                <button type="button" class="btn" data-follow aria-pressed="false">Follow tail</button>
+                                <button type="button" class="btn" data-errors aria-pressed="false">Errors only</button>
+                                <button type="button" class="btn" data-logcopy>Copy link</button>
+                            </span>
+                        </div>
+                        <div class="logs-state" data-state hidden></div>
+                        <div class="logs-well" role="log" aria-live="off" aria-label="Attempt log" tabindex="0" data-well></div>
+                    </div>
+                </div>
+            </div>
         </section>
     </main>
 </div>
 {{end}}
 
-{{define "scripts"}}<script src="/static/run-page.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/run-page.js"></script><script src="/static/run-logs.js"></script>{{end}}

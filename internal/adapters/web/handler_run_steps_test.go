@@ -298,3 +298,29 @@ func TestRunPage_RevisionNoteUsesFileRevisionOption(t *testing.T) {
 	assert.Contains(t, body, "Ran with develop.cloche @ e0ad5d4. The current version is 4b1c9aa.")
 	assert.Contains(t, body, "See what changed")
 }
+
+func TestRunStepsLogSidebarFields(t *testing.T) {
+	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	steps := []runStep{
+		{ID: "develop", Name: "develop", Kind: "workflow", Result: "success", Start: at, End: at.Add(time.Minute)},
+		{ID: "fix-1", Name: "fix", Depth: 1, Kind: "script", Result: "fail", Start: at, End: at.Add(time.Second), Try: 1, Of: 2},
+		{ID: "fix-2", Name: "fix", Depth: 1, Kind: "script", Result: "success", Start: at, End: at.Add(time.Second), Try: 2, Of: 2},
+		{ID: "review", Name: "review", Depth: 1, Kind: "script"},
+	}
+	v := buildRunStepsView(steps, func(string) stepInfo { return stepInfo{} }, nil, "/u", "", "/t")
+	type f struct {
+		base     string
+		nth, hue int
+		ran      bool
+	}
+	var got []f
+	for _, r := range v.Rows {
+		got = append(got, f{r.Base, r.Nth, r.Hue, r.Ran})
+	}
+	want := []f{{"develop", 1, 0, false}, {"fix", 1, 1, true}, {"fix", 2, 1, true}, {"review", 1, 2, false}}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

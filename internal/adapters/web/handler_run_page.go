@@ -31,6 +31,8 @@ type runPageData struct {
 	Facts         []runFact
 	Attempts      []runAttemptRow
 	Steps         runStepsView
+	AttemptID     string // the attempt whose log the Logs tab reads
+	LogsTab       bool   // ?tab=logs: the Logs tab is the selected one
 	RepeatNote    string // set when every attempt failed with the same first error
 }
 
@@ -70,7 +72,7 @@ const maxFirstErrorLen = 200
 // buildRunPage assembles the Run page for runID in the project at dir. It
 // reports false when the run is unknown, belongs to another project, or
 // belongs to another task than taskID.
-func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, step string) (runPageData, bool) {
+func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, step string, logsTab bool) (runPageData, bool) {
 	run, err := h.store.GetRun(ctx, runID)
 	if err != nil || run == nil || run.TaskID != taskID || run.ProjectDir != dir {
 		return runPageData{}, false
@@ -118,6 +120,7 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 	d := runPageData{
 		Title: "Run", Project: slug, StatusURL: "/", TaskURL: taskURL,
 		TaskID: taskID, TaskTitle: title, AttemptNum: cur + 1,
+		AttemptID: run.AttemptID, LogsTab: logsTab,
 	}
 	d.Actions = []runAction{
 		{Label: "Open task", Href: taskURL},
@@ -392,7 +395,7 @@ func (h *Handler) handleRunPage(w http.ResponseWriter, r *http.Request, taskID, 
 	dir, slug, ok := h.findProjectDir(r.Context(), r.PathValue("name"))
 	var data runPageData
 	if ok {
-		data, ok = h.buildRunPage(r.Context(), dir, slug, taskID, runID, r.URL.Query().Get("step"))
+		data, ok = h.buildRunPage(r.Context(), dir, slug, taskID, runID, r.URL.Query().Get("step"), r.URL.Query().Get("tab") == "logs")
 	}
 	if !ok {
 		http.Error(w, "run not found", http.StatusNotFound)
