@@ -13,10 +13,12 @@ import (
 func init() { registerScenarios(initStaleDRAIntentScenarios) }
 
 type staleDRAWorld struct {
-	root string
-	reqs map[string]*intent.Requirement
-	out  string
-	err  error
+	id      string
+	checked []string // ids notActiveDRA has examined
+	root    string
+	reqs    map[string]*intent.Requirement
+	out     string
+	err     error
 }
 
 func (w *staleDRAWorld) load() error {
@@ -76,19 +78,22 @@ func (w *staleDRAWorld) req7eeeClean() error {
 }
 
 func (w *staleDRAWorld) lockedReq() (*intent.Requirement, error) {
-	var found *intent.Requirement
-	for _, r := range w.reqs {
-		if r.Status == intent.StatusActive && strings.Contains(r.Body, "locked") && strings.Contains(r.Body, "no-new-privileges") {
-			if found != nil {
-				return nil, fmt.Errorf("both %s and %s are active locked-container requirements", found.ID, r.ID)
-			}
-			found = r
+	return lockedReqIn(w.reqs)
+}
+
+// lockedReqIn finds the locked-container requirement (req-b5c0) by id and
+// rejects any other active requirement that describes a locked DRA image.
+func lockedReqIn(reqs map[string]*intent.Requirement) (*intent.Requirement, error) {
+	r, ok := reqs["req-b5c0"]
+	if !ok || r.Status != intent.StatusActive {
+		return nil, fmt.Errorf("req-b5c0 (locked container) is missing or not active")
+	}
+	for id, other := range reqs {
+		if id != r.ID && other.Status == intent.StatusActive && strings.Contains(other.Body, "locked") && mentionsDRA(other) {
+			return nil, fmt.Errorf("active requirement %s describes a locked DRA image", id)
 		}
 	}
-	if found == nil {
-		return nil, fmt.Errorf("no active locked-container requirement")
-	}
-	return found, nil
+	return r, nil
 }
 
 func (w *staleDRAWorld) readLocked() error { return w.load() }
@@ -98,7 +103,7 @@ func (w *staleDRAWorld) lockedRefers() error {
 	if err != nil {
 		return err
 	}
-	if r.ID != "req-b5c0" || !strings.Contains(r.Body, "locked = true") {
+	if !strings.Contains(r.Body, "locked = true") {
 		return fmt.Errorf("%s does not state container { locked = true } (req-b5c0)", r.ID)
 	}
 	if mentionsDRA(r) {
@@ -117,6 +122,7 @@ func (w *staleDRAWorld) noneActiveDescribeDRA() error {
 }
 
 func (w *staleDRAWorld) notActiveDRA(id string) error {
+	w.checked = append(w.checked, id)
 	r, ok := w.reqs[id]
 	if !ok {
 		return fmt.Errorf("%s is missing: requirements are retired, never deleted", id)
@@ -162,14 +168,12 @@ func initStaleDRAIntentScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^it refers to container \{ locked = true \} \(req-b5c0\) and not to a DRA image$`, w.lockedRefers)
 	ctx.Step(`^the operator lists the active requirements$`, w.readLocked)
 	ctx.Step(`^none of them describes DRA directories, a DRA image or the "dras" domain as current behaviour$`, w.noneActiveDescribeDRA)
-	ctx.Step(`^the operator looks up requirement (req-[0-9a-f]+)$`, func(string) error { return w.load() })
+	ctx.Step(`^the operator looks up requirement (req-[0-9a-f]+)$`, func(id string) error { w.id = id; return w.load() })
 	ctx.Step(`^it is not an active description of removed DRA behaviour$`, func() error {
-		for _, id := range []string{"req-1e25", "req-998a", "req-e32c", "req-72ff", "req-32fa", "req-4188", "req-5565", "req-7869", "req-7b6d", "req-ae63", "req-2501"} {
-			if err := w.notActiveDRA(id); err != nil {
-				return err
-			}
+		if w.id == "" {
+			return fmt.Errorf("no requirement was looked up")
 		}
-		return nil
+		return w.notActiveDRA(w.id)
 	})
 	ctx.Step(`^req-b5c0 is still active$`, w.b5c0Active)
 	ctx.Step(`^the command succeeds and every requirement file parses$`, w.listParses)
