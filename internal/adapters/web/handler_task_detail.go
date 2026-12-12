@@ -2,10 +2,8 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"sort"
 	"strings"
 
@@ -89,111 +87,6 @@ func (h *Handler) firstFailedStepLabel(ctx context.Context, runID string) string
 		}
 	}
 	return ""
-}
-
-// apiRepoBranch is one repo's extracted result branch.
-type apiRepoBranch struct {
-	Repo   string `json:"repo,omitempty"`
-	Branch string `json:"branch"`
-}
-
-// handleAPIRunBranch returns the git branch(es) a run's results were
-// extracted to, read from the daemon's context KV store (see
-// writeRepoBranchKV in the grpc executor). Empty when no extraction has
-// happened yet — e.g. the run is still running, or failed before extraction.
-// Backs the header's "Open branch" action on completed tasks.
-func (h *Handler) handleAPIRunBranch(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	run, err := h.store.GetRun(r.Context(), id)
-	if err != nil {
-		http.Error(w, "run not found", http.StatusNotFound)
-		return
-	}
-
-	branches := h.resultBranches(r.Context(), run)
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"branches": branches})
-}
-
-// resultBranches looks up the branch(es) a run's results were extracted to
-// from the context KV store, preferring the per-repo child_repos/child_branch:<name>
-// keys and falling back to the single-repo child_branch key.
-func (h *Handler) resultBranches(ctx context.Context, run *domain.Run) []apiRepoBranch {
-	if run.TaskID == "" {
-		return nil
-	}
-	var branches []apiRepoBranch
-	if names, ok, _ := h.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, "child_repos"); ok && names != "" {
-		for _, name := range strings.Split(names, ",") {
-			if branch, ok, _ := h.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, "child_branch:"+name); ok && branch != "" {
-				branches = append(branches, apiRepoBranch{Repo: name, Branch: branch})
-			}
-		}
-		return branches
-	}
-	if branch, ok, _ := h.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, "child_branch"); ok && branch != "" {
-		branches = append(branches, apiRepoBranch{Branch: branch})
-	}
-	return branches
-}
-
-// handleAPIRunDiff returns the diff of a run's extracted result branch
-// against the base commit it started from (run.BaseSHA), for the header's
-// "Diff" action on completed tasks. The branch is always resolved
-// server-side from the KV store (never from client input) so the git ref
-// passed to the diff command can't be attacker-controlled.
-func (h *Handler) handleAPIRunDiff(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	run, err := h.store.GetRun(r.Context(), id)
-	if err != nil {
-		http.Error(w, "run not found", http.StatusNotFound)
-		return
-	}
-	if run.BaseSHA == "" {
-		http.Error(w, "no base revision recorded for this run", http.StatusNotFound)
-		return
-	}
-
-	branches := h.resultBranches(r.Context(), run)
-	if len(branches) == 0 {
-		http.Error(w, "no result branch recorded for this run", http.StatusNotFound)
-		return
-	}
-
-	cmd := exec.Command("git", "diff", run.BaseSHA+".."+branches[0].Branch)
-	cmd.Dir = run.ProjectDir
-	out, err := cmd.Output()
-	if err != nil {
-		http.Error(w, "diff not available", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write(out)
-}
-
-// handleAPIRunConsole returns the raw (unparsed) container log for a run —
-// the literal stdout/stderr stream, as opposed to the structured, per-line
-// "Log" pane fed by full.log. Backs the header's "Console" action on
-// running tasks.
-func (h *Handler) handleAPIRunConsole(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	run, err := h.store.GetRun(r.Context(), id)
-	if err != nil {
-		http.Error(w, "run not found", http.StatusNotFound)
-		return
-	}
-	if h.container == nil || run.ContainerID == "" {
-		http.Error(w, "no container available for this run", http.StatusNotFound)
-		return
-	}
-	logs, err := h.container.Logs(r.Context(), run.ContainerID)
-	if err != nil {
-		http.Error(w, "failed to fetch container logs", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write([]byte(logs))
 }
 
 // handleProjectSubpath serves GET /{name}/{taskID...}: the Task page for

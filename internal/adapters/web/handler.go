@@ -120,13 +120,6 @@ func WithStopRunFunc(fn func(ctx context.Context, taskID string) error) HandlerO
 	return func(h *Handler) { h.stopRunFn = fn }
 }
 
-// WithActivityStore sets the store backing the activity ticker/stream API
-// (see handler_activity.go). Optional; when unset, the endpoint returns an
-// empty stream.
-func WithActivityStore(as ports.ActivityStore) HandlerOption {
-	return func(h *Handler) { h.activityStore = as }
-}
-
 // WithSignalIntake enables POST /api/projects/{name}/signals. tokens holds the
 // per-project bearer tokens the endpoint requires; d stores each signal and
 // runs the handle-notification workflow for it. Without it the endpoint
@@ -257,7 +250,6 @@ type Handler struct {
 	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
 	taskStore         ports.TaskStore
 	historySource     taskHistorySource // nil means the persisted task event log
-	activityStore     ports.ActivityStore
 	attentionProvider AttentionProvider
 	attentionMuter    AttentionMuter
 	occupancyProvider OccupancyProvider
@@ -358,13 +350,9 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/runs/{id}/steps/{step}/input", h.handleAPIStepInput)
 	h.route("POST /api/runs/{id}/stop", h.handleAPIStopRun)
 	h.route("DELETE /api/runs/{id}/container", h.handleAPIDeleteContainer)
-	h.route("GET /api/runs/{id}/branch", h.handleAPIRunBranch)
-	h.route("GET /api/runs/{id}/diff", h.handleAPIRunDiff)
-	h.route("GET /api/runs/{id}/console", h.handleAPIRunConsole)
 	h.route("GET /api/projects/{name}/workflows", h.handleAPIWorkflows)
 	h.route("GET /api/projects/{name}/workflows/{workflow}/steps/{step}/content", h.handleAPIStepContent)
 	h.route("GET /api/projects/{name}/tasks", h.handleAPITasks)
-	h.route("GET /api/activity", h.handleAPIActivity)
 	h.route("GET /api/recent-runs", h.handleAPIRecentRuns)
 	h.route("POST /api/projects/{name}/tasks/create", h.handleAPITrackerPhase("create-task"))
 	h.route("POST /api/projects/{name}/tasks/update", h.handleAPITrackerPhase("update-task"))

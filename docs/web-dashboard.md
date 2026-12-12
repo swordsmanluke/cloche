@@ -185,15 +185,8 @@ The dashboard's JSON endpoints remain stable and are also used by the CLI
   container state, per-agent token totals, `container_starts` start-up timings, prompt file/git revision) and live SSE log
   streaming.
 - `GET /api/runs/{id}/steps/{step}/output` — a single step's raw output, for the step strip (`{step}` may be a [call path](workflows.md#call-paths)).
-- `GET /api/runs/{id}/branch`, `GET /api/runs/{id}/diff` — the run's extracted result
-  branch(es) and their diff against the run's base revision.
-- `GET /api/runs/{id}/console` — the raw (unparsed) container log, for the header's Console
-  action.
 - `GET /api/attempts/{id}/stream`, `GET /api/attempts/{id}/logs` — SSE streaming and
   paginated log lines across an attempt's host run and any spawned child runs.
-- `GET /api/activity` — the activity stream, filtered by
-  `?project=<slug>` (all projects when omitted; `_system` for just the synthetic System
-  project) and `?failures_only=1`, paged via `?before=<cursor>&limit=<n>`.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —
   workflow structure and step content.
 - `DELETE /api/runs/{id}/container` — deletes the retained container of one run.

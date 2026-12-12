@@ -148,7 +148,6 @@ func (w *sweptWorld) start(project string) error {
 	h, err := web.NewHandler(store, store,
 		web.WithTaskProvider(sweptTracker{srv, &w.slots}),
 		web.WithTaskStore(store),
-		web.WithActivityStore(store),
 		web.WithLogStore(store),
 		web.WithLogBroadcaster(w.logs),
 		web.WithContainerManager(w.docker),
