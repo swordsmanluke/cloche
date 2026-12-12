@@ -216,13 +216,12 @@ workflow main {
 
 	all, err := FindAllWorkflows(tmpDir)
 	require.NoError(t, err)
-	// 2 project-defined workflows plus the intent-scan built-in and its
-	// intent-scan-repo sub-workflow and the default handle-notification (not
+	// 2 project-defined workflows plus the default handle-notification (not
 	// overridden by this project).
-	assert.Len(t, all, 5)
+	assert.Len(t, all, 3)
 	assert.Contains(t, all, "develop")
 	assert.Contains(t, all, "main")
-	assert.Contains(t, all, "intent-scan")
+	assert.Contains(t, all, "handle-notification")
 }
 
 func TestFindAllWorkflows_CrossFileDuplicate(t *testing.T) {
@@ -274,13 +273,12 @@ func TestFindAllWorkflows_IncludesContainerAndHost(t *testing.T) {
 
 	all, err := FindAllWorkflows(tmpDir)
 	require.NoError(t, err)
-	// 2 project-defined workflows plus the intent-scan built-in and its
-	// intent-scan-repo sub-workflow and the default handle-notification (not
+	// 2 project-defined workflows plus the default handle-notification (not
 	// overridden by this project).
-	assert.Len(t, all, 5)
+	assert.Len(t, all, 3)
 	assert.Contains(t, all, "develop")
 	assert.Contains(t, all, "main")
-	assert.Contains(t, all, "intent-scan")
+	assert.Contains(t, all, "handle-notification")
 }
 
 func TestFindHostWorkflows_FiltersHostOnly(t *testing.T) {
@@ -309,11 +307,10 @@ workflow main {
 
 	hostWFs, err := FindHostWorkflows(tmpDir)
 	require.NoError(t, err)
-	// "main" (project-defined) plus the intent-scan built-in and its
-	// intent-scan-repo sub-workflow and handle-notification; "develop" is a
+	// "main" (project-defined) plus handle-notification; "develop" is a
 	// container workflow and must be excluded.
-	assert.Len(t, hostWFs, 4)
+	assert.Len(t, hostWFs, 2)
 	assert.Contains(t, hostWFs, "main")
-	assert.Contains(t, hostWFs, "intent-scan")
+	assert.Contains(t, hostWFs, "handle-notification")
 	assert.NotContains(t, hostWFs, "develop")
 }

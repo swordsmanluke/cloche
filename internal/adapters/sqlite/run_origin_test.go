@@ -15,7 +15,7 @@ func TestRunStore_IsBuiltinAndUserInitiated_RoundTrip(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	run := domain.NewRun("run-origin-1", "intent-scan")
+	run := domain.NewRun("run-origin-1", "handle-notification")
 	run.IsBuiltin = true
 	run.UserInitiated = true
 	require.NoError(t, store.CreateRun(ctx, run))
@@ -71,9 +71,9 @@ func TestBackfillRunOrigin(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	insertLegacyRun("legacy-scan", "intent-scan", "user-aaaa")  // automatic trigger, masqueraded as a task
-	insertLegacyRun("legacy-manual", "develop", "user-bbbb")    // real `cloche run develop`
-	insertLegacyRun("legacy-external", "main", "cloche-123456") // loop-dispatched from an external tracker
+	insertLegacyRun("legacy-scan", "handle-notification", "user-aaaa") // automatic trigger, masqueraded as a task
+	insertLegacyRun("legacy-manual", "develop", "user-bbbb")           // real `cloche run develop`
+	insertLegacyRun("legacy-external", "main", "cloche-123456")        // loop-dispatched from an external tracker
 
 	// NewStore already ran (and gated) the backfill once against an empty
 	// table; reset the gate so it actually processes the rows above.
@@ -83,7 +83,7 @@ func TestBackfillRunOrigin(t *testing.T) {
 
 	scan, err := store.GetRun(context.Background(), "legacy-scan")
 	require.NoError(t, err)
-	assert.True(t, scan.IsBuiltin, "intent-scan is a known built-in workflow")
+	assert.True(t, scan.IsBuiltin, "handle-notification is a known built-in workflow")
 	assert.False(t, scan.UserInitiated, "backfill defaults built-in runs to non-user-initiated")
 
 	manual, err := store.GetRun(context.Background(), "legacy-manual")
@@ -97,7 +97,7 @@ func TestBackfillRunOrigin(t *testing.T) {
 	assert.False(t, external.UserInitiated, "an external task ID implies loop dispatch, not a manual run")
 
 	// Gated by _migrations: a later, legitimate update (e.g. a subsequent
-	// manual `cloche run intent-scan` explicitly marking the row
+	// manual `cloche run handle-notification` explicitly marking the row
 	// user-initiated) must survive a second backfill call rather than being
 	// reclassified.
 	scan.UserInitiated = true

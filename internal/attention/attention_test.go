@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -289,9 +288,9 @@ func TestCompute_LongPoll_BelowThreshold(t *testing.T) {
 func TestCompute_BuiltinFailures(t *testing.T) {
 	base := time.Now().Add(-time.Hour)
 	runStore := &fakeRunStore{runs: []*domain.Run{
-		{ID: "s1", ProjectDir: testProject, TaskID: "user-a1", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base},
-		{ID: "s2", ProjectDir: testProject, TaskID: "user-a2", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(time.Minute)},
-		{ID: "s3", ProjectDir: testProject, TaskID: "user-a3", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(2 * time.Minute)},
+		{ID: "s1", ProjectDir: testProject, TaskID: "user-a1", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base},
+		{ID: "s2", ProjectDir: testProject, TaskID: "user-a2", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(time.Minute)},
+		{ID: "s3", ProjectDir: testProject, TaskID: "user-a3", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(2 * time.Minute)},
 	}}
 	// All three runs' Tasks have empty Title (user-initiated per the CLI path).
 	taskStore := &fakeTaskStore{tasks: map[string]*domain.Task{
@@ -310,8 +309,8 @@ func TestCompute_BuiltinFailures(t *testing.T) {
 	if !items[0].Since.Equal(base) {
 		t.Errorf("Since = %v, want %v (oldest failure)", items[0].Since, base)
 	}
-	if items[0].Key != "builtin-failures:intent-scan" {
-		t.Errorf("Key = %q, want %q", items[0].Key, "builtin-failures:intent-scan")
+	if items[0].Key != "builtin-failures:handle-notification" {
+		t.Errorf("Key = %q, want %q", items[0].Key, "builtin-failures:handle-notification")
 	}
 	found := false
 	for _, a := range items[0].Actions {
@@ -324,36 +323,13 @@ func TestCompute_BuiltinFailures(t *testing.T) {
 	}
 }
 
-func TestCompute_BuiltinFailures_ExcludesAutoTriggered(t *testing.T) {
-	base := time.Now().Add(-time.Hour)
-	autoTitle := builtin.AutoTriggerTitles["intent-scan"]
-	runStore := &fakeRunStore{runs: []*domain.Run{
-		{ID: "s1", ProjectDir: testProject, TaskID: "user-a1", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base},
-		{ID: "s2", ProjectDir: testProject, TaskID: "user-a2", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(time.Minute)},
-		{ID: "s3", ProjectDir: testProject, TaskID: "user-a3", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(2 * time.Minute)},
-	}}
-	taskStore := &fakeTaskStore{tasks: map[string]*domain.Task{
-		"user-a1": {ID: "user-a1", Title: autoTitle},
-		"user-a2": {ID: "user-a2", Title: autoTitle},
-		"user-a3": {ID: "user-a3", Title: autoTitle},
-	}}
-
-	items, err := Compute(context.Background(), Deps{RunStore: runStore, TaskStore: taskStore}, testProject)
-	if err != nil {
-		t.Fatalf("Compute: %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("expected auto-triggered failures to be excluded, got %+v", items)
-	}
-}
-
 func TestCompute_BuiltinFailures_ExcludesMuted(t *testing.T) {
 	projectDir := t.TempDir()
 	base := time.Now().Add(-time.Hour)
 	runStore := &fakeRunStore{runs: []*domain.Run{
-		{ID: "s1", ProjectDir: projectDir, TaskID: "user-a1", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base},
-		{ID: "s2", ProjectDir: projectDir, TaskID: "user-a2", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(time.Minute)},
-		{ID: "s3", ProjectDir: projectDir, TaskID: "user-a3", WorkflowName: "intent-scan", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(2 * time.Minute)},
+		{ID: "s1", ProjectDir: projectDir, TaskID: "user-a1", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base},
+		{ID: "s2", ProjectDir: projectDir, TaskID: "user-a2", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(time.Minute)},
+		{ID: "s3", ProjectDir: projectDir, TaskID: "user-a3", WorkflowName: "handle-notification", IsHost: true, State: domain.RunStateFailed, StartedAt: base.Add(2 * time.Minute)},
 	}}
 	taskStore := &fakeTaskStore{tasks: map[string]*domain.Task{
 		"user-a1": {ID: "user-a1", Title: ""},
@@ -361,7 +337,7 @@ func TestCompute_BuiltinFailures_ExcludesMuted(t *testing.T) {
 		"user-a3": {ID: "user-a3", Title: ""},
 	}}
 
-	if err := Mute(projectDir, "builtin-failures:intent-scan"); err != nil {
+	if err := Mute(projectDir, "builtin-failures:handle-notification"); err != nil {
 		t.Fatalf("Mute: %v", err)
 	}
 

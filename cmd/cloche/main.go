@@ -133,13 +133,6 @@ func main() {
 		}
 		cmdSignals(os.Args[2:])
 		return
-	case "intent":
-		if hasHelpFlag(os.Args[2:]) {
-			printSubcommandHelp("intent")
-			return
-		}
-		cmdIntent(os.Args[2:])
-		return
 	case "module":
 		if hasHelpFlag(os.Args[2:]) {
 			printSubcommandHelp("module")
@@ -1067,7 +1060,7 @@ func cmdList(ctx context.Context, client pb.ClocheServiceClient, args []string) 
 		if latestAttempt == "" {
 			latestAttempt = "-"
 		}
-		// Built-in workflow tasks (e.g. the automatic intent-scan trigger) are
+		// Built-in workflow tasks (e.g. handle-notification) are
 		// synthetic — marked distinctly rather than presented as a real task.
 		taskType := "-"
 		if task.IsBuiltin {
@@ -1143,10 +1136,9 @@ func cmdListRuns(ctx context.Context, client pb.ClocheServiceClient, all bool, p
 		if run.IsHost {
 			runType = "host"
 		}
-		// ORIGIN distinguishes an explicit dispatch (cloche run/resume, cloche
-		// intent scan) from the orchestration loop or an
-		// automated trigger (e.g. the post-task intent-scan trigger), and flags
-		// built-in workflow runs (e.g. intent-scan) so they aren't mistaken for
+		// ORIGIN distinguishes an explicit dispatch (cloche run/resume) from the
+		// orchestration loop or an automated trigger, and flags built-in
+		// workflow runs (e.g. handle-notification) so they aren't mistaken for
 		// project-defined workflows.
 		origin := "auto"
 		if run.UserInitiated {
@@ -1782,7 +1774,7 @@ func cmdSet(args []string) {
 
 // setContextKey writes one run-context KV entry through the daemon, exactly
 // as `cloche set <key> <value>` does, for commands that set keys as a side
-// effect (e.g. `cloche intent next-pass`).
+// effect.
 func setContextKey(key, value string) error {
 	taskID, attemptID, runID, err := resolveRunContext()
 	if err != nil {

@@ -199,50 +199,6 @@ func TestLoadGitConfigDefaults(t *testing.T) {
 	assert.Equal(t, "", cfg.Git.Email)
 }
 
-func TestLoadIntentConfig(t *testing.T) {
-	dir := t.TempDir()
-	clocheDir := filepath.Join(dir, ".cloche")
-	os.MkdirAll(clocheDir, 0755)
-
-	os.WriteFile(filepath.Join(clocheDir, "config.toml"), []byte(`
-[intent]
-embedder = "ollama"
-model = "EmbeddingGemma-300M"
-scan_after_tasks = true
-`), 0644)
-
-	cfg, err := Load(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "ollama", cfg.Intent.Embedder)
-	assert.Equal(t, "EmbeddingGemma-300M", cfg.Intent.Model)
-	assert.True(t, cfg.Intent.ScanAfterTasks)
-}
-
-func TestLoadIntentConfigDefaults(t *testing.T) {
-	dir := t.TempDir()
-
-	cfg, err := Load(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "", cfg.Intent.Embedder)
-	assert.Equal(t, "", cfg.Intent.Model)
-	assert.True(t, cfg.Intent.ScanAfterTasks)
-}
-
-func TestLoadIntentConfigScanAfterTasksOptOut(t *testing.T) {
-	dir := t.TempDir()
-	clocheDir := filepath.Join(dir, ".cloche")
-	os.MkdirAll(clocheDir, 0755)
-
-	os.WriteFile(filepath.Join(clocheDir, "config.toml"), []byte(`
-[intent]
-scan_after_tasks = false
-`), 0644)
-
-	cfg, err := Load(dir)
-	require.NoError(t, err)
-	assert.False(t, cfg.Intent.ScanAfterTasks)
-}
-
 // A leftover [help] section is ignored (with a logged warning), not applied:
 // no channel integration is configured from it.
 func TestLoadHelpSectionIsIgnored(t *testing.T) {
@@ -414,15 +370,15 @@ func TestUndecodedKeys(t *testing.T) {
 
 	assert.Nil(t, UndecodedKeys(dir), "missing config.toml has no unknown keys")
 
-	// A misplaced opt-out (top level instead of [intent]) is the case that
-	// bites: it parses fine and leaves the default (true) in force.
+	// A misplaced key parses fine and leaves the default in force. A
+	// leftover [intent] table (the removed feature) is ignored silently.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"),
-		[]byte("active = true\nscan_after_tasks = false\n\n[intent]\ntoken_budget = 500\nbogus = 1\n"), 0644))
-	assert.ElementsMatch(t, []string{"scan_after_tasks", "intent.bogus"}, UndecodedKeys(dir))
+		[]byte("active = true\nconcurrency = 2\n\n[intent]\ntoken_budget = 500\nbogus = 1\n"), 0644))
+	assert.ElementsMatch(t, []string{"concurrency"}, UndecodedKeys(dir))
 
 	cfg, err := Load(dir)
 	require.NoError(t, err)
-	assert.True(t, cfg.Intent.ScanAfterTasks, "misplaced key must not have taken effect")
+	assert.Equal(t, 1, cfg.Orchestration.Concurrency, "misplaced key must not have taken effect")
 }
 
 func TestLoadGlobalBudget(t *testing.T) {

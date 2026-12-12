@@ -97,29 +97,6 @@ type ComponentConfig struct {
 	DependsOn []string `toml:"depends_on"`
 }
 
-// IntentConfig controls the intent-continuity feature (see
-// docs/plans/2026-09-13-intent-continuity-design.md). Embedder pins the
-// adapter-chain resolution in internal/intent/embed to a specific adapter
-// name ("onnx", "ollama", "keyword"); empty uses the default chain. Model
-// overrides the onnx adapter's model (default all-MiniLM-L6-v2; e.g.
-// EmbeddingGemma-300M for projects that want it); empty uses the default.
-// Embedder is wired into embed.Resolve via internal/host and the daemon's
-// gRPC executor. Model is not yet wired from config — the onnx adapter
-// currently reads its override via the CLOCHE_INTENT_MODEL env var directly.
-// ScanAfterTasks opts a project into an incremental intent-scan run after
-// each task's main orchestration attempt succeeds; default on (set to false
-// in a project's config.toml to opt out). TokenBudget overrides
-// intent.Select's default selection budget (~2000); zero means "use the
-// default". Inject == "off" disables auto-prepend project-wide
-// (per-step/workflow `intent_tracking = false` also opts out).
-type IntentConfig struct {
-	Embedder       string `toml:"embedder"`
-	Model          string `toml:"model"`
-	ScanAfterTasks bool   `toml:"scan_after_tasks"`
-	TokenBudget    int    `toml:"token_budget"`
-	Inject         string `toml:"inject"`
-}
-
 // AttentionConfig controls the "Needs you" attention derivation (see
 // internal/attention): the per-project list of items that require human
 // action — parked runs, stale tracker claims, repeated task failures,
@@ -169,7 +146,6 @@ type Config struct {
 	Agents        AgentsConfig        `toml:"agents"`
 	Agent         AgentConfig         `toml:"agent"`
 	Git           GitConfig           `toml:"git"`
-	Intent        IntentConfig        `toml:"intent"`
 	Attention     AttentionConfig     `toml:"attention"`
 	Budget        BudgetConfig        `toml:"budget"`
 	Repositories  []RepositoryConfig  `toml:"repositories"`
@@ -186,9 +162,6 @@ func defaults() Config {
 			Concurrency:            1,
 			StaggerSeconds:         1.0,
 			MaxConsecutiveFailures: 3,
-		},
-		Intent: IntentConfig{
-			ScanAfterTasks: true,
 		},
 		Budget: BudgetConfig{
 			Grace: "30m",
@@ -236,8 +209,10 @@ func dropHelpSection(md toml.MetaData, path string) {
 
 // UndecodedKeys reports keys in <projectDir>/.cloche/config.toml that match
 // no known setting — typically a key placed in the wrong table (e.g.
-// `scan_after_tasks = false` at top level instead of under [intent]), which
-// toml.Decode otherwise ignores silently, leaving the default in force.
+// `concurrency = 2` at top level instead of under [orchestration]), which
+// toml.Decode otherwise ignores silently, leaving the default in force. A
+// leftover [intent] table from the removed Intent Continuity feature is
+// ignored silently and not reported.
 // Returns nil when the file is absent or fails to parse (Load reports that).
 func UndecodedKeys(projectDir string) []string {
 	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", "config.toml"))
@@ -251,6 +226,9 @@ func UndecodedKeys(projectDir string) []string {
 	}
 	var keys []string
 	for _, k := range md.Undecoded() {
+		if k[0] == "intent" {
+			continue
+		}
 		keys = append(keys, k.String())
 	}
 	return keys

@@ -75,12 +75,9 @@ workflows with a `host {}` block.
 
 Some workflows are constructed in Go and compiled into the `cloched`/`cloche` binaries
 rather than parsed from a project's `.cloche` files, so they work in any project with no
-setup. The registry (`internal/builtin`) holds `intent-scan` (see
-[`docs/intent.md`](intent.md)), its per-repository sub-workflow `intent-scan-repo` (not
-meant to be run on its own), `handle-notification` (the default handler for
+setup. The registry (`internal/builtin`) holds `handle-notification` (the default handler for
 [feedback signals](USAGE.md#handle-notification--receiving-feedback-signals)).
-The daemon labels automatically dispatched runs of a built-in with a fixed task title,
-e.g. "Incremental intent scan (post-task)" for the post-task `intent-scan`.
+The daemon can label automatically dispatched runs of a built-in with a fixed task title.
 
 Built-in workflows are resolved *after* project workflow discovery: a project that
 defines its own workflow with the same name overrides the built-in entirely. `cloche
@@ -602,38 +599,6 @@ explicitly will route to `release-task` instead of `abort`.
 > effect — the runtime only consults the global wire config for `token-limit`. To
 > redirect timeout events for a specific step, use a step-level wire:
 > `<stepname>:timeout -> <target>`.
-
-## Intent Injection
-
-Agent steps whose project has a `.cloche/intent/` directory (see `cloche intent`)
-automatically get a `## Standing project requirements` block prepended to their
-prompt, built from that project's requirements. A prompt template that places
-`{{ $intent }}` explicitly gets the block there instead of at the top. Projects
-with no `.cloche/intent/` directory are unaffected — nothing is injected and no
-run KV is written. See [`docs/intent.md`](intent.md) for the full guide to the
-feature — concepts, file format, the `intent-scan` extraction workflow, and CLI.
-
-Opt out per workflow or per step with `intent_tracking = false`. This also excludes
-the step's logs from collect-sources mining (see `docs/intent.md`).
-
-```
-workflow develop {
-  intent_tracking = false
-  ...
-}
-```
-
-```
-step implement {
-  prompt          = file(".cloche/prompts/implement.md")
-  intent_tracking = false
-  results         = [success, fail]
-}
-```
-
-`config.toml`'s `[intent]` table also supports a project-wide `inject = "off"` to
-disable injection everywhere, and `token_budget` to cap the injected block's size
-(defaults to ~2000 tokens).
 
 ## Image Blocks
 
@@ -1428,15 +1393,6 @@ Updated by the host executor as steps run:
 | `prev_step` | step name | Name of the most recently completed step. |
 | `prev_step_exit` | exit code | Exit code of the most recently completed step. |
 | `<workflow>:<step>:result` | wire name | The result each completed step reported (e.g. `main:merge:result` → `success`). |
-
-Seeded before each agent step (host and container), when the project has a
-`.cloche/intent/` directory and injection isn't opted out (see [Intent
-Injection](#intent-injection)):
-
-| Key | Value | Description |
-|-----|-------|-------------|
-| `intent` | formatted block | The requirements block `{{ $intent }}` resolves to and the auto-prepend inserts. |
-| `<workflow>:<step>:intent` | comma-separated req IDs | The requirement IDs selected for that step. |
 
 Set before each step of a host workflow run, depending on its [base branch](USAGE.md#task-base-branch):
 

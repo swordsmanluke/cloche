@@ -15,11 +15,10 @@ func TestFindHostWorkflow_BuiltinFallback(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".cloche"), 0755))
 
-	wf, err := findHostWorkflow(tmpDir, "intent-scan")
+	wf, err := findHostWorkflow(tmpDir, "handle-notification")
 	require.NoError(t, err)
 	assert.True(t, wf.Builtin)
 	assert.Equal(t, domain.LocationHost, wf.Location)
-	assert.Equal(t, "discover-domains", wf.EntryStep)
 }
 
 func TestFindHostWorkflow_UnknownName(t *testing.T) {
@@ -48,8 +47,8 @@ func TestFindAllWorkflows_IncludesBuiltinFallback(t *testing.T) {
 
 	all, err := FindAllWorkflows(tmpDir)
 	require.NoError(t, err)
-	require.Contains(t, all, "intent-scan")
-	assert.True(t, all["intent-scan"].Builtin)
+	require.Contains(t, all, "handle-notification")
+	assert.True(t, all["handle-notification"].Builtin)
 	assert.Contains(t, all, "main")
 }
 
@@ -58,9 +57,9 @@ func TestFindAllWorkflows_ProjectOverridesBuiltin(t *testing.T) {
 	clocheDir := filepath.Join(tmpDir, ".cloche")
 	require.NoError(t, os.MkdirAll(clocheDir, 0755))
 
-	// Project redefines intent-scan with a single custom step. Its version
+	// Project redefines handle-notification with a single custom step. Its version
 	// must win over the built-in.
-	content := `workflow intent-scan {
+	content := `workflow handle-notification {
   host {}
   step custom-step {
     run     = "echo custom"
@@ -73,15 +72,15 @@ func TestFindAllWorkflows_ProjectOverridesBuiltin(t *testing.T) {
 
 	all, err := FindAllWorkflows(tmpDir)
 	require.NoError(t, err)
-	require.Contains(t, all, "intent-scan")
+	require.Contains(t, all, "handle-notification")
 
-	wf := all["intent-scan"]
+	wf := all["handle-notification"]
 	assert.False(t, wf.Builtin)
 	assert.Contains(t, wf.Steps, "custom-step")
-	assert.NotContains(t, wf.Steps, "discover-domains")
+	assert.Len(t, wf.Steps, 1)
 
 	// findHostWorkflow must resolve the same project override, not the built-in.
-	direct, err := findHostWorkflow(tmpDir, "intent-scan")
+	direct, err := findHostWorkflow(tmpDir, "handle-notification")
 	require.NoError(t, err)
 	assert.False(t, direct.Builtin)
 	assert.Contains(t, direct.Steps, "custom-step")
@@ -119,19 +118,18 @@ func TestRunner_RunNamed_TagsBuiltinAndUserInitiated(t *testing.T) {
 }
 
 // TestRunner_RunNamed_ProjectOverrideIsNotBuiltin covers a project overriding
-// the "intent-scan" name with its own workflow: the persisted run must not be
+// the "handle-notification" name with its own workflow: the persisted run must not be
 // tagged IsBuiltin, mirroring TestFindAllWorkflows_ProjectOverridesBuiltin but
 // asserting what actually lands on the run row. (The no-override case — a run
 // resolving to the real registered built-in — is deliberately not exercised
-// here: the real intent-scan workflow's entry step is a live agent
-// invocation, unsafe and slow to run in a unit test; TestFindHostWorkflow_
+// here: the real handle-notification workflow is not suited to running in a unit test; TestFindHostWorkflow_
 // BuiltinFallback already proves wf.Builtin is true in that case, and this
 // runner code simply copies that value onto the run record unchanged.)
 func TestRunner_RunNamed_ProjectOverrideIsNotBuiltin(t *testing.T) {
 	tmpDir := t.TempDir()
 	clocheDir := filepath.Join(tmpDir, ".cloche")
 	require.NoError(t, os.MkdirAll(clocheDir, 0755))
-	content := `workflow intent-scan {
+	content := `workflow handle-notification {
   host {}
   step custom-step {
     run     = "echo custom"
@@ -145,7 +143,7 @@ func TestRunner_RunNamed_ProjectOverrideIsNotBuiltin(t *testing.T) {
 	store := &fakeStore{runs: map[string]*domain.Run{}}
 	runner := &Runner{Store: store, UserInitiated: true}
 
-	result, err := runner.RunNamed(context.Background(), tmpDir, "intent-scan")
+	result, err := runner.RunNamed(context.Background(), tmpDir, "handle-notification")
 	require.NoError(t, err)
 
 	run, err := store.GetRun(context.Background(), result.RunID)

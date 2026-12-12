@@ -1063,7 +1063,7 @@ func TestDaemonExecutor_WorkflowStep_PreCreatesWorktree(t *testing.T) {
 
 // TestDaemonExecutor_PrepareExtractWorktrees_RecordsBaseSHA verifies that the
 // SHA each worktree was branched from is recorded for extraction to reuse.
-// HEAD moves while the container runs (intent scans commit scan state
+// HEAD moves while the container runs (a host workflow committing
 // mid-run); the container's copy doesn't have those commits, so re-resolving
 // the base at extraction time makes `git log <base>..HEAD` fail inside the
 // container and the extracted commit loses the agent's commit messages.

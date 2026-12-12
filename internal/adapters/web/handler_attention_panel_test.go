@@ -107,16 +107,16 @@ func TestStatusPage_RealAttentionFromAllProjects(t *testing.T) {
 func TestStatusPage_AttentionLinkActionsAreDisabledWithNote(t *testing.T) {
 	body := attentionPage(t, map[string][]attention.Item{
 		"/work/alpha": {{Kind: attention.KindBuiltinFailures, ProjectDir: "/work/alpha", RunID: "r3",
-			Reason: `4 failed "intent-scan" runs in the last 24h0m0s`, Since: now().Add(-time.Hour),
-			Actions: []string{"retry", "logs", "mute"}, Key: "builtin-failures:intent-scan"}},
+			Reason: `4 failed "handle-notification" runs in the last 24h0m0s`, Since: now().Add(-time.Hour),
+			Actions: []string{"retry", "logs", "mute"}, Key: "builtin-failures:handle-notification"}},
 	}, "")
 	row := rowFor(t, body, `data-kind="repeat-failure"`)
 	assert.Contains(t, row, ">Repeat failure</span>")
-	assert.Contains(t, row, "intent-scan keeps failing")
+	assert.Contains(t, row, "handle-notification keeps failing")
 	assert.Equal(t, []string{"Open latest", "Mute"}, actionLabels(row))
 	assert.Regexp(t, `<button[^>]*data-do="Open latest"[^>]* disabled [^>]*title="[^"]+"`, row)
 	assert.NotRegexp(t, `<button[^>]*data-do="Mute"[^>]* disabled`, row)
-	assert.Contains(t, row, `data-act="mute" data-url="/api/projects/alpha/attention/mute" data-key="builtin-failures:intent-scan"`)
+	assert.Contains(t, row, `data-act="mute" data-url="/api/projects/alpha/attention/mute" data-key="builtin-failures:handle-notification"`)
 }
 
 func TestStatusPage_AttentionKindsWithoutDesignRowReuseNearestPill(t *testing.T) {

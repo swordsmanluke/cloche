@@ -25,7 +25,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
-	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
@@ -830,8 +829,7 @@ func (s *ClocheServer) runWorkflow(ctx context.Context, req *pb.RunWorkflowReque
 	if wfLookupErr == nil {
 		if wf, ok := allWFs[workflowName]; ok && wf.Location == domain.LocationHost {
 			// RunWorkflow is only ever reached via a direct external request
-			// (CLI `cloche run`, `cloche intent scan`, or the dashboard "Scan
-			// now" button) — never a propagated/loop-dispatched attempt — so
+			// (CLI `cloche run` or a dashboard button) — never a propagated/loop-dispatched attempt — so
 			// this dispatch is always user-initiated.
 			return s.runHostWorkflow(ctx, req, true, subRepoName)
 		}
@@ -935,9 +933,8 @@ func envMapToSlice(env map[string]string) []string {
 // immediately while the workflow runs in a background goroutine. userInitiated
 // is passed explicitly by the caller rather than inferred from ctx: every
 // caller of this function starts a fresh top-level dispatch (there is no
-// propagated attempt to check), so the two current callers — a direct
-// RunWorkflow request versus the automatic post-task intent-scan trigger —
-// are otherwise indistinguishable from ctx alone. subRepoName is the
+// propagated attempt to check), so callers
+// cannot be told apart from ctx alone. subRepoName is the
 // repository matched by RunWorkflow's foldSubRepoProjectDir, or "" when
 // req.ProjectDir wasn't resolved from a sub-repo path.
 func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowRequest, userInitiated bool, subRepoName string) (*pb.RunWorkflowResponse, error) {
@@ -2747,8 +2744,8 @@ func (s *ClocheServer) ListTasks(ctx context.Context, req *pb.ListTasksRequest) 
 	}
 
 	// Built-in-ness is a property of the run's resolved workflow, not the
-	// task record itself — a synthetic task created for the automatic
-	// intent-scan trigger is 1:1 with a single built-in workflow run, so any
+	// task record itself — a synthetic task created for an automatic
+	// trigger is 1:1 with a single built-in workflow run, so any
 	// one associated run tells us whether to mark the whole task. Looked up
 	// for every task in one batched query rather than one query per task.
 	var isBuiltinByTask map[string]bool
@@ -2861,7 +2858,7 @@ func (s *ClocheServer) GetAttempt(ctx context.Context, req *pb.GetAttemptRequest
 // allSubcmds is the canonical list of cloche subcommands for shell completion.
 var allSubcmds = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
-	"get", "health", "help", "init", "intent", "list", "logs", "loop", "poll",
+	"get", "health", "help", "init", "list", "logs", "loop", "poll",
 	"project", "resume", "run", "set", "shutdown", "status", "stop", "tasks",
 	"validate", "version", "workflow",
 }
@@ -4323,7 +4320,6 @@ func (s *ClocheServer) daemonExecutorFor(projectDir, taskID, attemptID string) e
 // are discovered through it; otherwise main runs continuously with an untracked
 // sentinel task.
 func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir string, dedupTimeout time.Duration) *host.Loop {
-	hostWFs, _ := host.FindHostWorkflows(projectDir)
 	alog := s.activityLoggerLocked(projectDir)
 
 	// Phase 1: list-tasks function.
@@ -4424,77 +4420,12 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 	if hps, ok := s.store.(ports.PollStore); ok {
 		loop.SetPollStore(hps)
 	}
-	// The scanner is always wired when the workflow resolves; whether a scan
-	// is actually enqueued is decided per trigger from the project config
-	// (see intentScanTrigger.EnqueueScan), so flipping scan_after_tasks in
-	// config.toml takes effect without restarting the loop or daemon.
-	if _, hasIntentScan := hostWFs["intent-scan"]; hasIntentScan {
-		loop.SetPostTaskScanner(&intentScanTrigger{server: s})
-	}
 	if unknown := config.UndecodedKeys(projectDir); len(unknown) > 0 {
 		log.Printf("orchestration loop: %s/.cloche/config.toml has unknown key(s) %s — ignored; check the table they are under", projectDir, strings.Join(unknown, ", "))
 	}
 	loop.SetOnAttemptComplete(s.TriggerAttentionRefresh)
 	loop.SetOnAttemptFailed(s.signalRepeatFailure)
 	return loop
-}
-
-// intentScanTrigger dispatches the intent-scan host workflow after a task's
-// attempt succeeds, when the project opts in via intent.scan_after_tasks
-// (see docs/plans/2026-09-13-intent-continuity-design.md, "Triggers").
-// Reuses runHostWorkflow so it gets the same task/attempt bookkeeping and
-// background dispatch as a user-initiated `cloche run intent-scan`.
-type intentScanTrigger struct {
-	server *ClocheServer
-}
-
-func (t *intentScanTrigger) EnqueueScan(ctx context.Context, projectDir, taskID string) error {
-	// Re-read the opt-out on every trigger rather than trusting a value
-	// captured when the loop was built: active projects get their loop at
-	// daemon startup, so a cached flag would ignore config edits until the
-	// next restart.
-	projCfg, err := config.Load(projectDir)
-	if err != nil {
-		log.Printf("intent-scan trigger: skipping for %s, config.toml unreadable: %v", projectDir, err)
-		return nil
-	}
-	if !projCfg.Intent.ScanAfterTasks {
-		log.Printf("intent-scan trigger: skipping for %s after task %s, intent.scan_after_tasks = false", projectDir, taskID)
-		return nil
-	}
-	if t.server.budgetBlocked() {
-		log.Printf("intent-scan trigger: skipping for %s, daily budget cap reached", projectDir)
-		return nil
-	}
-	if t.scanQueuedOrRunning(ctx, projectDir) {
-		log.Printf("intent-scan trigger: skipping for %s, a scan is already queued or running", projectDir)
-		return nil
-	}
-	resp, err := t.server.runHostWorkflow(ctx, &pb.RunWorkflowRequest{
-		ProjectDir:   projectDir,
-		WorkflowName: "intent-scan",
-		Title:        builtin.AutoTriggerTitles["intent-scan"],
-	}, false, "") // automatic trigger, not a user request
-	if err == nil && resp != nil {
-		log.Printf("intent-scan trigger: enqueued %s for %s after task %s", resp.RunId, projectDir, taskID)
-	}
-	return err
-}
-
-// scanQueuedOrRunning reports whether an intent-scan run for projectDir is
-// already pending or running, so a busy loop doesn't pile up redundant scans
-// behind each other. Fails open (false) if the run list can't be loaded.
-func (t *intentScanTrigger) scanQueuedOrRunning(ctx context.Context, projectDir string) bool {
-	runs, err := t.server.store.ListRunsByProject(ctx, projectDir, time.Time{})
-	if err != nil {
-		return false
-	}
-	for _, r := range runs {
-		if r.WorkflowName == "intent-scan" && (r.State == domain.RunStatePending || r.State == domain.RunStateRunning) {
-			return true
-		}
-	}
-	return false
 }
 
 // PurgeProject deletes every daemon-held record for a project so it no longer

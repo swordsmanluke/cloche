@@ -1765,8 +1765,8 @@ func (s *Store) ListContextKeys(ctx context.Context, taskID, attemptID, runID st
 // backfills from workflow_name/task_id instead: is_builtin follows the
 // current built-in registry, and user_initiated defaults to true only for
 // non-builtin runs with a synthetic "user-<attempt>" task ID (a plain
-// `cloche run`). Built-in runs default to false — most existing ones are the
-// automatic post-task intent-scan trigger, which reused the same synthetic
+// `cloche run`). Built-in runs default to false — most existing ones are
+// automatic triggers, which reused the same synthetic
 // task ID despite not being user-initiated (the exact bug this backfill
 // exists to stop masquerading as a task). Gated by _migrations so it only
 // runs once.

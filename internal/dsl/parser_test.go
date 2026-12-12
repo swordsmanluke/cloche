@@ -68,60 +68,12 @@ func TestParser_MinimalWorkflow(t *testing.T) {
 	assert.Equal(t, "build", wf.EntryStep)
 }
 
-func TestParser_WorkflowLevelIntentTrackingOff(t *testing.T) {
+// intent_tracking belonged to the removed Intent Continuity feature: a
+// leftover key still parses and is dropped, whatever its value.
+func TestParser_LeftoverIntentTrackingIsIgnored(t *testing.T) {
 	input := `workflow simple {
   intent_tracking = false
 
-  step build {
-    run = "make build"
-    results = [success, fail]
-  }
-
-  build:success -> done
-  build:fail -> abort
-}`
-
-	wf, err := dsl.Parse(input)
-	require.NoError(t, err)
-	assert.Equal(t, "false", wf.Config["intent_tracking"])
-}
-
-func TestParser_WorkflowLevelIntentTrackingInvalid(t *testing.T) {
-	input := `workflow simple {
-  intent_tracking = "off"
-
-  step build {
-    run = "make build"
-    results = [success, fail]
-  }
-
-  build:success -> done
-  build:fail -> abort
-}`
-
-	_, err := dsl.Parse(input)
-	assert.Error(t, err)
-}
-
-func TestParser_StepLevelIntentTrackingOff(t *testing.T) {
-	input := `workflow simple {
-  step build {
-    run = "make build"
-    intent_tracking = false
-    results = [success, fail]
-  }
-
-  build:success -> done
-  build:fail -> abort
-}`
-
-	wf, err := dsl.Parse(input)
-	require.NoError(t, err)
-	assert.Equal(t, "false", wf.Steps["build"].Config["intent_tracking"])
-}
-
-func TestParser_StepLevelIntentTrackingInvalid(t *testing.T) {
-	input := `workflow simple {
   step build {
     run = "make build"
     intent_tracking = "nope"
@@ -132,8 +84,10 @@ func TestParser_StepLevelIntentTrackingInvalid(t *testing.T) {
   build:fail -> abort
 }`
 
-	_, err := dsl.Parse(input)
-	assert.Error(t, err)
+	wf, err := dsl.Parse(input)
+	require.NoError(t, err)
+	assert.NotContains(t, wf.Config, "intent_tracking")
+	assert.NotContains(t, wf.Steps["build"].Config, "intent_tracking")
 }
 
 func TestParser_SyntaxError(t *testing.T) {

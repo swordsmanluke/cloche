@@ -16,7 +16,7 @@ tasks, and validated code pipelines.
 
 Four binaries from one Go module:
 
-- **`cloche`** (CLI) — Short-lived client. Talks to daemon over gRPC. Subcommands: `run`, `resume`, `status`, `list`, `logs`, `stop`, `delete`, `poll`, `loop`, `shutdown`, `console`, `project`, `init`, `health`, `get`, `set`, `tasks`, `activity`, `workflow`, `validate`, `doctor`, `debug`, `extract`, `complete`, `intent`, `module`, `signals`, `version`.
+- **`cloche`** (CLI) — Short-lived client. Talks to daemon over gRPC. Subcommands: `run`, `resume`, `status`, `list`, `logs`, `stop`, `delete`, `poll`, `loop`, `shutdown`, `console`, `project`, `init`, `health`, `get`, `set`, `tasks`, `activity`, `workflow`, `validate`, `doctor`, `debug`, `extract`, `complete`, `module`, `signals`, `version`.
 - **`cloched`** (Daemon) — Long-running. Manages container lifecycle, collects status, persists state. Executes host workflows (any workflow with a `host { }` block) step by step on the host machine, dispatching container workflow runs as needed.
 - **`cloche-agent`** (In-Container) — Long-lived step executor. Connects to daemon at `CLOCHE_ADDR`, opens a bidirectional `AgentSession` gRPC stream, sends `AgentReady`, then receives `ExecuteStep` commands. Dispatches to generic/prompt adapters, streams `StepLog` lines, and sends `StepResult` back over the stream. Exits on `Shutdown` or context cancellation.
 - **`clo`** (In-Container CLI) — Lightweight gRPC client baked into container images. Provides `get`/`set`/`keys` commands for reading and writing the daemon's KV store from within a container step.
@@ -58,7 +58,6 @@ my-project/
 │   ├── prompts/             # Prompt templates for agent steps
 │   ├── scripts/             # Host-side scripts (e.g. prepare-prompt.sh)
 │   ├── overrides/           # Files copied (*.merge.json/yaml/toml merged) on top of /workspace/ in container
-│   ├── intent/               # Standing project requirements (optional; see docs/intent.md)
 │   └── runs/                # Runtime state (gitignored)
 │       └── <run-id>/
 ├── src/                     # Existing project source (untouched)
@@ -83,15 +82,6 @@ top. Results are extracted to git branches. Network is allowlisted.
 
 Agent-agnostic. The `AgentAdapter` interface wraps any coding agent. Initial adapters:
 Generic (arbitrary commands) and Claude Code.
-
-## Intent Continuity
-
-`.cloche/intent/` holds standing project requirements — durable constraints and
-decisions extracted from docs, run history, and commits — auto-injected into
-agent-step prompts as a `## Standing project requirements` block. Dormant until a
-scan runs; by default a scan is triggered automatically after the first completed
-`main` orchestration task (`intent.scan_after_tasks = true`), or run `cloche intent
-scan` by hand. See `docs/intent.md` for the user guide.
 
 ## Versioning
 

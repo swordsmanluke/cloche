@@ -263,18 +263,14 @@ func validateConfig(projectDir string) []string {
 }
 
 // configKeyHint suggests the table a misplaced known key belongs under, so
-// e.g. a top-level `scan_after_tasks = false` (silently ignored, leaving the
-// default true in force) gets pointed at [intent].
+// e.g. a top-level `concurrency = 2` (silently ignored, leaving the
+// default in force) gets pointed at its table.
 func configKeyHint(key string) string {
 	tables := map[string]string{
-		"scan_after_tasks": "intent",
-		"token_budget":     "intent",
-		"inject":           "intent",
-		"embedder":         "intent",
-		"concurrency":      "orchestration",
-		"stagger_seconds":  "orchestration",
-		"dedup_seconds":    "orchestration",
-		"image":            "daemon",
+		"concurrency":     "orchestration",
+		"stagger_seconds": "orchestration",
+		"dedup_seconds":   "orchestration",
+		"image":           "daemon",
 	}
 	leaf := key
 	if i := strings.LastIndex(key, "."); i >= 0 {

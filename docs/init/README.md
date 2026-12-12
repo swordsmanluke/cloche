@@ -33,15 +33,3 @@ cloche run/loop  ──gRPC──▶  cloched (daemon, host)  ──▶  Docker 
 
 Everything the tutorials touch lives in `.cloche/` at your project root;
 `cloche init --new` generates all of it.
-
-## Optional: intent continuity
-
-`cloche init` doesn't create `.cloche/intent/` itself, but by default your first
-completed task triggers it automatically: `intent-scan` is a built-in workflow
-(compiled into the daemon, no setup required), and `intent.scan_after_tasks` defaults
-to `true` in `config.toml`. It extracts standing requirements (constraints and
-decisions) from your docs, commits, and run transcripts, and has them auto-injected
-into future agent prompts; set `intent.scan_after_tasks = false` to opt out, or run
-`cloche intent scan` by hand any time. See the cloche repo's `docs/intent.md` for the full guide (not bundled
-into this project's `.cloche/docs/init/`, since it documents a daemon-wide feature
-rather than this scaffold).

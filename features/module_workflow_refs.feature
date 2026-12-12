@@ -97,7 +97,6 @@ Feature: "::" references to module workflows
 
     Examples:
       | builtin             |
-      | intent-scan         |
       | handle-notification |
 
   # ── L2: running "m::w" steps ──────────────────────────────────────────────

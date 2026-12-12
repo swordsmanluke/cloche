@@ -830,10 +830,9 @@ func TestAPIWorkflows_IncludesHostWorkflows(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &workflows))
 
-	// Should have both container and host workflows, plus the intent-scan
-	// built-in and its intent-scan-repo sub-workflow (not overridden by this
-	// project), the default handle-notification.
-	assert.Len(t, workflows, 5)
+	// Should have both container and host workflows, plus the default
+	// handle-notification built-in (not overridden by this project).
+	assert.Len(t, workflows, 3)
 
 	var locations = map[string]string{}
 	for _, wf := range workflows {
@@ -841,7 +840,7 @@ func TestAPIWorkflows_IncludesHostWorkflows(t *testing.T) {
 	}
 	assert.Equal(t, "container", locations["develop"])
 	assert.Equal(t, "host", locations["main"])
-	assert.Equal(t, "host", locations["intent-scan"])
+	assert.Equal(t, "host", locations["handle-notification"])
 }
 
 func TestAPIStepContent_HostWorkflow(t *testing.T) {
@@ -1277,10 +1276,9 @@ func TestWorkflowAPI_ComplexGraph(t *testing.T) {
 		} `json:"wires"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &workflows))
-	// The project-defined "pipeline" plus the intent-scan built-in and its
-	// intent-scan-repo sub-workflow and the default handle-notification (not
+	// The project-defined "pipeline" plus the default handle-notification (not
 	// overridden by this project).
-	require.Len(t, workflows, 4)
+	require.Len(t, workflows, 2)
 
 	var pipeline struct {
 		Name      string `json:"name"`
@@ -1859,13 +1857,13 @@ func TestAPIMuteAttention_Success(t *testing.T) {
 	am := &mockAttentionMuter{}
 	h.attentionMuter = am
 
-	req := httptest.NewRequest("POST", "/api/projects/myapp/attention/mute", strings.NewReader(`{"key":"builtin-failures:intent-scan"}`))
+	req := httptest.NewRequest("POST", "/api/projects/myapp/attention/mute", strings.NewReader(`{"key":"builtin-failures:handle-notification"}`))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, projectDir, am.mutedDir)
-	assert.Equal(t, "builtin-failures:intent-scan", am.mutedKey)
+	assert.Equal(t, "builtin-failures:handle-notification", am.mutedKey)
 }
 
 func TestAPIMuteAttention_MissingKey(t *testing.T) {

@@ -63,9 +63,8 @@ workflow develop {
 | `skip` | string | Shell command run before the step; exit 0 bypasses the step (follows `success` wire or a `CLOCHE_RESULT:<name>` marker). Exit non-zero runs the step normally. See [Skip Scripts](workflows.md#skip-scripts). |
 | `poll` | string | Shell command that makes this a poll step. See [Poll Step](workflows.md#poll-step). |
 | `interval` | string | Poll step interval as a Go duration. Used with `poll`. |
-| `intent_tracking` | `true` / `false` | `false` opts this step out of standing-requirement injection and collect-sources mining. Also valid at workflow level. |
 
-`token-limit` and `intent_tracking` are also accepted at workflow level (alongside `repos`).
+`token-limit` is also accepted at workflow level (alongside `repos`).
 
 A step must have exactly one of `prompt`, `run`, `workflow_name`, or `poll`.
 
@@ -295,7 +294,7 @@ Rules:
 - For script steps with no marker: exit 0 = `success`, exit non-zero = `fail`.
 - For agent steps: a marker (regardless of exit code) is used as the result. Without a marker, the adapter falls back to the next agent in the fallback chain (or returns `fail` if last) — this includes exit 0, since an agent that exits 0 without a marker can't be trusted as a success. Exception: if the command exited 0 with substantive output but no marker (and no `error_during_execution` report), the adapter first issues one recovery turn — resuming the same session and asking it to print only the marker — before falling back or failing; see [Fallback Chains](#fallback-chains).
 - **Agent steps use a nonced marker**, `CLOCHE_RESULT:{{ $result_nonce }}:<name>` (see [Prompt Assembly](#prompt-assembly)), not the bare form above. A free-form coding agent's own transcript can otherwise reproduce the literal string `CLOCHE_RESULT:success` while grepping code, editing test fixtures, or discussing this very protocol; framing the marker with a per-step random nonce means only a line the agent deliberately copied from its own instructions counts, so quoted or incidental mentions elsewhere in the transcript are left alone as ordinary text. Poll and skip steps are author-controlled and keep the unnonced form.
-- **Host workflow script (`run`) steps also receive a per-invocation nonce**, exported as `CLOCHE_RESULT_NONCE`, so a script that shells out to another command (e.g. `cloche intent collect-sources`) can frame its marker as `CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:<name>` to stay immune to unrelated `CLOCHE_RESULT:` text elsewhere in its own output (collected docs, commit messages, echoed source, etc.). The executor prefers a nonce-framed marker when present, falling back to the bare form for scripts that don't use it — existing unnonced scripts keep working unchanged.
+- **Host workflow script (`run`) steps also receive a per-invocation nonce**, exported as `CLOCHE_RESULT_NONCE`, so a script that shells out to another command (e.g. a `cloche` subcommand) can frame its marker as `CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:<name>` to stay immune to unrelated `CLOCHE_RESULT:` text elsewhere in its own output (echoed source, etc.). The executor prefers a nonce-framed marker when present, falling back to the bare form for scripts that don't use it — existing unnonced scripts keep working unchanged.
 
 ## Prompt Assembly
 
@@ -1247,7 +1246,7 @@ cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--
 
 | Argument / Flag | Description |
 |-----------------|-------------|
-| `<workflow>` | Workflow name. Resolves to `.cloche/<name>.cloche`, or a built-in workflow (e.g. `intent-scan`) not overridden by a project file of the same name. |
+| `<workflow>` | Workflow name. Resolves to `.cloche/<name>.cloche`, or a built-in workflow (e.g. `handle-notification`) not overridden by a project file of the same name. |
 | `<workflow>:<step>` | Run starting at a specific step within the workflow. |
 | `--prompt "..."`, `-p` | Inline prompt written to `.cloche/runs/<task-id>/prompt.txt`. |
 | `--title "..."` | One-line summary for status display. Auto-generated if omitted. |
@@ -1365,7 +1364,7 @@ reconstructing it from the template:
 
 | Step type | Recorded input |
 |-----------|----------------|
-| agent (prompt) | The fully rendered prompt: template filled in, `{previous_output}` substituted, standing requirements injected, result-marker instructions appended. |
+| agent (prompt) | The fully rendered prompt: template filled in, `{previous_output}` substituted, result-marker instructions appended. |
 | script | The command line; every `CLOCHE_*` environment variable with its value; the *names* of all other environment variables (values are never recorded — the inherited environment can hold tokens); and the names of the KV keys a `cloche get` could read. |
 | poll | The interval and the condition command. |
 
@@ -1396,7 +1395,7 @@ that require human action, derived by `internal/attention`:
 | `stale-claim` | The task tracker still shows a task in-progress but no pending/running run is claiming it. | `release` |
 | `repeat-failure` | A task still open in the tracker has hit the consecutive-failure threshold. | `retry`, `close` |
 | `long-poll` | A poll step has been waiting longer than the configured threshold. | `logs`, `cancel` |
-| `builtin-failures` | A user-initiated built-in workflow (e.g. `intent-scan`) has failed repeatedly within the failure window. | `retry`, `logs` |
+| `builtin-failures` | A user-initiated built-in workflow (e.g. `handle-notification`) has failed repeatedly within the failure window. | `retry`, `logs` |
 | `budget` | The daemon's daily usage cap is reached (see [`[budget]`](#budget)). Daemon-wide, so it belongs to no project, task or run; the reason names the cap, today's usage, and when the day's window clears. Also raised when usage can't be read (the cap is then not enforced) and while runs parked by the cap wait to be resumed. | _(none; `cloche resume` continues parked runs)_ |
 
 Each line shows the kind, the task or run ID, the reason, and how long it's been
@@ -1440,14 +1439,13 @@ projects. Use `--runs` to show a flat run listing instead of the task-oriented v
 | `--runs` | Show flat run listing instead of task-oriented view. |
 
 Default output columns: task ID, type, status, attempt count, latest attempt ID, title.
-Type is `built-in` for a task whose runs are for a built-in workflow (e.g. the synthetic
-task the automatic post-task intent-scan trigger creates) — it isn't a user-facing work
+Type is `built-in` for a task whose runs are for a built-in workflow (e.g. a synthetic
+task created for an automatic trigger) — it isn't a user-facing work
 item, just marked so it isn't mistaken for one — or `-` otherwise.
 With `--runs`: workflow ID, workflow, state, type, origin, task ID, title, error. Type is
 `host` or `container`. Origin is `user` for a run dispatched by an explicit request
-(`cloche run`/`resume`, `cloche intent scan`) or `auto`
-for one dispatched by the orchestration loop or an automated trigger (e.g. the post-task
-intent-scan trigger), with `(built-in)` appended when the workflow itself is built-in.
+(`cloche run`/`resume`) or `auto`
+for one dispatched by the orchestration loop or an automated trigger, with `(built-in)` appended when the workflow itself is built-in.
 
 ### `cloche logs`
 
@@ -1580,7 +1578,7 @@ List all workflows or render a specific workflow as an ASCII-art graph.
 | `--project <dir>`, `-p` | current directory | Project directory to search for workflows. |
 
 With no arguments, lists all workflows grouped by type (container or host), including
-built-in workflows (e.g. `intent-scan`) not overridden by a project-defined workflow of
+built-in workflows (e.g. `handle-notification`) not overridden by a project-defined workflow of
 the same name — labeled `(built-in)`. With a workflow name, renders the workflow graph
 showing step boxes, wiring, and result paths.
 Wires are colorized: green for `success`, red for `fail`/`failed`,
@@ -1668,48 +1666,6 @@ project…** for the active project.
 **Project CLI rendering.** `cloche project repos list` output is rendered by
 `internal/projectcli` (`WriteReposList`), which formats the repository list as a
 fixed-width table. The package is an internal rendering helper with no public API.
-
-### `cloche intent`
-
-View and curate standing project requirements — durable statements of intent
-(constraints and decisions) extracted from project sources and injected into
-agent-step prompts. See [`docs/intent.md`](intent.md) for the full user guide
-(concepts, file format, scan workflow, injection mechanics, embedder
-backends) and
-[`docs/plans/2026-09-13-intent-continuity-design.md`](plans/2026-09-13-intent-continuity-design.md)
-for the design rationale.
-
-```
-cloche intent list [--domain <name>] [--status <status>] [--repo <name> | --global] [--project <dir>]
-cloche intent show <id> [--project <dir>]
-cloche intent edit <id> [--project <dir>]
-cloche intent disable <id> [--project <dir>]
-cloche intent enable <id> [--project <dir>]
-cloche intent add "<statement>" [--domain <name>]... [--repo <name>]... [--project <dir>]
-cloche intent preview [--workflow <name>] [--step <name>] [--prompt "..."] [--repos a,b] [--project <dir>]
-cloche intent scan [--full]
-```
-
-All mutations (`edit`, `disable`, `enable`, `add`) are plain file edits under
-`.cloche/intent/` — visible in `git diff`, committed like any other change. Only
-`scan` talks to the daemon: it dispatches the built-in `intent-scan` workflow,
-the same RPC `cloche run` uses.
-
-| Subcommand | Description |
-|------------|-------------|
-| `list` | Table of id, status, scope, source, and statement (truncated). `--domain` filters to requirements scoped to that domain; `--status` filters by status (`active`, `disabled`, `superseded`); `--repo <name>` shows what a step on that `[[repositories]]` entry would be eligible for (its own plus global requirements), `--global` only the global ones. Repo-scoped requirements show `@<repo>` in the scope column. |
-| `show` | Full statement, rationale, scope, provenance, and history for one requirement. |
-| `edit` | Opens `$EDITOR` (or `$VISUAL`, or `vi`) on the requirement's raw markdown+frontmatter file. After the editor exits, sets `user_edited=true` and re-saves through the store. |
-| `disable` | Sets `status=disabled` — the requirement is never injected. |
-| `enable` | Sets `status=active`. |
-| `add` | Creates a new requirement with provenance `kind=user` and `user_edited=true`. Project-scoped unless `--domain` is given (repeatable for multiple domains); global unless `--repo` names the `[[repositories]]` entries it applies to (repeatable; names are checked against `.cloche/config.toml`). |
-| `preview` | Renders the exact block an agent step would receive: runs the same selection (status filter, deterministic scope match, semantic retrieval, token budget) and formatting the daemon uses for prompt injection. `--workflow`/`--step` supply scope context (repos, domains, prompt template name) from the project's `.cloche/*.cloche` files; `--prompt` supplies the task description used for semantic retrieval. |
-| `scan` | Alias for `cloche run intent-scan`; dispatches the built-in extraction workflow. In a multi-repo project the scan runs one extract/reconcile pass per repository with new material, then one for the project root, and tags each pass's requirements with its repo. `--full` resets `collect-sources`' cursors (doc hashes, last commit, scanned runs) for this run only, so everything is re-mined from scratch instead of just material changed since the last scan; existing requirements are kept, not discarded — reconcile still merges/supersedes them as usual. Prints what it's about to re-mine (docs/commits/runs counts) before dispatching. |
-
-| Env var | Description |
-|---------|-------------|
-| `EDITOR`, `VISUAL` | Editor used by `edit` (default: `vi`). |
-| `CLOCHE_ADDR` | Daemon gRPC address, used only by `scan`. |
 
 ### `cloche module`
 
@@ -2268,21 +2224,6 @@ Host scripts receive the resolved identity and push credentials as env vars:
 The convention: any workflow script that commits or pushes on the bot's behalf
 should honor these env vars with a local fallback (so it still works when
 nothing is configured). The `merge` module's scripts follow this pattern.
-
-### `[intent]`
-
-Controls requirement extraction and prompt injection. See
-[`docs/intent.md`](intent.md) for the full user guide and
-[`docs/plans/2026-09-13-intent-continuity-design.md`](plans/2026-09-13-intent-continuity-design.md)
-for the design rationale.
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `embedder` | _(unset)_ | Reserved for pinning adapter-chain resolution in `internal/intent/embed` to `"onnx"`, `"ollama"`, or `"keyword"`; not yet wired into resolution. |
-| `model` | _(unset)_ | Reserved for overriding the `onnx` adapter's embedding model; not yet wired in — use the `CLOCHE_INTENT_MODEL` env var today. |
-| `token_budget` | `0` | Overrides `intent.Select`'s default selection budget (~2000 tokens). Zero means "use the default". |
-| `inject` | _(unset)_ | Set to `"off"` to disable auto-prepending requirements to agent-step prompts project-wide. A workflow or step config key `intent_tracking = false` opts out at that scope instead (also excludes the step's logs from collect-sources mining). |
-| `scan_after_tasks` | `true` | Enqueue an incremental `intent-scan` run after each completed `main` orchestration task attempt. |
 
 ### `[attention]`
 

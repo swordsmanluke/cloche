@@ -296,7 +296,7 @@ func TestExecutor_ScriptStep_ResultMarker(t *testing.T) {
 
 // TestExecutor_ScriptStep_NoncedResultMarker verifies that a script step
 // gets a CLOCHE_RESULT_NONCE env var it can pass on to a CLI it shells out
-// to (e.g. `cloche intent collect-sources`), and that the executor honors
+// to (e.g. a `cloche` subcommand), and that the executor honors
 // the nonce-framed marker that CLI prints.
 func TestExecutor_ScriptStep_NoncedResultMarker(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -1109,7 +1109,7 @@ func TestExecutor_AgentStep_PrevOutput(t *testing.T) {
 // runs on the top-level workflow's executor, whose Wires are the parent's.
 // Its steps must find their predecessors through the wiring of the workflow
 // the engine is running (in ctx), and get only the predecessor's latest
-// invocation: the intent scan's repair-reconcile step used to receive an
+// invocation: a repair step used to receive an
 // empty validator report this way.
 func TestExecutor_PrevOutput_UsesRunningWorkflowWiringAndLatestInvocation(t *testing.T) {
 	tmpDir := t.TempDir()

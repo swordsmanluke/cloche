@@ -30,8 +30,7 @@ uses        = []                    # slots the module calls but does not provid
 
 Workflows not listed in `exports` are private. Module workflows are reachable only
 through a bind or a `module::workflow` reference; they never collide with project
-workflow names. An export may not take the name of a built-in workflow (`intent-scan`,
-`handle-notification`, ...): `cloche validate` fails. Project workflows may still
+workflow names. An export may not take the name of a built-in workflow (`handle-notification`, ...): `cloche validate` fails. Project workflows may still
 override built-ins.
 
 ### README sections

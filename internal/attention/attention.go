@@ -30,7 +30,7 @@ const (
 	// configured threshold.
 	KindLongPoll Kind = "long-poll"
 	// KindBuiltinFailures marks repeated failures of a user-initiated
-	// built-in workflow (e.g. intent-scan) within a window, grouped into a
+	// built-in workflow (e.g. handle-notification) within a window, grouped into a
 	// single item per workflow.
 	KindBuiltinFailures Kind = "builtin-failures"
 	// KindBudget marks the daemon-wide daily usage cap being exceeded. It is
@@ -362,8 +362,7 @@ func computeBuiltinFailures(ctx context.Context, deps Deps, projectDir string, r
 }
 
 // IsUserInitiatedBuiltinRun reports whether run r of a built-in workflow was
-// started by the user rather than an automatic daemon trigger (e.g. the
-// post-task intent-scan trigger). See builtin.AutoTriggerTitles for why this
+// started by the user rather than an automatic daemon trigger. See builtin.AutoTriggerTitles for why this
 // requires a Task lookup rather than a field on Run. Fails open (true) when
 // it can't be determined, since builtin.AutoTriggerTitles has no entry (no
 // known auto-trigger to rule out) or taskStore/TaskID is unavailable.

@@ -11,7 +11,7 @@ import (
 
 func TestMuteUnmute(t *testing.T) {
 	tmpDir := t.TempDir()
-	key := "builtin-failures:intent-scan"
+	key := "builtin-failures:handle-notification"
 
 	assert.False(t, IsMuted(tmpDir, key))
 
@@ -26,7 +26,7 @@ func TestMuteUnmute(t *testing.T) {
 
 func TestMute_PersistsAcrossLoads(t *testing.T) {
 	tmpDir := t.TempDir()
-	key := "builtin-failures:intent-scan"
+	key := "builtin-failures:handle-notification"
 
 	require.NoError(t, Mute(tmpDir, key))
 

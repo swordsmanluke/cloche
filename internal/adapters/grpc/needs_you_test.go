@@ -123,7 +123,7 @@ func TestServer_MuteAttentionItem(t *testing.T) {
 	dir := t.TempDir()
 	srv := server.NewClocheServerWithCaptures(store, store, nil, "")
 
-	key := "builtin-failures:intent-scan"
+	key := "builtin-failures:handle-notification"
 	assert.False(t, attention.IsMuted(dir, key))
 
 	require.NoError(t, srv.MuteAttentionItem(context.Background(), dir, key))

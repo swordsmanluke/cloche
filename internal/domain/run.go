@@ -143,8 +143,7 @@ type Run struct {
 	// overrides it, in which case this stays false for that run.
 	IsBuiltin bool
 	// UserInitiated is true when this run was dispatched by an explicit request
-	// (cloche run/resume or cloche intent scan) rather than by the orchestration loop or an automated trigger
-	// (e.g. the post-task intent-scan trigger).
+	// (cloche run/resume) rather than by the orchestration loop or an automated trigger.
 	UserInitiated bool
 
 	// ParkedTitle says why a parked run is parked ("budget" for the daily

@@ -23,12 +23,10 @@ import (
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
-	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/promptrev"
-	"github.com/swordsmanluke/cloche/internal/runcontext"
 )
 
 // DaemonExecutor implements engine.StepExecutor and routes steps based on the
@@ -570,8 +568,8 @@ func (d *DaemonExecutor) updateHostRun(ctx context.Context, mutate func(*domain.
 // repoWorktree pairs a resolved repo with the extract branch (a ref only; the
 // daemon creates no worktree) the daemon prepared in that repo's git dir. BaseSHA is the commit the worktree
 // was branched from; extraction must reuse it rather than re-resolving, since
-// the repo's HEAD can move while the container runs (e.g. an intent scan
-// committing scan state) and the container's copy only has history up to the
+// the repo's HEAD can move while the container runs (e.g. a host
+// workflow committing) and the container's copy only has history up to the
 // SHA it started from.
 type repoWorktree struct {
 	Repo     resolvedRepo
@@ -1439,92 +1437,6 @@ func (d *DaemonExecutor) writeRepoBranchKV(ctx context.Context, prepared []repoW
 	}
 }
 
-// seedIntentKV computes step's injected requirements block (see
-// intent.Resolve) and writes it into run KV as "intent" before the step is
-// dispatched, so the in-container prompt resolver's {{ $intent }}
-// resolution and auto-prepend (internal/adapters/agents/prompt, shared with
-// the host tier) find it through the existing grpcKVReader round-trip with
-// no container/proto changes — this is what sidesteps the container's
-// clean-git-snapshot seeding, since the daemon reads .cloche/intent/ from
-// the host project dir. Opted out by workflow/step `intent_tracking =
-// false` or config.toml's `intent.inject = "off"`; a project with no
-// .cloche/intent/ directory gets no KV writes at all (intent.Resolve
-// reports active=false). Best-effort: errors are logged, not returned, so a
-// broken embedder or config never blocks a run.
-func (d *DaemonExecutor) seedIntentKV(ctx context.Context, step *domain.Step, wf *domain.Workflow, hostRunID string) {
-	if d.store == nil || d.taskID == "" {
-		return
-	}
-	if wf.Config["intent_tracking"] == "false" || step.Config["intent_tracking"] == "false" {
-		return
-	}
-	daemonCfg, err := config.Load(d.projectDir)
-	if err != nil {
-		log.Printf("daemon executor: loading config for intent injection: %v", err)
-		return
-	}
-	if daemonCfg.Intent.Inject == "off" {
-		return
-	}
-
-	// The retrieval query needs the task's text. Pipelines pass prompts as a
-	// file path in KV (task_prompt_path — KV values are capped at 1 KB, so
-	// the text itself never travels through KV); `cloche run --prompt`
-	// writes .cloche/runs/<task-id>/prompt.txt instead. Without either, the
-	// query is just "<step> <workflow>" and selection is the same for every
-	// task (cloche-hbcv).
-	taskDescription := taskTextForIntent(ctx, d.store, d.projectDir, d.taskID, d.attemptID, hostRunID)
-	selectedRepos := attemptRepos(ctx, d.store, d.attemptID)
-	query := intent.Query{
-		TaskDescription: taskDescription,
-		StepPromptName:  step.Name,
-		WorkflowName:    wf.Name,
-		Repos:           selectedRepos,
-		RepoNames:       selectedRepos,
-	}
-	opts := intent.Options{TokenBudget: daemonCfg.Intent.TokenBudget}
-
-	injection, active, err := intent.Resolve(ctx, d.projectDir, query, opts, daemonCfg.Intent.Embedder)
-	if err != nil {
-		log.Printf("ERROR intent: injection unavailable for project %s task %s step %q — the run continues without requirements: %v", d.projectDir, d.taskID, step.Name, err)
-		return
-	}
-	if !active {
-		return
-	}
-	if setErr := d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, "intent", injection.Block); setErr != nil {
-		log.Printf("ERROR intent: seeding intent KV for project %s task %s step %q: %v", d.projectDir, d.taskID, step.Name, setErr)
-	}
-	key := fmt.Sprintf("%s:%s:intent", wf.Name, step.Name)
-	if setErr := d.store.SetContextKey(ctx, d.taskID, d.attemptID, hostRunID, key, strings.Join(injection.IDs, ",")); setErr != nil {
-		log.Printf("ERROR intent: recording injected intent IDs for project %s task %s step %q: %v", d.projectDir, d.taskID, step.Name, setErr)
-	}
-	// IDs only — the block itself is KV content and is not logged.
-	log.Printf("intent: injected %d requirement(s) into project %s task %s step %q: %s (task text: %d bytes)",
-		len(injection.IDs), d.projectDir, d.taskID, step.Name, strings.Join(injection.IDs, ","), len(taskDescription))
-}
-
-// taskTextForIntent returns the task's prompt text for retrieval: the file
-// named by the task_prompt_path KV key (project-relative or absolute) when
-// a pipeline set one, else the prompt.txt `cloche run --prompt` writes, else
-// empty.
-func taskTextForIntent(ctx context.Context, store ports.RunStore, projectDir, taskID, attemptID, hostRunID string) string {
-	if store != nil {
-		if p, ok, _ := store.GetContextKey(ctx, taskID, attemptID, hostRunID, "task_prompt_path"); ok && p != "" {
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(projectDir, p)
-			}
-			if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
-				return string(data)
-			}
-		}
-	}
-	if data, err := os.ReadFile(runcontext.PromptPath(projectDir, taskID)); err == nil {
-		return string(data)
-	}
-	return ""
-}
-
 // recordPromptRevisionKV is the container-tier counterpart of
 // host.Executor.recordPromptRevisionKV: it records which prompt file (if
 // any) this step's `prompt` config resolves to, and the git commit that
@@ -1713,7 +1625,6 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	}
 
 	if step.Type == domain.StepTypeAgent {
-		d.seedIntentKV(ctx, step, wf, hostRunID)
 		d.recordPromptRevisionKV(ctx, step, wf.Name, hostRunID)
 	}
 

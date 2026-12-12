@@ -34,7 +34,7 @@ Feature: the "module" block and which modules are loaded
       | cloche run dev   |
 
   Scenario Outline: an ignored module is not checked until it is loaded
-    Given an mblk installed module "audit" with a missing host binary, an unset credential, no README and an export named "intent-scan"
+    Given an mblk installed module "audit" with a missing host binary, an unset credential, no README and an export named "handle-notification"
     When the mblk user runs "<command>"
     Then the mblk output says nothing about module "audit"
     When the mblk project.cloche contains "module audit { }"

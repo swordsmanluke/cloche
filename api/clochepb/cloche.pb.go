@@ -30,8 +30,7 @@ type RunWorkflowRequest struct {
 	KeepContainer bool                   `protobuf:"varint,5,opt,name=keep_container,json=keepContainer,proto3" json:"keep_container,omitempty"`
 	Title         string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	IssueId       string                 `protobuf:"bytes,7,opt,name=issue_id,json=issueId,proto3" json:"issue_id,omitempty"`
-	// env vars passed to a host workflow's steps (e.g. CLOCHE_INTENT_FULL for
-	// `cloche intent scan --full`); ignored for container workflow runs.
+	// env vars passed to a host workflow's steps; ignored for container workflow runs.
 	Env map[string]string `protobuf:"bytes,8,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// the [[repositories]] names this run needs in its containers; empty means
 	// every configured repo. Ignored when the run inherits a parent's attempt.
@@ -1220,9 +1219,8 @@ type RunSummary struct {
 	// True when workflow_name resolved to a built-in workflow (see internal/builtin)
 	// rather than one parsed from the project's .cloche files.
 	IsBuiltin bool `protobuf:"varint,18,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
-	// True when this run was dispatched by an explicit request (cloche run/resume,
-	// cloche intent scan) rather than the orchestration loop
-	// or an automated trigger (e.g. the post-task intent-scan trigger).
+	// True when this run was dispatched by an explicit request (cloche run/resume)
+	// rather than the orchestration loop or an automated trigger.
 	UserInitiated bool `protobuf:"varint,19,opt,name=user_initiated,json=userInitiated,proto3" json:"user_initiated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2997,7 +2995,7 @@ type TaskSummary struct {
 	PollCount   int32  `protobuf:"varint,10,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
 	ParkedTitle string `protobuf:"bytes,12,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
 	// True when this task's runs are for a built-in workflow (see internal/builtin),
-	// e.g. a synthetic task created for the automatic intent-scan trigger — not a
+	// e.g. a synthetic task created for an automatic trigger — not a
 	// user-facing work item, shown distinctly by `cloche list`.
 	IsBuiltin     bool `protobuf:"varint,13,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
 	unknownFields protoimpl.UnknownFields

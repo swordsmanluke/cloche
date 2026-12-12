@@ -60,16 +60,10 @@ Feature: The old console UI is gone and every page still works
       | task update |
       | trigger     |
 
-  Scenario: The intent command line is unaffected
-    Given a swept project with recorded intent requirements
-    When the user runs "cloche intent list" in the swept project
-    Then the swept command succeeds and lists the recorded requirements
-
   Scenario: The documentation no longer offers the dropped views
     Then these tracked documents mention no address of the dropped views:
       | document                 |
       | docs/web-dashboard.md    |
-      | docs/intent.md           |
       | docs/design/ui-pages.md  |
     And no tracked document says the dropped views' addresses remain
 

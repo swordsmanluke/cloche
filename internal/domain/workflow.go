@@ -430,9 +430,6 @@ var knownStepConfigKeys = map[string]bool{
 	// skip script: optional shell command run before the step; exit 0 means skip
 	"skip":        true,
 	"token-limit": true,
-	// intent_tracking = false opts a step out of $intent requirement
-	// injection and collect-sources mining
-	"intent_tracking": true,
 	// git_history = "shallow" | "full": how much git history the workflow's
 	// shared container clone carries (see ResolveGitHistory)
 	"git_history": true,

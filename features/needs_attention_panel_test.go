@@ -160,8 +160,8 @@ func attentionItemFor(kind string) (dir string, it attention.Item) {
 			Actions: []string{"logs", "cancel"}}
 	default:
 		return "/work/cloche", attention.Item{Kind: attention.KindBuiltinFailures, RunID: "run-scan",
-			Reason: `8 failed "intent-scan" runs in the last 24h0m0s`, Since: time.Now().Add(-41 * time.Minute),
-			Actions: []string{"retry", "logs", "mute"}, Key: "builtin-failures:intent-scan"}
+			Reason: `8 failed "handle-notification" runs in the last 24h0m0s`, Since: time.Now().Add(-41 * time.Minute),
+			Actions: []string{"retry", "logs", "mute"}, Key: "builtin-failures:handle-notification"}
 	}
 }
 
@@ -338,7 +338,7 @@ func (w *needsAttentionWorld) muteSecond() error {
 }
 
 func (w *needsAttentionWorld) mutedGone() error {
-	if !slices.Equal(w.daemon.muted, []string{"builtin-failures:intent-scan"}) {
+	if !slices.Equal(w.daemon.muted, []string{"builtin-failures:handle-notification"}) {
 		return fmt.Errorf("muted: %v", w.daemon.muted)
 	}
 	page, err := w.get("/")

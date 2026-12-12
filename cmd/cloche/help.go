@@ -174,7 +174,7 @@ Usage:
 Arguments:
   <workflow>           Name of the workflow to run: either a
                        .cloche/<workflow>.cloche file in the project, or a
-                       built-in workflow name (e.g. "intent-scan") not
+                       built-in workflow name (e.g. "handle-notification") not
                        overridden by a project file of the same name.
   <workflow>:<step>    Run starting at a specific step within the workflow.
                        Execution begins at <step> instead of the entry step.
@@ -763,72 +763,6 @@ Examples:
   cloche module update jira-tasks
   cloche module remove jira-tasks
 `,
-	"intent": `cloche intent — View and curate standing project requirements
-
-Requirements are durable statements of intent (constraints and decisions)
-extracted from project sources and injected into agent-step prompts. See
-docs/plans/2026-09-13-intent-continuity-design.md for the full design.
-
-All mutations are plain file edits under .cloche/intent/ — visible in
-"git diff", committed like any other change. Only "scan" talks to the
-daemon (it dispatches the intent-scan workflow, like "cloche run").
-
-Usage:
-  cloche intent list [--domain <name>] [--status <status>] [--project <dir>]
-  cloche intent show <id> [--project <dir>]
-  cloche intent edit <id> [--project <dir>]
-  cloche intent disable <id> [--project <dir>]
-  cloche intent enable <id> [--project <dir>]
-  cloche intent add "<statement>" [--domain <name>]... [--project <dir>]
-  cloche intent preview [--workflow <name>] [--step <name>] [--prompt "..."] [--repos a,b] [--project <dir>]
-  cloche intent scan [--full]
-
-Subcommands:
-  list       Table of id, status, scope, source, and statement (truncated).
-             --domain filters to requirements scoped to that domain;
-             --status filters by status (active, disabled, superseded).
-  show       Full statement, rationale, scope, provenance, and history for
-             one requirement.
-  edit       Opens $EDITOR (or $VISUAL, or vi) on the requirement's raw
-             markdown+frontmatter file. After the editor exits, sets
-             user_edited=true and re-saves through the store.
-  disable    Sets status=disabled — the requirement is never injected.
-  enable     Sets status=active.
-  add        Creates a new requirement with provenance kind=user and
-             user_edited=true. Project-scoped unless --domain is given
-             (repeatable for multiple domains).
-  preview    Renders the exact block an agent step would receive: runs the
-             same selection (status filter, deterministic scope match,
-             semantic retrieval, token budget) and formatting the daemon
-             uses for prompt injection. --workflow/--step supply scope
-             context (repos, domains, prompt template name) from the
-             project's .cloche/*.cloche files; --prompt supplies the task
-             description used for semantic retrieval.
-  scan       Alias for "cloche run intent-scan"; dispatches the built-in
-             extraction workflow. --full resets collect-sources' cursors
-             (doc hashes, last commit, scanned runs) for this run only, so
-             everything is re-mined from scratch instead of just material
-             changed since the last scan; existing requirements are kept,
-             not discarded — reconcile still merges/supersedes them as
-             usual. Prints what it's about to re-mine (docs/commits/runs
-             counts) before dispatching.
-
-Environment:
-  EDITOR, VISUAL    Editor used by "edit" (default: vi).
-  CLOCHE_ADDR       Daemon gRPC address, used only by "scan".
-
-Examples:
-  cloche intent list
-  cloche intent list --domain versioning --status active
-  cloche intent show req-a3f8
-  cloche intent edit req-a3f8
-  cloche intent disable req-a3f8
-  cloche intent add "Never bump the major version unless explicitly told to." --domain versioning
-  cloche intent preview --workflow develop --step implement --prompt "Add a /health endpoint"
-  cloche intent scan
-  cloche intent scan --full
-`,
-
 	"validate": `cloche validate — Validate project configuration and workflows
 
 Parses and validates all config and workflow files in the project's .cloche/
@@ -1086,7 +1020,6 @@ Project Setup:
   doctor     Diagnose infrastructure (Docker, base image, daemon, agent auth)
   health     Show project health summary (pass/fail counts)
   project    Show project info, config, loop state, and workflows
-  intent     View and curate standing project requirements
   signals    Show or rotate the token for the signal-intake endpoint
   module     Install and manage workflow modules
 

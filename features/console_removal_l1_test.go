@@ -22,7 +22,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/adapters/web/systemtest"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/signal"
 )
@@ -35,7 +34,6 @@ const (
 	sweptTaskTitle = "Sweep the old console"
 	sweptRun       = "swept-run-1"
 	sweptLiveRun   = "swept-run-live" // an active run
-	sweptRequire   = "Swept requirements stay listed by the command line."
 )
 
 // sweptTracker is the daemon's task provider with the tracker phases answered
@@ -79,9 +77,6 @@ type sweptWorld struct {
 	pages   []sweptPage
 	answers []sweptAnswer
 	kept    map[string]string // container id -> run id
-	cliDir  string
-	cliOut  string
-	cliErr  error
 
 	logs      *logstream.Broadcaster
 	tab       *sweptBrowser // the open Tasks tab (L2)
@@ -97,9 +92,6 @@ func (w *sweptWorld) close() {
 	}
 	if w.d != nil {
 		w.d.Close()
-	}
-	if w.cliDir != "" {
-		os.RemoveAll(w.cliDir)
 	}
 	*w = sweptWorld{}
 }
@@ -125,9 +117,6 @@ func initConsoleRemovalL1Scenarios(ctx *godog.ScenarioContext, w *sweptWorld) {
 	ctx.Step(`^the swept System page lists no retained containers$`, w.noneListed)
 	ctx.Step(`^these old addresses on the swept dashboard still redirect to a page that loads:$`, w.redirects)
 	ctx.Step(`^the swept dashboard still accepts these machine requests:$`, w.machineRequests)
-	ctx.Step(`^a swept project with recorded intent requirements$`, w.intentProject)
-	ctx.Step(`^the user runs "([^"]*)" in the swept project$`, w.runCLI)
-	ctx.Step(`^the swept command succeeds and lists the recorded requirements$`, w.cliListed)
 	ctx.Step(`^these tracked documents mention no address of the dropped views:$`, sweptDocumentsClean)
 	ctx.Step(`^no tracked document says the dropped views' addresses remain$`, sweptNoDocumentSaysTheyRemain)
 }
@@ -220,11 +209,14 @@ func (w *sweptWorld) withContainers(first, second string) error {
 	return w.keep(second)
 }
 
+// sweptSaveRequirement leaves a requirement file from the removed Intent
+// Continuity feature in the project, as an old project would still have.
 func sweptSaveRequirement(dir string) error {
-	now := time.Now().UTC()
-	return intent.NewStore(dir).SaveRequirement(&intent.Requirement{ID: "req-5e9d", Status: intent.StatusActive,
-		Scope: intent.Scope{Level: intent.ScopeLevelProject}, Confidence: intent.ConfidenceHigh,
-		Provenance: intent.Provenance{Kind: intent.ProvenanceUser}, Body: sweptRequire, Created: now, Updated: now})
+	reqDir := filepath.Join(dir, ".cloche", "intent", "requirements")
+	if err := os.MkdirAll(reqDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(reqDir, "req-5e9d.md"), []byte("---\nid: req-5e9d\n---\nA leftover requirement.\n"), 0o644)
 }
 
 func (w *sweptWorld) send(method, path, token, body string) (int, string, string, error) {
@@ -499,34 +491,6 @@ func (w *sweptWorld) machineRequests(table *godog.Table) error {
 		if status < 200 || status > 299 || !strings.Contains(body, r.want) {
 			return fmt.Errorf("%s: %s %s answered %d: %s", row.Cells[0].Value, r.method, r.path, status, body)
 		}
-	}
-	return nil
-}
-
-func (w *sweptWorld) intentProject() error {
-	var err error
-	if w.cliDir, err = os.MkdirTemp("", "cloche-swept-"); err != nil {
-		return err
-	}
-	return sweptSaveRequirement(w.cliDir)
-}
-
-func (w *sweptWorld) runCLI(command string) error {
-	bin, err := questionsBinary()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(bin, strings.Fields(command)[1:]...)
-	cmd.Dir = w.cliDir
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(w.cliDir, "home"))
-	out, err := cmd.CombinedOutput()
-	w.cliOut, w.cliErr = string(out), err
-	return nil
-}
-
-func (w *sweptWorld) cliListed() error {
-	if w.cliErr != nil || !strings.Contains(w.cliOut, "req-5e9d") {
-		return fmt.Errorf("cloche intent list: %v\n%s", w.cliErr, w.cliOut)
 	}
 	return nil
 }

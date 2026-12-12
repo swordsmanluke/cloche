@@ -45,7 +45,7 @@ func newResolver() *module.Resolver {
 			"clash": wfn("clash", ""), "lint": wfn("lint", ""),
 		},
 		Builtin: func(n string) (*domain.Workflow, bool) {
-			if n == "intent-scan" {
+			if n == "handle-notification" {
 				return wfn(n, ""), true
 			}
 			return nil, false
@@ -64,7 +64,7 @@ func TestResolveSlot_Order(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "project workflow", got.Source)
 
-	got, err = r.ResolveSlot(nil, "intent-scan")
+	got, err = r.ResolveSlot(nil, "handle-notification")
 	require.NoError(t, err)
 	assert.Equal(t, "built-in", got.Source)
 

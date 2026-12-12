@@ -423,11 +423,10 @@ workflow run {
 		t.Fatal(err)
 	}
 
-	// Should find 6 workflows: 1 container + 2 project-defined host + the
-	// intent-scan built-in and its intent-scan-repo sub-workflow plus the
+	// Should find 4 workflows: 1 container + 2 project-defined host + the
 	// default handle-notification (not overridden by this project).
-	if len(infos) != 6 {
-		t.Fatalf("expected 6 workflows, got %d", len(infos))
+	if len(infos) != 4 {
+		t.Fatalf("expected 4 workflows, got %d", len(infos))
 	}
 
 	var containerCount, hostCount int
@@ -445,10 +444,10 @@ workflow run {
 	if containerCount != 1 {
 		t.Errorf("expected 1 container workflow, got %d", containerCount)
 	}
-	if hostCount != 5 {
-		t.Errorf("expected 5 host workflows, got %d", hostCount)
+	if hostCount != 3 {
+		t.Errorf("expected 3 host workflows, got %d", hostCount)
 	}
-	for _, name := range []string{"build", "plan", "run", "intent-scan"} {
+	for _, name := range []string{"build", "plan", "run", "handle-notification"} {
 		if !names[name] {
 			t.Errorf("missing workflow %q", name)
 		}
@@ -476,18 +475,18 @@ func TestDiscoverWorkflows_IncludesBuiltinNotLocallyDefined(t *testing.T) {
 
 	var found *workflowInfo
 	for i := range infos {
-		if infos[i].name == "intent-scan" {
+		if infos[i].name == "handle-notification" {
 			found = &infos[i]
 		}
 	}
 	if found == nil {
-		t.Fatal("expected discoverWorkflows to include built-in intent-scan")
+		t.Fatal("expected discoverWorkflows to include built-in handle-notification")
 	}
 	if !found.builtin {
-		t.Error("expected intent-scan to be marked builtin")
+		t.Error("expected handle-notification to be marked builtin")
 	}
 	if found.location != domain.LocationHost {
-		t.Errorf("expected intent-scan to be a host workflow, got %q", found.location)
+		t.Errorf("expected handle-notification to be a host workflow, got %q", found.location)
 	}
 }
 
@@ -507,8 +506,8 @@ func TestListWorkflows_LabelsBuiltin(t *testing.T) {
 
 	output := captureStdout(t, func() { listWorkflows(dir) })
 
-	if !strings.Contains(output, "intent-scan (built-in)") {
-		t.Errorf("expected output to contain 'intent-scan (built-in)', got:\n%s", output)
+	if !strings.Contains(output, "handle-notification (built-in)") {
+		t.Errorf("expected output to contain 'handle-notification (built-in)', got:\n%s", output)
 	}
 }
 
@@ -519,10 +518,9 @@ func TestDiscoverWorkflows_NoClocheDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No project workflows, but the built-ins (intent-scan, its
-	// intent-scan-repo sub-workflow and handle-notification) are always present.
-	if len(infos) != 3 {
-		t.Errorf("expected 3 workflows (built-in intent-scan, intent-scan-repo, handle-notification), got %d", len(infos))
+	// No project workflows, but the built-in handle-notification is always present.
+	if len(infos) != 1 {
+		t.Errorf("expected 1 workflow (built-in handle-notification), got %d", len(infos))
 	}
 	names := map[string]bool{}
 	for _, info := range infos {
@@ -531,8 +529,8 @@ func TestDiscoverWorkflows_NoClocheDir(t *testing.T) {
 		}
 		names[info.name] = true
 	}
-	if !names["intent-scan"] || !names["intent-scan-repo"] {
-		t.Errorf("expected built-in intent-scan and intent-scan-repo, got %+v", infos)
+	if !names["handle-notification"] {
+		t.Errorf("expected built-in handle-notification, got %+v", infos)
 	}
 }
 

@@ -290,18 +290,16 @@ func (s *ClocheServer) collectDirectResults(r *directRun, outputDir string, stat
 func (s *ClocheServer) calledHostExecutor(ctx context.Context, run *domain.Run, wf *domain.Workflow, outputDir string) *host.Executor {
 	polls, _ := s.store.(ports.PollStore)
 	return &host.Executor{
-		PollStore:         polls,
-		ProjectDir:        run.ProjectDir,
-		MainDir:           host.MainWorktreeDir(run.ProjectDir),
-		Store:             s.store,
-		OutputDir:         outputDir,
-		Wires:             wf.Wiring,
-		HostRunID:         run.ID,
-		TaskID:            run.TaskID,
-		AttemptID:         run.AttemptID,
-		WorkflowName:      wf.Name,
-		Repos:             attemptRepos(ctx, s.store, run.AttemptID),
-		IntentTrackingOff: wf.Config["intent_tracking"] == "false",
+		PollStore:    polls,
+		ProjectDir:   run.ProjectDir,
+		MainDir:      host.MainWorktreeDir(run.ProjectDir),
+		Store:        s.store,
+		OutputDir:    outputDir,
+		Wires:        wf.Wiring,
+		HostRunID:    run.ID,
+		TaskID:       run.TaskID,
+		AttemptID:    run.AttemptID,
+		WorkflowName: wf.Name,
 	}
 }
 

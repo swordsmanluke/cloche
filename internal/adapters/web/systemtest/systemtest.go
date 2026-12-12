@@ -104,9 +104,9 @@ func (d *Daemon) AddProject(p Project) error {
 	for i := 1; i < p.Workflows; i++ {
 		wfs.WriteString(hostWorkflow(fmt.Sprintf("extra-%d", i), "true"))
 	}
-	config := "[intent]\nscan_after_tasks = false\n"
+	config := ""
 	if p.Concurrency > 0 {
-		config += fmt.Sprintf("\n[orchestration]\nconcurrency = %d\nstagger_seconds = 0.0\n", p.Concurrency)
+		config += fmt.Sprintf("[orchestration]\nconcurrency = %d\nstagger_seconds = 0.0\n", p.Concurrency)
 	}
 	for path, content := range map[string]string{
 		filepath.Join(dir, ".cloche", "host.cloche"):    wfs.String(),

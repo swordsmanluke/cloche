@@ -16,7 +16,7 @@ import (
 // completionSubcommands is the canonical list of all cloche subcommands.
 var completionSubcommands = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
-	"get", "health", "help", "init", "intent", "list", "logs", "loop", "module",
+	"get", "health", "help", "init", "list", "logs", "loop", "module",
 	"poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
 	"validate", "version", "workflow",
 }
@@ -196,25 +196,6 @@ func staticCompletions(subcommand string, index int, words []string, cur string)
 			candidates = []string{"token"}
 		} else {
 			candidates = []string{"--rotate", "--project"}
-		}
-
-	case "intent":
-		if index == 2 {
-			candidates = []string{"list", "show", "edit", "disable", "enable", "add", "preview", "scan"}
-		} else if len(words) > 2 {
-			switch words[2] {
-			case "preview":
-				switch prev {
-				case "--workflow":
-					candidates = localWorkflowNames()
-				default:
-					candidates = []string{"--workflow", "--step", "--prompt", "-p", "--project"}
-				}
-			case "list":
-				candidates = []string{"--domain", "--status", "--project", "-p"}
-			case "scan":
-				candidates = []string{"--full"}
-			}
 		}
 
 	case "module":

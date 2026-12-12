@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/signal"
@@ -62,4 +63,17 @@ func signalsCommand(args []string, tokens *signal.TokenStore, w io.Writer) error
 		fmt.Fprintln(os.Stderr, "token rotated: the previous token no longer works")
 	}
 	return nil
+}
+
+// resolveProjectDir returns dir made absolute, or the current working
+// directory if dir is empty.
+func resolveProjectDir(dir string) string {
+	if dir == "" {
+		cwd, _ := os.Getwd()
+		return cwd
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
 }

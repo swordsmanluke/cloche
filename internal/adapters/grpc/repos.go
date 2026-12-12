@@ -13,7 +13,7 @@ import (
 
 // resolvedRepo describes one repository the daemon should extract changes into
 // for a given workflow run. Alias of config.ResolvedRepo, the shared
-// repo-resolution type also used by the intent-scan collector.
+// repo-resolution type.
 type resolvedRepo = config.ResolvedRepo
 
 // attemptRepoSelection resolves the repos the current attempt's containers hold

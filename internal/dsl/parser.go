@@ -762,9 +762,8 @@ func (p *Parser) parseWorkflow() (*domain.Workflow, error) {
 // parseWorkflowField handles top-level `key = value` assignments inside a
 // workflow block: `repos = [...]` is accepted and ignored apart from a
 // deprecation warning, `token-limit = N` overrides the per-step
-// token-limit result's default budget, and `intent_tracking = false` opts
-// every step in the workflow out of $intent injection and collect-sources
-// mining.
+// token-limit result's default budget. A leftover `intent_tracking` (the
+// removed Intent Continuity feature) is accepted and ignored.
 func (p *Parser) parseWorkflowField(wf *domain.Workflow) error {
 	keyTok, err := p.expect(TokenIdent)
 	if err != nil {
@@ -804,15 +803,10 @@ func (p *Parser) parseWorkflowField(wf *domain.Workflow) error {
 		wf.Config["token-limit"] = numStr
 		return nil
 	case "intent_tracking":
-		val, err := p.parseValue()
-		if err != nil {
-			return err
-		}
-		if val != "true" && val != "false" {
-			return fmt.Errorf("line %d col %d: intent_tracking must be true or false, got %q", keyTok.Line, keyTok.Col, val)
-		}
-		wf.Config["intent_tracking"] = val
-		return nil
+		// Removed feature: parse the value and discard it, so existing
+		// workflows keep loading.
+		_, err := p.parseValue()
+		return err
 	default:
 		return fmt.Errorf("line %d col %d: unknown workflow field %q", keyTok.Line, keyTok.Col, keyTok.Literal)
 	}
@@ -1197,8 +1191,8 @@ func (p *Parser) parseStepField(step *domain.Step, prefix string) error {
 		if err != nil {
 			return err
 		}
-		if key == "intent_tracking" && val != "true" && val != "false" {
-			return fmt.Errorf("line %d col %d: intent_tracking must be true or false, got %q", keyTok.Line, keyTok.Col, val)
+		if key == "intent_tracking" {
+			return nil // removed feature: accepted and ignored
 		}
 		if key == "git_history" && val != "shallow" && val != "full" {
 			return fmt.Errorf("line %d col %d: step %q: git_history must be \"shallow\" or \"full\", got %q", keyTok.Line, keyTok.Col, step.Name, val)

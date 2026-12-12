@@ -18,8 +18,7 @@ import (
 )
 
 // TestServer_RunWorkflow_TagsUserInitiated covers RunWorkflow's container-run
-// path: every real caller of this RPC (CLI `cloche run`, the dashboard "Scan
-// now" button, `cloche intent scan`) is a direct external request, never a
+// path: every real caller of this RPC (CLI `cloche run`, a dashboard button) is a direct external request, never a
 // propagated/loop-dispatched attempt, so the created run is always tagged
 // UserInitiated. IsBuiltin follows the resolved workflow — false here since
 // "test" is an ordinary project-defined workflow.
@@ -64,7 +63,7 @@ func TestServer_ListRuns_IncludesOriginFields(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	run := domain.NewRun("run-origin", "intent-scan")
+	run := domain.NewRun("run-origin", "handle-notification")
 	run.IsBuiltin = true
 	run.UserInitiated = false
 	require.NoError(t, store.CreateRun(ctx, run))
@@ -79,7 +78,7 @@ func TestServer_ListRuns_IncludesOriginFields(t *testing.T) {
 
 // TestServer_ListTasks_MarksBuiltinTask verifies a task whose only run is a
 // built-in workflow (e.g. the synthetic task created for the automatic
-// intent-scan trigger) is marked IsBuiltin in TaskSummary, so `cloche list`
+// handle-notification trigger) is marked IsBuiltin in TaskSummary, so `cloche list`
 // can show it distinctly instead of as an ordinary task.
 func TestServer_ListTasks_MarksBuiltinTask(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
@@ -89,10 +88,10 @@ func TestServer_ListTasks_MarksBuiltinTask(t *testing.T) {
 	ctx := context.Background()
 	projectDir := t.TempDir()
 
-	task := &domain.Task{ID: "user-aaaa", Title: "Incremental intent scan", ProjectDir: projectDir}
+	task := &domain.Task{ID: "user-aaaa", Title: "Handle notification", ProjectDir: projectDir}
 	require.NoError(t, store.SaveTask(ctx, task))
 
-	run := domain.NewRun("intent-scan:aaaa", "intent-scan")
+	run := domain.NewRun("handle-notification:aaaa", "handle-notification")
 	run.ProjectDir = projectDir
 	run.TaskID = "user-aaaa"
 	run.IsBuiltin = true

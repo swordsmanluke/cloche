@@ -15,12 +15,10 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/engine"
-	"github.com/swordsmanluke/cloche/internal/intent"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/promptrev"
 	"github.com/swordsmanluke/cloche/internal/protocol"
-	"github.com/swordsmanluke/cloche/internal/runcontext"
 	"github.com/swordsmanluke/cloche/internal/stepinput"
 )
 
@@ -33,23 +31,21 @@ type Executor struct {
 	silentMu     sync.Mutex
 	silentInputs []*domain.StepInput
 
-	ProjectDir        string
-	MainDir           string // main branch worktree dir; scripts execute from here
-	Store             ports.RunStore
-	PollStore         ports.PollStore  // optional: persists poll step poll state
-	PollCoord         *PollCoordinator // optional: loop-driven poll coordinator for poll steps
-	OutputDir         string           // directory for step output files
-	Wires             []domain.Wire    // workflow wiring (for previous-step output lookup)
-	HostRunID         string           // ID of the parent host run (set on child runs)
-	AgentCommands     []string         // workflow-level agent command fallback chain
-	AgentArgs         []string         // workflow-level explicit agent args (overrides defaults)
-	TaskID            string           // optional task ID assigned by the daemon loop
-	AttemptID         string           // optional attempt ID for v2 tracking (propagated to child runs)
-	WorkflowName      string           // workflow name for run context seeding
-	Repos             []string         // the attempt's selected repos (domain.Attempt.Repos), used for intent domain scoping
-	IntentTrackingOff bool             // workflow-level `intent_tracking = false`; opts every step in the workflow out of injection and collect-sources mining
-	ExtraEnv          []string         // additional KEY=VALUE env vars for all steps
-	ResumeStep        string           // step being resumed (for prompt conversation resume)
+	ProjectDir    string
+	MainDir       string // main branch worktree dir; scripts execute from here
+	Store         ports.RunStore
+	PollStore     ports.PollStore  // optional: persists poll step poll state
+	PollCoord     *PollCoordinator // optional: loop-driven poll coordinator for poll steps
+	OutputDir     string           // directory for step output files
+	Wires         []domain.Wire    // workflow wiring (for previous-step output lookup)
+	HostRunID     string           // ID of the parent host run (set on child runs)
+	AgentCommands []string         // workflow-level agent command fallback chain
+	AgentArgs     []string         // workflow-level explicit agent args (overrides defaults)
+	TaskID        string           // optional task ID assigned by the daemon loop
+	AttemptID     string           // optional attempt ID for v2 tracking (propagated to child runs)
+	WorkflowName  string           // workflow name for run context seeding
+	ExtraEnv      []string         // additional KEY=VALUE env vars for all steps
+	ResumeStep    string           // step being resumed (for prompt conversation resume)
 
 	seedOnce sync.Once // ensures SeedRunContext is called exactly once
 }
@@ -259,10 +255,10 @@ func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string
 		cmd.Env = append(cmd.Env, "CLOCHE_PREV_OUTPUT="+prevOutput)
 	}
 
-	// Per-invocation nonce so a CLI the script shells out to (e.g. `cloche
-	// intent collect-sources`) can frame its result marker out-of-band,
+	// Per-invocation nonce so a CLI the script shells out to (e.g. a `cloche`
+	// subcommand) can frame its result marker out-of-band,
 	// immune to unrelated "CLOCHE_RESULT:" text the script's own output may
-	// contain (collected docs/commits, echoed source, etc.).
+	// contain (echoed source, etc.).
 	cmd.Env = append(cmd.Env, "CLOCHE_RESULT_NONCE="+nonce)
 
 	e.recordStepInput(ctx, step.Name, domain.StepInputScript, stepinput.Script(cmdStr, cmd.Env, e.kvKeys(ctx)))
@@ -443,7 +439,6 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	// Wire the real KVReader so {{ $var }} directives can resolve KV-store values.
 	if e.Store != nil && e.TaskID != "" {
 		adapter.KV = NewKVReader(e.Store, e.TaskID, e.AttemptID, e.HostRunID)
-		e.seedIntentKV(ctx, step)
 		e.recordPromptRevisionKV(ctx, step)
 	}
 	adapter.OnInput = func(stepName, fullPrompt string) {
@@ -511,82 +506,11 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	return sr, nil
 }
 
-// seedIntentKV computes this step's injected requirements block (see
-// intent.Resolve) and writes it into run KV as "intent", so prompt.go's
-// {{ $intent }} resolution and auto-prepend — which read it via the same
-// hostKVReader wired onto adapter.KV above — see a value. This is the host
-// half of the design's KV-seeding mechanism; DaemonExecutor.seedIntentKV
-// does the equivalent for container steps. Opted out by workflow/step
-// `intent_tracking = false` or config.toml's `intent.inject = "off"`; a
-// project with no .cloche/intent/ directory gets no KV writes at all (the
-// dormancy guarantee — intent.Resolve reports active=false).
-func (e *Executor) seedIntentKV(ctx context.Context, step *domain.Step) {
-	if e.IntentTrackingOff || step.Config["intent_tracking"] == "false" {
-		return
-	}
-	cfg, err := config.Load(e.ProjectDir)
-	if err != nil {
-		log.Printf("host executor: loading config for intent injection: %v", err)
-		return
-	}
-	if cfg.Intent.Inject == "off" {
-		return
-	}
-
-	// Task text comes from the task_prompt_path KV file (pipelines) or the
-	// prompt.txt `cloche run --prompt` writes; see the daemon executor's
-	// taskTextForIntent for the same rule.
-	var taskDescription string
-	if e.Store != nil {
-		if p, ok, _ := e.Store.GetContextKey(ctx, e.TaskID, e.AttemptID, e.HostRunID, "task_prompt_path"); ok && p != "" {
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(e.ProjectDir, p)
-			}
-			if data, readErr := os.ReadFile(p); readErr == nil && len(data) > 0 {
-				taskDescription = string(data)
-			}
-		}
-	}
-	if taskDescription == "" {
-		if data, readErr := os.ReadFile(runcontext.PromptPath(e.ProjectDir, e.TaskID)); readErr == nil {
-			taskDescription = string(data)
-		}
-	}
-	query := intent.Query{
-		TaskDescription: taskDescription,
-		StepPromptName:  step.Name,
-		WorkflowName:    e.WorkflowName,
-		Repos:           e.Repos,
-		RepoNames:       e.Repos,
-	}
-	opts := intent.Options{TokenBudget: cfg.Intent.TokenBudget}
-
-	injection, active, err := intent.Resolve(ctx, e.ProjectDir, query, opts, cfg.Intent.Embedder)
-	if err != nil {
-		log.Printf("ERROR intent: injection unavailable for project %s task %s step %q — the run continues without requirements: %v", e.ProjectDir, e.TaskID, step.Name, err)
-		return
-	}
-	if !active {
-		return
-	}
-	if setErr := e.Store.SetContextKey(ctx, e.TaskID, e.AttemptID, e.HostRunID, "intent", injection.Block); setErr != nil {
-		log.Printf("ERROR intent: seeding intent KV for project %s task %s step %q: %v", e.ProjectDir, e.TaskID, step.Name, setErr)
-	}
-	key := fmt.Sprintf("%s:%s:intent", e.WorkflowName, step.Name)
-	if setErr := e.Store.SetContextKey(ctx, e.TaskID, e.AttemptID, e.HostRunID, key, strings.Join(injection.IDs, ",")); setErr != nil {
-		log.Printf("ERROR intent: recording injected intent IDs for project %s task %s step %q: %v", e.ProjectDir, e.TaskID, step.Name, setErr)
-	}
-	// IDs only — the block itself is KV content and is not logged.
-	log.Printf("intent: injected %d requirement(s) into project %s task %s step %q: %s (task text: %d bytes)",
-		len(injection.IDs), e.ProjectDir, e.TaskID, step.Name, strings.Join(injection.IDs, ","), len(taskDescription))
-}
-
 // recordPromptRevisionKV records which prompt file (if any) this step's
 // `prompt` config resolves to, and the git commit that last touched it as of
-// dispatch time, under the same "<workflow>:<step>:" key prefix seedIntentKV
-// uses for injected requirement IDs. This lets the Run page show the prompt
+// dispatch time, under a "<workflow>:<step>:" key prefix. This lets the Run page show the prompt
 // revision an attempt's agent steps ran with. Best-effort: git/lookup failures are
-// silently skipped, same as seedIntentKV's degrade-gracefully approach.
+// silently skipped.
 func (e *Executor) recordPromptRevisionKV(ctx context.Context, step *domain.Step) {
 	relPath, ok := promptrev.ResolveFile(step.Config["prompt"])
 	if !ok {
@@ -629,7 +553,7 @@ const latestSuffix = ".latest"
 
 // writeLatestOutput replaces <log>.latest with one invocation's output. The
 // step log itself accumulates every invocation (a check step in a repair
-// loop, or one run per intent scan pass), and handing all of that to the
+// loop, or one run per pass), and handing all of that to the
 // next step would show it stale problems next to the current ones.
 func writeLatestOutput(logPath string, data []byte) {
 	_ = os.WriteFile(logPath+latestSuffix, data, 0644)
@@ -660,8 +584,8 @@ func isCodexCommand(commands []string) bool {
 // source step. The graph is that of the workflow the engine is running (from
 // ctx): a host sub-workflow (a workflow_name step dispatched by the daemon
 // executor) shares this executor, whose Wires are the top-level workflow's,
-// and its steps would otherwise never find their own predecessors — the
-// intent scan's repair steps got an empty validator report that way.
+// and its steps would otherwise never find their own predecessors — a
+// repair step got an empty validator report that way.
 func (e *Executor) findPrevOutput(ctx context.Context, step *domain.Step) string {
 	// Explicit prompt_step config takes priority
 	if ps := step.Config["prompt_step"]; ps != "" {
