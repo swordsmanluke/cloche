@@ -1,7 +1,10 @@
+//go:build !windows
+
 package features_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,6 +31,8 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 		cancelled bool
 		result    domain.StepResult
 		execErr   error
+		// cancelStep cancels the context of the most recent execute call.
+		cancelStep context.CancelFunc
 	)
 
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -54,6 +59,7 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 			Config:  map[string]string{"run": run},
 		}
 		cctx, cancel := context.WithCancel(context.Background())
+		cancelStep = cancel
 		defer cancel()
 		type out struct {
 			r   domain.StepResult
@@ -100,7 +106,9 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 		if err := execute(-1); err != nil {
 			return err
 		}
-		// Cancelling now must not surface anything: Execute already returned.
+		// Execute has already returned; cancelling now must be harmless.
+		cancelStep()
+		cancelled = true
 		return nil
 	})
 	ctx.Step(`^the step runs to completion$`, func() error { return execute(-1) })
@@ -114,8 +122,16 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 		if !cancelled {
 			return fmt.Errorf("context was not cancelled")
 		}
-		if execErr == nil && result.Result == "success" {
-			return fmt.Errorf("cancelled step reported success")
+		// A killed shell surfaces as an ExitError (result "fail") or, if the
+		// context error wins, as a context.Canceled-wrapping error.
+		if execErr != nil {
+			if !errors.Is(execErr, context.Canceled) {
+				return fmt.Errorf("unexpected error for cancelled step: %v", execErr)
+			}
+			return nil
+		}
+		if result.Result != "fail" {
+			return fmt.Errorf("cancelled step result = %q, want %q", result.Result, "fail")
 		}
 		return nil
 	})
@@ -134,11 +150,11 @@ func initGenericAdapterCancelScenarios(ctx *godog.ScenarioContext) {
 		return fmt.Errorf("sleeper process %d still running", pid)
 	})
 	ctx.Step(`^no "([^"]*)" error is reported$`, func(msg string) error {
-		if execErr != nil && strings.Contains(strings.ToLower(execErr.Error()), msg) {
-			return fmt.Errorf("unexpected error: %v", execErr)
-		}
 		if execErr != nil {
-			return fmt.Errorf("unexpected error: %v", execErr)
+			return fmt.Errorf("unexpected error (%s): %v", msg, execErr)
+		}
+		if result.Result != "success" {
+			return fmt.Errorf("result = %q, want success", result.Result)
 		}
 		return nil
 	})
