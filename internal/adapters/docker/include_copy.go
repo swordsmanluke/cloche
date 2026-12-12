@@ -104,6 +104,10 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string, openFlag int, before
 	if err != nil || !lfi.Mode().IsRegular() {
 		return "", nil // gone, a symlink, or special: never copied
 	}
+	id, err := captureIdentity(full, lfi)
+	if err != nil {
+		return "", nil
+	}
 	if beforeOpen != nil {
 		beforeOpen(full)
 	}
@@ -118,7 +122,7 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string, openFlag int, before
 	}
 	// Without O_NOFOLLOW (Windows) the path may have been swapped after the
 	// Lstat: the opened file must be the one that was checked.
-	if !os.SameFile(lfi, fi) {
+	if !id.matches(f, fi) {
 		return "", nil
 	}
 	hdr := &tar.Header{Typeflag: tar.TypeReg, Name: rel, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime()}
