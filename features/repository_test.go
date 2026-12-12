@@ -503,6 +503,11 @@ func TestMain(m *testing.M) {
 		Format: "pretty",
 		Paths:  []string{"."},
 	}
+	// CLOCHE_FEATURES names the feature files to run (comma-separated, relative
+	// to this directory) instead of the whole suite, which takes ten minutes.
+	if only := os.Getenv("CLOCHE_FEATURES"); only != "" {
+		opts.Paths = strings.Split(only, ",")
+	}
 
 	status := godog.TestSuite{
 		Name: "cloche",
