@@ -155,7 +155,7 @@ test('Failed only then Load earlier pages through failed runs only', async () =>
     assert.equal(doc.getElementById('recent-load-earlier').hidden, true);
 });
 
-test('empty state explains itself and links to the first project console', async () => {
+test('empty state explains itself and links to the first project', async () => {
     const { doc } = await boot(NOW - MIN, fakeServer([], 8));
     await settle();
     assert.equal(doc.getElementById('recent-empty').hidden, false);

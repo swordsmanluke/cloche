@@ -91,7 +91,7 @@ func TestAttemptStream_CompletedRun_V2LogPath(t *testing.T) {
 // run and a spawned child run picks the most-recently-active run to
 // subscribe to, and the JSON payload for each line must carry that run's
 // id so the client can match it against the step strip's (run_id,
-// step_name) pairs — see console.js scope filtering.
+// step_name) pairs — see the log scope filtering.
 func TestAttemptStream_ActiveRun_LineCarriesRunID(t *testing.T) {
 	h, store, b := setupHandlerWithBroadcaster(t)
 	ctx := context.Background()

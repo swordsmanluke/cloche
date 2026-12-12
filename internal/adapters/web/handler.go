@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -262,6 +263,7 @@ type Handler struct {
 	occupancyProvider OccupancyProvider
 	orchestrateFn     func(ctx context.Context, projectDir string) (int, error)
 	loopStatusFn      func(projectDir string) bool
+	tasksBudget       time.Duration // how long a Tasks tab waits for live data; see WithTasksLoadBudget
 	stopLoopFn        func(ctx context.Context, projectDir string) error
 	purgeProjectFn    func(ctx context.Context, projectDir string) (int64, error)
 	stopRunFn         func(ctx context.Context, taskID string) error
@@ -294,7 +296,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"console", "project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -348,7 +350,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /runs", h.handleLegacyRunsRedirect)
 	h.route("GET /runs/{id}", h.handleLegacyRunRedirect)
 	h.route("GET /projects/{name}", h.handleLegacyProjectRedirect)
-	h.route("GET /{name}", h.handleConsoleShell)
+	h.route("GET /{name}", h.handleProjectTasks)
 	h.route("GET /{name}/{taskID...}", h.handleProjectSubpath)
 	h.route("GET /api/projects", h.handleAPIProjects)
 	h.route("GET /api/runs/{id}", h.handleAPIRunDetail)
@@ -1836,16 +1838,41 @@ func (h *Handler) findProjectDir(ctx context.Context, name string) (string, stri
 	return "", "", false
 }
 
-// handleConsoleShell renders the console shell frame for GET /{slug} and
-// GET /{slug}/{taskID}: the project page's Tasks tab. The console is a
-// single-page app: task selection happens client-side against the JSON APIs,
-// so this handler only needs to seed the project slug and task ID.
-func (h *Handler) handleConsoleShell(w http.ResponseWriter, r *http.Request) {
+// handleProjectTasks renders the project page's Tasks tab for GET /{slug}.
+func (h *Handler) handleProjectTasks(w http.ResponseWriter, r *http.Request) {
 	dir, slug, ok := h.resolveProjectDir(w, r)
 	if !ok {
 		return
 	}
-	h.renderProjectPage(w, r, http.StatusOK, dir, slug, projectTabTasks, r.PathValue("taskID"), "")
+	if slug == SystemProjectSlug {
+		http.Redirect(w, r, "/system", http.StatusFound) // the pseudo-project has no Tasks tab
+		return
+	}
+	h.renderProjectPage(w, r, http.StatusOK, dir, slug, projectTabTasks, "", "")
+}
+
+// handleProjectRepo serves GET /{slug}/{repo}: the Tasks tab narrowed to one
+// repository of a multi-repository project. Any other second segment is a task
+// id, which lives at /{slug}/tasks/{id}.
+func (h *Handler) handleProjectRepo(w http.ResponseWriter, r *http.Request) {
+	dir, slug, ok := h.resolveProjectDir(w, r)
+	if !ok {
+		return
+	}
+	seg := r.PathValue("taskID")
+	if slug == SystemProjectSlug {
+		http.Redirect(w, r, "/system", http.StatusFound)
+		return
+	}
+	if slices.Contains(projectRepoNames(dir), seg) {
+		h.renderProjectPage(w, r, http.StatusOK, dir, slug, projectTabTasks, seg, "")
+		return
+	}
+	if seg == "" || strings.Contains(seg, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/"+url.PathEscape(slug)+"/tasks/"+url.PathEscape(seg), http.StatusFound)
 }
 
 // --- Legacy URL redirects ---

@@ -28,28 +28,24 @@ func TestProjectTabs_URLsAndCurrentMarker(t *testing.T) {
 	seedRunWithProject(t, store, "pt-1", "develop", domain.RunStateSucceeded, "/home/user/myproj")
 
 	for path, current := range map[string]string{
-		"/myproj": "Tasks", "/myproj/task-abc": "Tasks", "/myproj/workflows": "Workflows", "/myproj/modules": "Modules",
+		"/myproj": "Tasks", "/myproj/workflows": "Workflows", "/myproj/modules": "Modules",
 	} {
 		code, body := getPage(t, h, path)
 		require.Equal(t, http.StatusOK, code, path)
 		assert.Contains(t, body, `aria-current="page">`+current+` <span class="pp-count"`, path)
-		assert.Equal(t, path == "/myproj/task-abc", strings.Contains(body, `id="console-app"`), path) // only a task still opens the console
 		assert.Contains(t, body, `id="pp-remove"`, path)
 	}
 	code, _ := getPage(t, h, "/nope/workflows")
 	assert.Equal(t, http.StatusNotFound, code)
 }
 
-func TestProjectPage_SystemPseudoProjectHasNoLoopTabsOrRemoval(t *testing.T) {
+func TestProjectPage_SystemPseudoProjectHasNoTasksTab(t *testing.T) {
 	h, _ := setupHandler(t)
-	// "workflows" is a task id there, not a tab.
 	for _, path := range []string{"/_system", "/_system/workflows"} {
-		code, body := getPage(t, h, path)
-		require.Equal(t, http.StatusOK, code, path)
-		assert.Contains(t, body, `id="console-app"`, path)
-		for _, absent := range []string{"pp-loop-form", "pp-remove", "pp-tabs"} {
-			assert.NotContains(t, body, absent, path)
-		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		assert.Equal(t, http.StatusFound, w.Code, path)
+		assert.Equal(t, "/system", w.Header().Get("Location"), path)
 	}
 }
 

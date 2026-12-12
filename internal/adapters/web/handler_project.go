@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,7 +12,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/module"
 )
 
-// The project pages: /{project} (Tasks, the console), /{project}/workflows
+// The project pages: /{project} (Tasks), /{project}/workflows
 // and /{project}/modules, under one header (templates/project_head.html).
 
 const (
@@ -48,7 +47,7 @@ type projectPage struct {
 	Title       string
 	Head        projectHead
 	ProjectSlug string
-	TaskID      string
+	Repo        string              // the repository the Tasks tab is narrowed to
 	Workflows   projectWorkflowData // Workflows tab
 	Modules     []projectModule     // Modules tab
 	Tasks       projectTasks        // Tasks tab
@@ -128,7 +127,8 @@ func projectModules(dir, slug string) ([]projectModule, error) {
 	return rows, nil
 }
 
-func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projectHead {
+// projectHead builds the shared header; taskCount is the Tasks tab's label count.
+func (h *Handler) projectHead(dir, slug, tab string, taskCount int) projectHead {
 	head := projectHead{Slug: slug, Name: slug, Tab: tab}
 	if slug == SystemProjectSlug {
 		head.Name = SystemProjectLabel
@@ -139,7 +139,7 @@ func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projec
 
 	base := "/" + url.PathEscape(slug)
 	head.Tabs = []projectTab{
-		{Key: projectTabTasks, Label: "Tasks", Href: base, Count: h.projectTaskCount(ctx, slug)},
+		{Key: projectTabTasks, Label: "Tasks", Href: base, Count: taskCount},
 		// The same count as the System page's Projects table.
 		{Key: projectTabWorkflows, Label: "Workflows", Href: base + "/workflows", Count: projectWorkflowCount(dir)},
 		{Key: projectTabModules, Label: "Modules", Href: base + "/modules", Count: projectModuleCount(dir)},
@@ -150,30 +150,23 @@ func (h *Handler) projectHead(ctx context.Context, dir, slug, tab string) projec
 	return head
 }
 
-// projectTaskCount is the Tasks tab's label count: what is live, meaning
-// Needs attention plus Running plus queued, never the finished tasks.
-func (h *Handler) projectTaskCount(ctx context.Context, slug string) int {
-	t := h.projectTasks(ctx, slug)
-	return len(t.Attention) + len(t.Running) + len(t.Queued)
-}
-
 // renderProjectPage renders one tab of a resolved project.
-func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, status int, dir, slug, tab, taskID, loopError string) {
-	head := h.projectHead(r.Context(), dir, slug, tab)
+// repo narrows the Tasks tab to one repository.
+func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, status int, dir, slug, tab, repo, loopError string) {
+	tasks, taskCount := h.projectTasksFor(r.Context(), dir, slug, repo)
+	tasks.RepoTabs = repoTabs(dir, slug, repo)
+	head := h.projectHead(dir, slug, tab, taskCount)
 	head.Error = loopError
 	title := head.Name
 	if dir != "" {
 		title = filepath.Base(dir)
 	}
-	data := projectPage{Title: title, Head: head, ProjectSlug: slug, TaskID: taskID}
+	data := projectPage{Title: title, Head: head, ProjectSlug: slug, Repo: repo, Tasks: tasks}
 
-	page := "console"
+	var page string
 	switch tab {
 	case projectTabTasks:
-		if taskID == "" && slug != SystemProjectSlug {
-			page = "project_tasks"
-			data.Tasks = h.projectTasks(r.Context(), slug)
-		}
+		page = "project_tasks"
 	case projectTabWorkflows:
 		page = "project_workflows"
 		data.Workflows = h.projectWorkflows(r.Context(), dir, slug)

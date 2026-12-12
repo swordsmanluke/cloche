@@ -1,11 +1,11 @@
-// ConsoleDag.highlight unit tests (the project page's wiring of it is covered
+// WorkflowDag.highlight unit tests (the project page's wiring of it is covered
 // by project-workflows.test.js).
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const Dag = require('./static/console-dag.js');
+const Dag = require('./static/workflow-dag.js');
 
 const WF = {
     name: 'develop', file: 'develop.cloche', location: 'container', entry_step: 'implement',

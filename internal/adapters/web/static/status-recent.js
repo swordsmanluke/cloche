@@ -172,6 +172,7 @@
         var q = ['limit=' + PAGE_SIZE];
         if (state.failedOnly) q.push('failed=1');
         if (state.project) q.push('project=' + encodeURIComponent(state.project));
+        if (state.project && state.repo) q.push('repo=' + encodeURIComponent(state.repo));
         if (cursor) q.push('before=' + encodeURIComponent(cursor));
         else if (state.lastVisitMs != null) q.push('since=' + encodeURIComponent(new Date(state.lastVisitMs).toISOString()));
         return '/api/recent-runs?' + q.join('&');
@@ -184,7 +185,7 @@
         var doc = opts.document, nowMs = opts.now;
         var lastVisit = readLastVisit(opts.storage);
         var state = { runs: [], counts: null, cursor: '', lastVisitMs: lastVisit, failedOnly: false,
-            hasMore: false, project: opts.project || '', status: 'loading', nowMs: nowMs, seq: 0, retry: null };
+            hasMore: false, project: opts.project || '', repo: opts.repo || '', status: 'loading', nowMs: nowMs, seq: 0, retry: null };
         var visitWritten = false;
 
         // Loads the first page (replace) or the next older page (append). A newer

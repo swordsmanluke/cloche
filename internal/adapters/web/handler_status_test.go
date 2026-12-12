@@ -40,7 +40,7 @@ func TestStatusPage_ProgressAndAttempt(t *testing.T) {
 			Steps: []string{StepDone, StepFailed, StepCurrent}},
 	}}))
 	assert.Contains(t, body, `Running <span class="sec-count">2 of 3 slots</span>`)
-	assert.Contains(t, body, `role="img" tabindex="0" aria-label="Step 3 of 6"`)
+	assert.Contains(t, body, `role="img" tabindex="0" aria-label="Step 3 of 6, test"`)
 	assert.Contains(t, body, `aria-label="Step 3 of 3, 1 failed"`)
 	assert.Contains(t, body, `data-state="failed"`)
 	assert.Contains(t, body, "First attempt")
@@ -168,7 +168,7 @@ func TestStatusPage_LiveRunningRun(t *testing.T) {
 	assert.Contains(t, body, "Fix the bug")
 	assert.Contains(t, body, `task-1 · <a class="proj-link" href="/myapp">myapp</a>`)
 	assert.Contains(t, body, `<span>develop</span>`)
-	assert.Contains(t, body, `aria-label="Step 2 of 3"`)
+	assert.Contains(t, body, `aria-label="Step 2 of 3, test"`)
 	assert.Regexp(t, `data-state="done"[^>]*></span><span class="seg seg-current"[^>]*></span><span class="seg seg-todo"`, body)
 	assert.Contains(t, body, `<span class="mono">4m</span>`)
 	assert.Contains(t, body, "First attempt")
@@ -183,7 +183,7 @@ func TestStatusPage_LiveRetryAndFailedStep(t *testing.T) {
 	body := f.get()
 
 	assert.Contains(t, body, "Retry · attempt 3")
-	assert.Contains(t, body, `aria-label="Step 3 of 3, 1 failed"`)
+	assert.Contains(t, body, `aria-label="Step 3 of 3, ship, 1 failed"`)
 	assert.Contains(t, body, `data-state="current"`)
 	assert.NotContains(t, body, "First attempt")
 }

@@ -16,7 +16,7 @@ type LogLine struct {
 	// doesn't carry run identity. Needed to disambiguate a step name that's
 	// shared between a host run and a container run it dispatched, and to
 	// let the web console filter a scoped step's lines out of an attempt's
-	// fanned-in stream (see internal/adapters/web/static/console.js).
+	// fanned-in stream.
 	RunID string `json:"run_id,omitempty"`
 }
 
@@ -40,7 +40,7 @@ func (s *Subscriber) close() {
 // history retains. Older lines are evicted once the cap is exceeded — they
 // remain readable from the run's on-disk full.log via the /logs endpoint
 // (see handleAPILogs), which is what "Load earlier" backfills from. Matches
-// the client's default detail.allLines window (see static/console.js) so a
+// the client's default detail.allLines window so a
 // freshly (re)connected subscriber's window lines up with what the browser
 // is willing to hold in memory.
 const DefaultHistoryCap = 5000

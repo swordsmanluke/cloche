@@ -4,7 +4,7 @@ Feature: The old console UI is gone and every page still works
   has changed.
 
   # Design: docs/design/web-redesign.md. Rulings: CLOCHE-Q362, CLOCHE-Q363.
-  # The Tasks tab at /{project} is kept as it is.
+  # The Tasks tab at /{project} becomes the Status sections for the project (L2 of the Tasks tab states).
 
   # --- L1: the dropped views' routes are removed ---
 
@@ -75,40 +75,9 @@ Feature: The old console UI is gone and every page still works
 
   # --- L2: dead script, styles, handlers and references are swept ---
 
-  Scenario: The Tasks tab still shows the task stack, task detail and live logs
-    Given a swept dashboard with a task "cloche-run1" running and a task "cloche-done1" finished
-    When the operator opens the swept Tasks tab and selects "cloche-run1"
-    Then the swept task stack groups both tasks by state
-    And the swept task detail shows the header, facts and step strip of "cloche-run1"
-    When the swept run of "cloche-run1" writes a new log line
-    Then the line appears in the swept task's log without a reload
-    And the swept Tasks tab has no script errors
-
-  Scenario: Repository sub-tabs still scope the task stack
-    Given a swept dashboard project with repositories "api" and "web", each with its own task
-    When the operator chooses the swept repository sub-tab "web"
-    Then the swept task stack lists only the task of "web"
-    When the operator chooses the swept repository sub-tab "all repos"
-    Then the swept task stack lists the tasks of "api" and "web"
-
-  Scenario: The activity overlay, help overlay and keyboard shortcuts still work
-    Given a swept dashboard with a task "cloche-run1" running and a task "cloche-done1" finished
-    When the operator presses "j" and then "Enter" on the swept Tasks tab
-    Then a swept task is open in the detail pane
-    When the operator presses "a" on the swept Tasks tab
-    Then the swept activity overlay lists recent activity with its project and failure filters
-    When the operator presses "Escape" on the swept Tasks tab
-    And the operator presses "?" on the swept Tasks tab
-    Then the swept help overlay lists the keyboard shortcuts
-    And the swept help overlay offers no shortcut for a dropped view
-
-  Scenario: The density toggle still works and is remembered
-    Given a swept dashboard with a task "cloche-run1" running and a task "cloche-done1" finished
-    When the operator switches the swept Tasks tab to "Compact" density
-    And the operator reloads the swept Tasks tab
-    Then the swept Tasks tab is in "Compact" density
-    When the operator presses "d" on the swept Tasks tab
-    Then the swept Tasks tab is in "Comfortable" density
+  # The old Tasks tab (task stack, detail pane, activity overlay, shortcuts, density
+  # toggle and repo sub-tabs on the console) is replaced by the Status sections; its
+  # scenarios live in tasks_tab_states.feature and project_task_sections.feature.
 
   Scenario Outline: Pages keep their styling once unused styles are removed
     Given a swept dashboard with a project "cloche" that has tasks, runs, workflows and modules

@@ -345,7 +345,8 @@ func (w *statusWorld) runOnStep(n, total int) error {
 }
 
 func (w *statusWorld) progressLabelled(label string) error {
-	if !strings.Contains(w.rd.page, `role="img" tabindex="0" aria-label="`+label+`"`) {
+	// The label goes on to name the current step: "Step 3 of 6, implement".
+	if !strings.Contains(w.rd.page, `role="img" tabindex="0" aria-label="`+label+`"`) && !strings.Contains(w.rd.page, `role="img" tabindex="0" aria-label="`+label+`, `) {
 		return fmt.Errorf("no progress image labelled %q", label)
 	}
 	return nil

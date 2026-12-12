@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,7 +64,8 @@ func parseRecentCursor(s string) (ms int64, id string, ok bool) {
 
 // handleAPIRecentRuns serves GET /api/recent-runs: finished runs across all
 // projects, newest first. Query: failed=1 (failed runs only), before=<cursor>
-// and limit=<n> (paging back), project=<slug> (one project's runs only), since=<RFC3339 last visit> (adds the counts of
+// and limit=<n> (paging back), project=<slug> (one project's runs only),
+// repo=<name> (with project: only runs attributed to that repository), since=<RFC3339 last visit> (adds the counts of
 // runs finished, and failed, after that time — over all runs, not just the
 // page or the failed filter).
 func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +114,8 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	runs, err := fs.ListFinishedRuns(ctx, fq)
+	repo := q.Get("repo")
+	runs, err := listFinishedRuns(ctx, fs, fq, repo)
 	if err != nil {
 		fail(http.StatusInternalServerError, fmt.Sprintf("failed to list finished runs: %v", err))
 		return
@@ -222,4 +226,30 @@ func buildRecentRun(run *domain.Run, task *domain.Task, steps []*domain.StepExec
 		}
 	}
 	return out
+}
+
+// listFinishedRuns is fs.ListFinishedRuns, narrowed to the runs attributed to
+// repo when it is set. The store cannot filter by repository, so it pages
+// until fq.Limit runs match or the history ends.
+func listFinishedRuns(ctx context.Context, fs ports.FinishedRunStore, fq ports.FinishedRunQuery, repo string) ([]*domain.Run, error) {
+	if repo == "" {
+		return fs.ListFinishedRuns(ctx, fq)
+	}
+	var out []*domain.Run
+	for cur := fq; ; {
+		batch, err := fs.ListFinishedRuns(ctx, cur)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range batch {
+			if len(out) < fq.Limit && slices.Contains(runRepositories(run), repo) {
+				out = append(out, run)
+			}
+		}
+		if len(out) >= fq.Limit || len(batch) < cur.Limit {
+			return out, nil
+		}
+		last := batch[len(batch)-1]
+		cur.BeforeMs, cur.BeforeID = last.CompletedAt.UnixMilli(), last.ID
+	}
 }

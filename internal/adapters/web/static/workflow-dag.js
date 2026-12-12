@@ -2,13 +2,13 @@
 // Pure (no DOM): layout(wf) places steps on a "happy path" spine with
 // off-path steps (fix loops, abort) in lanes beside it; svg(layout) draws it
 // left to right (a wide drawing scrolls inside its panel). Loaded as a global
-// (ConsoleDag) in the browser and as a CommonJS module under Node for tests.
+// (WorkflowDag) in the browser and as a CommonJS module under Node for tests.
 (function (root, factory) {
     'use strict';
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = factory();
     } else {
-        root.ConsoleDag = factory();
+        root.WorkflowDag = factory();
     }
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';

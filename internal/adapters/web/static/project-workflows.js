@@ -1,5 +1,5 @@
 // The project page's Workflows tab: kind toggle, workflow tabs, the graph
-// (laid out by console-dag.js, always left to right: the panel scrolls), the
+// (laid out by workflow-dag.js, always left to right: the panel scrolls), the
 // selected step's panel and the source viewer. Data is embedded in the page
 // (project_workflows.go).
 (function () {
@@ -111,7 +111,7 @@
             return;
         }
         graph.setAttribute('aria-label', 'Steps of ' + wf.name + '. Scrolls sideways.');
-        graph.innerHTML = ConsoleDag.svg(ConsoleDag.layout(wf)).svg;
+        graph.innerHTML = WorkflowDag.svg(WorkflowDag.layout(wf)).svg;
 
         var start = graph.querySelector('[data-node="@start"] text');
         if (start) start.textContent = 'start';
@@ -143,7 +143,7 @@
     function markSelected() {
         // Only hovering dims the other wires: a step stays selected all the
         // time, and every wire label must stay readable.
-        ConsoleDag.highlight(graph, [hovered]);
+        WorkflowDag.highlight(graph, [hovered]);
         Array.prototype.forEach.call(graph.querySelectorAll('.dag-node'), function (node) {
             var on = node.getAttribute('data-step') === selected;
             node.classList.toggle('pw-selected', on);

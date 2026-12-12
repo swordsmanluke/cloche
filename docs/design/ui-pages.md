@@ -10,7 +10,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
 | `/{project}` | Project page, Tasks tab: the Status page's Needs attention, Running and Recent sections for this project (`templates/task_sections.html`, `handler_project_tasks.go`) | Built |
-| `/{project}/{task}` | Project page, Tasks tab: the console (task stack, task detail and logs) | Built; stays until the old console is removed |
+| `/{project}/{repo}` | Project page, Tasks tab filtered to one repository (multi-repo projects only); any other second segment redirects to `/{project}/tasks/{task}` | Built |
 | `/{project}/workflows` | Project page, Workflows tab: graph and step panel | Built on the project's files, modules and git history |
 | `/{project}/modules` | Project page, Modules tab | Table with workflow chips, built on sample data (see below) |
 
@@ -28,15 +28,14 @@ project, then `DELETE /api/projects/{name}` and on success `/system`; a refusal 
 active) is shown in the modal.
 
 The tab row is Tasks | Workflows | Modules, each with a count; the current one is bold with the
-accent underline. Tasks counts the tasks the console's stack lists (it follows the stack's
-polling), Workflows is the System table's count, Modules counts the installed modules. A repository
+accent underline. Tasks counts what is live (Needs attention, Running and queued), Workflows is the System table's count, Modules counts the installed modules. A repository
 or task named `workflows` or `modules` cannot be opened as `/{project}/{name}`. The System
-pseudo-project (`/_system`) has the header and console only.
+pseudo-project (`/_system`) has no project page; it redirects to System.
 
-**Tasks** (`templates/console.html`) is the console's task stack, task detail and logs.
+**Tasks** (`templates/project_tasks.html`, `static/project-tasks.js`) is the Status page's Needs attention, Running and Recent sections for the project (shared `templates/task_sections.html`), with the loading, empty, running-empty and error states and repo sub-tabs for multi-repository projects (`/{project}/{repo}`).
 
 **Workflows** (`templates/project_workflows.html`, `static/project-workflows.js`, graph layout
-from `static/console-dag.js`, always left to right) has the Container / Host / Modules toggle,
+from `static/workflow-dag.js`, always left to right) has the Container / Host / Modules toggle,
 workflow tabs, file path and revision, View source (shows the `.cloche` file in the step panel's
 source viewer; press again to return), the graph with a legend and a screen-reader list of every
 wire, and the selected step's results, timeout, prompt or script, "Results by revision" link and
@@ -351,10 +350,10 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 
 ## Known gaps
 
-- The System pseudo-project's console is at `/_system`. A project in a directory named
+- A project in a directory named
   `trends`, `system` or `_system` opens at `/{parent}--{name}`, so it cannot shadow a page
   (CLOCHE-Q308).
-- `/_system` is reached only by its URL or a project name on Status.
+- `/_system` redirects to `/system`.
 
 ## Status page: Needs attention
 

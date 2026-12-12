@@ -2,8 +2,7 @@
 // templates/status.html, and the ".rd" section of static/style.css):
 // no page-level horizontal overflow from 375px to 1440px, a visible focus ring
 // on Tab, nav items at least 44px tall, wide tables scrolling inside their
-// panel, the shared classes working, and the console's controls keeping their
-// sizes. A real browser is required: these are rendered results. The pages
+// panel, the shared classes working.  A real browser is required: these are rendered results. The pages
 // are built from the real templates and served with the real stylesheet and
 // fonts from a route-mocked backend (no Go server, nothing leaves localhost).
 //
@@ -22,7 +21,6 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p));
 const LAYOUT = read('templates/layout.html').toString();
 const HEADER = read('templates/header.html').toString();
 const STATUS = read('templates/status.html').toString();
-const CONSOLE = read('templates/console.html').toString();
 
 // A bare page under the shared header, standing in for the Trends and System
 // bodies.
@@ -48,13 +46,6 @@ function pageHTML(title, extraMain) {
         .replace(/\{\{\.Title\}\}/g, title)
         .replace('</main>', (extraMain || '') + '</main>');
     return layout(title, content, '');
-}
-
-function consoleHTML() {
-    const content = body(CONSOLE, 'content')
-        .slice(0, CONSOLE.indexOf('{{define "scripts"}}'))
-        .replace('{{.ProjectSlug}}', 'rocket').replace('{{.TaskID}}', '').replace('{{clocheVersion}}', 'test');
-    return layout('rocket', content.replace(/\{\{end\}\}\s*$/, ''), '<script src="/static/console-tabs.js"></script><script src="/static/console.js"></script>');
 }
 
 function layout(title, content, scripts) {
@@ -86,7 +77,6 @@ async function mock(page, extraMain) {
         requested.add(url.host);
         const p = url.pathname;
         if (PAGES[p]) return route.fulfill({ contentType: 'text/html', body: pageHTML(PAGES[p], extraMain) });
-        if (p === '/rocket') return route.fulfill({ contentType: 'text/html', body: consoleHTML() });
         if (p.startsWith('/static/')) {
             const types = { '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
             return route.fulfill({ contentType: types[path.extname(p)], body: read(p.slice(1)) });
@@ -226,17 +216,6 @@ for (const width of [375, 1440]) {
         await page.close();
     });
 }
-
-test('the console keeps its control sizes under the project header', async () => {
-    const page = await open('/rocket', 1280);
-    const box = await page.$eval('.btn', (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return { h: r.height, font: s.fontFamily, bg: s.backgroundColor }; }).catch(() => null);
-    if (box) {
-        assert.ok(box.h < 44, 'console .btn is ' + box.h + 'px');
-        assert.match(box.font, /Plex Mono/);
-    }
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(15, 20, 18)');
-    await page.close();
-});
 
 test('pages load nothing from another host', async () => {
     assert.deepEqual([...requested], ['localhost']);

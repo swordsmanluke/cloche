@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
@@ -284,24 +285,19 @@ func (w *webRedesignWorld) projectConsoleShown(slug string) error {
 	if first := strings.SplitN(strings.TrimPrefix(w.path, "/"), "/", 2)[0]; strings.HasSuffix(first, "--"+slug) {
 		slug = first
 	}
-	// A project's Tasks tab is the Status sections now; the console opens on a task.
-	if !strings.Contains(w.page, `id="console-app"`) && !strings.Contains(w.path, "/user-") {
-		if err := w.open(strings.TrimRight(w.path, "/") + "/some-task"); err != nil {
-			return err
-		}
-	}
-	for _, want := range []string{`id="console-app"`, `data-project-slug="` + slug + `"`} {
+	// The project's page is its Tasks tab under the project header.
+	for _, want := range []string{`class="pp-tabs"`, `aria-current="page">Tasks <`, `<a href="/` + slug + `"`} {
 		if !strings.Contains(w.page, want) {
-			return fmt.Errorf("%s is not the %q console: missing %s", w.path, slug, want)
+			return fmt.Errorf("%s is not the %q project page: missing %s", w.path, slug, want)
 		}
 	}
 	return nil
 }
 
 func (w *webRedesignWorld) consoleUnderHeader() error {
-	header, console := strings.Index(w.page, `class="rd-header"`), strings.Index(w.page, `id="console-app"`)
-	if header < 0 || console < header {
-		return fmt.Errorf("the console page has no shared header above it")
+	header, tabs := strings.Index(w.page, `class="rd-header"`), strings.Index(w.page, `class="pp-tabs"`)
+	if header < 0 || tabs < header {
+		return fmt.Errorf("the project page has no shared header above it")
 	}
 	return nil
 }
@@ -491,29 +487,33 @@ func (w *webRedesignWorld) systemPseudoProjectHasActivity() error {
 		return err
 	}
 	// A run with no ProjectDir belongs to the System pseudo-project.
-	run := domain.NewRun("run-web-redesign-system", "develop")
-	if err := store.CreateRun(context.Background(), run); err != nil {
+	// A user-initiated task, so the System project has a Task page to open.
+	ctx := context.Background()
+	task := &domain.Task{ID: "user-6ve8", Title: "develop (user-initiated)", Source: domain.TaskSourceUserInitiated, CreatedAt: time.Now()}
+	if err := store.SaveTask(ctx, task); err != nil {
 		return err
 	}
+	run := domain.NewRun("run-web-redesign-system", "develop")
+	run.TaskID = task.ID
+	if err := store.CreateRun(ctx, run); err != nil {
+		return err
+	}
+	w.opts = append(w.opts, web.WithTaskStore(store))
 	return w.startServer()
 }
 
 func (w *webRedesignWorld) userOpensTaskInConsole(path string) error {
-	return w.open(path + "/user-6ve8?tab=runs")
+	return w.open(path + "/tasks/user-6ve8?tab=runs")
 }
 
-// userSwitchesTabAndReloads reloads the console at its address with another
-// tab selected: the tab and task live in the URL, so the server must seed the
-// shell from it.
+// userSwitchesTabAndReloads reloads the Task page with another tab selected:
+// the task lives in the address, so the server must find it again.
 func (w *webRedesignWorld) userSwitchesTabAndReloads() error {
 	return w.open(strings.Replace(w.path, "tab=runs", "tab=tasks", 1))
 }
 
 func (w *webRedesignWorld) systemConsoleShowsSameTabAndTask() error {
-	if err := w.projectConsoleShown("_system"); err != nil {
-		return err
-	}
-	if !strings.Contains(w.page, `data-task-id="user-6ve8"`) {
+	if !strings.Contains(w.page, "user-6ve8") {
 		return fmt.Errorf("%s lost the task", w.path)
 	}
 	if !strings.HasSuffix(w.path, "?tab=tasks") {
@@ -522,19 +522,14 @@ func (w *webRedesignWorld) systemConsoleShowsSameTabAndTask() error {
 	return nil
 }
 
-// consoleLinksStartWith checks the address, the page's own link and the slug
-// the console script takes its links from.
+// consoleLinksStartWith checks the address and that the System project is
+// still listed under its own slug.
 func (w *webRedesignWorld) consoleLinksStartWith(prefix string) error {
 	if !strings.HasPrefix(w.path, prefix+"/") {
 		return fmt.Errorf("address %q does not start with %s", w.path, prefix)
 	}
-	// The page links to itself from its breadcrumb (the System project has no
-	// tab row), and seeds the script with the slug its task links are built from.
-	slug := strings.TrimPrefix(prefix, "/")
-	for _, want := range []string{`<a href="` + prefix + `" aria-current="page">`, `data-project-slug="` + slug + `"`} {
-		if !strings.Contains(w.page, want) {
-			return fmt.Errorf("%s lacks %s", w.path, want)
-		}
+	if !strings.Contains(w.page, `href="`+prefix) {
+		return fmt.Errorf("%s has no link under %s", w.path, prefix)
 	}
 	projects, err := w.get("/api/projects")
 	if err != nil {
@@ -557,11 +552,16 @@ func (w *webRedesignWorld) addressStillShowsNewPage(path, page string) error {
 	return nil
 }
 
+// addressShowsSystemConsole: the System pseudo-project has no project page of
+// its own now; its address leads to the System page.
 func (w *webRedesignWorld) addressShowsSystemConsole(path string) error {
 	if err := w.open(path); err != nil {
 		return err
 	}
-	return w.projectConsoleShown("_system")
+	if !strings.Contains(w.page, "<h1>System</h1>") {
+		return fmt.Errorf("%s does not lead to the System page", path)
+	}
+	return nil
 }
 
 func (w *webRedesignWorld) addressShowsProjectConsole(path, name string) error {

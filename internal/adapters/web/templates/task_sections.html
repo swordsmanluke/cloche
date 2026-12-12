@@ -69,15 +69,28 @@
             </div>
             {{else}}
             <div class="panel status-empty">
+                {{if .Scoped}}
+                <p><strong>Nothing running</strong></p>
+                <p>{{if .LoopRunning}}Waiting for tasks{{else}}The loop is stopped{{end}}</p>
+                {{if not .LoopRunning}}
+                <form method="post" action="/system/projects/{{.ProjectSlug}}/loop">
+                    <input type="hidden" name="action" value="start">
+                    <input type="hidden" name="return" value="project">
+                    <input type="hidden" name="tab" value="tasks">
+                    <button type="submit" class="btn">Start loop</button>
+                </form>
+                {{end}}
+                {{else}}
                 <p>Nothing is running or queued. Runs start when a project's loop picks up a task.</p>
                 <p><a class="btn" href="{{.NextHref}}">Review project loops</a></p>
+                {{end}}
             </div>
             {{end}}
         </section>
 {{end}}
 
 {{define "recent-section"}}
-        <section class="rd-recent" aria-labelledby="recent-title"{{if .Scoped}} data-recent-project="{{.ProjectSlug}}"{{end}}>
+        <section class="rd-recent" aria-labelledby="recent-title"{{if .Scoped}} data-recent-project="{{.ProjectSlug}}"{{if .Repo}} data-recent-repo="{{.Repo}}"{{end}}{{end}}>
             <div class="rd-recent-head">
                 <h2 id="recent-title">Recent <span class="rd-count" id="recent-count"></span></h2>
                 <p class="rd-recent-summary" id="recent-summary" aria-live="polite"></p>

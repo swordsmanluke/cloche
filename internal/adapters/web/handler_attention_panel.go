@@ -53,6 +53,8 @@ type attentionRow struct {
 	Project string // project slug
 	Age     string
 	Actions []attentionAction
+	// Repos are the repositories of the item's run, for a project's repo sub-tabs.
+	Repos []string
 
 	since time.Time
 }
@@ -207,6 +209,7 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 	now := time.Now()
 
 	var rows []attentionRow
+	repoCache := map[string][]string{}
 	for _, dir := range dirs {
 		if project != "" && slugs[dir] != project {
 			continue
@@ -219,7 +222,9 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 					title = t.Title
 				}
 			}
-			rows = append(rows, buildAttentionRow(it, slugs[dir], title, now))
+			row := buildAttentionRow(it, slugs[dir], title, now)
+			row.Repos = h.repositoriesForRun(ctx, it.RunID, repoCache)
+			rows = append(rows, row)
 		}
 	}
 	// Longest-waiting first; items without a start time go last.

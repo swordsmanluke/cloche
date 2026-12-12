@@ -1,10 +1,10 @@
-// Unit tests for static/console-dag.js: happy-path spine, off-path lanes and
+// Unit tests for static/workflow-dag.js: happy-path spine, off-path lanes and
 // the drawing's geometry. Pure Node, no DOM.
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Dag = require('./static/console-dag.js');
+const Dag = require('./static/workflow-dag.js');
 const draw = (w) => Dag.svg(Dag.layout(w)).svg;
 
 const wf = {

@@ -257,12 +257,12 @@ h2 {
 
 /* A log line is a dimmed prefix (timestamp/type/step) + a content span
    classed by what the content actually is, never a single whole-line
-   colour — see console.js buildLogLineEl/classifyLogLine. The log-type-*
+   colour — see the log renderer. The log-type-*
    classes stay on the line for identification/filtering only; they carry
    no colour of their own.
    content-visibility skips layout/paint for lines scrolled out of view —
    with a long-running scoped stream now rendering thousands of individual
-   <span> lines (see console.js appendLine), this keeps that cost bounded
+   <span> lines (see the log renderer), this keeps that cost bounded
    to what's actually on screen instead of the whole pane. contain-intrinsic
    height is a rough per-line estimate so the scrollbar doesn't jump as
    off-screen lines get measured. */
@@ -282,7 +282,7 @@ h2 {
 .log-line-tool { color: var(--tx2); }
 
 /* "[show more]" affordance for a line truncated past MAX_LOG_LINE_CHARS
-   (see console.js buildLogLineEl) — inline with the truncated content, not
+   (see the log renderer) — inline with the truncated content, not
    its own line. */
 .log-line-expand {
     background: none;
@@ -296,7 +296,7 @@ h2 {
     text-decoration: underline;
 }
 
-/* A date divider (see console.js buildDateDividerEl) marks a day boundary
+/* A date divider (see the log renderer) marks a day boundary
    between consecutive log lines. A step-started section rule (see
    buildSectionRuleEl) marks a step boundary — a hairline above and just the
    step name, so a long run's log reads as a sequence of step sections
@@ -319,7 +319,7 @@ h2 {
     border-top: 1px solid var(--ln);
 }
 
-/* DAG: layout lives in console-dag.js. The Workflows tab's colours are under
+/* DAG: layout lives in workflow-dag.js. The Workflows tab's colours are under
    .rd .pw-graph below.
    TODO: the --dag-* colours used here and by .pw-poll/.pw-workflow are not
    defined, so poll and workflow nodes and their swatches get no colour. */
@@ -361,7 +361,7 @@ h2 {
 /* ===== Console shell ===== */
 
 /* Density tokens — #console-app's data-density attribute (toggled via the
-   footer button / 'd' key, see console.js) selects between these two token
+   footer button) selects between these two token
    sets; comfortable is the default, compact reproduces the console's
    original, tighter spacing. Only these custom properties differ between
    modes — every rule below just consumes them, so no renderer branches on
@@ -410,7 +410,7 @@ h2 {
 
 /* Repo sub-tab row — see docs/design/console-repo-grouping-mock.html,
    option 1. Rendered only for a project with more than one configured
-   repository; a legacy/single-repo project's console.js leaves this
+   repository; a legacy/single-repo project leaves this
    `hidden`, so .console-body
    sits directly under the project header. */
 .console-subtabs {
@@ -910,7 +910,7 @@ h2 {
     font-variant-numeric: tabular-nums;
 }
 
-/* Only the focal cell (see focalStep in console.js — the running step, or
+/* Only the focal cell (see the step strip — the running step, or
    the first failed one when nothing is running) keeps its duration visible
    at all times. Every other cell shows dot + name only; the same .meta
    text is still in the DOM (so nothing reflows) but hidden until the cell
@@ -1027,7 +1027,7 @@ h2 {
    .log-line block is only as wide as the viewer, and content-visibility's
    paint containment clips whatever overflows it — the tail of a long line
    is neither visible nor counted toward the viewer's scroll width. Wrap on
-   (.console-log-wrap, toggled by console.js applyLogWrap) goes back to a
+   (.console-log-wrap, toggled by the log renderer) goes back to a
    viewer-width pre whose lines wrap. */
 .console-log-viewer pre {
     margin: 0;
@@ -1195,7 +1195,7 @@ h2 {
 .console-help-panel dd { margin: 0; color: var(--tx2); }
 .console-help-footnote { margin: 0.75rem 0; color: var(--tx2); font-size: var(--fs-sm); }
 
-/* Perf readout (see console.js renderHelpPerf) — a diagnostic line, not
+/* Perf readout (see the help overlay) — a diagnostic line, not
    part of the shortcut list, so it's set off with its own rule and a
    quieter/smaller mono font. */
 .console-help-perf {
@@ -1379,6 +1379,19 @@ h2 {
 
 .rd .status-queued { --cols: 100px 1fr 88px; --row-min: 960px; }
 .rd .status-empty p + p { padding-top: 0; }
+.rd .status-empty form { margin: 0; padding: 0 16px 16px; }
+
+/* ---------- Tasks tab: repo sub-tabs and loading skeleton ---------- */
+.rd .pp-repotabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.rd .pp-repotabs a {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px;
+    color: var(--tx2); border: 1px solid var(--ln-strong); border-radius: var(--radius);
+}
+.rd .pp-repotabs a:hover { color: var(--tx); text-decoration: none; }
+.rd .pp-repotabs a[aria-current="page"] { color: var(--ac-text); border-color: var(--ac); background: var(--acs); font-weight: 600; }
+.rd .tasks-skeleton { margin-bottom: 24px; }
+.rd .skeleton-row { --cols: 1fr; --row-min: 0; min-height: 44px; }
+.rd .skeleton-bar { display: block; height: 12px; width: 60%; border-radius: 2px; background: var(--ln-strong); opacity: 0.5; }
 
 /* ---------- Trends page ---------- */
 .rd .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

@@ -29,6 +29,9 @@ type StatusRunningRun struct {
 	InStep      time.Duration
 	Attempt     int // 1 = first attempt
 	Tokens      int
+	// Repositories are the [[repositories]] names the run is attributed to;
+	// a project's repo sub-tabs filter on them.
+	Repositories []string
 }
 
 // StatusQueuedRun is one queued row below the Running table.
@@ -41,6 +44,8 @@ type StatusQueuedRun struct {
 	// that is queued for capacity and has no run yet.
 	ProjectSlug string
 	Waiting     time.Duration
+	// Repositories as on StatusRunningRun; empty while the task has no run.
+	Repositories []string
 }
 
 // StatusSnapshot is what the Status page needs to draw "Running N of M slots".
@@ -79,11 +84,13 @@ type statusRunRow struct {
 	Tokens                       string
 	Target                       string // names the run in the cancel confirmation
 	StopURL                      string // POST target of Cancel
+	Repos                        []string
 }
 
 type statusQueuedRow struct {
 	Pill, Target, Project, CancelURL string
 	Detail                           string // follows the task id and project link
+	Repos                            []string
 }
 
 // statusGroup is a run of rows under one Group-by heading; Name is empty
@@ -168,7 +175,7 @@ func buildStatusView(s StatusSnapshot) statusView {
 			Title: r.TaskTitle, ID: r.TaskID, Project: r.Project, Workflow: r.Workflow,
 			CurrentStep: r.CurrentStep, InStep: formatWait(r.InStep),
 			Tokens: formatTokens(r.Tokens),
-			Target: r.TaskID,
+			Target: r.TaskID, Repos: r.Repositories,
 		}
 		if r.RunID != "" {
 			row.StopURL = "/api/runs/" + url.PathEscape(r.RunID) + "/stop"
@@ -185,6 +192,9 @@ func buildStatusView(s StatusSnapshot) statusView {
 		}
 		row.ProgressLabel = fmt.Sprintf("Step %d of %d", cur, len(r.Steps))
 		row.ProgressText = row.ProgressLabel
+		if r.CurrentStep != "" {
+			row.ProgressLabel += ", " + r.CurrentStep
+		}
 		if failed > 0 {
 			row.ProgressLabel += fmt.Sprintf(", %d failed", failed)
 			row.ProgressText += fmt.Sprintf(" · %d failed", failed)
@@ -214,6 +224,7 @@ func buildStatusView(s StatusSnapshot) statusView {
 			Detail:    detail,
 			Target:    q.TaskID,
 			CancelURL: cancel,
+			Repos:     q.Repositories,
 		})
 	}
 	return v

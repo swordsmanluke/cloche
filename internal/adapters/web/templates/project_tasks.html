@@ -3,16 +3,49 @@
 <div class="rd">
     <main class="rd-main">
         {{with .Tasks}}
-        {{template "attention-section" .}}
-        {{template "running-section" .}}
-        {{template "recent-section" .}}
+        {{if .RepoTabs}}
+        <nav class="pp-repotabs" aria-label="Repositories">
+            {{range .RepoTabs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}
+        </nav>
+        {{end}}
+        <div id="tasks-live" data-state="{{.State}}">
+        {{if eq .State "loading"}}
+            <p class="sr-only" role="status">Loading tasks…</p>
+            {{range .Skeleton}}
+            <section aria-label="{{.Title}}" class="tasks-skeleton">
+                <h2 class="sec-title">{{.Title}}</h2>
+                <div class="panel" aria-hidden="true">
+                    {{range .Rows}}<div class="row skeleton-row"><span class="skeleton-bar"></span></div>{{end}}
+                </div>
+            </section>
+            {{end}}
+        {{else if eq .State "error"}}
+            <div class="panel status-empty" role="alert">
+                <p><strong>Could not load tasks</strong></p>
+                <p><a class="btn" id="tasks-retry" href="{{.SelfHref}}">Try again</a></p>
+            </div>
+        {{else if eq .State "empty"}}
+            <div class="panel status-empty">
+                <p><strong>No tasks yet</strong></p>
+                <p>Open Workflows to see what a loop would pick up.</p>
+                <p><a class="btn" href="{{.NextHref}}">Open Workflows</a></p>
+            </div>
+        {{else}}
+            {{template "attention-section" .}}
+            {{template "running-section" .}}
+            {{template "recent-section" .}}
+        {{end}}
+        </div>
         {{end}}
     </main>
 </div>
 {{end}}
 {{define "scripts"}}
 <script src="/static/project.js"></script>
+<script src="/static/project-tasks.js"></script>
+{{if eq .Tasks.State "ready"}}
 <script src="/static/status.js"></script>
 <script src="/static/status-recent.js"></script>
 <script src="/static/status-recent-boot.js"></script>
+{{end}}
 {{end}}

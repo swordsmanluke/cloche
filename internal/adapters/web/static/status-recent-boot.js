@@ -4,6 +4,7 @@
     var scoped = document.querySelector('[data-recent-project]');
     StatusRecent.init({
         project: scoped ? scoped.getAttribute('data-recent-project') : '',
+        repo: scoped ? scoped.getAttribute('data-recent-repo') || '' : '',
         document: document,
         storage: window.localStorage,
         now: Date.now(),

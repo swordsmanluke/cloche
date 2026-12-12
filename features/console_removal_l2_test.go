@@ -17,15 +17,11 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/swordsmanluke/cloche/internal/activitylog"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/logstream"
 )
 
 // The L2 steps keep one jsdom tab open across steps, running the served page's
 // real scripts against the real handler.
-
-const sweptLogLine = "swept: a line written while the tab was open"
 
 // sweptTabDriver reads one JSON command per line and answers each with one JSON
 // line. "open" loads a page (localStorage carries over, as in a browser),
@@ -202,31 +198,7 @@ func (b *sweptBrowser) texts(selector string) ([]string, error) {
 }
 
 func initConsoleRemovalL2Scenarios(ctx *godog.ScenarioContext, w *sweptWorld) {
-	ctx.Step(`^a swept dashboard with a task "([^"]*)" running and a task "([^"]*)" finished$`, w.runningAndFinished)
-	ctx.Step(`^the operator opens the swept Tasks tab and selects "([^"]*)"$`, w.selectTask)
-	ctx.Step(`^the swept task stack groups both tasks by state$`, w.stackGrouped)
-	ctx.Step(`^the swept task detail shows the header, facts and step strip of "([^"]*)"$`, w.detailShown)
-	ctx.Step(`^the swept run of "([^"]*)" writes a new log line$`, w.writeLog)
-	ctx.Step(`^the line appears in the swept task's log without a reload$`, w.logAppears)
 	ctx.Step(`^the swept Tasks tab has no script errors$`, w.noScriptErrors)
-	ctx.Step(`^a swept dashboard project with repositories "([^"]*)" and "([^"]*)", each with its own task$`, w.twoRepos)
-	ctx.Step(`^the operator chooses the swept repository sub-tab "([^"]*)"$`, w.chooseRepo)
-	ctx.Step(`^the swept task stack lists only the task of "([^"]*)"$`, func(repo string) error { return w.stackLists(repo) })
-	ctx.Step(`^the swept task stack lists the tasks of "([^"]*)" and "([^"]*)"$`, func(a, b string) error { return w.stackLists(a, b) })
-	ctx.Step(`^the operator presses "([^"]*)" and then "([^"]*)" on the swept Tasks tab$`, func(a, b string) error {
-		if err := w.press(a); err != nil {
-			return err
-		}
-		return w.press(b)
-	})
-	ctx.Step(`^a swept task is open in the detail pane$`, w.someTaskOpen)
-	ctx.Step(`^the operator presses "([^"]*)" on the swept Tasks tab$`, w.press)
-	ctx.Step(`^the swept activity overlay lists recent activity with its project and failure filters$`, w.activityListed)
-	ctx.Step(`^the swept help overlay lists the keyboard shortcuts$`, w.helpListed)
-	ctx.Step(`^the swept help overlay offers no shortcut for a dropped view$`, w.helpHasNoDropped)
-	ctx.Step(`^the operator switches the swept Tasks tab to "([^"]*)" density$`, w.switchDensity)
-	ctx.Step(`^the operator reloads the swept Tasks tab$`, func() error { return w.tab.open(w.tab.path) })
-	ctx.Step(`^the swept Tasks tab is in "([^"]*)" density$`, w.densityIs)
 	// The dashboard has one palette, so both schemes get the same check.
 	ctx.Step(`^the operator views every swept dashboard page in the (?:light|dark) colour scheme$`, w.viewEveryPage)
 	ctx.Step(`^every visible element on those swept pages is styled as it was before the sweep$`, w.stylingKept)
@@ -243,10 +215,10 @@ func (w *sweptWorld) openTab() error {
 		return err
 	}
 	w.tab = tab
-	if err := tab.open("/" + w.project + "/" + sweptTask); err != nil {
+	if err := tab.open("/" + w.project); err != nil {
 		return err
 	}
-	return tab.wait(`document.querySelector('.console-stack-row')`, "the task stack listing a task")
+	return tab.wait(`document.getElementById('tasks-live')`, "the Tasks tab drawing its sections")
 }
 
 // seedTask adds a task with one attempt and run; done is its end, or zero while
@@ -275,73 +247,6 @@ func (w *sweptWorld) seedTask(task, repo string, done time.Time) error {
 	return w.d.Store.SaveCapture(ctx, run.ID, step)
 }
 
-func (w *sweptWorld) runningAndFinished(running, finished string) error {
-	if err := w.start("cloche"); err != nil {
-		return err
-	}
-	if err := w.seedTask(running, "", time.Time{}); err != nil {
-		return err
-	}
-	w.logs.Start("run-" + running)
-	if err := w.seedTask(finished, "", time.Now().Add(-time.Minute)); err != nil {
-		return err
-	}
-	return w.d.Store.AppendActivityEntry(context.Background(), w.d.Dir(w.project), activitylog.Entry{
-		Timestamp: time.Now(), Kind: activitylog.KindAttemptEnded, TaskID: finished, AttemptID: "att-" + finished,
-		WorkflowName: "main", State: "succeeded"})
-}
-
-func (w *sweptWorld) selectTask(task string) error {
-	if err := w.openTab(); err != nil {
-		return err
-	}
-	if err := w.tab.do("eval", fmt.Sprintf(`[...document.querySelectorAll('.console-stack-row')].find((r) => r.textContent.includes(%q)).click()`, task), nil); err != nil {
-		return err
-	}
-	return w.tab.wait(`document.querySelector('.console-step-segment')`, "the step strip of "+task)
-}
-
-func (w *sweptWorld) stackGrouped() error {
-	for group, task := range map[string]string{"running": "cloche-run1", "done": "cloche-done1"} {
-		rows, err := w.tab.texts("#console-stack-list-" + group + " .console-stack-row")
-		if err != nil {
-			return err
-		}
-		if len(rows) != 1 || !strings.Contains(rows[0], task) {
-			return fmt.Errorf("%s group lists %q, want %s", group, rows, task)
-		}
-	}
-	return nil
-}
-
-func (w *sweptWorld) detailShown(task string) error {
-	for selector, want := range map[string]string{
-		"#console-task-header": task,
-		"#console-facts-block": "run-" + task,
-		"#console-step-strip":  "implement",
-	} {
-		got, err := w.tab.texts(selector)
-		if err != nil {
-			return err
-		}
-		if len(got) != 1 || !strings.Contains(got[0], want) {
-			return fmt.Errorf("%s reads %q, want %q", selector, got, want)
-		}
-	}
-	return nil
-}
-
-func (w *sweptWorld) writeLog(task string) error {
-	w.logs.Publish("run-"+task, logstream.LogLine{Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Type: "script", Content: sweptLogLine, StepName: "implement", RunID: "run-" + task})
-	return nil
-}
-
-func (w *sweptWorld) logAppears() error {
-	return w.tab.wait(fmt.Sprintf(`(document.getElementById('console-log-content') || {textContent: ''}).textContent.includes(%q)`, sweptLogLine),
-		"the new log line")
-}
-
 func (w *sweptWorld) noScriptErrors() error {
 	var errs []string
 	if err := w.tab.do("errors", "", &errs); err != nil {
@@ -351,94 +256,6 @@ func (w *sweptWorld) noScriptErrors() error {
 		return fmt.Errorf("script errors: %v", errs)
 	}
 	return nil
-}
-
-func (w *sweptWorld) twoRepos(first, second string) error {
-	if err := w.start("cloche"); err != nil {
-		return err
-	}
-	config := "[intent]\nscan_after_tasks = false\n"
-	for _, repo := range []string{first, second} {
-		config += fmt.Sprintf("\n[[repositories]]\nname = %q\npath = %q\n", repo, "repos/"+repo)
-		if err := os.MkdirAll(filepath.Join(w.d.Dir(w.project), "repos", repo), 0o755); err != nil {
-			return err
-		}
-		if err := w.seedTask("task-"+repo, repo, time.Now().Add(-time.Minute)); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(filepath.Join(w.d.Dir(w.project), ".cloche", "config.toml"), []byte(config), 0o644)
-}
-
-func (w *sweptWorld) chooseRepo(tab string) error {
-	if err := w.openTab(); err != nil {
-		return err
-	}
-	button := fmt.Sprintf(`[...document.querySelectorAll('.console-subtab')].find((b) => b.firstChild.textContent === %q)`, tab)
-	if err := w.tab.wait(button, "the sub-tab "+tab); err != nil {
-		return err
-	}
-	return w.tab.do("eval", button+".click()", nil)
-}
-
-// stackLists waits for the stack to hold exactly the tasks of the given repos.
-func (w *sweptWorld) stackLists(repos ...string) error {
-	checks := []string{fmt.Sprintf(`rows.length === %d`, len(repos))}
-	for _, repo := range repos {
-		checks = append(checks, fmt.Sprintf(`rows.some((t) => t.includes(%q))`, "task-"+repo))
-	}
-	return w.tab.wait(`(() => { const rows = [...document.querySelectorAll('.console-stack-row')].map((r) => r.textContent); return `+
-		strings.Join(checks, " && ")+`; })()`, "a stack of the tasks of "+strings.Join(repos, " and "))
-}
-
-func (w *sweptWorld) press(key string) error {
-	if err := w.openTab(); err != nil {
-		return err
-	}
-	return w.tab.key(key)
-}
-
-func (w *sweptWorld) someTaskOpen() error {
-	return w.tab.wait(`/cloche-(run|done)1/.test((document.getElementById('console-task-header') || {textContent: ''}).textContent)`,
-		"a task opening in the detail pane")
-}
-
-func (w *sweptWorld) activityListed() error {
-	return w.tab.wait(`!document.getElementById('console-activity-overlay').hidden &&
-		document.querySelector('.console-activity-row') !== null &&
-		['console-activity-scope-project', 'console-activity-scope-all', 'console-activity-failures-only'].every((id) => document.getElementById(id))`,
-		"the activity overlay with its entries and filters")
-}
-
-func (w *sweptWorld) helpListed() error {
-	return w.tab.wait(`!document.getElementById('console-help-overlay').hidden &&
-		document.querySelectorAll('#console-help-overlay dt').length > 10`, "the help overlay")
-}
-
-func (w *sweptWorld) helpHasNoDropped() error {
-	text, err := w.tab.texts("#console-help-overlay dl")
-	if err != nil {
-		return err
-	}
-	dropped := regexp.MustCompile(`(?i)ledger|requirement|containers|tools menu|switch project`)
-	if len(text) != 1 || dropped.MatchString(text[0]) {
-		return fmt.Errorf("help offers a dropped view: %q", text)
-	}
-	return nil
-}
-
-func (w *sweptWorld) switchDensity(density string) error {
-	if err := w.openTab(); err != nil {
-		return err
-	}
-	return w.tab.do("eval", fmt.Sprintf(`(() => { const b = document.getElementById('console-density-toggle');
-		if (b.textContent !== %q) b.click(); })()`, density), nil)
-}
-
-func (w *sweptWorld) densityIs(density string) error {
-	return w.tab.wait(fmt.Sprintf(`document.getElementById('console-density-toggle').textContent === %q &&
-		document.getElementById('console-app').getAttribute('data-density') === %q`, density, strings.ToLower(density)),
-		density+" density")
 }
 
 // sweptPseudo matches the pseudo-classes and elements a static DOM cannot be in.
@@ -503,22 +320,8 @@ func (w *sweptWorld) viewEveryPage() error {
 	if err := w.openTab(); err != nil {
 		return err
 	}
-	if err := w.selectTask(sweptTask); err != nil {
-		return err
-	}
-	for _, key := range []string{"", "a", "Escape", "?"} {
-		if key != "" {
-			if err := w.tab.key(key); err != nil {
-				return err
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-		if err := record("Tasks " + key); err != nil {
-			return err
-		}
-	}
 	base := "/" + w.project
-	for _, path := range []string{"/", "/trends", "/system", base + "/workflows", base + "/modules",
+	for _, path := range []string{base, "/", "/trends", "/system", base + "/workflows", base + "/modules",
 		base + "/tasks/" + sweptTask, base + "/tasks/" + sweptTask + "/runs/" + sweptRun} {
 		if err := w.tab.open(path); err != nil {
 			return err

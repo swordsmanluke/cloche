@@ -92,14 +92,22 @@ func (w *retireWorld) show(id string) error {
 	return err
 }
 
-// lockedID finds the active requirement that describes locked containers.
+// lockedID finds the active requirement that describes locked containers and
+// that retired req-f3f4 names as its successor (other active requirements may
+// also mention locked containers).
 func (w *retireWorld) lockedID() (string, error) {
+	successor := ""
+	if data, err := os.ReadFile(filepath.Join(w.project, ".cloche/intent/requirements/req-f3f4.md")); err == nil {
+		if m := regexp.MustCompile(`(?m)^superseded_by:\s*(req-[0-9a-f]+)`).FindSubmatch(data); m != nil {
+			successor = string(m[1])
+		}
+	}
 	for _, line := range strings.Split(w.listing, "\n") {
 		if !strings.Contains(line, " active ") {
 			continue
 		}
 		m := lockedReqID.FindStringSubmatch(line)
-		if m == nil {
+		if m == nil || (successor != "" && m[1] != successor) {
 			continue
 		}
 		out, err := w.cloche("intent", "show", m[1])

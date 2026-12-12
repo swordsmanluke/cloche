@@ -80,11 +80,10 @@ func TestSystemProjectTab(t *testing.T) {
 	})
 
 	t.Run("resolveProjectDir does not 404 on the system slug", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/_system/user-6ve8", nil)
+		req := httptest.NewRequest("GET", "/_system/tasks/user-6ve8", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusOK, w.Code)
-		assert.Contains(t, w.Body.String(), `data-project-slug="_system"`)
 	})
 
 	t.Run("task stack lists the task", func(t *testing.T) {

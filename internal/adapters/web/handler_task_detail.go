@@ -242,7 +242,7 @@ func (h *Handler) handleAPIRunConsole(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleProjectSubpath serves GET /{name}/{taskID...}: the Task page for
-// /{name}/tasks/{task} (CLOCHE-Q322), the console shell for everything else.
+// /{name}/tasks/{task} (CLOCHE-Q322), the repository-filtered Tasks tab for everything else.
 // It dispatches here because a /{name}/tasks/{task} pattern is ambiguous with
 // /projects/{name}/runs, which the mux refuses to register.
 func (h *Handler) handleProjectSubpath(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +258,7 @@ func (h *Handler) handleProjectSubpath(w http.ResponseWriter, r *http.Request) {
 		h.handleProjectTab(w, r, tab)
 		return
 	}
-	h.handleConsoleShell(w, r)
+	h.handleProjectRepo(w, r)
 }
 
 // handleTaskPage serves the Task page, or a 404 page for an unknown project or task.

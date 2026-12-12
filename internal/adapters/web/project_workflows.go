@@ -48,7 +48,7 @@ type projectWorkflow struct {
 	Revision string `json:"revision"` // "" when the file was never committed
 	Source   string `json:"source"`
 	Problem  string `json:"problem,omitempty"` // why there is no graph
-	// entry_step, steps and wires are the shape static/console-dag.js lays out.
+	// entry_step, steps and wires are the shape static/workflow-dag.js lays out.
 	EntryStep string        `json:"entry_step"`
 	Steps     []projectStep `json:"steps"`
 	Wires     []projectWire `json:"wires"`

@@ -59,7 +59,7 @@ function boot(fetchStub, query) {
     const dom = new JSDOM('<!DOCTYPE html><body>' + markup() + '</body>', { url: 'http://localhost/cloche/workflows' + (query || ''), runScripts: 'outside-only' });
     const w = dom.window;
     w.fetch = fetchStub || (() => Promise.reject(new TypeError('no fetch')));
-    for (const js of ['static/console-dag.js', 'static/project.js', 'static/project-workflows.js']) w.eval(read(js));
+    for (const js of ['static/workflow-dag.js', 'static/project.js', 'static/project-workflows.js']) w.eval(read(js));
     return w;
 }
 

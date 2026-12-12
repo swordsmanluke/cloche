@@ -289,7 +289,7 @@ const stream = (u) => {
   body.querySelectorAll('script').forEach((e) => e.remove());
   console.log(JSON.stringify({
     h1: text(doc.querySelector('h1')), text: text(body),
-    rows: [...doc.querySelectorAll('.console-stack-row, .attn-row, .status-row:not(.status-head), .status-queued, .rd-recent-row:not(.rd-recent-colhead)')].map(text),
+    rows: [...doc.querySelectorAll('.attn-row, .status-row:not(.status-head), .status-queued, .rd-recent-row:not(.rd-recent-colhead)')].map(text),
     graphNodes: doc.querySelectorAll('#pw-graph [data-node]').length,
     errors, missing,
   }));

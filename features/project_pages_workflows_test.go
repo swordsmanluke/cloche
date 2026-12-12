@@ -163,7 +163,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     dialogOpen: !!dialog && dialog.hasAttribute('open'), dialog: dialog ? dialog.textContent : '',
     taskCount: text('#pp-count-tasks'),
     projectLinks: all('a.proj-link', (a) => a.textContent + ' ' + a.getAttribute('href')),
-    rows: all('.console-stack-row, .attn-row, .status-row:not(.status-head), .status-queued, .rd-recent-row:not(.rd-recent-colhead)', (e) => e.textContent), footer: !!doc.getElementById('console-footbar'),
+    rows: all('.attn-row, .status-row:not(.status-head), .status-queued, .rd-recent-row:not(.rd-recent-colhead)', (e) => e.textContent),
     liveRows: all('.attn-row, .status-row:not(.status-head), .status-queued', (e) => e).length,
     overlaysOpen: all('[class*="overlay"]', (e) => e).filter((e) => !e.hidden).length,
     kinds: all('.pw-toggle [data-kind]', (e) => e.textContent),
@@ -577,7 +577,7 @@ func (w *ppWorld) notRegistered(project string) error {
 func (w *ppWorld) listsTasks() error {
 	// The Tasks tab is the Status sections; the console's footer is gone.
 	if !slices.ContainsFunc(w.view.Rows, func(r string) bool { return strings.Contains(r, ppTask) }) {
-		return fmt.Errorf("footer %v, rows %v", w.view.Footer, w.view.Rows)
+		return fmt.Errorf("rows %v", w.view.Rows)
 	}
 	return nil
 }
@@ -592,14 +592,9 @@ func (w *ppWorld) tasksOpenAt(pattern string) error {
 		return fmt.Errorf("the task is not listed: %v", w.view.Rows)
 	}
 	want := strings.Replace(pattern, "{task id}", ppTask, 1)
-	if err := w.drive("/"+w.project+"/"+ppTask, []ppAction{{Key: "j"}, {Key: "Enter"}}); err != nil {
-		return err
-	}
-	if !strings.HasPrefix(w.view.Path, "/"+w.project+"/") {
-		return fmt.Errorf("opening a task went to %s", w.view.Path)
-	}
+	// The address redirects to the Task page.
 	code, page, err := w.get(want)
-	if err == nil && (code != http.StatusOK || !strings.Contains(page, `data-task-id="`+ppTask+`"`)) {
+	if err == nil && (code != http.StatusOK || !strings.Contains(page, ppTask)) {
 		err = fmt.Errorf("%s does not open the task (%d)", want, code)
 	}
 	return err
@@ -615,12 +610,8 @@ func (w *ppWorld) noRetiredViews() error {
 }
 
 func (w *ppWorld) noReadouts() error {
-	_, js, err := w.get("/static/console.js")
-	if err != nil {
-		return err
-	}
 	for _, unwanted := range []string{"console-instruments", "console-slot-meter", "console-queue", "console-burn"} {
-		if strings.Contains(w.page, unwanted) || strings.Contains(js, unwanted) {
+		if strings.Contains(w.page, unwanted) {
 			return fmt.Errorf("the page still has %s", unwanted)
 		}
 	}

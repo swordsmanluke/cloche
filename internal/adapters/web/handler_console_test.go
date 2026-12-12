@@ -10,27 +10,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-func TestConsoleShell_RendersWithProjectSlugAndTaskID(t *testing.T) {
-	h, store := setupHandler(t)
-	seedRunWithProject(t, store, "cs-1", "develop", domain.RunStateSucceeded, "/home/user/myproj")
-
-	req := httptest.NewRequest("GET", "/myproj/task-abc", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
-	body := w.Body.String()
-	assert.Contains(t, body, `data-project-slug="myproj"`)
-	assert.Contains(t, body, `data-task-id="task-abc"`)
-	assert.Contains(t, body, `id="console-app"`)
-	assert.Contains(t, body, `class="pp-tabs"`)
-	assert.Contains(t, body, `id="console-stack"`)
-	assert.Contains(t, body, `id="console-centre"`)
-	assert.Contains(t, body, `id="console-footbar"`)
-	assert.Contains(t, body, `/static/console.js`)
-}
-
 func TestConsoleShell_NoTaskID(t *testing.T) {
 	h, store := setupHandler(t)
 	seedRunWithProject(t, store, "cs-2", "develop", domain.RunStateSucceeded, "/home/user/myproj")
@@ -55,17 +34,6 @@ func TestConsoleShell_UnknownProject_NotFound(t *testing.T) {
 	h.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
-func TestConsoleStatic_ServesConsoleJS(t *testing.T) {
-	h, _ := setupHandler(t)
-
-	req := httptest.NewRequest("GET", "/static/console.js", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "console-stack")
 }
 
 func TestRedesignPages_CurrentNavItem(t *testing.T) {

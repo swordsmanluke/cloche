@@ -32,6 +32,7 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 	sort.Strings(dirs)
 	slugs := projectSlugs(dirs)
 	now := time.Now()
+	queuedRepos := map[string][]string{}
 
 	for _, dir := range dirs {
 		occ, ok := h.occupancyProvider.LoopOccupancySnapshot(dir)
@@ -60,6 +61,7 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 			}
 			snap.Queued = append(snap.Queued, StatusQueuedRun{
 				RunID: q.RunID, TaskID: id, Project: slugs[dir], ProjectSlug: slugs[dir], Waiting: wait,
+				Repositories: h.repositoriesForRun(ctx, q.RunID, queuedRepos),
 			})
 		}
 	}
@@ -88,6 +90,8 @@ func (h *Handler) liveRunningRow(ctx context.Context, sl OccupancySlot, slug str
 		Project:   slug,
 		Workflow:  run.WorkflowName,
 		Attempt:   attemptNumber(task, run),
+
+		Repositories: runRepositories(run),
 	}
 	if row.TaskTitle == "" {
 		row.TaskTitle = run.Title
