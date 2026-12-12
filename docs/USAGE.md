@@ -856,6 +856,8 @@ key). A single failed run is not a signal, and only the attempt that reaches the
 signals, so further failures don't repeat it. The failed step is the deepest failing step of
 the latest attempt: the last failing step of the deepest failed descendant run (newest
 first at the same depth), else the host's own failing step.
+Run listings carry no step data, so the daemon loads the steps from the captures of the
+attempt's host run and its descendants; if there are none, the step is reported as `unknown`.
 
 **`check-main` (timer workflow).** A host workflow in `.cloche/host.cloche` that runs the
 full suite against `main`'s HEAD in a container (`check-main-suite`) on a timer, and on red

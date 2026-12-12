@@ -5896,7 +5896,11 @@ func (s *ClocheServer) signalRepeatFailure(projectDir, taskID string) {
 		log.Printf("repeat-failure signal: listing runs for %s: %v", projectDir, err)
 		return
 	}
-	sig, ok := repeatFailureSignal(taskID, attention.TaskFailureStreak(runs, taskID), threshold)
+	streak := attention.TaskFailureStreak(runs, taskID)
+	if streak.Count > 0 && streak.FailedStep == "" && s.loadAttemptSteps(ctx, runs, streak.LatestRunID) {
+		streak = attention.TaskFailureStreak(runs, taskID)
+	}
+	sig, ok := repeatFailureSignal(taskID, streak, threshold)
 	if !ok {
 		return
 	}
@@ -5910,6 +5914,61 @@ func (s *ClocheServer) signalRepeatFailure(projectDir, taskID string) {
 	if _, err := s.signals.Submit(ctx, projectDir, sig); err != nil {
 		log.Printf("repeat-failure signal: task %s: %v", taskID, err)
 	}
+}
+
+// SignalRepeatFailure exposes signalRepeatFailure to out-of-package scenarios
+// (features/), standing in for the loop's attempt-failed callback.
+func (s *ClocheServer) SignalRepeatFailure(projectDir, taskID string) {
+	s.signalRepeatFailure(projectDir, taskID)
+}
+
+// loadAttemptSteps fills StepExecutions from the capture store for hostID and
+// its descendant runs in runs (run listings never carry steps). Only completed
+// step rows count. Reports whether any steps were loaded.
+func (s *ClocheServer) loadAttemptSteps(ctx context.Context, runs []*domain.Run, hostID string) bool {
+	if s.captures == nil {
+		return false
+	}
+	children := map[string][]*domain.Run{}
+	for _, r := range runs {
+		if r.ParentRunID != "" {
+			children[r.ParentRunID] = append(children[r.ParentRunID], r)
+		}
+	}
+	byID := map[string]*domain.Run{}
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	loaded := false
+	seen := map[string]bool{}
+	queue := []string{hostID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		for _, c := range children[id] {
+			queue = append(queue, c.ID)
+		}
+		r := byID[id]
+		if r == nil || len(r.StepExecutions) > 0 {
+			continue
+		}
+		caps, err := s.captures.GetCaptures(ctx, id)
+		if err != nil {
+			log.Printf("repeat-failure signal: loading captures for %s: %v", id, err)
+			continue
+		}
+		for _, c := range caps {
+			if c.Result != "" { // skip step_started rows
+				r.StepExecutions = append(r.StepExecutions, c)
+				loaded = true
+			}
+		}
+	}
+	return loaded
 }
 
 const repeatFailureTitlePrefix = "Find out why task "
