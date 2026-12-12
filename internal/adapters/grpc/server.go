@@ -3997,15 +3997,31 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 		// Stopping the container fails the workflow step, and the failure
 		// path (e.g. unclaim) reads the attempt's result; it must already
 		// see "cancelled".
+		// The ordering only holds if these writes succeed, so a failure is
+		// logged and returned without stopping anything for this run.
 		run.Complete(domain.RunStateCancelled)
-		_ = s.store.UpdateRun(ctx, run)
+		if uErr := s.store.UpdateRun(ctx, run); uErr != nil {
+			log.Printf("server: stop task %s: marking run %s cancelled (UpdateRun): %v", taskID, run.ID, uErr)
+			return nil, fmt.Errorf("marking run %s cancelled: %w", run.ID, uErr)
+		}
 		s.TriggerAttentionRefresh(run.ProjectDir)
 
 		// Task status derives from the latest attempt result.
 		if run.AttemptID != "" {
-			if attempt, aErr := s.store.GetAttempt(ctx, run.AttemptID); aErr == nil {
+			attempt, gErr := s.store.GetAttempt(ctx, run.AttemptID)
+			switch {
+			case errors.Is(gErr, ports.ErrAttemptNotFound):
+				// No attempt record exists, so there is nothing to mark.
+				log.Printf("server: stop task %s: attempt %s for run %s not found; nothing to mark cancelled", taskID, run.AttemptID, run.ID)
+			case gErr != nil:
+				log.Printf("server: stop task %s: loading attempt %s for run %s (GetAttempt): %v", taskID, run.AttemptID, run.ID, gErr)
+				return nil, fmt.Errorf("loading attempt %s: %w", run.AttemptID, gErr)
+			default:
 				attempt.Complete(domain.AttemptResultCancelled)
-				_ = s.store.SaveAttempt(ctx, attempt)
+				if sErr := s.store.SaveAttempt(ctx, attempt); sErr != nil {
+					log.Printf("server: stop task %s: marking attempt %s cancelled (SaveAttempt): %v", taskID, run.AttemptID, sErr)
+					return nil, fmt.Errorf("marking attempt %s cancelled: %w", run.AttemptID, sErr)
+				}
 			}
 		}
 

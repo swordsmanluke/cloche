@@ -5983,3 +5983,38 @@ func TestServer_ExtractRun_GitModeRejectsAt(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--no-git")
 }
+
+// saveAttemptFailStore fails SaveAttempt for cancelled attempts.
+type saveAttemptFailStore struct {
+	*sqlite.Store
+}
+
+func (s saveAttemptFailStore) SaveAttempt(ctx context.Context, a *domain.Attempt) error {
+	if a.Result == domain.AttemptResultCancelled {
+		return fmt.Errorf("disk full")
+	}
+	return s.Store.SaveAttempt(ctx, a)
+}
+
+func TestServer_StopRun_SaveAttemptFailureLeavesContainerRunning(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	att := domain.NewAttempt("TASK-SAVEFAIL")
+	require.NoError(t, store.SaveAttempt(ctx, att))
+	run := domain.NewRun("run-savefail", "develop")
+	run.TaskID, run.AttemptID = "TASK-SAVEFAIL", att.ID
+	run.Start()
+	require.NoError(t, store.CreateRun(ctx, run))
+
+	rt := &mockStopRuntime{}
+	srv := server.NewClocheServerWithCaptures(saveAttemptFailStore{store}, store, rt, "")
+	srv.AddActiveRun("run-savefail", "container-savefail")
+
+	_, err = srv.StopRun(ctx, &pb.StopRunRequest{TaskId: "TASK-SAVEFAIL"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disk full")
+	assert.Empty(t, rt.stopped)
+}

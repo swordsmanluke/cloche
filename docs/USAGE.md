@@ -1547,6 +1547,8 @@ cloche stop <task-id>
 
 Stop all active runs for a task. Container runs have their container terminated; host runs (including user-initiated runs) have their execution cancelled gracefully — if the active step declares a `fail` result, the engine walks the fail-branch wires (e.g. cleanup or unclaim steps) before the run transitions to `cancelled`.
 
+For a container run, the run and its attempt are marked `cancelled` before the container is stopped. If either write fails, the daemon logs the failure, the command returns an error, and that run's container is left running.
+
 ### `cloche delete`
 
 ```

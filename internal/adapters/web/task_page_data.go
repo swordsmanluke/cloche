@@ -188,15 +188,17 @@ func (h *Handler) taskActions(entry *TaskEntry, workflow string, topLevel []*dom
 		}
 		return acts
 	}
-	rel, cls := 1, 2
-	if acts[0].StopURL != "" {
-		rel, cls = 2, 3
-	}
-	if entry == nil || !entry.Assigned {
-		acts[rel].Note = "Cloche does not hold a claim on this task."
-	}
-	if entry == nil {
-		acts[cls].Note = "The tracker no longer lists this task as active."
+	for i := range acts {
+		switch acts[i].Key {
+		case "release":
+			if entry == nil || !entry.Assigned {
+				acts[i].Note = "Cloche does not hold a claim on this task."
+			}
+		case "close":
+			if entry == nil {
+				acts[i].Note = "The tracker no longer lists this task as active."
+			}
+		}
 	}
 	return acts
 }
