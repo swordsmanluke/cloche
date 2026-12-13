@@ -106,7 +106,7 @@ func (w *diskUnknownWorld) diskCard() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no Disk used card on %s", activeTrends.rd.path)
 	}
-	return card, nil
+	return card.markup, nil
 }
 
 func (w *diskUnknownWorld) trendsDiskShows(want string) error {
@@ -114,7 +114,7 @@ func (w *diskUnknownWorld) trendsDiskShows(want string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(card, `<p class="metric-reading">`+want+`</p>`) {
+	if !strings.Contains(card, `kpi-value">`+want+`</span>`) {
 		return fmt.Errorf("Disk used card does not read %q: %s", want, card)
 	}
 	return nil
@@ -142,20 +142,16 @@ func (w *diskUnknownWorld) trendsAverageDisk(want int) error {
 	if pm == nil || tm == nil {
 		return fmt.Errorf("Disk used card has no plotted day: %s", card)
 	}
-	thresholdY, err := strconv.ParseFloat(tm[1], 64)
-	if err != nil {
-		return err
-	}
 	_, ys, _ := strings.Cut(strings.Fields(pm[1])[0], ",")
 	pointY, err := strconv.ParseFloat(ys, 64)
 	if err != nil {
 		return err
 	}
-	// The chart is 90 high with a 2 unit margin; y(v) = 88 - v/top*86 and the
-	// alert line is drawn at the default 90 percent.
+	// The chart is 50 high with a 4 unit margin; y(v) = 46 - v/top*42 and the
+	// alert line is drawn at the default 90 percent, which is the top of the
+	// scale while the readings stay below it.
 	const alert = 90.0
-	top := alert * 86 / (88 - thresholdY)
-	got := (88 - pointY) * top / 86
+	got := (46 - pointY) * alert / 42
 	if math.Abs(got-float64(want)) > 1 {
 		return fmt.Errorf("the disk chart plots %.1f percent, want %d", got, want)
 	}
@@ -167,8 +163,8 @@ func (w *diskUnknownWorld) trendsCPU(want int) error {
 	if !ok {
 		return fmt.Errorf("no CPU card on %s", activeTrends.rd.path)
 	}
-	if !strings.Contains(card, fmt.Sprintf(`<p class="metric-reading">%d%%</p>`, want)) {
-		return fmt.Errorf("CPU card does not read %d%%: %s", want, card)
+	if card.reading() != fmt.Sprintf("%d%%", want) {
+		return fmt.Errorf("CPU card does not read %d%%: %s", want, card.markup)
 	}
 	return nil
 }

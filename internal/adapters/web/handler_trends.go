@@ -63,6 +63,9 @@ type TrendsData struct {
 	Workflows []string // picker options besides "All workflows"
 	KPIs      TrendsKPIs
 	Days      []TrendsDay // oldest first, one per day of the period
+	// Daily series of the Work cards, one point per day of Days: median task
+	// duration in seconds, attempts per passed task and tokens per passed task.
+	DurationSeries, AttemptsSeries, TokensSeries []TrendsPoint
 	Changes   []TrendsChange
 
 	// The lower sections. An empty slice or nil pointer means there is no
@@ -71,6 +74,9 @@ type TrendsData struct {
 	Agents   []TrendsAgent
 	Capacity *TrendsCapacity
 	Host     *TrendsHost
+	// CapacityFailed and HostFailed are set when the samples could not be read
+	// (as against there being none); their cards then offer "Try again".
+	CapacityFailed, HostFailed bool
 	// CollectingSince is when the engine and host history started; zero when
 	// unknown. The empty states of those two sections name it.
 	CollectingSince time.Time
@@ -166,12 +172,6 @@ type trendsPicker struct {
 	Options []trendsPick
 }
 
-type trendsChangeView struct {
-	File, Revs, Date            string
-	Pass, Verdict, VerdictClass string
-	Attempts, Tasks             string
-}
-
 type chartPoint struct{ X, Y string }
 
 type chartTick struct{ X, Y, GY, Label, Anchor string } // GY: the gridline height of a Y tick
@@ -199,12 +199,9 @@ type trendsView struct {
 	PeriodLabel   string
 	Pickers       []trendsPicker
 	HeaderPickers bool // the Status header's Project and Group-by pickers; never set here
-	KPIs          []trendsKPIView
+	Groups        []trendsCardGroup
+	WorkflowHint  string
 	Chart         trendsChartView
-	Changes       []trendsChangeView
-	NextHref      string // empty-table next action; empty when there is none
-	NextLabel     string
-	Lower         trendsLowerView
 	// SampleNote and its link are the empty-history next action, shown with the pill.
 	SampleNote, SampleHref, SampleLabel string
 }
@@ -301,45 +298,10 @@ func buildTrendsView(q TrendsQuery, d TrendsData) trendsView {
 			shortDate(d.Days[0].Date), shortDate(d.Days[len(d.Days)-1].Date), q.Days)
 	}
 
-	// KPI cards.
-	k := d.KPIs
-	period := fmt.Sprintf("in the %d days before", q.Days)
-	v.KPIs = []trendsKPIView{
-		kpiCard("Pass rate", pct(k.PassRate), pct(k.PassRatePrev), k.PassRate, k.PassRatePrev, true, true, period),
-		kpiCard("Attempts per passed task", dashZero(k.AttemptsPerPassed, fmt.Sprintf("%.1f", k.AttemptsPerPassed)),
-			dashZero(k.AttemptsPerPassedPrev, fmt.Sprintf("%.1f", k.AttemptsPerPassedPrev)), k.AttemptsPerPassed, k.AttemptsPerPassedPrev, false, false, ""),
-		kpiCard("Median task duration", durText(k.MedianDuration), durText(k.MedianDurationPrev),
-			k.MedianDuration.Seconds(), k.MedianDurationPrev.Seconds(), false, false, ""),
-		kpiCard("Tokens per passed task", tokText(k.TokensPerPassed), tokText(k.TokensPerPassedPrev),
-			float64(k.TokensPerPassed), float64(k.TokensPerPassedPrev), false, false, ""),
-	}
+	v.Groups = buildTrendsCards(q, d)
+	v.WorkflowHint = "The Workflow picker narrows the Work cards. Engine and Host ignore it."
 
 	v.Chart = buildTrendsChart(q.Days, d)
-	v.Lower = buildTrendsLower(q, d)
-
-	for _, c := range d.Changes {
-		cls := "p-mute"
-		if c.Verdict == VerdictBetter {
-			cls = "p-ok"
-		}
-		v.Changes = append(v.Changes, trendsChangeView{
-			File: c.File, Revs: c.OldRev + " -> " + c.NewRev, Date: shortDate(c.At),
-			Pass:    pct(c.PassBefore) + " -> " + pct(c.PassAfter),
-			Verdict: c.Verdict, VerdictClass: cls,
-			Attempts: dashZero(c.AttemptsBefore, fmt.Sprintf("%.1f", c.AttemptsBefore)) + " -> " + dashZero(c.AttemptsAfter, fmt.Sprintf("%.1f", c.AttemptsAfter)),
-			Tasks:    fmt.Sprintf("%d and %d", c.TasksBefore, c.TasksAfter),
-		})
-	}
-	if len(v.Changes) == 0 && q.Days < 90 {
-		next := 30
-		if q.Days == 30 {
-			next = 90
-		}
-		nq := q
-		nq.Days = next
-		v.NextHref = "/trends?" + trendsValues(nq).Encode()
-		v.NextLabel = fmt.Sprintf("Show %d days", next)
-	}
 	return v
 }
 

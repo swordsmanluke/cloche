@@ -6,11 +6,25 @@
 // `npm run test:e2e`.
 'use strict';
 
-const test = require('node:test');
+const nodeTest = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+let chromium = null;
+let skipReason = '';
+try {
+    ({ chromium } = require('playwright'));
+} catch (e) {
+    skipReason = 'playwright is not installed (npm install in internal/adapters/web)';
+}
+// Without Chromium every test here SKIPS instead of failing, so a bare
+// `node --test` works in the dev container (as the other *-layout tests do).
+const test = (name, fn) => nodeTest(name, async (t) => {
+    if (skipReason) { t.skip(skipReason); return; }
+    return fn(t);
+});
+test.before = (fn) => nodeTest.before(async () => { if (!skipReason) await fn(); });
+test.after = (fn) => nodeTest.after(async () => { if (!skipReason) await fn(); });
 
 const read = (p) => fs.readFileSync(path.join(__dirname, p));
 const LAYOUT = read('templates/layout.html').toString();
@@ -46,8 +60,10 @@ const RUNS = Array.from({ length: 14 }, (_, i) => ({
 }));
 
 let browser;
-test.before(async () => { browser = await chromium.launch(); });
-test.after(async () => { await browser.close(); });
+test.before(async () => {
+    try { browser = await chromium.launch(); } catch (e) { skipReason = 'no Chromium available (npx playwright install chromium): ' + e.message.split('\n')[0]; }
+});
+test.after(async () => { if (browser) await browser.close(); });
 
 async function open(width) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });

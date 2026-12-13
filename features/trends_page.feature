@@ -1,12 +1,12 @@
-Feature: Trends page shows KPIs and pass rate by day with change markers
+Feature: Trends page shows work cards and pass rate by day with change markers
   The Trends page answers "is the work getting better, and did our edits
-  help?". It shows four KPI cards compared with the previous period, a pass
-  rate by day chart with markers where prompts, scripts or workflows were
-  edited, and a table of those changes with their before and after results.
+  help?". Its Work cards show four measures compared with the previous period,
+  and a pass rate by day chart has markers where prompts, scripts or workflows
+  were edited.
 
   # L1 scenarios run on the built-in sample data; L2 scenarios use run history.
 
-  Scenario: Trends shows the four KPI cards with sample values
+  Scenario: Trends shows the four Work cards with sample values
     Given the web dashboard has no run history
     When the user opens the Trends page
     Then the page shows a "Sample data" pill
@@ -44,18 +44,11 @@ Feature: Trends page shows KPIs and pass rate by day with change markers
     Then the chart has a dashed marker labelled "implement.md edited"
     And the chart has a dashed marker labelled "develop.cloche edited"
 
-  Scenario: The change table compares seven days before and after each edit
-    Given the web dashboard has no run history
-    When the user opens the Trends page
-    Then the change table has columns "Change", "Date", "Pass rate, 7 days before and after", "Attempts per passed task" and "Tasks compared"
-    And a change row shows revisions "9c2e1f0 -> e0ad5d4", pass rate "64% -> 81%" with verdict "better", attempts "2.1 -> 1.5" and "23 and 26" tasks compared
-    And a change row shows the verdict "no clear change yet"
-
   Scenario: The page fits a phone screen
     Given the web dashboard has no run history
     When the user opens the Trends page at 375 pixels wide
     Then the page does not scroll horizontally
-    And the change table scrolls inside its own panel
+    And the pass rate chart scrolls inside its own panel
 
   Scenario: Real run history replaces the sample data
     Given the project has finished runs over the last 30 days
@@ -64,7 +57,6 @@ Feature: Trends page shows KPIs and pass rate by day with change markers
     Then the page does not show the "Sample data" pill
     And the KPI cards show values computed from those runs
     And the chart has a dashed marker labelled "implement.md edited"
-    And the change table lists that edit with pass rate before and after
 
   Scenario: A period with no passed tasks shows dashes instead of broken numbers
     Given the project has finished runs in the period but none passed

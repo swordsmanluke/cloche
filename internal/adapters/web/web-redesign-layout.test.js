@@ -11,11 +11,25 @@
 // `npm run test:e2e` or `node --test web-redesign-layout.test.js`.
 'use strict';
 
-const test = require('node:test');
+const nodeTest = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+let chromium = null;
+let skipReason = '';
+try {
+    ({ chromium } = require('playwright'));
+} catch (e) {
+    skipReason = 'playwright is not installed (npm install in internal/adapters/web)';
+}
+// Without Chromium every test here SKIPS instead of failing, so a bare
+// `node --test` works in the dev container (as the other *-layout tests do).
+const test = (name, fn) => nodeTest(name, async (t) => {
+    if (skipReason) { t.skip(skipReason); return; }
+    return fn(t);
+});
+test.before = (fn) => nodeTest.before(async () => { if (!skipReason) await fn(); });
+test.after = (fn) => nodeTest.after(async () => { if (!skipReason) await fn(); });
 
 const read = (p) => fs.readFileSync(path.join(__dirname, p));
 const LAYOUT = read('templates/layout.html').toString();
@@ -86,8 +100,10 @@ async function mock(page, extraMain) {
 }
 
 let browser;
-test.before(async () => { browser = await chromium.launch(); });
-test.after(async () => { await browser.close(); });
+test.before(async () => {
+    try { browser = await chromium.launch(); } catch (e) { skipReason = 'no Chromium available (npx playwright install chromium): ' + e.message.split('\n')[0]; }
+});
+test.after(async () => { if (browser) await browser.close(); });
 
 async function open(url, width, extraMain) {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
@@ -190,29 +206,6 @@ for (const width of [375, 1440]) {
         await page.keyboard.press('Tab');
         await page.focus('.attn-actions button');
         assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid');
-        await page.close();
-    });
-}
-
-// The Trends lower sections' markup, as templates/trends.html renders it: the
-// step table and one of each kind of card.
-const TRENDS_LOWER = '<section><div class="panel trends-steps" id="steps">' +
-    '<div class="row step-row"><span class="mono">implement</span><span class="num">6m 40s</span><span><svg class="spark" width="110" height="24"></svg></span><span><span class="pill p-mute">no clear change</span></span><span class="num">4%</span><span class="num">52k</span></div></div></section>' +
-    '<section><div class="metrics">' + ['4.2 of 5, at the limit 61% of the time', '91%', '2.4'].map((r) =>
-        '<article class="metric"><p class="metric-reading">' + r + '</p><svg class="metric-chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg></article>').join('') + '</div></section>';
-
-for (const width of [375, 1440]) {
-    test(`the Trends lower sections fit ${width}px: the step table scrolls in its panel, charts are 90px`, async () => {
-        const page = await open('/trends', width, TRENDS_LOWER);
-        const m = await page.evaluate(() => ({
-            doc: document.documentElement.scrollWidth, win: window.innerWidth,
-            table: document.getElementById('steps').scrollWidth, box: document.getElementById('steps').clientWidth,
-            charts: [...document.querySelectorAll('.metric-chart')].map((c) => c.getBoundingClientRect().height),
-        }));
-        assert.equal(m.doc, m.win, 'the page overflows');
-        if (width < 760) assert.ok(m.table > m.box, 'the step table scrolls inside its panel');
-        else assert.equal(m.table, m.box);
-        assert.deepEqual(m.charts, [90, 90, 90]);
         await page.close();
     });
 }

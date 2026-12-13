@@ -389,14 +389,28 @@ h2 {
 .rd .btn[aria-pressed="true"] { border-color: var(--ac); color: var(--ac-text); }
 .rd .trends-period { margin: -16px 0 0; color: var(--tx2); font-size: 13px; }
 
-.rd .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-.rd .kpi { min-width: 0; padding: 16px; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
-.rd .kpi p, .rd .kpi h2 { margin: 0; }
-.rd .kpi-label { color: var(--mu); font-size: 12px; font-weight: 500; }
-.rd .kpi-value { margin-top: 6px; font-family: var(--mono); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.rd .kpi-compare { margin-top: 6px; color: var(--tx2); font-size: 13px; }
+.rd .trends-hint { margin: -8px 0 0; color: var(--mu); font-size: 12px; }
 .rd .kpi-good [aria-hidden] { color: var(--ok); }
 .rd .kpi-bad [aria-hidden] { color: var(--bad); }
+
+/* Overview cards: a card is one link; Try again / Show 90 days sit under it. */
+.rd .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px; }
+.rd .tcard { min-width: 0; display: flex; flex-direction: column; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
+.rd .tcard:hover, .rd .tcard:focus-within { border-color: var(--ac); }
+.rd .tcard-link { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 16px; color: inherit; text-decoration: none; }
+.rd .tcard-label { color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .tcard-value { margin: 2px 0 0; font-family: var(--mono); font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rd .tcard-compare { color: var(--tx2); font-size: 12px; overflow-wrap: anywhere; }
+.rd .tcard-chart { display: block; width: 100%; height: auto; margin-top: 8px; }
+.rd .tcard-chart polyline { fill: none; stroke: var(--chart-a); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.rd .tcard-chart .threshold { stroke: var(--warn); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.rd .tcard-go { display: inline-flex; align-items: center; min-height: 44px; color: var(--ac-text); font-size: 13px; }
+.rd .tcard-action { margin: 0 16px 8px; align-self: flex-start; }
+.rd .tcard-skeleton { padding: 16px; gap: 10px; }
+.rd .skel { display: block; border-radius: 4px; background: var(--pnl2); }
+.rd .skel-line { height: 14px; width: 80%; }
+.rd .skel-short { width: 40%; }
+.rd .skel-chart { height: 50px; }
 
 /* The chart keeps a readable width and scrolls inside its panel on a phone. */
 .rd .trends-chart { padding: 8px; }
@@ -412,39 +426,7 @@ h2 {
 .rd .marker-num { flex: none; min-width: 18px; padding: 0 4px; border-radius: 9px; background: var(--ac); color: var(--bg); font-family: var(--mono); font-size: 11px; font-weight: 600; text-align: center; }
 .rd .marker-name { min-width: 0; color: var(--ac-text); overflow-wrap: anywhere; }
 
-.rd .trends-row {
-    --cols: minmax(180px, 2fr) 80px minmax(220px, 2fr) 150px 120px;
-    --row-min: 760px;
-}
-.rd .trends-head { color: var(--mu); font-size: 12px; font-weight: 500; }
-.rd .trends-pass { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rd .trends-empty { min-width: 0; }
-
-/* Lower sections: step table, tokens by agent, capacity and host cards. */
-.rd .sec-note { margin: -4px 0 12px; color: var(--tx2); font-size: 13px; }
-.rd .step-row {
-    --cols: minmax(110px, 1.5fr) 100px 120px minmax(130px, 1fr) 90px 70px;
-    --row-min: 760px;
-}
-.rd .step-group { --cols: 1fr; --row-min: 760px; background: var(--bg); color: var(--tx2); font-weight: 600; }
-.rd .spark { display: block; }
-.rd .spark polyline, .rd .metric-chart polyline { fill: none; stroke: var(--tx2); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-
-.rd .agent-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; padding: 0; list-style: none; font-family: var(--mono); font-size: 13px; }
-.rd .agent-legend li { display: inline-flex; align-items: center; gap: 8px; }
-.rd .trends-svg .agent-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
-
-.rd .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
-.rd .metric { min-width: 0; padding: 16px; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
-.rd .metric p, .rd .metric h3 { margin: 0; }
-.rd .metric-name { font-size: 13px; font-weight: 600; }
-.rd .metric-kind { color: var(--mu); font-size: 12px; font-weight: 400; }
-.rd .metric-reading { margin-top: 6px; font-family: var(--mono); font-size: 16px; font-variant-numeric: tabular-nums; }
-.rd .metric-chart { display: block; width: 100%; height: 90px; margin-top: 10px; }
-.rd .metric-chart polyline, .rd .metric-chart line { vector-effect: non-scaling-stroke; }
-.rd .metric-chart .threshold { stroke: var(--warn); stroke-width: 1.5; }
-.rd .metric-threshold { margin-top: 4px; color: var(--mu); font-size: 12px; }
-.rd .metric-note { margin-top: 8px; color: var(--tx2); font-size: 13px; }
 /* ---------- Status page: pickers and engine strip ---------- */
 .rd-pickers {
     display: flex;
