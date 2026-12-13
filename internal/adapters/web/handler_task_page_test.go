@@ -245,3 +245,19 @@ func TestTaskPage_StopButtonOnlyForActiveAttempt(t *testing.T) {
 	}.get(t, "/rocket/tasks/ck-42")
 	assert.NotContains(t, idle, `data-action="stop"`)
 }
+
+func TestTaskPage_TrackerFactWithoutURLIsPlainState(t *testing.T) {
+	code, body := taskPageSetup{tasks: []TaskEntry{{ID: "ck-42", Title: "No link", Status: "in-progress", Metadata: map[string]string{"parent": "ck-40"}}}}.get(t, "/rocket/tasks/ck-42")
+	require.Equal(t, http.StatusOK, code)
+	i := indexFrom(body, ">Tracker<", 0)
+	require.GreaterOrEqual(t, i, 0, "Tracker fact is rendered")
+	fact := body[i:]
+	if j := indexFrom(fact, ">Workflow<", 0); j > 0 {
+		fact = fact[:j]
+	}
+	assert.Contains(t, fact, "in-progress")
+	assert.NotContains(t, fact, " · ", "no dangling separator")
+	assert.NotContains(t, fact, "<a ", "no link")
+	assert.NotContains(t, body, "open in console")
+	assert.NotContains(t, body, "open in tracker")
+}
