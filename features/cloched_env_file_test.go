@@ -235,5 +235,5 @@ func envFileDocsExistingUntouched() error {
 
 func envFileDocsUpgrade() error {
 	return envFileDocsHas("EnvironmentFile=-<home>/.config/cloche/env", "sudo systemctl daemon-reload",
-		"remove the unit", "`make install` again")
+		"remove the unit", "`make install INSTALL_LAUNCHER=1` again")
 }

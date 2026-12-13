@@ -9,7 +9,7 @@ Feature: the system-run cloched loads an optional env file
   Scenario: The generated unit loads the env file after the installer's HOME and PATH
     Given a systemd host with no cloched service installed
     And the installing user can sudo
-    When the installing user runs "make install"
+    When the installing user runs "make install INSTALL_LAUNCHER=1"
     Then "/etc/systemd/system/cloched.service" is installed and enabled to start on boot
     And the generated unit loads the optional env file from the installing user's home
     And the env file line comes after the unit's PATH line
@@ -18,7 +18,7 @@ Feature: the system-run cloched loads an optional env file
     Given a systemd host with no cloched service installed
     And the installing user has no cloched env file
     And the installing user can sudo
-    When the installing user runs "make install"
+    When the installing user runs "make install INSTALL_LAUNCHER=1"
     Then make install exits 0 with the cloche binaries installed
     And "/etc/systemd/system/cloched.service" is installed and enabled to start on boot
     And the generated unit loads the optional env file from the installing user's home
@@ -28,7 +28,7 @@ Feature: the system-run cloched loads an optional env file
     Given a systemd host with no cloched service installed
     And the installing user's cloched env file contains "PROJECT_REGION=eu"
     And the installing user can sudo
-    When the installing user runs "make install"
+    When the installing user runs "make install INSTALL_LAUNCHER=1"
     Then make install exits 0 with the cloche binaries installed
     And the installing user's cloched env file still contains only "PROJECT_REGION=eu"
 
@@ -41,7 +41,7 @@ Feature: the system-run cloched loads an optional env file
   Scenario: The init.d script does not read the env file
     Given a non-systemd host with no cloched service installed
     And the installing user can sudo
-    When the installing user runs "make install"
+    When the installing user runs "make install INSTALL_LAUNCHER=1"
     Then "/etc/init.d/cloched" is installed, executable and enabled to start on boot
     And the init.d script does not reference the cloched env file
 

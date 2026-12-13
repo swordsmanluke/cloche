@@ -52,7 +52,7 @@ case "$1" in -n) shift; [ "$1" = true ] && exit 0 ;; -v) exit 0 ;; esac
 exec "$@"
 EOS
 	chmod +x "$fake"/*
-	local -a envs=(PATH="$fake:$dir/tools" CLOCHE_INIT_ROOT="$dir/root" NO_INIT_SCRIPT=)
+	local -a envs=(PATH="$fake:$dir/tools" CLOCHE_INIT_ROOT="$dir/root" INSTALL_LAUNCHER=1)
 	if [ "$mode" = sudo ]; then
 		envs+=(HOME=/root SUDO_USER="$USER_NAME")
 	else

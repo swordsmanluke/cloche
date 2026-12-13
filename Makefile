@@ -45,10 +45,10 @@ install-sh: build docker-build
 	@install bin/cloche bin/cloched bin/cloche-agent $(PREFIX)/bin/
 
 # The boot-time service helper. `$(INIT_SCRIPT) managed` succeeds when a
-# cloched systemd unit / init.d script is installed (and NO_INIT_SCRIPT is not
-# set); then the daemon is stopped and started through the service manager so
+# cloched systemd unit / init.d script is installed and INSTALL_LAUNCHER=1 is
+# set; then the daemon is stopped and started through the service manager so
 # it and a nohup copy never fight over the ports.
-INIT_SCRIPT = PREFIX="$(PREFIX)" NO_INIT_SCRIPT="$(NO_INIT_SCRIPT)" bash scripts/install-init-script.sh
+INIT_SCRIPT = PREFIX="$(PREFIX)" INSTALL_LAUNCHER="$(INSTALL_LAUNCHER)" bash scripts/install-init-script.sh
 
 install: build docker-build
 	@# If a service unit is installed, stop cloched through the service manager
@@ -83,13 +83,13 @@ install: build docker-build
 	@mkdir -p $(PREFIX)/bin
 	@echo "==> Installing to $(PREFIX)/bin/"
 	@install bin/cloche bin/cloched bin/cloche-agent $(PREFIX)/bin/
-	@# Register cloched to start on boot (systemd unit or init.d script).
-	@# Never fails the install; NO_INIT_SCRIPT=1 skips it. Unless a unit was
+	@# Register cloched to start on boot (systemd unit or init.d script), only
+	@# with INSTALL_LAUNCHER=1. Never fails the install. Unless a unit was
 	@# already installed (restart via the service manager), sudo is first
 	@# requested here, after the binaries are installed.
 	@$(INIT_SCRIPT) || true
-	@# Restart daemon: through the service manager when a unit is installed,
-	@# otherwise (or if that fails) directly with nohup.
+	@# Restart daemon: through the service manager when a unit is installed
+	@# and INSTALL_LAUNCHER=1 is set, otherwise (or if that fails) directly with nohup.
 	@echo "==> Starting cloched..."
 	@if $(INIT_SCRIPT) managed; then \
 		$(INIT_SCRIPT) start || { \

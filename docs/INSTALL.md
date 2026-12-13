@@ -31,8 +31,15 @@ make install PREFIX=/usr/local
 
 ### Starting cloched on boot
 
-After installing the binaries, `make install` registers `cloched` to
-start on boot:
+`make install` on its own does not register `cloched` to start on boot: it
+never touches the service manager and never asks for `sudo`. To register it,
+opt in:
+
+```
+make install INSTALL_LAUNCHER=1
+```
+
+After installing the binaries, this registers `cloched` to start on boot:
 
 - On a **systemd** host (`/run/systemd/system` exists, or PID 1 is systemd) it
   installs and enables `/etc/systemd/system/cloched.service`.
@@ -41,7 +48,7 @@ start on boot:
   `update-rc.d` or `chkconfig`, whichever exists.
 
 The output names the mechanism it chose. The service runs `cloched` as the
-user who ran `make install` (not root), with that user's `HOME` and `PATH`
+user who ran `make install INSTALL_LAUNCHER=1` (not root), with that user's `HOME` and `PATH`
 (`$PREFIX/bin` is added to the front if missing). The systemd unit sets
 `User=`/`Group=` and `Restart=on-failure` and is wanted by
 `multi-user.target`; check it with `systemctl status cloched`.
@@ -58,32 +65,26 @@ fails the install:
   byte-for-byte untouched. Edit or remove it yourself if you want it
   regenerated.
 - If `sudo` is not installed, the password is refused, or you press Ctrl-C at
-  the prompt, `make install` prints a `WARNING` naming the init script it did
+  the prompt, it prints a `WARNING` naming the init script it did
   not install and carries on: the binaries are installed and the daemon is
   started as usual (with `nohup`, logging to `/tmp/cloched.log`).
 - If writing or enabling the service fails, the same `WARNING` is printed;
   a file written before a failed enable is removed again.
 
-To skip the step entirely (no detection, no `sudo` prompt):
-
-```
-make install NO_INIT_SCRIPT=1
-```
-
 #### Restarts when the service is installed
 
-Once a `cloched` unit or init.d script exists, `make install` stops and starts
-the daemon through the service manager (`systemctl stop`/`start
+Once a `cloched` unit or init.d script exists, `make install INSTALL_LAUNCHER=1`
+stops and starts the daemon through the service manager (`systemctl stop`/`start
 cloched.service`, or `service cloched stop`/`start`) instead of `nohup`, so a
 service-managed copy and a hand-started copy never fight over the ports.
 `cloche shutdown` still runs after the service stop to catch any copy started
 by hand. This uses `sudo`, so on upgrades you may be
 prompted before the binaries are installed. If the service manager cannot
-start it, `make install` warns and starts `cloched` with `nohup` instead.
+start it, it warns and starts `cloched` with `nohup` instead.
 
-With `NO_INIT_SCRIPT=1`, or when no unit or script is installed, `make install`
-never touches the service manager: it stops the daemon with `cloche shutdown`
-and starts it with `nohup`, as before.
+Without `INSTALL_LAUNCHER=1`, or when no unit or script is installed,
+`make install` never touches the service manager: it stops the daemon with
+`cloche shutdown` and starts it with `nohup`.
 
 #### Extra environment variables for cloched (systemd only)
 
@@ -133,7 +134,7 @@ sudo systemctl restart cloched
 ```
 
 Or remove the unit as described below (which includes `daemon-reload`) and run
-`make install` again to regenerate it.
+`make install INSTALL_LAUNCHER=1` again to regenerate it.
 
 #### Disabling or removing the service
 
@@ -153,8 +154,8 @@ sudo update-rc.d -f cloched remove       # or: sudo chkconfig --del cloched
 sudo rm /etc/init.d/cloched
 ```
 
-Once the file is removed, the next `make install` writes it again; use
-`make install NO_INIT_SCRIPT=1` to keep it off.
+Once the file is removed, only `make install INSTALL_LAUNCHER=1` writes it
+again.
 
 Make sure the install prefix is on your `PATH`:
 

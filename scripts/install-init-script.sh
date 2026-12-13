@@ -3,8 +3,8 @@
 # `make install`. The Makefile runs it after the binaries are installed.
 #
 # What it does:
-#   1. NO_INIT_SCRIPT=1 (any value except empty/0/false/no) skips the step
-#      without detecting anything or asking for sudo.
+#   1. Without INSTALL_LAUNCHER=1 (any value except empty/0/false/no) the
+#      step is skipped: nothing is detected and sudo is never asked for.
 #   2. Detects the boot mechanism: systemd if /run/systemd/system exists or
 #      PID 1 is systemd, otherwise init.d.
 #   3. If a cloched unit/script already exists, leaves it untouched.
@@ -20,7 +20,7 @@
 # Subcommands (used by the Makefile to restart cloched):
 #   install-init-script.sh           install + enable the service (above)
 #   install-init-script.sh managed   exit 0 if a cloched unit/script is
-#                                    installed and NO_INIT_SCRIPT is not set,
+#                                    installed and INSTALL_LAUNCHER is set,
 #                                    i.e. the daemon should be stopped and
 #                                    started through the service manager
 #   install-init-script.sh stop      stop cloched through the service manager
@@ -38,7 +38,7 @@
 #
 # Environment:
 #   PREFIX            install prefix; cloched is $PREFIX/bin/cloched
-#   NO_INIT_SCRIPT    opt-out (see above)
+#   INSTALL_LAUNCHER  opt-in (see above)
 #   CLOCHE_INIT_ROOT  filesystem root to inspect and install under (default "",
 #                     the real root). Used by tests to point at a fake host.
 
@@ -54,11 +54,11 @@ say() { printf '==> %s\n' "$*"; }
 warn_not_installed() {
 	# $1 = path that was not installed, $2 = reason
 	say "WARNING: boot-time init script $1 was NOT installed ($2)." >&2
-	say "WARNING: cloched will not start on boot. Re-run 'make install' to retry, or use 'make install NO_INIT_SCRIPT=1' to skip this step." >&2
+	say "WARNING: cloched will not start on boot. Re-run 'make install INSTALL_LAUNCHER=1' to retry." >&2
 }
 
-opted_out() {
-	case "${NO_INIT_SCRIPT:-}" in
+opted_in() {
+	case "${INSTALL_LAUNCHER:-}" in
 		"" | 0 | false | FALSE | no | NO) return 1 ;;
 		*) return 0 ;;
 	esac
@@ -289,7 +289,7 @@ service_file() {
 # --- subcommands used by the Makefile's restart -------------------------------
 
 cmd_managed() {
-	opted_out && return 1
+	opted_in || return 1
 	local path
 	path="$(service_file "$(detect_mechanism)")"
 	[ -e "$ROOT$path" ]
@@ -314,8 +314,8 @@ cmd_service() {
 }
 
 main() {
-	if opted_out; then
-		say "Boot-time init script step skipped (NO_INIT_SCRIPT=${NO_INIT_SCRIPT})"
+	if ! opted_in; then
+		say "Boot-time init script step skipped ('make install INSTALL_LAUNCHER=1' registers cloched to start on boot)"
 		return 0
 	fi
 

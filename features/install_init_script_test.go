@@ -15,7 +15,7 @@ import (
 )
 
 // BDD contract for wrapped_cloche-0jz: make install registers cloched to start
-// on boot (systemd or init.d), skippable via NO_INIT_SCRIPT=1, never fails.
+// on boot (systemd or init.d) only with INSTALL_LAUNCHER=1, never fails.
 //
 // Steps for a layer stay pending until that layer lands:
 //   L1 - make install surface, opt-out, messages, never-fail (dry-run backend)
@@ -69,7 +69,7 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^cloched was stopped and started through the service manager$`, installRestartedViaServiceManager)
 	ctx.Step(`^exactly one cloched process is running afterwards$`, installExactlyOneCloched)
 	ctx.Step(`^it describes registering cloched to start on boot during make install$`, installDocsDescribeStep)
-	ctx.Step(`^it documents the NO_INIT_SCRIPT=1 opt-out$`, installDocsDescribeOptOut)
+	ctx.Step(`^it documents the INSTALL_LAUNCHER=1 opt-in$`, installDocsDescribeOptIn)
 }
 
 // installWorld is a sandbox for running the real Makefile `install` recipe and
@@ -606,13 +606,13 @@ func installDocsDescribeStep() error {
 	return nil
 }
 
-func installDocsDescribeOptOut() error {
+func installDocsDescribeOptIn() error {
 	doc, err := installReadDocs()
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(doc, "make install NO_INIT_SCRIPT=1") {
-		return fmt.Errorf("docs/INSTALL.md does not document `make install NO_INIT_SCRIPT=1`")
+	if !strings.Contains(doc, "make install INSTALL_LAUNCHER=1") {
+		return fmt.Errorf("docs/INSTALL.md does not document `make install INSTALL_LAUNCHER=1`")
 	}
 	return nil
 }
