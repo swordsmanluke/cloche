@@ -72,3 +72,21 @@ func TestTaskFailureStreakNestedAndFallback(t *testing.T) {
 	bare := &domain.Run{ID: "n3", TaskID: "T-5", IsHost: true, WorkflowName: "main", State: domain.RunStateFailed, StartedAt: t0}
 	assert.Equal(t, "", TaskFailureStreak([]*domain.Run{bare}, "T-5").FailedStep)
 }
+
+func TestTailLines(t *testing.T) {
+	cases := []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"a\nb\nc\n", 2, "b\nc"},
+		{"a\nb", 5, "a\nb"},
+		{"a\nb", 0, ""},
+		{"", 3, ""},
+	}
+	for _, c := range cases {
+		if got := TailLines(c.in, c.n); got != c.want {
+			t.Errorf("TailLines(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+	}
+}

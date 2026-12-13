@@ -174,7 +174,7 @@ func main() {
 	daemonCmds := map[string]bool{
 		"run": true, "resume": true, "status": true, "logs": true, "poll": true,
 		"list": true, "stop": true, "delete": true, "loop": true, "shutdown": true,
-		"console": true, "extract": true,
+		"console": true, "extract": true, "failure-summary": true,
 	}
 	if daemonCmds[os.Args[1]] && hasHelpFlag(os.Args[2:]) {
 		printSubcommandHelp(os.Args[1])
@@ -207,6 +207,8 @@ func main() {
 		cmdStatus(ctx, client, os.Args[2:])
 	case "logs":
 		cmdLogs(client, os.Args[2:])
+	case "failure-summary":
+		cmdFailureSummary(ctx, client, os.Args[2:])
 	case "poll":
 		cmdPoll(client, os.Args[2:])
 	case "list":

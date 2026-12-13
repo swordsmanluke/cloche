@@ -73,12 +73,12 @@ func initRepeatFailureStepScenarios(ctx *godog.ScenarioContext) {
 		c.streak = attention.TaskFailureStreak(c.runs, "T-1")
 		return nil
 	})
-	ctx.Step(`^the signal names the failing step "([^"]*)"$`, func(s string) error {
+	repeatNamesStep = func(s string) error {
 		if c.streak.FailedStep != s {
 			return fmt.Errorf("failing step = %q, want %q", c.streak.FailedStep, s)
 		}
 		return nil
-	})
+	}
 	ctx.Step(`^the signal reports the failing step as unknown$`, func() error {
 		if c.streak.FailedStep != "" {
 			return fmt.Errorf("failing step = %q, want empty (unknown)", c.streak.FailedStep)

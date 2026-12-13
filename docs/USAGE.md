@@ -1442,7 +1442,7 @@ that require human action, derived by `internal/attention`:
 | Kind | Meaning | Actions shown |
 |------|---------|---------------|
 | `stale-claim` | The task tracker still shows a task in-progress but no pending/running run is claiming it. | `release` |
-| `repeat-failure` | A task still open in the tracker has hit the consecutive-failure threshold. | `retry`, `close` |
+| `repeat-failure` | A task still open in the tracker has hit the consecutive-failure threshold. The signal's evidence names the failing step and ends with the last 20 lines of that step's captured output, when any. | `retry`, `close` |
 | `long-poll` | A poll step has been waiting longer than the configured threshold. | `logs`, `cancel` |
 | `builtin-failures` | A user-initiated built-in workflow (e.g. `handle-notification`) has failed repeatedly within the failure window. | `retry`, `logs` |
 | `budget` | The daemon's daily usage cap is reached (see [`[budget]`](#budget)). Daemon-wide, so it belongs to no project, task or run; the reason names the cap, today's usage, and when the day's window clears. Also raised when usage can't be read (the cap is then not enforced) and while runs parked by the cap wait to be resumed. | _(none; `cloche resume` continues parked runs)_ |
@@ -1528,6 +1528,14 @@ Without `-f`, displays all logs captured to date and exits (even for active runs
 Log streaming is backed by `internal/logstream`. Inside the container, a `Writer` records timestamped, type-prefixed entries (`status`, `script`, `llm`) to `full.log`. On the daemon side, a `Broadcaster` fans log lines to multiple concurrent subscribers (CLI follow mode, web dashboard live view), retaining an in-memory history for each active run; the history is released when the run finishes. Each run's retained history is capped at `logstream.DefaultHistoryCap` (5000 lines) — older lines are evicted from memory as new ones arrive, but stay readable from the on-disk `full.log`. Each line gets a sequence number, so a dashboard subscriber that reconnects (e.g. after a network blip) resumes from where it left off instead of replaying everything; if the gap has fallen out of the retained window, the subscriber is told to resync rather than being served a silently incomplete stream. The broadcaster runs for the lifetime of the workflow run and is closed when the run completes or the daemon shuts down. Each log line is parsed for tool-call blocks (`ParseClaudeStream`) before being forwarded to subscribers so the web dashboard can format agent output distinctly from plain script output.
 
 Before the agent container even starts, the daemon ensures the workflow's image (see `EnsureImage`): a declared image, or the project image from `.cloche/Dockerfile`, is rebuilt if its Dockerfile or build args changed; a raw Docker reference is pulled if missing. This runs as a pseudo-step named `image-build`: the combined stdout/stderr of `docker build` (or `docker pull`) is streamed live to the run's log (as `script`-typed lines under the `image-build` step), and a final `status` line reports either `image <name> ready`, `image <name> up to date`, or the build failure. The output is also persisted to `.cloche/logs/<task-id>/<attempt-id>/image-build.log` and indexed like any other step log, so `cloche logs <id> --step image-build` and the web dashboard's step output view (`GET /api/runs/{id}/steps/image-build/output`) show it — including for attempts that failed during the build and never reached the agent.
+
+### `cloche failure-summary`
+
+```
+cloche failure-summary <task-id>
+```
+
+Prints why the task's latest attempt failed: the failing step (the deepest failed child run's step, else the host run's) and the last 20 lines of that step's output, such as the `error:`, `REBASE CONFLICT` or `FATAL:` line of a failed `land`. If no output was captured it says so instead. Scripts such as `unclaim.sh` can post this text as the comment on the task.
 
 ### `cloche poll`
 

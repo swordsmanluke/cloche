@@ -366,6 +366,19 @@ Examples:
   cloche status a3f7:develop:implement --input
 `,
 
+	"failure-summary": `cloche failure-summary — Say why a task's latest attempt failed
+
+Prints the failing step and the last 20 lines of that step's output (the
+"error:", "REBASE CONFLICT" or "FATAL:" line of a failed land, for example),
+suitable for a comment on the task.
+
+Usage:
+  cloche failure-summary <task-id>
+
+Examples:
+  cloche failure-summary TASK-123
+`,
+
 	"logs": `cloche logs — Show logs for a task, attempt, workflow run, or step
 
 Streams or displays log output. The first argument accepts any level of

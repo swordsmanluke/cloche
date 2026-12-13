@@ -15,7 +15,7 @@ import (
 
 // completionSubcommands is the canonical list of all cloche subcommands.
 var completionSubcommands = []string{
-	"activity", "complete", "console", "debug", "delete", "doctor", "extract",
+	"activity", "complete", "console", "debug", "delete", "doctor", "extract", "failure-summary",
 	"get", "health", "help", "init", "init-workflow", "list", "logs", "loop", "module",
 	"poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
 	"validate", "version", "workflow",

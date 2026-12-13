@@ -2,6 +2,7 @@ package attention
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
@@ -16,6 +17,9 @@ type FailureStreak struct {
 	// failing step (a child workflow's step if one failed, else the host
 	// run's own step). Empty when no failing step was recorded.
 	FailedStep string
+	// FailedRunID is the run that recorded FailedStep (the host run or one of
+	// its descendants). Empty when FailedStep is.
+	FailedRunID string
 	// Error is the newest failed run's error message, if any.
 	Error string
 }
@@ -40,7 +44,7 @@ func TaskFailureStreak(runs []*domain.Run, taskID string) FailureStreak {
 		}
 		if fs.Count == 0 {
 			fs.LatestRunID = r.ID
-			fs.FailedStep = failedStep(r, parentMap)
+			fs.FailedStep, fs.FailedRunID = failedStep(r, parentMap)
 			fs.Error = r.ErrorMessage
 		}
 		fs.Count++
@@ -51,7 +55,7 @@ func TaskFailureStreak(runs []*domain.Run, taskID string) FailureStreak {
 // failedStep returns the last failing step of the deepest failed descendant
 // run (newest first within a depth), falling back to the host run's own last
 // failing step.
-func failedStep(host *domain.Run, parentMap map[string][]*domain.Run) string {
+func failedStep(host *domain.Run, parentMap map[string][]*domain.Run) (step, runID string) {
 	var levels [][]*domain.Run
 	seen := map[string]bool{host.ID: true}
 	current := []*domain.Run{host}
@@ -77,11 +81,14 @@ func failedStep(host *domain.Run, parentMap map[string][]*domain.Run) string {
 				continue
 			}
 			if s := lastFailingStep(c); s != "" {
-				return s
+				return s, c.ID
 			}
 		}
 	}
-	return lastFailingStep(host)
+	if s := lastFailingStep(host); s != "" {
+		return s, host.ID
+	}
+	return "", ""
 }
 
 func lastFailingStep(r *domain.Run) string {
@@ -95,4 +102,17 @@ func lastFailingStep(r *domain.Run) string {
 		}
 	}
 	return ""
+}
+
+// TailLines returns the last n lines of text (without a trailing newline), or
+// all of it when it has fewer. A non-positive n yields "".
+func TailLines(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

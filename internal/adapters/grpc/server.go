@@ -5939,6 +5939,9 @@ func (s *ClocheServer) signalRepeatFailure(projectDir, taskID string) {
 	if !ok {
 		return
 	}
+	if out := failedStepOutput(runs, streak); out != "" {
+		sig.Evidence += fmt.Sprintf("\nLast %d lines of step %q output:\n%s", failureOutputLines, streak.FailedStep, out)
+	}
 	// A failing "find out why" task must not file another one about itself.
 	// shortcut: matched by title, so a project handler that retitles tasks loses this; match the signal:cloche: label once runs carry labels.
 	for _, r := range runs {
@@ -6004,6 +6007,36 @@ func (s *ClocheServer) loadAttemptSteps(ctx context.Context, runs []*domain.Run,
 		}
 	}
 	return loaded
+}
+
+// failureOutputLines is how much of a failing step's output is attached to a
+// repeat-failure signal.
+const failureOutputLines = 20
+
+// failedStepOutput returns the tail of the output the streak's failing step
+// left on disk, or "" when none was captured.
+func failedStepOutput(runs []*domain.Run, st attention.FailureStreak) string {
+	if st.FailedStep == "" {
+		return ""
+	}
+	for _, r := range runs {
+		if r.ID != st.FailedRunID {
+			continue
+		}
+		var paths []string
+		if p, ok := runStepLogPath(runLogDir(r, r.ProjectDir, r.ID), r.WorkflowName, "", st.FailedStep); ok {
+			paths = append(paths, p)
+		}
+		if dir, name, ok := domain.StepLogDir(filepath.Join(r.ProjectDir, ".cloche", r.ID, "output"), st.FailedStep); ok {
+			paths = append(paths, filepath.Join(dir, name+".log"))
+		}
+		for _, p := range paths {
+			if data, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+				return attention.TailLines(string(data), failureOutputLines)
+			}
+		}
+	}
+	return ""
 }
 
 const repeatFailureTitlePrefix = "Find out why task "
