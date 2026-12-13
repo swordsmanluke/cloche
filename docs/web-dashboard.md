@@ -240,7 +240,10 @@ loaded lines stay, and no new request is sent until Retry is pressed.
 than the loaded lines loads the pages back to that index, 100 lines at a time (the last page is
 cut at the index), while the step's sidebar item shows a spinner. The log then scrolls to the
 step's divider and the item gets `aria-current`. A step already in the loaded lines loads
-nothing. The same applies to `#step=<step id>` on opening.
+nothing. If a page request is already in flight (a scroll prefetch), a jump to an older step
+waits for the page in flight and then runs again, so it lands on the step's own divider; if that
+request fails, the inline row with Retry is shown and no "not in the loaded lines" message. The
+same applies to `#step=<step id>` on opening.
 
 **Errors only** hides every line that is not a failed line (containing "fail", "error" or
 "panic", other than system lines). It filters the loaded lines. If none match, the well says "No failed lines";

@@ -74,7 +74,7 @@ const snap = () => ({
     buttons: [...c.querySelectorAll('button')].map(txt) })),
   side: [...d.querySelectorAll('[data-log-step]')].map((b) => ({ name: b.getAttribute('data-name'), current: b.getAttribute('aria-current'), spin: !!b.querySelector('.logs-spin'), busy: b.getAttribute('aria-busy') })),
   toggles: [...d.querySelectorAll('.logs-head button')].map((b) => ({ text: txt(b), pressed: b.getAttribute('aria-pressed') })),
-  wellHidden: well.hidden, state: txt(d.querySelector('[data-state]')),
+  note: d.querySelector('[data-jump-note]') && !d.querySelector('[data-jump-note]').hidden ? txt(d.querySelector('[data-jump-note]')) : '', wellHidden: well.hidden, state: txt(d.querySelector('[data-state]')),
 });
 (async () => {
   for (const s of scripts.split(',')) w.eval(fs.readFileSync(s, 'utf8'));
@@ -129,6 +129,7 @@ type pagSnap struct {
 	}
 	WellHidden bool
 	State      string
+	Note       string
 }
 
 type pagWorld struct {

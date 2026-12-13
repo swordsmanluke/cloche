@@ -32,6 +32,8 @@
     var firstKey = '';     // step key of the first loaded line
     var stepStartList = [];
     var paging = false;    // a page request is in flight
+    var pagePromise = null; // resolves (true/false) when the request in flight ends
+    var pageEpoch = 0;     // bumped when load() resets paging; stale page responses are dropped
     var pageFailed = false;
     var edge = null;       // the row at the top of the well: loading, retry or start of log
     var emptyMsg = null;   // the "No failed lines" row
@@ -324,11 +326,13 @@
         if (paging || startIdx <= 0) { return Promise.resolve(true); }
         paging = true;
         pageFailed = false;
+        var epoch = pageEpoch;
         stable(function () { updateEdge('loading'); });
         var step = function () {
             var limit = LIMIT;
             if (until !== undefined && startIdx - until < LIMIT) { limit = startIdx - until; }
             return fetchPage(startIdx, limit).then(function (data) {
+                if (epoch !== pageEpoch) { return false; }
                 prepend(data);
                 if (until !== undefined && startIdx > until && data.lines && data.lines.length) {
                     stable(function () { updateEdge('loading'); });
@@ -337,15 +341,17 @@
                 return true;
             });
         };
-        return step().then(function (ok) {
-            paging = false;
+        pagePromise = step().then(function (ok) {
+            if (epoch === pageEpoch) { paging = false; }
             return ok;
         }, function () {
+            if (epoch !== pageEpoch) { return false; }
             paging = false;
             pageFailed = true;
             stable(function () { updateEdge('error'); });
             return false;
         });
+        return pagePromise;
     }
 
     function atEnd() { return well.scrollHeight - well.scrollTop - well.clientHeight <= NEAR_END; }
@@ -390,6 +396,7 @@
             }
             setState('');
             paging = false;
+            pageEpoch++;
             pageFailed = false;
             render(data);
             jumpFromHash();
@@ -621,7 +628,13 @@
         // earlier, so a step is only in the loaded lines when it started there.
         var older = at >= 0 && at < startIdx;
         if (div && !older) { land(btn, div, updateHash, id); return true; }
-        if (!older || paging) {
+        if (older && paging && pagePromise) {
+            // A page request is in flight: wait for it, then jump again.
+            // A failed request shows its own error row with Retry.
+            pagePromise.then(function (ok) { if (ok) { jump(id, updateHash); } });
+            return true;
+        }
+        if (!older) {
             if (div) { land(btn, div, updateHash, id); return true; }
             note('Try ' + btn.getAttribute('data-nth') + ' of ' + btn.getAttribute('data-name') + ' is not in the loaded lines.');
             return false;
