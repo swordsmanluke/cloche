@@ -597,7 +597,7 @@ func initLogsTabPaginationScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the spinner is gone$`, func() error {
+	ctx.Step(`^the sidebar spinner is gone$`, func() error {
 		for _, s := range p.snap.Side {
 			if s.Spin || s.Busy != nil {
 				return fmt.Errorf("the %q item still shows a spinner", s.Name)

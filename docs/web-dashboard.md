@@ -97,6 +97,26 @@ The System pseudo-project (`/_system`) groups tasks and runs with no owning proj
 `cloche run` invoked outside a registered project. It has no loop, removal or tabs;
 `/_system` redirects to the System page.
 
+### Live updates
+
+The Status page and a project's Tasks tab update live, with no manual reload. Needs
+attention, Running (with its queued rows) and Recent change by themselves as tasks start,
+change step, finish or are cancelled. One mechanism serves both pages, `static/project-tasks.js`
+(the script that already polled the Tasks tab while its data was loading): every three seconds
+it fetches the page's own HTML (for the Status page, the data `handler_status_live.go`
+builds) and updates the Needs attention and Running sections in place. Rows are matched by
+what names them (task link, Cancel target), so nothing is redrawn that did not change and scroll position and keyboard focus
+stay where they were. Recent asks `GET /api/recent-runs` again, so a finished or cancelled
+task appears there. **In step** and **Elapsed** keep counting every second between updates (from the seconds in the hidden `#live-ticks` element)
+(shown as `2m 05s`; the server's own rendering stays `2m`). There is no stream or second
+endpoint.
+
+Updates pause while the browser tab is hidden: no requests are made and no timers run.
+When the tab is shown again the page fetches the current state at once and resumes. A
+fetch that fails leaves the page as it was and is retried on the next cycle. If the Tasks
+tab moves between states (for example from **No tasks yet** to having a running task) it
+reloads once, since the sections it needs are not on the page.
+
 ### Repo sub-tabs
 
 A project declaring more than one `[[repositories]]` entry in `.cloche/config.toml` gets a

@@ -2,7 +2,8 @@
 (function () {
     'use strict';
     var scoped = document.querySelector('[data-recent-project]');
-    StatusRecent.init({
+    // Kept for project-tasks.js, which refreshes Recent as the page updates live.
+    window.StatusRecentState = StatusRecent.init({
         project: scoped ? scoped.getAttribute('data-recent-project') : '',
         repo: scoped ? scoped.getAttribute('data-recent-repo') || '' : '',
         document: document,

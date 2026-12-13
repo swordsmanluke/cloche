@@ -68,6 +68,7 @@ func WithStatusRuns(p StatusRunsProvider) HandlerOption {
 type statusRunRow struct {
 	Title, ID, Project, Workflow string
 	CurrentStep, InStep, Elapsed string
+	InStepSec, ElapsedSec        int // the same durations in seconds, for the page to keep counting
 	AttemptLabel, AttemptClass   string
 	Tokens                       string
 	Target                       string // names the run in the cancel confirmation
@@ -164,6 +165,7 @@ func buildStatusView(s StatusSnapshot) statusView {
 		row := statusRunRow{
 			Title: r.TaskTitle, ID: r.TaskID, Project: r.Project, Workflow: r.Workflow,
 			CurrentStep: r.CurrentStep, InStep: formatWait(r.InStep), Elapsed: formatWait(r.Elapsed),
+			InStepSec: int(r.InStep.Seconds()), ElapsedSec: int(r.Elapsed.Seconds()),
 			Tokens: formatTokens(r.Tokens),
 			Target: r.TaskID, Repos: r.Repositories,
 		}

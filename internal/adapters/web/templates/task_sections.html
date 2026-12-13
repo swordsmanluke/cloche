@@ -125,3 +125,6 @@
             </div>
         </section>
 {{end}}
+
+{{/* Seconds behind the Running rows' In step and Elapsed cells, so the page can keep counting between updates. */}}
+{{define "live-ticks"}}<div id="live-ticks" hidden>{{range .Running}}<i data-href="/{{.Project}}/tasks/{{.ID}}" data-in-step="{{.InStepSec}}" data-elapsed="{{.ElapsedSec}}"></i>{{end}}</div>{{end}}

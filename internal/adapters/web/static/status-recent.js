@@ -236,6 +236,28 @@
         doc.getElementById('recent-load-earlier').addEventListener('click', function () { load(true); });
         doc.getElementById('recent-retry').addEventListener('click', function () { if (state.retry) state.retry(); });
 
+        // Fetches the first page again without the loading state and folds it
+        // in: finished runs are added on top, known ones updated in place.
+        // Rows are redrawn only when something changed, so focus stays put.
+        // Pages loaded with Load earlier are kept.
+        state.refresh = function () {
+            if (state.status !== 'ready') return Promise.resolve();
+            var seq = state.seq;
+            return opts.fetchJson(apiUrl(state, '')).then(function (data) {
+                if (seq !== state.seq || state.status !== 'ready') return;
+                var before = JSON.stringify([state.runs, state.counts]);
+                var fetched = data.runs || [], byKey = {}, known = {};
+                var key = function (r) { return r.runId || r.id; };
+                fetched.forEach(function (r) { byKey[key(r)] = r; });
+                var merged = state.runs.map(function (r) { known[key(r)] = true; return byKey[key(r)] || r; });
+                state.runs = fetched.filter(function (r) { return !known[key(r)]; }).concat(merged);
+                if (data.since) state.counts = { finished: data.since.finished, failed: data.since.failed };
+                if (JSON.stringify([state.runs, state.counts]) === before) return;
+                state.nowMs = Date.now();
+                render(doc, state);
+            }).catch(function () { /* the list stays as it was */ });
+        };
+
         state.ready = load(false);
         // Only an empty list needs a place to go: the first project's console.
         state.ready.then(function () {

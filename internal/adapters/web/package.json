@@ -3,7 +3,7 @@
   "private": true,
   "description": "JS unit/smoke tests for the dashboard's static assets. Not part of the Go build; run with `npm test` from this directory.",
   "scripts": {
-    "test": "node --test system-page.test.js workflow-dag.test.js workflow-dag-hover.test.js status-attention.test.js status-recent.test.js run-page.test.js project-workflows.test.js",
+    "test": "node --test system-page.test.js workflow-dag.test.js workflow-dag-hover.test.js status-attention.test.js status-recent.test.js run-page.test.js project-workflows.test.js project-tasks-live.test.js",
     "test:e2e": "node --test web-redesign-layout.test.js web-status-recent-layout.test.js project-tasks-layout.test.js"
   },
   "devDependencies": {

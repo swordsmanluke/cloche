@@ -39,7 +39,7 @@ Feature: Logs tab pagination and jump to older steps
     When the viewer clicks the "implement" step in the sidebar
     Then the sidebar item for "implement" shows a spinner while loading
     And the log pages from line 40 up to line 350 are loaded using the step's start index
-    And the spinner is gone
+    And the sidebar spinner is gone
     And the viewport lands on the divider row for "implement"
     And the "implement" sidebar item is marked current
 
