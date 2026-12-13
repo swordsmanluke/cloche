@@ -1239,6 +1239,8 @@ agent is told to write only inside `.cloche/` but this is not enforced while it
 runs, so the command compares the project before and after. Changes outside
 `.cloche/` are listed as a warning; they are reverted if generation fails, and
 left in place (for you to review with `git status`/`git diff`) if it succeeds.
+Paths are judged relative to the project directory, so this also holds when the
+project is a subdirectory of a larger git repository; warnings name project-relative paths.
 
 Use `grep -r 'TODO(cloche-init)' .cloche/` to find any remaining placeholders.
 

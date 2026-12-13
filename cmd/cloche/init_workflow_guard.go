@@ -26,7 +26,16 @@ type outsideSnapshot map[string]outsideState
 
 // takeOutsideSnapshot reads `git status` in dir.
 func takeOutsideSnapshot(dir string) outsideSnapshot {
-	cmd := exec.Command("git", "status", "--porcelain", "-z", "--untracked-files=all")
+	// git prints status paths relative to the repository root, not to dir, so
+	// strip dir's own prefix inside the repository to get project-relative paths.
+	pre := exec.Command("git", "rev-parse", "--show-prefix")
+	pre.Dir = dir
+	prefixOut, err := pre.Output()
+	if err != nil {
+		return nil
+	}
+	prefix := strings.TrimSpace(string(prefixOut))
+	cmd := exec.Command("git", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
@@ -49,6 +58,10 @@ func takeOutsideSnapshot(dir string) outsideSnapshot {
 			}
 		}
 		for _, p := range paths {
+			if !strings.HasPrefix(p, prefix) {
+				continue // outside the project directory
+			}
+			p = strings.TrimPrefix(p, prefix)
 			if p == ".cloche" || strings.HasPrefix(p, ".cloche/") {
 				continue
 			}

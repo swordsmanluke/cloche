@@ -68,3 +68,46 @@ func TestOutsideSnapshotOutsideGitIsNil(t *testing.T) {
 		t.Fatalf("want nil outside a git repository, got %v", s)
 	}
 }
+
+// With the project in a subdirectory of the repository, paths are judged
+// relative to the project: .cloche/ is excluded and tracked edits revert.
+func TestGuardInRepoSubdirectory(t *testing.T) {
+	root := guardRepo(t)
+	sub := filepath.Join(root, "mono", "service")
+	if err := os.MkdirAll(filepath.Join(sub, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "src/main.go"), []byte("orig\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", root, "add", "-A").CombinedOutput(); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	c := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub", "--allow-empty")
+	c.Dir = root
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+
+	before := takeOutsideSnapshot(sub)
+	if before == nil {
+		t.Fatal("snapshot is nil in a git subdirectory")
+	}
+	os.MkdirAll(filepath.Join(sub, ".cloche"), 0755)
+	os.WriteFile(filepath.Join(sub, ".cloche/w.cloche"), []byte("x"), 0644)
+	os.WriteFile(filepath.Join(sub, "src/main.go"), []byte("agent\n"), 0644)
+	os.WriteFile(filepath.Join(sub, "stray.txt"), []byte("s"), 0644)
+	os.WriteFile(filepath.Join(root, "dirty.txt"), []byte("outside project\n"), 0644)
+
+	changed := takeOutsideSnapshot(sub).changedSince(before)
+	if want := []string{"src/main.go", "stray.txt"}; !reflect.DeepEqual(changed, want) {
+		t.Fatalf("changed = %v, want %v", changed, want)
+	}
+	revertOutside(sub, before, changed)
+	if b, _ := os.ReadFile(filepath.Join(sub, "src/main.go")); string(b) != "orig\n" {
+		t.Errorf("tracked edit not reverted: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(sub, "stray.txt")); err == nil {
+		t.Error("stray.txt not removed")
+	}
+}
