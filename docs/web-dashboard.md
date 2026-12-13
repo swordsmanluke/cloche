@@ -288,8 +288,10 @@ modules export; built-in workflows are not listed. Contents are read from the wo
 Revisions are the last commit that changed each file, marked **+ uncommitted changes** when the
 file differs from it, or **not committed**. Tabs are in the order the files were added to git.
 
-The built view is cached by workflow file content: a hash of the `.cloche/*.cloche` files and
-the prompt and script files under `.cloche/prompts/` and `.cloche/scripts/`. Only the first load
+The built view is cached by workflow file content: a hash of the `.cloche/*.cloche` files,
+the prompt and script files under `.cloche/prompts/` and `.cloche/scripts/`, and the module
+files: `.cloche/modules.lock`, everything under `.cloche/modules/`, and the files of local-path
+module directories (which may live outside `.cloche/`). Only the first load
 of a given set of files builds it. While that build runs the page appears at once with a
 spinner and **Building workflows...**, and reloads itself when the build is over. Opening the
 tab again, or rewriting a file with the same text, reuses the cached view; changing a file's

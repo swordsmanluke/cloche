@@ -9,9 +9,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 // The Workflows tab's built view is slow to make (parsing, reading every
@@ -52,29 +55,60 @@ func WithWorkflowBuildHook(fn func(dir string) error) HandlerOption {
 	return func(h *Handler) { h.workflowBuildHook = fn }
 }
 
+// walkFiles appends every regular file under root to files. A missing or
+// unreadable directory just contributes no files; the callback swallows
+// per-entry errors, so the walk's result is always nil.
+func walkFiles(root string, files []string) []string {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files
+}
+
 // workflowFilesHash hashes the content of the project's .cloche/*.cloche files,
-// and of the prompt and script files under .cloche/ that their steps show.
+// the prompt and script files under .cloche/ that their steps show, and the
+// module files the view also shows: .cloche/modules.lock, everything under
+// .cloche/modules/ and the files of local-path module directories.
 func workflowFilesHash(dir string) string {
 	var files []string
 	if paths, err := filepath.Glob(filepath.Join(dir, ".cloche", "*.cloche")); err == nil {
 		files = append(files, paths...)
 	}
-	for _, sub := range []string{"prompts", "scripts"} {
-		// A missing or unreadable directory just contributes no files; the
-		// callback swallows per-entry errors, so the walk's result is always nil.
-		_ = filepath.WalkDir(filepath.Join(dir, ".cloche", sub), func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				files = append(files, path)
+	for _, sub := range []string{"prompts", "scripts", module.ModulesDir} {
+		files = walkFiles(filepath.Join(dir, ".cloche", sub), files)
+	}
+	files = append(files, filepath.Join(dir, ".cloche", module.LockFile))
+	// An unreadable lock file contributes no local modules; its own content
+	// is hashed above.
+	if entries, err := module.ReadLock(dir); err == nil {
+		for _, e := range entries {
+			p, ok := e.LocalPath()
+			if !ok {
+				continue
 			}
-			return nil
-		})
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dir, p)
+			}
+			files = walkFiles(filepath.Clean(p), files)
+		}
 	}
 	sort.Strings(files)
+	files = slices.Compact(files)
 	sum := sha256.New()
 	for _, path := range files {
+		// Files outside the project (local-path modules) are keyed by path.
 		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			rel = path // cannot happen: every path was built under dir
+		if err != nil || !filepath.IsLocal(rel) {
+			rel = path
 		}
 		data, err := os.ReadFile(path)
 		fmt.Fprintf(sum, "%s\x00%d\x00", filepath.ToSlash(rel), len(data))
