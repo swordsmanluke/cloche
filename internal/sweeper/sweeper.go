@@ -204,25 +204,17 @@ func (s *Sweeper) delete(ctx context.Context, c *candidate) error {
 }
 
 func (s *Sweeper) unkeep(ctx context.Context, c *candidate) error {
-	for _, r := range c.runs {
-		// Re-read the run: the copy from the start of the sweep may be stale,
-		// and writing it back would overwrite changes made since.
-		var fresh *domain.Run
-		var err error
-		if r.AttemptID != "" {
-			fresh, err = s.Runs.GetRunByAttempt(ctx, r.AttemptID, r.ID)
-		} else {
-			fresh, err = s.Runs.GetRun(ctx, r.ID)
-		}
-		if err != nil {
-			return fmt.Errorf("reading run %s: %w", r.ID, err)
-		}
-		if !fresh.ContainerKept {
-			continue
-		}
-		fresh.ContainerKept = false
-		if err := s.Runs.UpdateRun(ctx, fresh); err != nil {
-			return fmt.Errorf("updating run %s: %w", r.ID, err)
+	return s.Unkeep(ctx, c.runs)
+}
+
+// Unkeep clears the kept flag of runs, and only that flag, in one store write
+// per run.
+func (s *Sweeper) Unkeep(ctx context.Context, runs []*domain.Run) error {
+	for _, r := range runs {
+		// Set only the flag: writing back a whole row would overwrite
+		// changes the daemon made since the sweep read it.
+		if err := s.Runs.ClearContainerKept(ctx, r.AttemptID, r.ID); err != nil {
+			return fmt.Errorf("clearing kept flag of run %s: %w", r.ID, err)
 		}
 	}
 	return nil

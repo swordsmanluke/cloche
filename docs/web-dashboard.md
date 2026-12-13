@@ -404,8 +404,8 @@ daemon restart. A stored value that is not a whole number, or is outside the ran
 1 to 3650, disk threshold 1 to 100 percent, full-disk age 1 to 87600 hours), is replaced by the
 default for that sweep, and the log names the setting. A container whose runs have no start
 or completion time has no known age, so the sweeper skips it and logs that. When it clears a
-kept container's flag, it re-reads each run first, so a change made to the run since the
-sweep started is not overwritten. The daemon log gets one line per deleted container, naming it and the reason
+kept container's flag, it sets only that flag, one write per run, so a change made to the run
+since the sweep started is not overwritten. The daemon log gets one line per deleted container, naming it and the reason
 (the keep setting, or the disk being full), and one summary line per sweep.
 
 ---

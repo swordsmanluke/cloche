@@ -28,6 +28,10 @@ type RunStore interface {
 	GetRun(ctx context.Context, id string) (*domain.Run, error)
 	GetRunByAttempt(ctx context.Context, attemptID, id string) (*domain.Run, error)
 	UpdateRun(ctx context.Context, run *domain.Run) error
+	// ClearContainerKept sets container_kept=false on one run in a single
+	// write, touching no other column. An empty attemptID matches by run id
+	// alone, like GetRun.
+	ClearContainerKept(ctx context.Context, attemptID, id string) error
 	DeleteRun(ctx context.Context, id string) error
 	ListRuns(ctx context.Context, since time.Time) ([]*domain.Run, error)
 	ListRunsByProject(ctx context.Context, projectDir string, since time.Time) ([]*domain.Run, error)

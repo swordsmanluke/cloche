@@ -2909,3 +2909,5 @@ func TestRunListTasksWorkflow_FailurePersistsRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "tracker-down")
 }
+
+func (f *fakeStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }

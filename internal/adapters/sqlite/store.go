@@ -569,6 +569,18 @@ func (s *Store) UpdateRun(ctx context.Context, run *domain.Run) error {
 	return err
 }
 
+// ClearContainerKept implements ports.RunStore: it clears only the kept flag,
+// so concurrent changes to the rest of the row are never overwritten.
+func (s *Store) ClearContainerKept(ctx context.Context, attemptID, id string) error {
+	if attemptID != "" {
+		_, err := s.write.ExecContext(ctx,
+			`UPDATE runs SET container_kept = 0 WHERE attempt_id = ? AND id = ?`, attemptID, id)
+		return err
+	}
+	_, err := s.write.ExecContext(ctx, `UPDATE runs SET container_kept = 0 WHERE id = ?`, id)
+	return err
+}
+
 func (s *Store) DeleteRun(ctx context.Context, id string) error {
 	_, err := s.write.ExecContext(ctx, `DELETE FROM step_executions WHERE run_id = ?`, id)
 	if err != nil {

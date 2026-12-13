@@ -383,3 +383,5 @@ func TestCompute_SortedBySinceAscending(t *testing.T) {
 		t.Errorf("expected the older long poll before the newer one, got %+v", items)
 	}
 }
+
+func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }

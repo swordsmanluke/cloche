@@ -929,3 +929,5 @@ func TestWorkflowRefactor_ContainerStartupFailure(t *testing.T) {
 	}
 	assert.Equal(t, 0, rt.startedCount(), "no container should have been started successfully")
 }
+
+func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }

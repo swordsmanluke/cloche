@@ -6086,3 +6086,5 @@ func TestServer_StopRun_FailureOnOneRunStillStopsOthers(t *testing.T) {
 		assert.Equal(t, want, r.State, id)
 	}
 }
+
+func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }

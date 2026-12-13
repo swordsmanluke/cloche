@@ -231,3 +231,26 @@ func TestLoadRejectsOutOfRangeValues(t *testing.T) {
 		}
 	}
 }
+
+// TestUnkeepKeepsConcurrentRunChange: the daemon changes the run after the
+// sweeper read it; releasing the flag must not write the stale row back.
+func TestUnkeepKeepsConcurrentRunChange(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	seedOld(t, st, d, "c1", "r1", now.Add(-30*24*time.Hour))
+	d.Remove(ctx, "c1") // gone from Docker: the sweep only clears the flag
+	stale, _ := st.GetRun(ctx, "r1")
+	live, _ := st.GetRun(ctx, "r1")
+	live.State, live.ErrorMessage = domain.RunStateCancelled, "stopped by user"
+	if err := st.UpdateRun(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d}
+	if err := s.Unkeep(ctx, []*domain.Run{stale}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetRun(ctx, "r1")
+	if got.ContainerKept || got.State != domain.RunStateCancelled || got.ErrorMessage != "stopped by user" {
+		t.Fatalf("kept=%v state=%s err=%q", got.ContainerKept, got.State, got.ErrorMessage)
+	}
+}

@@ -2130,3 +2130,5 @@ func TestDaemonExecutor_Execute_ScriptKeyStoreErrorFailsStep(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }
