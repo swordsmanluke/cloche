@@ -6017,4 +6017,72 @@ func TestServer_StopRun_SaveAttemptFailureLeavesContainerRunning(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disk full")
 	assert.Empty(t, rt.stopped)
+
+	// The run stays active so the stop can be retried.
+	stored, err := store.GetRun(ctx, "run-savefail")
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateRunning, stored.State)
+
+	// A second StopRun with a healthy store stops the container.
+	healthy := server.NewClocheServerWithCaptures(store, store, rt, "")
+	healthy.AddActiveRun("run-savefail", "container-savefail")
+	_, err = healthy.StopRun(ctx, &pb.StopRunRequest{TaskId: "TASK-SAVEFAIL"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"container-savefail"}, rt.stopped)
+	stored, err = store.GetRun(ctx, "run-savefail")
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateCancelled, stored.State)
+}
+
+// failAttemptStore fails the cancelled-attempt write for the given attempt IDs.
+type failAttemptStore struct {
+	*sqlite.Store
+	failIDs map[string]bool
+}
+
+func (s failAttemptStore) SaveAttempt(ctx context.Context, a *domain.Attempt) error {
+	if a.Result == domain.AttemptResultCancelled && s.failIDs[a.ID] {
+		return fmt.Errorf("disk full for %s", a.ID)
+	}
+	return s.Store.SaveAttempt(ctx, a)
+}
+
+func TestServer_StopRun_FailureOnOneRunStillStopsOthers(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	fail := map[string]bool{}
+	rt := &mockStopRuntime{}
+	srv := server.NewClocheServerWithCaptures(failAttemptStore{store, fail}, store, rt, "")
+	for _, n := range []string{"a", "b", "c"} {
+		att := domain.NewAttempt("TASK-MULTI")
+		require.NoError(t, store.SaveAttempt(ctx, att))
+		run := domain.NewRun("run-multi-"+n, "develop")
+		run.TaskID, run.AttemptID = "TASK-MULTI", att.ID
+		run.Start()
+		require.NoError(t, store.CreateRun(ctx, run))
+		srv.AddActiveRun(run.ID, "container-"+n)
+		if n == "b" {
+			fail[att.ID] = true
+		}
+	}
+
+	_, err = srv.StopRun(ctx, &pb.StopRunRequest{TaskId: "TASK-MULTI"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "run-multi-b")
+	assert.NotContains(t, err.Error(), "run-multi-a")
+	assert.NotContains(t, err.Error(), "run-multi-c")
+	assert.ElementsMatch(t, []string{"container-a", "container-c"}, rt.stopped)
+
+	for id, want := range map[string]domain.RunState{
+		"run-multi-a": domain.RunStateCancelled,
+		"run-multi-b": domain.RunStateRunning,
+		"run-multi-c": domain.RunStateCancelled,
+	} {
+		r, err := store.GetRun(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, r.State, id)
+	}
 }
