@@ -296,7 +296,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"clocheVersion": version.Version,
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html", "templates/changes.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}

@@ -316,8 +316,11 @@ func maxValue(series []TrendsPoint) float64 {
 // cardChart scales a daily series into the card's box between lo and hi, with a
 // little room at the edges. A flat series is drawn in the middle. threshold,
 // when set, is drawn as a dotted line on the same scale.
+// cardPad is the room a card chart leaves at its edges.
+const cardPad = 4.0
+
 func cardChart(series []TrendsPoint, lo, hi float64, threshold *float64) trendsCardChart {
-	const pad = 4.0
+	const pad = cardPad
 	y := func(v float64) float64 {
 		if hi <= lo {
 			return cardH / 2

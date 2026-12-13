@@ -16,12 +16,13 @@
             {{end}}
         </div>
         {{if .PeriodLabel}}<p class="trends-period">{{.PeriodLabel}}</p>{{end}}
+        {{if eq .State "ok"}}{{template "changes-toggle" .Changes}}{{end}}
 
         {{if or (eq .State "empty") (eq .State "error")}}
         <p class="trends-empty" role="{{if eq .State "error"}}alert{{else}}status{{end}}">{{.Message}} <a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a></p>
         {{else}}
         {{if eq .Measure "capacity"}}
-            {{range .Panels}}{{template "detail-chart-panel" .}}{{end}}
+            {{range $i, $p := .Panels}}{{template "detail-chart-panel" $p}}{{if eq $i 0}}{{template "changes-list" $.Changes}}{{end}}{{end}}
             <section class="panel detail-panel" data-panel="by-project" aria-labelledby="by-project-h">
                 <h2 id="by-project-h" class="detail-h">By project</h2>
                 <table class="detail-table">
@@ -74,6 +75,7 @@
     {{end}}
     {{range .XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
     {{if .Threshold}}<line class="threshold" x1="{{.PlotL}}" x2="{{.PlotR}}" y1="{{.Threshold.Y}}" y2="{{.Threshold.Y}}" stroke-dasharray="2 3"/>{{end}}
+    {{range .Changes}}<line class="change-marker" data-change="{{.Label}}" x1="{{.X}}" x2="{{.X}}" y1="{{$.PlotT}}" y2="{{$.PlotB}}" stroke-dasharray="4 3"><title>{{.Label}}</title></line>{{end}}
     {{range .Lines}}{{if .Points}}<polyline class="line line-{{.Class}}" data-series="{{.Name}}" points="{{.Points}}"{{if .Dash}} stroke-dasharray="{{.Dash}}"{{end}}/>{{end}}{{end}}
 </svg>
 <ul class="chart-legend" aria-label="Legend">

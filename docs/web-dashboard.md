@@ -101,7 +101,16 @@ not load this measure" with **Try again**. Loading is a skeleton chart and three
 (`aria-busy`). An unknown `{measure}` answers 404 with "No such measure" and **Back to
 Trends**. Each chart is `role="img"` with a text alternative stating the value and change; tables
 are labelled, scroll inside their panel and have no effect on the page width (375 to 1440px).
-The "Show changes" toggle of the mockup is not drawn yet; it belongs to its own task.
+
+**Show changes.** Under the pickers a **Show changes** button (`aria-pressed`, off by default, a
+plain GET form, `?changes=1`) turns on the commit view; it keeps the Project, Workflow and Period
+choices, and the pickers keep `changes=1`. On, the Now chart draws a dashed vertical marker (with a
+`<title>`) at each commit of the period, and a list under it reads `<sha> <title> (<date>)`, newest
+first, each with a **See what changed** link (the project's Trends page, the same target as the Run
+page's link). The title is the commit's subject; a commit without one shows the changed file's name.
+A period with no commit says "No changes in this period." The Engine capacity page has the same
+toggle, with the markers on its main chart (Slots busy and polls); the Host pages and the overview
+have none.
 
 ### Trends detail pages: Engine capacity and Host
 

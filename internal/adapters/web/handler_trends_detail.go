@@ -73,7 +73,9 @@ type trendsDetailView struct {
 	CrumbHref     string
 	Now           trendsCardView
 	Panels        []trendsPanel
-	Message       string // the text of every state but ok
+	Changes       *changesView // the Show changes toggle
+	Marks         []changeMark // its markers on the Now chart
+	Message       string       // the text of every state but ok
 	ActionLabel   string
 	ActionHref    string
 }
@@ -106,6 +108,9 @@ func buildTrendsDetail(q TrendsQuery, d TrendsData, m Measure) trendsDetailView 
 			nq.Days = 90
 			v.ActionLabel, v.ActionHref = "Show 90 days", detailHref(m, nq)
 		}
+	}
+	if len(d.Days) > 0 {
+		v.Changes, v.Marks = buildChanges(q, d.Changes, d.Days[0].Date, len(d.Days), cardPad, cardW-cardPad)
 	}
 	v.Panels = []trendsPanel{
 		{Key: "workflows", Title: "By workflow", Sub: compared(q), Table: workflowTable(q, d, m)},

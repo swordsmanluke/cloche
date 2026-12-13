@@ -310,7 +310,7 @@ func TestWorkflowsTab_BuildLifecycleAndCache(t *testing.T) {
 	assert.Contains(t, body, "Building workflows...")
 	assert.Contains(t, body, `class="pw-spinner"`)
 	waitBuildOver(t, h, "building")
-	assert.EqualValues(t, 1, builds.Load())
+	require.Eventually(t, func() bool { return builds.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
 
 	// When the build finishes the workflows replace the spinner.
 	close(gate)

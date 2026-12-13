@@ -155,9 +155,11 @@ func (l liveTrends) edits(sel []trendRun, now time.Time) []trendEdit {
 	}
 	type key struct{ dir, wf string }
 	seen := map[key]bool{}
+	slug := map[string]string{} // console slug of each project dir
 	for _, r := range sel {
 		if r.ProjectDir != "" {
 			seen[key{r.ProjectDir, r.Workflow}] = true
+			slug[r.ProjectDir] = r.Project
 		}
 	}
 	var out []trendEdit
@@ -168,7 +170,10 @@ func (l liveTrends) edits(sel []trendRun, now time.Time) []trendEdit {
 				continue
 			}
 			done[k.dir+"\x00"+rel] = true
-			out = append(out, fileEdits(l.history.History(k.dir, rel), rel, now.Location())...)
+			for _, e := range fileEdits(l.history.History(k.dir, rel), rel, now.Location()) {
+				e.Project = slug[k.dir]
+				out = append(out, e)
+			}
 		}
 	}
 	return out
@@ -227,7 +232,7 @@ func fileEdits(commits []promptrev.Commit, rel string, loc *time.Location) []tre
 		if err != nil {
 			continue
 		}
-		out = append(out, trendEdit{File: filepath.Base(rel), OldRev: shortSHA(commits[i+1].SHA), NewRev: shortSHA(commits[i].SHA), At: at})
+		out = append(out, trendEdit{File: filepath.Base(rel), OldRev: shortSHA(commits[i+1].SHA), NewRev: shortSHA(commits[i].SHA), Title: commits[i].Message, At: at})
 	}
 	return out
 }
@@ -291,6 +296,7 @@ func (r *trendRun) addCaptures(captures []*domain.StepExecution) {
 // trendEdit is one edit of a workflow, prompt or script file.
 type trendEdit struct {
 	File, OldRev, NewRev string
+	Title, Project       string    // the commit's title and the project's console slug; empty when not known
 	At                   time.Time // start of the day of the commit
 }
 
@@ -427,7 +433,7 @@ func computeTrends(in trendsInput) TrendsData {
 		w := time.Duration(changeWindowDays) * 24 * time.Hour
 		before := summarize(in.Runs, e.At.Add(-w), e.At)
 		after := summarize(in.Runs, e.At, e.At.Add(w))
-		c := TrendsChange{File: e.File, OldRev: e.OldRev, NewRev: e.NewRev, At: e.At,
+		c := TrendsChange{File: e.File, OldRev: e.OldRev, NewRev: e.NewRev, Title: e.Title, Project: e.Project, At: e.At,
 			PassBefore: before.passRate(), PassAfter: after.passRate(),
 			AttemptsBefore: before.attemptsPerPassed(), AttemptsAfter: after.attemptsPerPassed(),
 			TasksBefore: before.tasks, TasksAfter: after.tasks, Verdict: VerdictNoClearChange}

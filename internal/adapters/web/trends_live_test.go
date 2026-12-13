@@ -460,3 +460,10 @@ func TestComputeTrends_DailySeries(t *testing.T) {
 		assert.True(t, s[0].NoData)
 	}
 }
+
+func TestFileEdits_CarryCommitTitle(t *testing.T) {
+	commits := []promptrev.Commit{{SHA: "bbbbbbbbbb", Date: "2026-12-01", Message: "Tighten prompt"}, {SHA: "aaaaaaaaaa", Date: "2026-11-01", Message: "First"}}
+	e := fileEdits(commits, "x/implement.md", time.UTC)
+	require.Len(t, e, 1)
+	assert.Equal(t, "Tighten prompt", e[0].Title)
+}

@@ -26,6 +26,7 @@ type TrendsQuery struct {
 	Project  string
 	Workflow string
 	Days     int
+	Changes  bool // the detail pages' Show changes toggle (changes=1)
 }
 
 // TrendsKPIs holds each KPI for the period and for the period before it.
@@ -47,6 +48,8 @@ type TrendsDay struct {
 // seven days before and after it compare.
 type TrendsChange struct {
 	File, OldRev, NewRev          string
+	Title                         string // the commit's title; empty when not known
+	Project                       string // console slug of the project; empty when not known
 	At                            time.Time
 	PassBefore, PassAfter         float64 // 0..1
 	AttemptsBefore, AttemptsAfter float64
@@ -269,7 +272,7 @@ func contains(list []string, s string) bool {
 }
 
 func parseTrendsQuery(v url.Values) TrendsQuery {
-	q := TrendsQuery{Project: v.Get("project"), Workflow: v.Get("workflow"), Days: 30}
+	q := TrendsQuery{Project: v.Get("project"), Workflow: v.Get("workflow"), Days: 30, Changes: v.Get("changes") == "1"}
 	switch n, _ := strconv.Atoi(v.Get("days")); n {
 	case 7, 30, 90:
 		q.Days = n
@@ -305,6 +308,9 @@ func trendsValues(q TrendsQuery) url.Values {
 		v.Set("workflow", q.Workflow)
 	}
 	v.Set("days", strconv.Itoa(q.Days))
+	if q.Changes {
+		v.Set("changes", "1")
+	}
 	return v
 }
 
@@ -575,6 +581,9 @@ func buildTrendsPickers(q TrendsQuery, d TrendsData, action string) []trendsPick
 		}
 		if skip != "days" {
 			h = append(h, [2]string{"days", strconv.Itoa(q.Days)})
+		}
+		if q.Changes {
+			h = append(h, [2]string{"changes", "1"})
 		}
 		return h
 	}
