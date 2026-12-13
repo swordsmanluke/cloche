@@ -216,3 +216,11 @@ func TestAPIStopRun_AcceptsWaitingRun(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("POST", "/api/runs/run-stop-wait/stop", nil))
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
+
+func TestRunPage_AttemptsTableHasStatusColumn(t *testing.T) {
+	e := newRunPageEnv(t)
+	e.addRun("r1", 0, domain.RunStateFailed, runErrLine)
+	_, body := e.get(e.runURL("r1"))
+	assert.Contains(t, body, `<div class="row run-att run-att-head" role="presentation"><span>Attempt</span><span>Status</span><span>First error</span><span>Duration</span><span class="num">Tokens</span><span>Prompt used</span></div>`)
+	assert.Contains(t, body, `p-bad">Failed</span> <span class="mono">develop &gt; test</span>`)
+}

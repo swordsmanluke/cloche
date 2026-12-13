@@ -107,3 +107,113 @@ test('attention rows with the same kind and title keep their own data', () => {
     api.morph(doc.getElementById('r'), parse(dom, '<div id="r">' + row('one') + row('TWO') + '</div>').getElementById('r'));
     assert.deepStrictEqual([...doc.querySelectorAll('.why')].map((e) => e.textContent), ['one', 'TWO']);
 });
+
+// ---- the live refresh loop, on a manual clock and a stubbed fetch ----
+
+const { VirtualConsole } = require('jsdom');
+const liveCell = (s) => '<span>' + s + '</span>';
+const liveRow = (id, step, elapsed) => '<div class="row status-row"><span class="status-task"><a class="status-title" href="/demo/tasks/' + id + '">Title of ' + id + '</a></span>' +
+    liveCell('develop') + liveCell(step) + liveCell('30s') + liveCell(elapsed) + '<span><button class="btn" data-cancel-target="' + id + '-run">Cancel</button></span></div>';
+const queuedRow = (id) => '<div class="status-queued"><a class="status-title" href="/demo/tasks/' + id + '">Title of ' + id + '</a><button class="btn" data-cancel-target="' + id + '">Cancel</button></div>';
+// tasks: [{id, step, sec}] running; queued: [id]. The page the server renders for them.
+function livePage({ running = [], queued = [] }) {
+    const ticks = running.map((r) => '<i data-href="/demo/tasks/' + r.id + '" data-in-step="30" data-elapsed="' + r.sec + '"></i>').join('');
+    return '<body><div id="live-ticks" hidden>' + ticks + '</div><section aria-labelledby="running-title"><h2 id="running-title">Running</h2>' +
+        '<div class="row status-row status-head"><span>Task</span></div>' +
+        running.map((r) => liveRow(r.id, r.step, '2m 00s')).join('') + queued.map(queuedRow).join('') + '</section></body>';
+}
+
+// bootLive opens the page `server.page` in jsdom with a manual clock. The
+// page's fetches are answered from server.page at the time they are made.
+function bootLive(server) {
+    const reloads = [];
+    const vc = new VirtualConsole();
+    vc.on('jsdomError', (e) => { if (/navigation/i.test(e.message)) reloads.push(e.message); });
+    const dom = new JSDOM(server.page, { url: 'http://x/demo', runScripts: 'outside-only', virtualConsole: vc });
+    const w = dom.window;
+    const clock = { now: 1e12, timers: [], seq: 0 };
+    w.setTimeout = (fn, ms) => { clock.timers.push({ id: ++clock.seq, at: clock.now + ms, fn }); return clock.seq; };
+    w.clearTimeout = (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); };
+    const NativeDate = w.Date;
+    w.Date = class extends NativeDate { static now() { return clock.now; } };
+    const live = { requests: 0, recentRefreshes: 0, hidden: false };
+    w.fetch = () => { live.requests++; return Promise.resolve({ ok: true, text: () => Promise.resolve(server.page) }); };
+    w.StatusRecentState = { refresh() { live.recentRefreshes++; } };
+    Object.defineProperty(w.document, 'hidden', { get: () => live.hidden });
+    Object.defineProperty(w.document, 'visibilityState', { get: () => (live.hidden ? 'hidden' : 'visible') });
+    const flush = () => new Promise((r) => setImmediate(r));
+    Object.assign(live, {
+        dom, clock, reloads, flush,
+        setHidden: async (v) => { live.hidden = v; w.document.dispatchEvent(new w.Event('visibilitychange')); await flush(); },
+        async advance(ms) {
+            const end = clock.now + ms;
+            for (;;) {
+                await flush();
+                const due = clock.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+                if (!due) break;
+                clock.now = Math.max(clock.now, due.at);
+                clock.timers = clock.timers.filter((t) => t !== due);
+                due.fn();
+            }
+            clock.now = end;
+            await flush();
+        },
+        rows: () => [...w.document.querySelectorAll('section[aria-labelledby="running-title"] .status-row:not(.status-head)')].map((r) => ({
+            title: r.querySelector('.status-title').textContent, step: r.children[2].textContent, elapsed: r.children[4].textContent,
+        })),
+        queued: () => [...w.document.querySelectorAll('.status-queued .status-title')].map((a) => a.textContent),
+    });
+    require('./static/project-tasks.js')(w);
+    return live;
+}
+
+test('live: a task that starts appears in Running without a reload', async () => {
+    const server = { page: livePage({}) };
+    const live = bootLive(server);
+    assert.deepStrictEqual(live.rows(), []);
+    server.page = livePage({ running: [{ id: 't1', step: 'implement', sec: 300 }] });
+    await live.advance(3500);
+    assert.deepStrictEqual(live.rows().map((r) => [r.title, r.step]), [['Title of t1', 'implement']]);
+    assert.strictEqual(live.reloads.length, 0);
+});
+
+test('live: queued and running rows move between sections and Recent is refreshed', async () => {
+    const server = { page: livePage({ running: [{ id: 'r1', step: 'implement', sec: 300 }], queued: ['q1'] }) };
+    const live = bootLive(server);
+    assert.deepStrictEqual(live.queued(), ['Title of q1']);
+    server.page = livePage({ running: [{ id: 'q1', step: 'implement', sec: 0 }] });
+    await live.advance(3500);
+    assert.deepStrictEqual(live.queued(), []);
+    assert.deepStrictEqual(live.rows().map((r) => r.title), ['Title of q1']);
+    assert.ok(live.recentRefreshes > 0, 'the Recent table is asked to refresh after an update');
+    assert.strictEqual(live.reloads.length, 0);
+});
+
+test('live: elapsed times keep ticking between updates', async () => {
+    const server = { page: livePage({ running: [{ id: 't1', step: 'implement', sec: 120 }] }) };
+    const live = bootLive(server);
+    await live.advance(0);
+    assert.strictEqual(live.rows()[0].elapsed, '2m 00s');
+    await live.advance(5000);
+    assert.strictEqual(live.rows()[0].elapsed, '2m 05s');
+});
+
+test('live: updates stop while hidden and resume, fetching at once, when shown', async () => {
+    const server = { page: livePage({ running: [{ id: 't1', step: 'implement', sec: 120 }] }) };
+    const live = bootLive(server);
+    await live.advance(3500);
+    const before = live.requests;
+    assert.ok(before > 0);
+    await live.setHidden(true);
+    server.page = livePage({ running: [{ id: 't1', step: 'never-shown', sec: 120 }] });
+    await live.advance(60000);
+    assert.strictEqual(live.requests, before, 'no polling while hidden');
+    assert.strictEqual(live.clock.timers.length, 0, 'no timer is pending while hidden');
+    assert.strictEqual(live.rows()[0].step, 'implement');
+    await live.setHidden(false);
+    assert.ok(live.requests > before, 'shown again: fetches without waiting out an interval');
+    assert.strictEqual(live.rows()[0].step, 'never-shown');
+    server.page = livePage({ running: [{ id: 't1', step: 'after-resume', sec: 120 }] });
+    await live.advance(3500);
+    assert.strictEqual(live.rows()[0].step, 'after-resume');
+});

@@ -143,3 +143,23 @@ test('a failed Stop is shown in the banner and leaves the page as it was', async
     assert.equal(s.w.document.querySelector('.task-banner').textContent.trim(), 'Running');
     assert.equal(s.stopBtn().disabled, false, 'Stop can be tried again');
 });
+
+test('Stop asks first, naming the attempt, and posts to the run stop endpoint only when confirmed', async () => {
+    const stopHtml = html.replace('<body>', '<body><div class="page-head"><div class="task-actions"><button type="button" data-action="stop" data-confirm="Stop the running attempt for this task? This stops Attempt 3." data-stop-url="/api/runs/r1/stop">Stop</button></div></div>');
+    for (const answer of [false, true]) {
+        const dom = new JSDOM(stopHtml, { url: 'http://localhost/p/tasks/t/runs/r1', runScripts: 'outside-only' });
+        const w = dom.window, confirms = [], posts = [];
+        w.confirm = (m) => { confirms.push(m); return answer; };
+        w.fetch = (u, o) => {
+            if (o && o.method === 'POST') posts.push(u);
+            return Promise.resolve({ ok: true, json: () => Promise.resolve({}), text: () => Promise.resolve(stopHtml) });
+        };
+        w.eval(fs.readFileSync(path.join(__dirname, 'static/run-page.js'), 'utf8'));
+        w.document.querySelector('[data-action="stop"]').click();
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(confirms.length, 1);
+        assert.match(confirms[0], /Attempt 3/);
+        assert.match(confirms[0], /Stop the running attempt for this task\?/);
+        assert.deepEqual(posts, answer ? ['/api/runs/r1/stop'] : []);
+    }
+});

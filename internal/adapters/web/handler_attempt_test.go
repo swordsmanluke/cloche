@@ -325,3 +325,154 @@ func TestAttemptLogs_LimitReturnsTheLastLines(t *testing.T) {
 	assert.Equal(t, "line 200", resp.Lines[0].Content)
 	assert.Equal(t, "line 299", resp.Lines[99].Content)
 }
+
+type attemptLogsResp struct {
+	Lines []logstream.LogLine `json:"lines"`
+	Total int                 `json:"total"`
+	Start int                 `json:"start"`
+	End   int                 `json:"end"`
+	Steps []struct {
+		Name  string `json:"name"`
+		Index int    `json:"index"`
+	} `json:"step_starts"`
+}
+
+// attemptLogsEnv serves attempt "lapi1" of one run whose full.log holds
+// archive; a running attempt also has a live broadcaster.
+type attemptLogsEnv struct {
+	t     *testing.T
+	h     *Handler
+	b     *logstream.Broadcaster
+	runID string
+}
+
+func newAttemptLogsEnv(t *testing.T, running bool, archive []string) *attemptLogsEnv {
+	h, store, b := setupHandlerWithBroadcaster(t)
+	dir := t.TempDir()
+	run := domain.NewRun("main-lapi1", "main")
+	run.ProjectDir, run.TaskID, run.AttemptID = dir, "task-lapi", "lapi1"
+	run.Start()
+	if running {
+		b.Start(run.ID)
+	} else {
+		run.Complete(domain.RunStateSucceeded)
+	}
+	require.NoError(t, store.CreateRun(context.Background(), run))
+	if archive != nil {
+		writeV2FullLog(t, dir, "task-lapi", "lapi1", strings.Join(archive, "\n")+"\n")
+	}
+	return &attemptLogsEnv{t: t, h: h, b: b, runID: run.ID}
+}
+
+func archLine(typ, content string) string {
+	return fmt.Sprintf("[2026-03-03T10:15:00Z] [%s] %s", typ, content)
+}
+
+func (e *attemptLogsEnv) live(typ, content, step string) {
+	e.b.Publish(e.runID, logstream.LogLine{Timestamp: "2026-03-03T10:15:01Z", Type: typ, Content: content, StepName: step, RunID: e.runID})
+}
+
+func (e *attemptLogsEnv) get(query string) attemptLogsResp {
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, httptest.NewRequest("GET", "/api/attempts/lapi1/logs"+query, nil))
+	require.Equal(e.t, http.StatusOK, w.Code)
+	var r attemptLogsResp
+	require.NoError(e.t, json.NewDecoder(w.Body).Decode(&r))
+	return r
+}
+
+func (r attemptLogsResp) contents() []string {
+	var out []string
+	for _, l := range r.Lines {
+		out = append(out, l.Content)
+	}
+	return out
+}
+
+func TestAttemptLogs_StepStartsOfFinishedAttempt(t *testing.T) {
+	var archive []string
+	for _, s := range []string{"implement", "test", "review"} {
+		archive = append(archive, archLine("status", "step_started: "+s),
+			archLine("script", s+" output 0"), archLine("script", s+" output 1"),
+			archLine("status", "step_completed: "+s+" -> success"))
+	}
+	r := newAttemptLogsEnv(t, false, archive).get("")
+	require.Len(t, r.Steps, 3)
+	for i, name := range []string{"implement", "test", "review"} {
+		assert.Equal(t, name, r.Steps[i].Name)
+		assert.Equal(t, "step_started: "+name, r.Lines[r.Steps[i].Index].Content)
+	}
+}
+
+func TestAttemptLogs_StepStartsSurvivePaging(t *testing.T) {
+	var archive []string
+	for len(archive) < 179 {
+		archive = append(archive, archLine("script", fmt.Sprintf("line %d", len(archive))))
+	}
+	archive = append(archive, archLine("status", "step_completed: implement -> success"), archLine("status", "step_started: test"))
+	for len(archive) < 250 {
+		archive = append(archive, archLine("script", fmt.Sprintf("line %d", len(archive))))
+	}
+	r := newAttemptLogsEnv(t, false, archive).get("?limit=100")
+	assert.Len(t, r.Lines, 100)
+	assert.Equal(t, []int{150, 250, 250}, []int{r.Start, r.End, r.Total})
+	assert.Equal(t, "line 249", r.Lines[99].Content)
+	require.Len(t, r.Steps, 1)
+	assert.Equal(t, "test", r.Steps[0].Name)
+	assert.Equal(t, 180, r.Steps[0].Index)
+}
+
+func TestAttemptLogs_LiveOutputOfRunningStep(t *testing.T) {
+	e := newAttemptLogsEnv(t, true, nil)
+	e.live("status", "step_started: test", "test")
+	e.live("script", "compiling package A", "test")
+	e.live("script", "running 12 tests", "test")
+	r := e.get("")
+	assert.Equal(t, 3, r.Total)
+	assert.Equal(t, []string{"step_started: test", "compiling package A", "running 12 tests"}, r.contents())
+	for _, l := range r.Lines {
+		assert.Equal(t, "test", l.StepName)
+	}
+}
+
+func TestAttemptLogs_RefetchFromLastSeenIndexHasNoDuplicates(t *testing.T) {
+	var archive []string
+	for len(archive) < 118 {
+		archive = append(archive, archLine("script", fmt.Sprintf("old %d", len(archive))))
+	}
+	archive = append(archive, archLine("status", "step_completed: implement -> success"), archLine("status", "step_started: test"))
+	e := newAttemptLogsEnv(t, true, archive)
+	e.live("status", "step_started: test", "test")
+	require.Equal(t, 120, e.get("").Total)
+	for i := 0; i < 5; i++ {
+		e.live("script", fmt.Sprintf("new %d", i), "test")
+	}
+	r := e.get("?from=120")
+	assert.Equal(t, []string{"new 0", "new 1", "new 2", "new 3", "new 4"}, r.contents())
+	assert.Equal(t, []int{120, 125}, []int{r.Start, r.Total})
+}
+
+func TestAttemptLogs_FromLimitAndEnd(t *testing.T) {
+	var archive []string
+	for i := 0; i < 10; i++ {
+		archive = append(archive, archLine("script", fmt.Sprintf("line-%d", i)))
+	}
+	env := newAttemptLogsEnv(t, false, archive)
+	for _, c := range []struct {
+		query       string
+		first, last int // indexes of the lines returned; last < first means none
+	}{
+		{"?from=50", 10, 9},
+		{"?from=4&limit=3&end=10", 4, 9},  // from overrides limit
+		{"?from=4&limit=100&end=8", 4, 7}, // end still caps
+		{"?from=8&limit=5&end=10", 8, 9},
+	} {
+		r := env.get(c.query)
+		assert.Equal(t, 10, r.Total, c.query)
+		var want []string
+		for i := c.first; i <= c.last; i++ {
+			want = append(want, fmt.Sprintf("line-%d", i))
+		}
+		assert.Equal(t, want, r.contents(), c.query)
+	}
+}
