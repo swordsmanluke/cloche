@@ -205,6 +205,7 @@ func main() {
 	}
 
 	var httpServer *http.Server
+	var webHandler *web.Handler
 	webCtx, webCancel := context.WithCancel(context.Background())
 	defer webCancel()
 	if httpAddr := envOrConfig("CLOCHE_HTTP", globalCfg.Daemon.HTTP, ""); httpAddr != "" {
@@ -257,7 +258,7 @@ func main() {
 				DataDir:          filepath.Dir(dbPath),
 				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
 			}))
-		webHandler, err := web.NewHandler(store, store, webOpts...)
+		webHandler, err = web.NewHandler(store, store, webOpts...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create web handler: %v\n", err)
 			os.Exit(1)
@@ -311,6 +312,10 @@ func main() {
 	webCancel()
 	if httpServer != nil {
 		httpServer.Close()
+	}
+	if webHandler != nil {
+		webHandler.Close() // stops the retained container scanner and waits for it
+		fmt.Fprintln(os.Stderr, "shutdown: web handler closed")
 	}
 }
 

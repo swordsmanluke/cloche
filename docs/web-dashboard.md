@@ -316,6 +316,13 @@ it in, so no reload is needed. Later loads show the latest finished scan, even w
 scan is running. Deleting a container, or all of a project's, rescans before it redraws the
 section.
 
+Scans can overlap, for example a background scan that started before a delete. A scan never
+replaces the result of one that started later, so a deleted container does not come back. The
+delete's rescan runs independently of the request, so it is stored even if the browser
+disconnects. A scan that runs longer than 60 seconds is given up on. When a scan fails or times
+out, the section shows the error above the last good list instead of blanking it (with no good
+list yet, only the error). The daemon stops the scanner on shutdown.
+
 While a delete is in flight, the button that was clicked shows a spinner and reads
 "Deleting…", is marked `aria-busy`, and every delete button in the section is disabled, so no
 second delete starts while the section is waiting to be redrawn. When the delete succeeds the

@@ -95,6 +95,11 @@
         <p class="sys-hint">Cloche keeps a container when a run fails, is cancelled or uses <code>--keep-container</code>. <a href="/">Check recent runs on Status</a>.</p>
     </div>
     {{else}}
+    {{if .ScanError}}
+    <div class="sys-head" role="alert">
+        <p class="sys-error">Could not refresh the retained containers: {{.ScanError}}. Showing the last scan that worked.</p>
+    </div>
+    {{end}}
     <div role="table" aria-labelledby="retained-h" id="retained-table">
         <div class="row ret-cols sys-th" role="row">
             <span role="columnheader">Task</span>

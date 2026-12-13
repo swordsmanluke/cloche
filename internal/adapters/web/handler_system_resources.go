@@ -15,6 +15,12 @@ import (
 // retainedShown is how many retained containers are listed before "Show N more".
 const retainedShown = 4
 
+// WithRetainedScanTimeout sets how long one retained container scan may run
+// before it is given up on.
+func WithRetainedScanTimeout(d time.Duration) HandlerOption {
+	return func(h *Handler) { h.retainedScanTimeout = d }
+}
+
 // RetainedContainer is a container Cloche has kept after its run ended.
 type RetainedContainer struct {
 	ContainerID string
@@ -85,16 +91,17 @@ type retainedProjectView struct {
 
 // retainedView is the "Retained containers" section.
 type retainedView struct {
-	Count    int
-	Total    string
-	Rows     []retainedRowView
-	Projects []retainedProjectView // those with containers, for "Delete all"
-	More     int                   // rows behind "Show N more"
-	ShowMore bool
-	ShowIdle bool // carried through the "Show N more" form
-	Error    string
-	Unsized  bool // some sizes could not be read
-	Loading  bool // no scan has finished yet
+	Count     int
+	Total     string
+	Rows      []retainedRowView
+	Projects  []retainedProjectView // those with containers, for "Delete all"
+	More      int                   // rows behind "Show N more"
+	ShowMore  bool
+	ShowIdle  bool // carried through the "Show N more" form
+	Error     string
+	ScanError string // the latest scan failed; Rows are from the last good one
+	Unsized   bool   // some sizes could not be read
+	Loading   bool   // no scan has finished yet
 }
 
 // shortContainerID names a container as `docker ps` does: a full 64-character
@@ -252,7 +259,9 @@ func (h *Handler) handleSystemDeleteProjectContainers(w http.ResponseWriter, r *
 // {"error": ..., "section": ...}, since a failed "Delete all" may have removed
 // some containers.
 func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target string, err error) {
-	h.scanner.Refresh(r.Context()) // a delete changed what is retained
+	// A delete changed what is retained. The rescan outlives the request: if
+	// the browser disconnects the scan still finishes and is stored.
+	h.scanner.Refresh(r.Context())
 	view := h.retainedSection(r.URL.Query().Get("more") == "1")
 	var section bytes.Buffer
 	if terr := h.pages["system"].ExecuteTemplate(&section, "retained", view); terr != nil {

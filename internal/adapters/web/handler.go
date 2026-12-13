@@ -239,44 +239,45 @@ type OccupancyProvider interface {
 }
 
 type Handler struct {
-	daemonInfo        DaemonInfo // System page header; see WithDaemonInfo
-	store             ports.RunStore
-	captures          ports.CaptureStore
-	logStore          ports.LogStore
-	container         ContainerLogger
-	logBroadcast      *logstream.Broadcaster
-	fileRevision      func(dir, relPath string) string // nil = promptrev.GitRevision
-	workflowBuilds    workflowCache                    // Workflows tab builds; see workflow_cache.go
-	workflowBuildHook func(dir string) error
-	taskProvider      TaskProvider
-	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
-	taskStore         ports.TaskStore
-	historySource     taskHistorySource // nil means the persisted task event log
-	attentionProvider AttentionProvider
-	attentionMuter    AttentionMuter
-	occupancyProvider OccupancyProvider
-	orchestrateFn     func(ctx context.Context, projectDir string) (int, error)
-	loopStatusFn      func(projectDir string) bool
-	tasksBudget       time.Duration // how long a Tasks tab waits for live data; see WithTasksLoadBudget
-	stopLoopFn        func(ctx context.Context, projectDir string) error
-	purgeProjectFn    func(ctx context.Context, projectDir string) (int64, error)
-	stopRunFn         func(ctx context.Context, taskID string) error
-	signalTokens      *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
-	signalDispatcher  *signal.Dispatcher      // stores signals and runs handle-notification
-	history           *promptrev.HistoryCache // per-file git history cache for the Trends page
-	samples           ports.HistoryStore      // engine and host samples for Trends; nil = none
-	thresholds        TrendsThresholds        // see WithTrendsThresholds
-	statusRuns        StatusRunsProvider      // optional override of the Status page data (tests)
-	trends            TrendsProvider          // Trends page data; nil means sampleTrends
-	engineStatus      EngineStatusSource
-	engineCfg         EngineStatusConfig
-	hostProbe         HostProbe
-	retained          RetainedContainerSource // System page; see WithRetainedContainerSource
-	scanner           *retainedScanner        // background scan of retained; see retained_scanner.go
-	hostResources     HostResourcesSource     // System page Host panel
-	pages             map[string]*template.Template
-	mux               *http.ServeMux
-	patterns          []string // every registered mux pattern, for tests
+	daemonInfo          DaemonInfo // System page header; see WithDaemonInfo
+	store               ports.RunStore
+	captures            ports.CaptureStore
+	logStore            ports.LogStore
+	container           ContainerLogger
+	logBroadcast        *logstream.Broadcaster
+	fileRevision        func(dir, relPath string) string // nil = promptrev.GitRevision
+	workflowBuilds      workflowCache                    // Workflows tab builds; see workflow_cache.go
+	workflowBuildHook   func(dir string) error
+	taskProvider        TaskProvider
+	startTimings        StartTimingsSource // optional; see WithStartTimingsSource
+	taskStore           ports.TaskStore
+	historySource       taskHistorySource // nil means the persisted task event log
+	attentionProvider   AttentionProvider
+	attentionMuter      AttentionMuter
+	occupancyProvider   OccupancyProvider
+	orchestrateFn       func(ctx context.Context, projectDir string) (int, error)
+	loopStatusFn        func(projectDir string) bool
+	tasksBudget         time.Duration // how long a Tasks tab waits for live data; see WithTasksLoadBudget
+	stopLoopFn          func(ctx context.Context, projectDir string) error
+	purgeProjectFn      func(ctx context.Context, projectDir string) (int64, error)
+	stopRunFn           func(ctx context.Context, taskID string) error
+	signalTokens        *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
+	signalDispatcher    *signal.Dispatcher      // stores signals and runs handle-notification
+	history             *promptrev.HistoryCache // per-file git history cache for the Trends page
+	samples             ports.HistoryStore      // engine and host samples for Trends; nil = none
+	thresholds          TrendsThresholds        // see WithTrendsThresholds
+	statusRuns          StatusRunsProvider      // optional override of the Status page data (tests)
+	trends              TrendsProvider          // Trends page data; nil means sampleTrends
+	engineStatus        EngineStatusSource
+	engineCfg           EngineStatusConfig
+	hostProbe           HostProbe
+	retained            RetainedContainerSource // System page; see WithRetainedContainerSource
+	retainedScanTimeout time.Duration           // 0 = retainedScanTimeout default
+	scanner             *retainedScanner        // background scan of retained; see retained_scanner.go
+	hostResources       HostResourcesSource     // System page Host panel
+	pages               map[string]*template.Template
+	mux                 *http.ServeMux
+	patterns            []string // every registered mux pattern, for tests
 }
 
 // NewHandler creates a web dashboard handler.
@@ -322,7 +323,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	if h.retained == nil {
 		h.retained = storeRetainedContainers{h: h}
 	}
-	h.scanner = startRetainedScanner(h.retained, retainedScanInterval)
+	h.scanner = startRetainedScanner(h.retained, retainedScanInterval, h.retainedScanTimeout)
 	if h.hostResources == nil {
 		// TODO(wrapped_cloche-gta): real host readings.
 		h.hostResources = NewFakeHostResources(sampleHostResources(), nil)

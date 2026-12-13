@@ -125,7 +125,7 @@ the redrawn section (`?more=1` keeps it open), or `{"error": ..., "section": ...
 failed "Delete all" still redraws. With nothing retained the section says why containers are kept
 and links to Status.
 
-The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is scanned in the background (`retained_scanner.go`: at start, then every 30s; the page renders the latest result and shows a "Loading..." spinner until the first scan finishes, then polls `GET /system/retained`). Each scan applies these rules:
+The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is scanned in the background (`retained_scanner.go`: at start, then every 30s; the page renders the latest result and shows a "Loading..." spinner until the first scan finishes, then polls `GET /system/retained`). Scans are numbered as they start and an older scan never replaces a newer result; each has a 60s timeout, and a failed or timed-out scan keeps the last good list and shows the error above it. A delete's rescan is not tied to the request. The daemon calls `Handler.Close` on shutdown. Each scan applies these rules:
 
 | Rule | Detail |
 |------|--------|

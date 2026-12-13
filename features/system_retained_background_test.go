@@ -294,6 +294,9 @@ func (w *bgWorld) docsSay() error {
 	return nil
 }
 
+// bgLoadStep is this world's "loads the System page" step.
+var bgLoadStep func() error
+
 func initSystemRetainedBackgroundScenarios(ctx *godog.ScenarioContext) {
 	w := &bgWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -316,7 +319,9 @@ func initSystemRetainedBackgroundScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a new retained container scan is running slowly$`, w.newScanSlow)
 	ctx.Step(`^the background scan has not reported yet$`, w.notReported)
 	ctx.Step(`^rendering the page made no Docker scan of its own$`, w.noOwnScan)
-	ctx.Step(`^the user loads the System page$`, w.load)
+	// "the user loads the System page" is registered once, by
+	// initRetainedScanOrderingScenarios, which delegates here.
+	bgLoadStep = w.load
 	ctx.Step(`^the user reads the System page section of docs/web-dashboard\.md$`, w.readDocs)
 	ctx.Step(`^it says retained containers load in the background with a "Loading\.\.\." spinner$`, w.docsSay)
 }
