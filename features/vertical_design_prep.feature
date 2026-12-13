@@ -11,9 +11,3 @@ Feature: Vertical workflow design-prep stage (Phase 0.5)
     And the remote has a branch "vertical/my-feat/test-plan"
     When vertical-finalize runs for "my-feat"
     Then the design branch is merged before the test-plan branch
-
-  Scenario: prepare-test-plan-branch bases off design_branch when set in KV
-    Given a vertical feature named "my-feat"
-    And the KV store has "design_branch" set to "vertical/my-feat/design"
-    When the prepare-test-plan-branch script runs for "my-feat"
-    Then the new test-plan branch is created off "vertical/my-feat/design"

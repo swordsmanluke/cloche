@@ -77,3 +77,38 @@ func TestProjectHelpInTopLevel(t *testing.T) {
 		t.Error("project subcommand missing from help registry")
 	}
 }
+
+func TestPrintProjectInfo_Repositories(t *testing.T) {
+	declared := &pb.GetProjectInfoResponse{
+		Name: "myproject", ProjectDir: "/work/myproject",
+		Repositories: []*pb.Repository{
+			{Name: "backend", Path: "./repos/backend"},
+			{Name: "frontend", Path: "./repos/frontend"},
+		},
+	}
+	legacy := &pb.GetProjectInfoResponse{Name: "legacy", ProjectDir: "/work/legacy"}
+
+	var buf bytes.Buffer
+	printProjectInfo(declared, &buf)
+	out := buf.String()
+	for _, want := range []string{"Repositories:", "backend", "./repos/backend", "frontend", "./repos/frontend"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("declared repositories: output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "DEPRECATED") {
+		t.Errorf("declared repositories: unexpected deprecation warning:\n%s", out)
+	}
+
+	buf.Reset()
+	printProjectInfo(legacy, &buf)
+	out = buf.String()
+	if strings.Contains(out, "Repositories:") {
+		t.Errorf("legacy project: unexpected Repositories section:\n%s", out)
+	}
+	for _, want := range []string{"Project:     legacy", "Directory:   /work/legacy", "DEPRECATED", "[[repositories]]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("legacy project: output lacks %q:\n%s", want, out)
+		}
+	}
+}

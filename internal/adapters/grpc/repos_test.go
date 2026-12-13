@@ -136,3 +136,39 @@ func TestExecuteWorkflowStep_UnknownRepoFailsTheStepBeforeAnyContainerWork(t *te
 	assert.Empty(t, d.worktrees, "no extract worktrees for a run that can't start")
 	assert.Contains(t, store.keys[domain.RepoErrorKey], `unknown repo "pikcup"`)
 }
+
+const subsetConfigWithoutDependency = `
+[[repositories]]
+name = "mono"
+path = "."
+shared = ["go.mod"]
+
+[[components]]
+name = "billing"
+repo = "mono"
+paths = ["services/billing"]
+
+[[components]]
+name = "money-lib"
+repo = "mono"
+paths = ["libs/money"]
+`
+
+// A resumed subset run is rebuilt from the path set its attempt recorded, even
+// when the config has changed since, so it holds and may land the same paths.
+func TestResumedSubsetRun_KeepsTheRecordedPathSet(t *testing.T) {
+	dir := t.TempDir()
+	writeRepoConfig(t, dir, subsetConfigWithoutDependency)
+	recorded := map[string][]string{"mono": {"services/billing", "libs/money", "go.mod"}}
+	store := newAttemptStore(&domain.Attempt{ID: "old1", TaskID: "t1", Repos: []string{"billing"}, PathSet: recorded})
+	srv := &ClocheServer{store: store}
+
+	resumed, err := srv.createResumeAttempt(context.Background(), &domain.Run{TaskID: "t1", AttemptID: "old1"})
+	require.NoError(t, err)
+	assert.Equal(t, recorded, resumed.PathSet)
+
+	d := &DaemonExecutor{projectDir: dir, attemptID: resumed.ID, store: store}
+	sel, err := d.attemptRepoSelection(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, recorded["mono"], sel.PathSet["mono"], "billing no longer depends on money-lib in the config")
+}

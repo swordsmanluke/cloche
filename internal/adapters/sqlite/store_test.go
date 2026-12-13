@@ -2388,3 +2388,75 @@ func TestStore_FailThreadParkedRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, again)
 }
+
+func TestListRepositories_SeedsTheProjectRootOnFirstAccess(t *testing.T) {
+	store, err := sqlite.NewStore(filepath.Join(t.TempDir(), "cloche.db"))
+	require.NoError(t, err)
+	defer store.Close()
+	root := t.TempDir()
+
+	repos, err := store.ListRepositories(context.Background(), root)
+	require.NoError(t, err)
+
+	require.Len(t, repos, 1)
+	assert.Equal(t, root, repos[0].Path)
+}
+
+func TestClearContainerKept_ChangesOnlyTheFlagOfTheNamedRun(t *testing.T) {
+	store, err := sqlite.NewStore(filepath.Join(t.TempDir(), "cloche.db"))
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	start := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	end := start.Add(time.Hour)
+	for _, attempt := range []string{"a1", "a2"} {
+		r := domain.NewRun("r1", "develop")
+		r.ProjectDir, r.ContainerID, r.AttemptID = "/work/p", "cl-"+attempt, attempt
+		r.State, r.ContainerKept = domain.RunStateFailed, true
+		r.Title, r.StartedAt, r.CompletedAt = "Fix the thing", start, end
+		require.NoError(t, store.CreateRun(ctx, r))
+	}
+
+	require.NoError(t, store.ClearContainerKept(ctx, "a1", "r1"))
+
+	got, err := store.GetRunByAttempt(ctx, "a1", "r1")
+	require.NoError(t, err)
+	assert.False(t, got.ContainerKept)
+	assert.Equal(t, "Fix the thing", got.Title)
+	assert.True(t, got.StartedAt.Equal(start), "start %v", got.StartedAt)
+	assert.True(t, got.CompletedAt.Equal(end), "end %v", got.CompletedAt)
+	assert.Equal(t, domain.RunStateFailed, got.State)
+
+	other, err := store.GetRunByAttempt(ctx, "a2", "r1")
+	require.NoError(t, err)
+	assert.True(t, other.ContainerKept, "the run of another attempt keeps its flag")
+}
+
+// A task database from before tasks had a base branch opens without manual
+// steps; its tasks are based on main.
+func TestNewStore_MigratesTaskDatabaseWithoutBaseBranch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloche.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE tasks (
+		id TEXT PRIMARY KEY,
+		title TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT 'external',
+		project_dir TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT ''
+	)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO tasks (id, title) VALUES ('t1', 'Old work')`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	store, err := sqlite.NewStore(path)
+	require.NoError(t, err)
+	defer store.Close()
+
+	got, err := store.GetTask(context.Background(), "t1")
+	require.NoError(t, err)
+	assert.Equal(t, "Old work", got.Title)
+	assert.Equal(t, "main", got.EffectiveBaseBranch())
+}

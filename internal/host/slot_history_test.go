@@ -61,3 +61,26 @@ func TestPhaseLoop_RecordsSlotWaits(t *testing.T) {
 	close(release)
 	assert.GreaterOrEqual(t, next(), 150*time.Millisecond)
 }
+
+// A loop whose cap was raised at runtime reports the raised cap, not the
+// configured one, to the slot history.
+func TestPhaseLoop_SlotWaitReportsRaisedCap(t *testing.T) {
+	list := func(context.Context, string) ([]Task, error) { return []Task{{ID: "one", Status: "open"}}, nil }
+	main := func(context.Context, string, string, string, string) (*RunResult, error) {
+		return &RunResult{State: "succeeded"}, nil
+	}
+	loop := NewPhaseLoop(LoopConfig{ProjectDir: t.TempDir(), MaxConcurrent: 2, DedupTimeout: time.Hour},
+		newSQLiteStore(t), list, main)
+	limits := make(chan int, 4)
+	loop.SetOnSlotWait(func(limit int, _ time.Duration) { limits <- limit })
+	loop.SetMaxConcurrent(6)
+	loop.Start()
+	defer loop.Stop()
+
+	select {
+	case got := <-limits:
+		assert.Equal(t, 6, got)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "no run got a slot")
+	}
+}

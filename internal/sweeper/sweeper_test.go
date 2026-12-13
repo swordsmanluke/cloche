@@ -254,3 +254,85 @@ func TestUnkeepKeepsConcurrentRunChange(t *testing.T) {
 		t.Fatalf("kept=%v state=%s err=%q", got.ContainerKept, got.State, got.ErrorMessage)
 	}
 }
+
+// loopHarness runs the sweeper loop on a virtual clock: each wait it asks for is
+// handed to the test, which ends it with next. The first sweep is done
+// when the first wait is asked.
+type loopHarness struct {
+	asked chan time.Duration
+	tick  chan time.Time
+}
+
+func startLoop(t *testing.T, s *sweeper.Sweeper) *loopHarness {
+	t.Helper()
+	h := &loopHarness{asked: make(chan time.Duration), tick: make(chan time.Time)}
+	s.After = func(d time.Duration) <-chan time.Time {
+		h.asked <- d
+		return h.tick
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	h.wait(t)
+	return h
+}
+
+func (h *loopHarness) wait(t *testing.T) time.Duration {
+	t.Helper()
+	select {
+	case d := <-h.asked:
+		return d
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweeper did not get back to waiting")
+		return 0
+	}
+}
+
+// next ends the wait the sweeper is parked in and returns the next wait it asks.
+func (h *loopHarness) next(t *testing.T) time.Duration {
+	t.Helper()
+	select {
+	case h.tick <- time.Time{}:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweeper is not waiting")
+	}
+	return h.wait(t)
+}
+
+func TestRunChecksTheDiskBetweenDailySweeps(t *testing.T) {
+	setup := func(t *testing.T) (*sweeper.Sweeper, *sqlite.Store, *systemtest.Docker, *loopHarness, *int) {
+		st, d, now := edgeEnv(t)
+		disk := 40
+		s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return disk }, Now: func() time.Time { return now }}
+		return s, st, d, startLoop(t, s), &disk
+	}
+
+	t.Run("a disk that fills mid-day is cleaned up within a quarter hour", func(t *testing.T) {
+		s, st, d, h, disk := setup(t)
+		seedOld(t, st, d, "stopped", "r1", s.Now().Add(-5*time.Hour))
+		*disk = 95
+		if got := h.next(t); got != sweeper.DiskCheckInterval {
+			t.Fatalf("next wait = %v, want %v", got, sweeper.DiskCheckInterval)
+		}
+		if d.Exists("stopped") {
+			t.Fatal("the 5 hour old container survived the disk check on a full disk")
+		}
+	})
+
+	t.Run("the disk check leaves the failed-container rule to the daily sweep", func(t *testing.T) {
+		s, st, d, h, _ := setup(t)
+		seedOld(t, st, d, "failed", "r1", s.Now().Add(-8*24*time.Hour))
+		waits := int(sweeper.Interval / sweeper.DiskCheckInterval)
+		for i := 1; i < waits; i++ {
+			h.next(t)
+			if !d.Exists("failed") {
+				t.Fatalf("the failed container was deleted by disk check %d", i)
+			}
+		}
+		h.next(t) // the last wait of the day ends: the daily sweep runs
+		if d.Exists("failed") {
+			t.Fatal("the old failed container survived the daily sweep")
+		}
+	})
+}
