@@ -10,7 +10,7 @@ Feature: The project Tasks tab shows titles for queued tasks
   Scenario: The queued title links to the Task page
     Given a project with a queued task "demo-42" titled "Add retry to the uploader"
     When the user opens the project Tasks tab
-    Then the queued row's title links to "/demo/demo-42"
+    Then the queued row's title links to "/demo/tasks/demo-42"
 
   Scenario: The queued row shows the title like the Running rows do
     Given a project with a running task "demo-7" titled "Fix flaky login test"

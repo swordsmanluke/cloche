@@ -226,8 +226,8 @@ func (w *queuedTitlesWorld) eachOwn() error {
 			return err
 		}
 		href, _, text, ok := titleLink(r)
-		if !ok || href != "/"+queuedProject+"/"+id || html.UnescapeString(text) != w.titles[id] {
-			return fmt.Errorf("row %s: title link %q %q, want %q -> /%s/%s:\n%s", id, text, href, w.titles[id], queuedProject, id, r)
+		if !ok || href != "/"+queuedProject+"/tasks/"+id || html.UnescapeString(text) != w.titles[id] {
+			return fmt.Errorf("row %s: title link %q %q, want %q -> /%s/tasks/%s:\n%s", id, text, href, w.titles[id], queuedProject, id, r)
 		}
 	}
 	return nil

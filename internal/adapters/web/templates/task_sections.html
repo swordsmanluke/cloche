@@ -45,7 +45,7 @@
                 {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{if .Href}}<a class="proj-link" href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span></div>{{end}}
                 {{range .Running}}
                 <div class="row status-row">
-                    <span class="status-task">{{if $.Scoped}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a><span class="mono status-sub">{{.ID}}</span>{{else}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span>{{end}}</span>
+                    <span class="status-task">{{if $.Scoped}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}}</span>{{else}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span>{{end}}</span>
                     <span>{{.Workflow}}</span>
                     <span class="mono">{{.CurrentStep}}</span>
                     <span class="mono">{{.InStep}}</span>
@@ -60,7 +60,7 @@
                 {{range .Queued}}
                 <div class="row status-queued">
                     <span><span class="pill p-info" tabindex="0">{{.Pill}}</span></span>
-                    {{if $.Scoped}}<span class="status-task">{{if .Title}}<a class="status-title" href="/{{.Project}}/{{.Target}}">{{.Title}}</a><span class="mono status-sub"><a class="proj-link" href="/{{.Project}}/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{else}}<span class="mono"><a class="proj-link" href="/{{.Project}}/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{end}}</span>{{else}}<span class="mono">{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{.Detail}}</span>{{end}}
+                    {{if $.Scoped}}<span class="status-task">{{if .Title}}<a class="status-title" href="/{{.Project}}/tasks/{{.Target}}">{{.Title}}</a><span class="mono status-sub"><a class="proj-link" href="/{{.Project}}/tasks/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{else}}<span class="mono"><a class="proj-link" href="/{{.Project}}/tasks/{{.Target}}">{{.Target}}</a>{{.Detail}}</span>{{end}}</span>{{else}}<span class="mono">{{.Target}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{.Detail}}</span>{{end}}
                     <span><button type="button" class="btn" data-cancel-target="{{.Target}}" data-queued="true" data-stop-url="{{.CancelURL}}" aria-label="Cancel queued run {{.Target}}">Cancel</button></span>
                 </div>
                 {{end}}
