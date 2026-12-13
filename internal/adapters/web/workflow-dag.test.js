@@ -295,7 +295,8 @@ test('each step type is drawn with its own silhouette', () => {
     const left = pts.filter((p) => p[0] === Math.min(...xs)), right = pts.filter((p) => p[0] === Math.max(...xs));
     assert.deepEqual([left.length, left[0][1]], [1, mid]);
     assert.deepEqual([right.length, right[0][1]], [1, mid]);
-    const wfShapes = shapesOf(nodeMarkup(svg, 'c'));
+    const stack = svg.match(/<g class="dag-stack" data-stack="c">(.*?)<\/g>/s)[1];
+    const wfShapes = shapesOf(stack).concat(shapesOf(nodeMarkup(svg, 'c')));
     assert.equal(wfShapes.length, 3);
     const xy = wfShapes.map((s) => [Number(s.match(/ x="([^"]*)"/)[1]), Number(s.match(/ y="([^"]*)"/)[1])]);
     assert.ok(xy[0][0] > xy[1][0] && xy[1][0] > xy[2][0], 'back cards offset behind the front card, which is last');
@@ -341,5 +342,64 @@ for (const ttb of [false, true]) {
             if (box[m[2]]) { assert.ok(onSide(box[m[2]], pts[pts.length - 1]), 'end of ' + m[1] + '->' + m[2]); checked++; }
         }
         assert.ok(checked > 0);
+    });
+}
+
+// ---- workflow-step back cards must not hide edge arrowheads or starts ----
+const stackWf = {
+    name: 'w', entry_step: 'a',
+    steps: [{ name: 'a', type: 'agent' }, { name: 'b', type: 'agent' }, { name: 'c', type: 'agent' }, { name: 'w', type: 'workflow' }],
+    wires: [
+        { from: 'a', result: 'ok', to: 'b' }, { from: 'b', result: 'ok', to: 'c' }, { from: 'c', result: 'ok', to: 'done' },
+        { from: 'a', result: 'alt', to: 'w' }, { from: 'b', result: 'retry', to: 'w' },
+        { from: 'w', result: 'ok', to: 'c' }, { from: 'w', result: 'bad', to: 'a' }
+    ]
+};
+const rectOf = (sh) => {
+    const n = (k) => Number(sh.match(new RegExp(' ' + k + '="([^"]*)"'))[1]);
+    return [n('x'), n('y'), n('x') + n('width'), n('y') + n('height')];
+};
+const edgePts = (svg, from, to) => {
+    const m = svg.match(new RegExp('<path class="dag-edge" data-from="' + from + '" data-to="' + to + '"[^>]* d="([^"]*)"'));
+    return m[1].split(/[ML]/).filter(Boolean).map((p) => p.trim().split(' ').map(Number));
+};
+
+for (const ttb of [false, true]) {
+    test('workflow step back cards leave edge ends visible (ttb=' + ttb + ')', () => {
+        const r = Dag.svg(Dag.layout(stackWf), { orientation: ttb ? 'ttb' : 'ltr' });
+        const backs = shapesOf(r.svg.match(/<g class="dag-stack" data-stack="w">(.*?)<\/g>/s)[1]).map(rectOf);
+        assert.equal(backs.length, 2);
+        const underEdges = r.svg.indexOf('class="dag-stack"') < r.svg.indexOf('class="dag-edge"');
+        const covered = (p) => backs.some((b) => p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]);
+        const ends = [
+            ['b', 'w', -1], // arrowhead arriving from the right (dl>0, dc<0)
+            ['a', 'w', -1], // arrowhead arriving from above/left
+            ['w', 'c', 0], // leaves right (ltr) / bottom (ttb)
+            ['w', 'a', 0]
+        ];
+        for (const [f, t, i] of ends) {
+            const pts = edgePts(r.svg, f, t);
+            const p = i < 0 ? pts[pts.length - 1] : pts[0];
+            assert.ok(underEdges || !covered(p), f + '->' + t + ' end is hidden under a back card');
+        }
+        // The edge into the step's right side really ends at the front card's side.
+        const front = rectOf(shapesOf(nodeMarkup(r.svg, 'w')).pop());
+        const last = edgePts(r.svg, 'b', 'w').pop();
+        assert.ok(Math.abs(last[ttb ? 1 : 0] - front[ttb ? 3 : 2]) < 0.5);
+    });
+
+    test('edge labels keep clear of the whole workflow stack (ttb=' + ttb + ')', () => {
+        const r = Dag.svg(Dag.layout(stackWf), { orientation: ttb ? 'ttb' : 'ltr' });
+        const front = rectOf(shapesOf(nodeMarkup(r.svg, 'w')).pop());
+        const foot = [front[0], front[1], front[2] + 8, front[3] + 8];
+        let n = 0;
+        for (const m of r.svg.matchAll(/<text class="dag-edge-label"[^>]*text-anchor="([^"]*)" x="([^"]*)" y="([^"]*)">([^<]*)</g)) {
+            const tw = m[4].length * 6.6, x = Number(m[2]), y = Number(m[3]);
+            const x0 = m[1] === 'middle' ? x - tw / 2 : m[1] === 'end' ? x - tw : x;
+            const box = [x0, y - 11, x0 + tw, y + 3];
+            assert.ok(!(box[0] < foot[2] && foot[0] < box[2] && box[1] < foot[3] && foot[1] < box[3]), 'label ' + m[4] + ' overlaps the stack');
+            n++;
+        }
+        assert.ok(n > 0);
     });
 }

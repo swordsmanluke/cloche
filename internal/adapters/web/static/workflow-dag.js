@@ -256,9 +256,20 @@
             for (var l = Math.min(a.lane, b.lane) + 1; l < Math.max(a.lane, b.lane); l++) if (cell[l + ',' + a.col]) return true;
             return false;
         }
+        // Footprint of a node's silhouette: workflow steps stack back cards
+        // CARD_OFF and 2*CARD_OFF right and down of the front box.
+        function stackOff(i) { return !i.n.pill && i.n.step.type === 'workflow' ? CARD_OFF * 2 : 0; }
         var obstacles = L.order.map(function (id) {
+            var i = info[id], o = stackOff(i);
+            return [i.x - i.w / 2 - 2, i.y - i.h / 2 - 2, i.x + i.w / 2 + 2 + o, i.y + i.h / 2 + 2 + o];
+        });
+        // Back cards go under the edges so arrowheads and edge starts stay visible;
+        // the front cards are painted after the edges.
+        var back = '';
+        L.order.forEach(function (id) {
             var i = info[id];
-            return [i.x - i.w / 2 - 2, i.y - i.h / 2 - 2, i.x + i.w / 2 + 2, i.y + i.h / 2 + 2];
+            if (!stackOff(i)) return;
+            back += '<g class="dag-stack" data-stack="' + esc(i.n.step.name) + '">' + shape('workflow', i.x - i.w / 2, i.y - i.h / 2, i.w, i.h, true) + '</g>';
         });
         var detours = 0, out = '';
         L.edges.forEach(function (e) {
@@ -342,14 +353,14 @@
             var i = info[id];
             var x = i.x - i.w / 2, y = i.y - i.h / 2;
             grow(x + i.w, y + i.h);
-            if (!i.n.pill && i.n.step.type === 'workflow') grow(x + i.w + CARD_OFF * 2, y + i.h + CARD_OFF * 2);
+            grow(x + i.w + stackOff(i), y + i.h + stackOff(i));
             if (i.n.pill) {
                 out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + pillToneClass(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
                     '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 4) + '">' + esc(i.n.pill) + '</text></g>';
             } else {
                 var s = i.n.step;
                 out += '<g class="dag-node" data-node="' + esc(s.name) + '" data-workflow="' + esc(L.wfName) + '" data-step="' + esc(s.name) + '">' +
-                    shape(s.type, x, y, i.w, i.h) +
+                    shape(s.type, x, y, i.w, i.h, false) +
                     '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y - 3) + '">' + esc(s.name) + '</text>' +
                     '<text class="dag-node-sub" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 14) + '">' + esc(s.type) + '</text></g>';
             }
@@ -358,7 +369,7 @@
         var w = maxX + PAD, h = maxY + PAD;
         var head = '<svg class="dag-svg" data-orientation="' + (ttb ? 'ttb' : 'ltr') + '" width="' + w + '" height="' + h + '"><defs>' +
             '<marker id="dag-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon class="dag-arrow" fill="context-stroke" points="0 0, 8 3, 0 6"/></marker></defs>';
-        return { svg: head + out + '</svg>', w: w, h: h, orientation: ttb ? 'ttb' : 'ltr' };
+        return { svg: head + back + out + '</svg>', w: w, h: h, orientation: ttb ? 'ttb' : 'ltr' };
     }
 
     // shape draws a step's silhouette inside the box x,y,w,h: agent a rounded
@@ -367,7 +378,7 @@
     // shape is always exactly the box, so edges attach to it; the workflow's two
     // back cards peek out CARD_OFF and 2*CARD_OFF below and to the right of it.
     var CHAMFER = 8, CARD_OFF = 4;
-    function shape(type, x, y, w, h) {
+    function shape(type, x, y, w, h, backOnly) {
         var cls = 'dag-node-rect dag-type-' + esc(type);
         function poly(pts) {
             return '<polygon class="' + cls + '" points="' + pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/>';
@@ -382,7 +393,7 @@
         if (type === 'poll') {
             return poly([[x + 14, y], [r - 14, y], [r, m], [r - 14, b], [x + 14, b], [x, m]]);
         }
-        if (type === 'workflow') return card(CARD_OFF * 2) + card(CARD_OFF) + card(0);
+        if (type === 'workflow') return backOnly ? card(CARD_OFF * 2) + card(CARD_OFF) : card(0);
         return card(0);
     }
 
@@ -401,8 +412,8 @@
             if (out) dest[to] = true;
             if (into) dest[from] = true;
         });
-        Array.prototype.forEach.call(root.querySelectorAll('[data-node]'), function (el) {
-            var id = el.getAttribute('data-node');
+        Array.prototype.forEach.call(root.querySelectorAll('[data-node],[data-stack]'), function (el) {
+            var id = el.getAttribute('data-node') || el.getAttribute('data-stack');
             el.classList.toggle('dag-sel', !!on[id]);
             el.classList.toggle('dag-dest', !!dest[id] && !on[id]);
         });
