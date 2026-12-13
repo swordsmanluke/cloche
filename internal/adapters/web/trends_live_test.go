@@ -480,3 +480,10 @@ func TestComputeWorkflows_HasPrev(t *testing.T) {
 	assert.False(t, byName["fresh"].HasPrev, "all runs in the current period")
 	assert.True(t, byName["steady"].HasPrev)
 }
+
+func TestFileEdits_CarryCommitTitle(t *testing.T) {
+	commits := []promptrev.Commit{{SHA: "bbbbbbbbbb", Date: "2026-12-01", Message: "Tighten prompt"}, {SHA: "aaaaaaaaaa", Date: "2026-11-01", Message: "First"}}
+	e := fileEdits(commits, "x/implement.md", time.UTC)
+	require.Len(t, e, 1)
+	assert.Equal(t, "Tighten prompt", e[0].Title)
+}

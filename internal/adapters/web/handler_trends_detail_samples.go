@@ -76,7 +76,8 @@ type samplesDetailView struct {
 	PeriodLabel   string
 	TrendsHref    string
 
-	Panels []detailPanel // the charts, in order
+	Changes *changesView  // the Show changes toggle; nil on Host pages
+	Panels  []detailPanel // the charts, in order
 	// Capacity.
 	Rows     []detailRow
 	ShowRows bool
@@ -96,6 +97,18 @@ func (h *Handler) handleSamplesDetail(w http.ResponseWriter, r *http.Request, m 
 	v := samplesDetailView{Title: "Trends", Measure: m, Heading: detailTitle(m), Action: "/trends/" + string(m),
 		TrendsHref: "/trends?" + url.Values{"days": {strconv.Itoa(q.Days)}}.Encode()}
 	h.fillTrendsDetail(r.Context(), &v, m, q)
+	if m == MeasureCapacity && v.State == "ok" && len(v.Panels) > 0 {
+		var cs []TrendsChange
+		if q.Changes {
+			_, data := h.loadTrends(r)
+			cs = data.Changes
+		}
+		first := startOfDay(h.trendsNow()).AddDate(0, 0, -(q.Days - 1))
+		q.Workflow = "" // capacity has no workflow picker
+		var marks []changeMark
+		v.Changes, marks = buildChanges(q, cs, first, q.Days, dL, dR)
+		v.Panels[0].Chart.Changes = marks
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.pages["trends_detail_samples"].ExecuteTemplate(w, "layout", v); err != nil {
 		log.Printf("web: trends detail: %v", err)
@@ -197,6 +210,9 @@ func (h *Handler) detailPickers(v *samplesDetailView, m Measure, q TrendsQuery, 
 		}
 		if skip != "days" {
 			out = append(out, [2]string{"days", strconv.Itoa(q.Days)})
+		}
+		if q.Changes && m == MeasureCapacity {
+			out = append(out, [2]string{"changes", "1"})
 		}
 		return out
 	}

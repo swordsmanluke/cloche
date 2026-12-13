@@ -310,12 +310,67 @@ func TestTrendsDetail_Aria(t *testing.T) {
 	assert.Regexp(t, `\.rd \.tdetail-panel`, css)
 }
 
-func TestTrendsDetail_NoShowChangesYet(t *testing.T) {
-	for _, m := range workMeasures {
-		body := detailPage(t, detailTrends(), "/trends/"+string(m))
-		assert.NotContains(t, strings.ToLower(body), "show changes", string(m))
-		assert.NotContains(t, body, "aria-pressed=\"true\">Show")
+func changesDetailTrends() TrendsData {
+	d := detailTrends()
+	first := d.Days[0].Date
+	d.Changes = []TrendsChange{
+		{File: "implement.md", NewRev: "e0ad5d4", Title: "Tighten the implement prompt", Project: "cloche", At: first.AddDate(0, 0, 3)},
+		{File: "develop.cloche", NewRev: "4b1c9aa", Project: "cloche", At: first.AddDate(0, 0, 8)},
+		{File: "old.md", NewRev: "1111111", At: first.AddDate(0, 0, -5)},
 	}
+	return d
+}
+
+var toggleRE = regexp.MustCompile(`<button[^>]*aria-pressed="(true|false)">Show changes</button>`)
+
+func TestTrendsDetail_ShowChangesOffByDefault(t *testing.T) {
+	for _, m := range workMeasures {
+		body := detailPage(t, changesDetailTrends(), "/trends/"+string(m))
+		got := toggleRE.FindStringSubmatch(body)
+		require.NotNil(t, got, string(m))
+		assert.Equal(t, "false", got[1], string(m))
+		assert.NotContains(t, body, "change-marker", string(m))
+		assert.NotContains(t, body, "See what changed", string(m))
+	}
+}
+
+func TestTrendsDetail_ShowChangesOnDrawsMarkersAndList(t *testing.T) {
+	for _, m := range workMeasures {
+		body := detailPage(t, changesDetailTrends(), "/trends/"+string(m)+"?changes=1")
+		got := toggleRE.FindStringSubmatch(body)
+		require.NotNil(t, got, string(m))
+		assert.Equal(t, "true", got[1], string(m))
+		assert.Equal(t, 2, strings.Count(body, `<line class="change-marker"`), "commits outside the period get none: %s", m)
+		assert.Contains(t, body, `stroke-dasharray="4 3"`)
+		assert.Contains(t, body, `<li data-change="4b1c9aa"><span class="mono">4b1c9aa</span> develop.cloche (`)
+		assert.Contains(t, body, `<span class="mono">e0ad5d4</span> Tighten the implement prompt (`)
+		assert.Equal(t, 2, strings.Count(body, `<a class="lnk" href="/cloche/trends">See what changed</a>`))
+		assert.Less(t, strings.Index(body, "4b1c9aa</span>"), strings.Index(body, "e0ad5d4</span>"), "newest first")
+	}
+}
+
+func TestTrendsDetail_ShowChangesEmptyPeriod(t *testing.T) {
+	d := detailTrends()
+	d.Changes = nil
+	body := detailPage(t, d, "/trends/pass-rate?changes=1")
+	assert.Contains(t, body, "No changes in this period.")
+	assert.NotContains(t, body, "change-marker")
+}
+
+func TestTrendsDetail_ShowChangesAndPickersCarryOver(t *testing.T) {
+	body := detailPage(t, changesDetailTrends(), "/trends/pass-rate?project=cloche&workflow=develop&days=7&changes=1")
+	// Every picker button keeps changes=1.
+	assert.Equal(t, 3, strings.Count(body, `<input type="hidden" name="changes" value="1">`))
+	// The toggle keeps the pickers and turns changes off.
+	form := regexp.MustCompile(`(?s)<form class="picker changes-toggle".*?</form>`).FindString(body)
+	require.NotEmpty(t, form)
+	assert.Contains(t, form, `name="project" value="cloche"`)
+	assert.Contains(t, form, `name="workflow" value="develop"`)
+	assert.Contains(t, form, `name="days" value="7"`)
+	assert.NotContains(t, form, `name="changes"`)
+	// Off, the toggle turns it on.
+	off := detailPage(t, changesDetailTrends(), "/trends/pass-rate?days=7")
+	assert.Contains(t, regexp.MustCompile(`(?s)<form class="picker changes-toggle".*?</form>`).FindString(off), `name="changes" value="1"`)
 }
 
 func TestTrendsDetail_OverviewLinksOpenIt(t *testing.T) {

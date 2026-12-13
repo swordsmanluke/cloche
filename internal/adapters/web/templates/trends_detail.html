@@ -21,6 +21,7 @@
         </div>
         <p class="trends-period">{{.PeriodLabel}}</p>
         {{end}}
+        {{template "changes-toggle" .Changes}}
 
         {{if eq (printf "%s" .State) "loading"}}{{template "trends-detail-skeleton" .}}
         {{else if or (eq (printf "%s" .State) "error") (eq (printf "%s" .State) "unknown")}}
@@ -33,9 +34,11 @@
                 <span class="tcard-value kpi-value">{{.Now.Value}}</span>
                 <span class="tcard-compare kpi-compare {{.Now.Class}}">{{if .Now.Arrow}}<span aria-hidden="true">{{.Now.Arrow}}</span> {{end}}<span class="kpi-text">{{.Now.Compare}}</span></span>
                 <svg class="tcard-chart tdetail-chart" viewBox="0 0 {{.Now.Chart.W}} {{.Now.Chart.H}}" preserveAspectRatio="none" role="img" aria-label="{{.Now.AriaLabel}}">
+                    {{range .Marks}}<line class="change-marker" data-change="{{.Label}}" x1="{{.X}}" x2="{{.X}}" y1="0" y2="{{$.Now.Chart.H}}" stroke-dasharray="4 3"><title>{{.Label}}</title></line>{{end}}
                     {{if .Now.Chart.Points}}<polyline points="{{.Now.Chart.Points}}"/>{{end}}
                 </svg>
             </div>
+            {{template "changes-list" .Changes}}
         </section>
         {{range .Panels}}
         <section class="tdetail-panel" data-panel="{{.Key}}" aria-labelledby="tdetail-{{.Key}}">

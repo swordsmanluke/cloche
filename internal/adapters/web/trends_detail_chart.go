@@ -57,6 +57,9 @@ type detailChart struct {
 	YTicks    []chartTick
 	XTicks    []chartTick
 	Legend    []legendItem
+	PlotT     string // top and bottom of the plot, where change markers run between
+	PlotB     string
+	Changes   []changeMark
 }
 
 // chartAxis says how a chart's Y axis reads: its largest value (0 means from the
@@ -88,7 +91,7 @@ func buildDetailChart(series []chartSeries, first time.Time, threshold *float64,
 		v = math.Max(0, math.Min(top, v))
 		return float64(dB) - v/top*float64(dB-dT)
 	}
-	c := detailChart{W: dW, H: dH, PlotL: strconv.Itoa(dL), PlotR: strconv.Itoa(dR), Label: label}
+	c := detailChart{W: dW, H: dH, PlotL: strconv.Itoa(dL), PlotR: strconv.Itoa(dR), PlotT: strconv.Itoa(dT), PlotB: strconv.Itoa(dB), Label: label}
 	for i := 0; i <= dTickCount; i++ {
 		v := top * float64(i) / dTickCount
 		c.YTicks = append(c.YTicks, chartTick{X: strconv.Itoa(dL - 8), Y: coord(y(v) + 4), GY: coord(y(v)), Label: axis.Format(v), Anchor: "end"})

@@ -194,7 +194,7 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 	data := h.collectRunSteps(ctx, run)
 	runURL := runsBase + url.PathEscape(run.ID)
 	d.Steps = buildRunStepsView(data.steps, data.detail, data.log, runURL, step,
-		"/"+url.PathEscape(slug)+"/trends")
+		changesHref(slug))
 	return d, true
 }
 

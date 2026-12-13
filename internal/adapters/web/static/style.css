@@ -938,3 +938,7 @@ h2 {
 .rd .detail-table thead th { border-top: 0; color: var(--mu); font-size: 12px; font-weight: 500; }
 .rd .detail-table .n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .rd .detail-go { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* Show changes: dashed markers on the main chart and the list under it. */
+.rd .change-marker { stroke: var(--ac); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.rd .changes-list ul { list-style: none; margin: 8px 0 16px; padding: 0; display: grid; gap: 4px; font-size: 13px; }

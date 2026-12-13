@@ -205,3 +205,40 @@ func TestTrendsOverview_HasNoOldCapacityOrHostSections(t *testing.T) {
 	}
 	assert.Equal(t, 9, strings.Count(body, `<article class="tcard"`))
 }
+
+func capacityChanges() TrendsData {
+	day := startOfDay(detailNow)
+	return TrendsData{Changes: []TrendsChange{
+		{File: "implement.md", NewRev: "e0ad5d4", Title: "Tighten the implement prompt", Project: "alpha", At: day.AddDate(0, 0, -2)},
+		{File: "develop.cloche", NewRev: "4b1c9aa", Project: "alpha", At: day.AddDate(0, 0, -20)}, // outside 7 days
+	}}
+}
+
+func TestTrendsCapacityDetail_ShowChanges(t *testing.T) {
+	h := detailHandler(t, capacitySamples(), WithTrendsProvider(recordingTrends{data: capacityChanges(), got: new([]TrendsQuery)}))
+
+	_, off := samplesGet(t, h, "/trends/capacity?days=7")
+	assert.Regexp(t, `aria-pressed="false">Show changes</button>`, off)
+	assert.NotContains(t, off, "change-marker")
+	assert.Contains(t, regexp.MustCompile(`(?s)<form class="picker changes-toggle".*?</form>`).FindString(off), `name="changes" value="1"`)
+
+	_, on := samplesGet(t, h, "/trends/capacity?days=7&changes=1")
+	assert.Regexp(t, `aria-pressed="true">Show changes</button>`, on)
+	main := section(t, on, "slots-polls")
+	assert.Equal(t, 1, strings.Count(main, `<line class="change-marker"`), "the main chart only, and only commits in the period")
+	assert.Equal(t, 1, strings.Count(on, `<line class="change-marker"`))
+	assert.Contains(t, on, `<span class="mono">e0ad5d4</span> Tighten the implement prompt (`)
+	assert.Contains(t, on, `<a class="lnk" href="/alpha/trends">See what changed</a>`)
+	assert.NotContains(t, on, "4b1c9aa")
+	// Pickers keep changes=1.
+	assert.Contains(t, on, `<input type="hidden" name="changes" value="1">`)
+}
+
+func TestTrendsHostDetail_NoShowChanges(t *testing.T) {
+	h := detailHandler(t, hostSamples())
+	for _, m := range []string{"disk", "cpu", "memory", "load"} {
+		_, body := samplesGet(t, h, "/trends/"+m+"?changes=1")
+		assert.NotContains(t, body, "Show changes", m)
+		assert.NotContains(t, body, "change-marker", m)
+	}
+}

@@ -1,0 +1,22 @@
+{{define "changes-toggle"}}
+{{if .}}
+<form class="picker changes-toggle" method="get" role="group" aria-label="Changes">
+    <span class="picker-label">Changes</span>
+    {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+    <button type="submit" class="btn"{{if .Value}} name="changes" value="{{.Value}}"{{end}} aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">Show changes</button>
+</form>
+{{end}}
+{{end}}
+
+{{define "changes-list"}}
+{{if and . .Pressed}}
+<section class="changes-list" data-panel="changes" aria-label="Changes in this period">
+    {{if .Items}}
+    <ul>
+        {{range .Items}}<li data-change="{{.Sha}}"><span class="mono">{{.Sha}}</span> {{.Title}} ({{.Date}}) <a class="lnk" href="{{.Href}}">See what changed</a></li>
+        {{end}}
+    </ul>
+    {{else}}<p class="detail-note">{{.Empty}}</p>{{end}}
+</section>
+{{end}}
+{{end}}

@@ -72,7 +72,7 @@ func TestTrendsHostDetail_OnlyThePeriodPicker(t *testing.T) {
 
 	// The capacity page keeps the project and period.
 	_, body = samplesGet(t, detailHandler(t, capacitySamples()), "/trends/capacity")
-	assert.Len(t, regexp.MustCompile(`role="group"`).FindAllString(body, -1), 2)
+	assert.Len(t, regexp.MustCompile(`role="group"`).FindAllString(body, -1), 3) // project, period and the Show changes toggle
 }
 
 func TestTrendsHostDetail_LoadHasTheCoreCountThresholdByDefault(t *testing.T) {
