@@ -183,3 +183,21 @@ func TestLegacyFailedTasksRedirect(t *testing.T) {
 	assert.Equal(t, http.StatusFound, w.Code)
 	assert.Equal(t, "/", w.Header().Get("Location"))
 }
+
+func TestLegacyTaskRedirect(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "run-t", "develop", domain.RunStateSucceeded, "/home/user/myproj")
+	run, err := store.GetRun(t.Context(), "run-t")
+	assert.NoError(t, err)
+	run.TaskID = "task-xyz"
+	assert.NoError(t, store.UpdateRun(t.Context(), run))
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/tasks/task-xyz", nil))
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, "/myproj/task-xyz", w.Header().Get("Location"))
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/tasks/none", nil))
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}

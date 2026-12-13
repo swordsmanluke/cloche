@@ -17,20 +17,40 @@ import (
 )
 
 func TestRemovedTaskAPIs_Answer404JSON(t *testing.T) {
-	h, store := setupHandler(t)
+	h, store, mgr := setupHandlerWithContainerManager(t)
 	dir := t.TempDir()
-	seedRunWithProject(t, store, "ta-seed", "develop", domain.RunStateSucceeded, dir)
+	slug := filepath.Base(dir)
+	seedRunWithContainer(t, store, mgr, "ta-seed", "develop", dir, "cl-kept", true)
 
-	for _, path := range []string{
-		"/api/projects/" + filepath.Base(dir) + "/tasks/stack",
-		"/api/projects/" + filepath.Base(dir) + "/tasks/some-task/attempts",
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/projects/" + slug + "/tasks/stack"},
+		{"GET", "/api/projects/" + slug + "/tasks/some-task/attempts"},
+		{"GET", "/api/runs/ta-seed/branch"},
+		{"GET", "/api/runs/ta-seed/diff"},
+		{"GET", "/api/runs/ta-seed/console"},
+		{"GET", "/api/projects/" + slug + "/ledger"},
+		{"GET", "/api/projects/" + slug + "/intent/requirements"},
+		{"GET", "/api/projects/" + slug + "/intent/domains"},
+		{"GET", "/api/projects/" + slug + "/containers"},
+		{"DELETE", "/api/projects/" + slug + "/containers"},
+		{"DELETE", "/api/containers"},
 	} {
-		req := httptest.NewRequest("GET", path, nil)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		assert.Equal(t, http.StatusNotFound, w.Code, path)
-		assert.Contains(t, w.Header().Get("Content-Type"), "application/json", path)
+		h.ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
+		name := c.method + " " + c.path
+		assert.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, w.Code, name)
+		if json.Valid(w.Body.Bytes()) {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &fields), name)
+			assert.Len(t, fields, 1, name)
+			assert.Contains(t, fields, "error", name)
+		}
+		if c.method == "GET" && w.Code == http.StatusNotFound {
+			assert.Contains(t, w.Header().Get("Content-Type"), "application/json", name)
+		}
 	}
+	assert.True(t, mgr.containers["cl-kept"], "the retained container is untouched")
+	assert.Empty(t, mgr.removed)
 }
 
 func TestAttemptsFromRuns_SingleAttempt(t *testing.T) {

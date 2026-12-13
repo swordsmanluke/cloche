@@ -261,3 +261,11 @@ func TestTaskPage_TrackerFactWithoutURLIsPlainState(t *testing.T) {
 	assert.NotContains(t, body, "open in console")
 	assert.NotContains(t, body, "open in tracker")
 }
+
+func TestTaskPage_AttemptsTableHasStatusColumn(t *testing.T) {
+	claimed := []TaskEntry{{ID: "ck-42", Title: "Add retry budget", Status: "in-progress", Assigned: true}}
+	code, body := taskPageSetup{runs: []*domain.Run{taskRun("r1", domain.RunStateFailed, t0, 10)}, tasks: claimed}.get(t, "/rocket/tasks/ck-42")
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, `<div class="row task-att task-att-head" role="presentation"><span>Attempt</span><span>Run</span><span>Started</span><span>Status</span><span>Duration</span><span class="num">Tokens</span></div>`)
+	assert.Contains(t, body, `<span class="pill p-bad">Failed</span> <span class="task-note mono">`)
+}

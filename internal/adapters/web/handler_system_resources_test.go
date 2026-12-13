@@ -1,10 +1,14 @@
 package web
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 )
 
 func TestFormatSize(t *testing.T) {
@@ -33,4 +37,19 @@ func TestHostViewDiskAlert(t *testing.T) {
 	v := newHostView(HostResources{DiskPercent: 91}, 0)
 	assert.True(t, v.DiskWarn)
 	assert.Equal(t, 90, v.DiskAlert)
+}
+
+func TestSystemPage_UnknownDiskIsNotShownAsNumber(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	h, err := NewHandler(store, store, WithHostResourcesSource(NewFakeHostResources(HostResources{DiskPercent: DiskUnknown, CPUPercent: 12}, nil)))
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/system", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, `<div class="host-line"><span class="mono">unknown</span>`)
+	assert.NotContains(t, body, `aria-label="Disk -`)
+	assert.NotRegexp(t, `-\d+(\.\d+)?%`, body)
 }
