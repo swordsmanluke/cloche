@@ -617,7 +617,7 @@ func computeWorkflows(runs []trendRun, now time.Time, days int) []TrendsWorkflow
 			continue
 		}
 		out = append(out, TrendsWorkflow{Project: k.project, Name: k.name, Runs: cur.runs, Tasks: cur.tasks,
-			PassRate: cur.passRate(), PassRatePrev: prev.passRate(),
+			PassRate: cur.passRate(), PassRatePrev: prev.passRate(), HasPrev: prev.runs > 0,
 			Median: cur.median(), MedianPrev: prev.median(),
 			AttemptsPerPassed: cur.attemptsPerPassed(), AttemptsPerPassedPrev: prev.attemptsPerPassed(),
 			TokensPerPassed: cur.tokensPerPassed(), TokensPerPassedPrev: prev.tokensPerPassed()})

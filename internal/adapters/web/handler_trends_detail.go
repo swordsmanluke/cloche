@@ -201,6 +201,9 @@ func workflowTable(q TrendsQuery, d TrendsData, m Measure) trendsTable {
 	for _, w := range d.ByWorkflow {
 		text, now, prev := value(w)
 		change, warn := changeText(now, prev, m)
+		if m == MeasurePassRate && !w.HasPrev {
+			change, warn = "new", false
+		}
 		t.Rows = append(t.Rows, []trendsCell{
 			{Text: w.Name, Href: workflowHref(firstNonEmpty(w.Project, q.Project), w.Name, "")},
 			{Text: text}, {Text: change, Warn: warn}, {Text: strconv.Itoa(w.Tasks)}})

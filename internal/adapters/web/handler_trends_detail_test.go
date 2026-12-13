@@ -23,10 +23,10 @@ var workMeasures = []Measure{MeasurePassRate, MeasureDuration, MeasureAttempts, 
 func detailTrends() TrendsData {
 	d := cardsTrends()
 	d.ByWorkflow = []TrendsWorkflow{
-		{Project: "cloche", Name: "develop", Runs: 40, Tasks: 31, PassRate: 0.8, PassRatePrev: 0.7,
+		{Project: "cloche", Name: "develop", Runs: 40, Tasks: 31, PassRate: 0.8, PassRatePrev: 0.7, HasPrev: true,
 			Median: 14 * time.Minute, MedianPrev: 12 * time.Minute, AttemptsPerPassed: 1.7, AttemptsPerPassedPrev: 1.7,
 			TokensPerPassed: 90000, TokensPerPassedPrev: 80000},
-		{Project: "cloche", Name: "doc & more", Runs: 8, Tasks: 8, PassRate: 0.5, PassRatePrev: 0.75,
+		{Project: "cloche", Name: "doc & more", Runs: 8, Tasks: 8, PassRate: 0.5, PassRatePrev: 0.75, HasPrev: true,
 			Median: 3 * time.Minute, MedianPrev: 4 * time.Minute, AttemptsPerPassed: 1.2, AttemptsPerPassedPrev: 1.0,
 			TokensPerPassed: 10000, TokensPerPassedPrev: 0},
 	}
@@ -331,4 +331,22 @@ func readStatic(t *testing.T, name string) string {
 	b, err := os.ReadFile("static/" + name)
 	require.NoError(t, err)
 	return string(b)
+}
+
+func TestTrendsDetail_PassRateChangeIsNewWithoutPreviousRuns(t *testing.T) {
+	d := detailTrends()
+	d.ByWorkflow = []TrendsWorkflow{
+		{Project: "cloche", Name: "fresh", Runs: 9, Tasks: 9, PassRate: 0.78},
+		{Project: "cloche", Name: "old", Runs: 9, Tasks: 9, PassRate: 0.8, PassRatePrev: 0.7, HasPrev: true},
+	}
+	p := panelOf(t, detailPage(t, d, "/trends/pass-rate"), "workflows")
+	assert.Contains(t, p, ">new<", "a workflow with no previous runs is new")
+	assert.NotContains(t, p, "+78 pts")
+	assert.Contains(t, p, "+10 pts", "a workflow with previous runs keeps its delta")
+}
+
+func TestSampleWorkflows_HaveHasPrev(t *testing.T) {
+	for _, w := range sampleWorkflows2() {
+		assert.True(t, w.HasPrev, w.Name)
+	}
 }

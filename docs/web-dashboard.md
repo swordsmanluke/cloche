@@ -83,7 +83,8 @@ query string), and then panels:
 - **By workflow**: one row per workflow and project with the measure's value (pass rate, median
   duration, attempts per passed task or tokens per passed task), its change against the period
   before and the number of tasks. A change worse by 10% (or a pass-rate drop of 5 points) is a
-  warning pill, such as "+38% slower".
+  warning pill, such as "+38% slower". A pass-rate change reads "new" when the workflow had no
+  runs in the period before.
 - **By step** (the Step performance table, moved here from the overview): pass rate shows the
   failure rate; duration shows the median, a trend sparkline and the change; attempts shows where
   retries started, "N of M" (executions of the step that were not the first of their run, out of
