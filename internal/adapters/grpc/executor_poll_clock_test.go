@@ -25,7 +25,7 @@ type pollingAgentRuntime struct {
 	reportsPolling bool
 	answerAfter    time.Duration
 	workFor        time.Duration // how long any step other than "wait" takes
-	answer         string // the answer's result; "" is success
+	answer         string        // the answer's result; "" is success
 }
 
 func (r *pollingAgentRuntime) Start(context.Context, ports.ContainerConfig) (string, error) {
