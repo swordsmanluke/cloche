@@ -2,6 +2,7 @@ package grpc_test
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	server "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/host"
 )
 
 // Startup releases every orphaned task through ReleaseTask in one daemon, so
@@ -45,4 +48,42 @@ func TestServer_ReleaseTask_RepeatedReleasesEachRun(t *testing.T) {
 	data, err := os.ReadFile(released)
 	require.NoError(t, err)
 	assert.Equal(t, "alpha-1\nbeta-7\n", string(data))
+}
+
+// Startup: the stale-run sweep fails an orphaned auto run and the real server
+// runs the project's release-task phase once for its task.
+func TestServer_ReleaseTask_RunsForAnOrphanedAutoRunAtStartup(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	released := filepath.Join(dir, "released.log")
+	wf := `workflow release-task {
+  host {}
+
+  step release {
+    run     = "echo $CLOCHE_TASK_ID >> ` + released + `"
+    results = [success, fail]
+  }
+
+  release:success -> done
+  release:fail    -> abort
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(wf), 0o644))
+	ctx := context.Background()
+	run := domain.NewRun("r-100", "main")
+	run.ProjectDir, run.TaskID, run.IsHost = dir, "alpha-1", true
+	run.Start()
+	require.NoError(t, store.CreateRun(ctx, run))
+
+	failed, err := store.FailStaleRuns(ctx)
+	require.NoError(t, err)
+	host.ReleaseOrphanedTasks(ctx, failed, server.NewClocheServerWithCaptures(store, store, nil, ""), io.Discard)
+
+	data, err := os.ReadFile(released)
+	require.NoError(t, err)
+	assert.Equal(t, "alpha-1\n", string(data))
 }

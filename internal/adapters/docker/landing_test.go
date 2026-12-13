@@ -74,3 +74,19 @@ func TestExtractDisjointSubsetRunsMergeBackToBack(t *testing.T) {
 	assert.Equal(t, "billing", gitIn(t, repo, "show", "HEAD:services/billing/billing.go"))
 	assert.Equal(t, "ledger", gitIn(t, repo, "show", "HEAD:services/ledger/ledger.go"))
 }
+
+// A run limited to a component's paths that edits a tracked root file fails,
+// naming the file; nothing is published.
+func TestExtractFetchLandingRefusesAnEditedRootFile(t *testing.T) {
+	repo, base, ws, opts := fetchExtractFixture(t)
+	writeFile(t, filepath.Join(ws, "keep.txt"), "edited by the run\n")
+	opts.LandablePaths = []string{"app"}
+
+	_, err := ExtractResults(context.Background(), opts)
+
+	var outside *OutsideLandableError
+	require.True(t, errors.As(err, &outside), "error = %v", err)
+	assert.Equal(t, []string{"keep.txt"}, outside.Paths)
+	assert.Contains(t, err.Error(), "keep.txt")
+	assert.Equal(t, base, gitIn(t, repo, "rev-parse", opts.Branch), "nothing is published")
+}
