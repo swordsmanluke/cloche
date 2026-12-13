@@ -45,7 +45,7 @@ const dom = new JSDOM(fs.readFileSync(htmlPath, 'utf8'), { url: process.env.URL,
 const w = dom.window, d = w.document;
 const H = 20, VIEW = 300;
 const reqs = [], posts = [], confirms = [], sources = [];
-let history = (JSON.parse(process.env.HISTORY || '[]') || []), answer = false, top = 0, failPage = 0;
+let history = (JSON.parse(process.env.HISTORY || '[]') || []), answer = false, top = 0, failPage = 0, skip = null, cover = 0;
 w.fetch = (u, o) => {
   const given = new URL(u, 'http://localhost');
   const url = new URL(given.pathname + given.search, base);
@@ -62,7 +62,12 @@ class FakeES {
   constructor(url) {
     this.url = url; this.closed = false; this.l = {};
     sources.push(this);
-    setTimeout(() => { if (!this.closed) for (const h of history) this.msg(h); }, 5);
+    setTimeout(() => {
+      if (this.closed) return;
+      // skip is set: the replay is tail-limited and announced by a meta event.
+      if (skip !== null && this.l.meta) this.l.meta({ data: JSON.stringify({ total_lines: history.length, skipped: skip }) });
+      for (const h of (skip === null ? history : history.slice(skip))) this.msg(h);
+    }, 5);
   }
   addEventListener(t, f) { this.l[t] = f; }
   close() { this.closed = true; }
@@ -105,7 +110,10 @@ const snap = () => {
   const rl = readline.createInterface({ input: process.stdin });
   for await (const line of rl) {
     const c = JSON.parse(line);
-    if (c.history) history = c.history;
+    if (c.cover !== undefined) cover = c.cover;
+    if (c.history) history = cover ? c.history.slice(-cover) : c.history;
+    if (c.skip !== undefined) skip = c.skip;
+    if (c.reset) { const s = live(); if (s && s.l.reset) s.l.reset({}); }
     if (c.answer !== undefined) answer = c.answer;
     if (c.failPage !== undefined) failPage = c.failPage;
     if (c.scroll !== undefined) well.scrollTop = c.scroll;

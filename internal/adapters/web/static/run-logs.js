@@ -429,25 +429,64 @@
     function connect() {
         closeStream();
         if (ended || !panels.logs.getAttribute('data-stream') || typeof EventSource === 'undefined') { return; }
-        var pos = 0;           // index of the next message in the replayed log
-        var skipTo = endIdx;   // lines before this are already shown
+        // pos is the visible-line index of the next replayed message, the
+        // numbering the logs API uses. A replay of a long log is tail-limited:
+        // its "meta" event says how many leading lines it skipped, so pos
+        // starts there. Without a meta event the replay starts at line 0.
+        var pos = 0;
+        // After a "reset" the stream's window no longer lines up with the API's
+        // numbering, so its messages only signal that there is something new
+        // and the lines themselves come from the API.
+        var aligned = true;
         var src = new EventSource(panels.logs.getAttribute('data-stream'));
         es = src;
         src.onmessage = function (e) {
             if (es !== src) { return; }
             var l;
             try { l = JSON.parse(e.data); } catch (x) { return; }
-            // The stream replays the whole log from index 0 on every
-            // connection: messages before skipTo are lines already shown.
-            if (pos++ < skipTo) { return; }
+            if (!aligned) { sync(); return; }
+            // Messages before endIdx are lines already shown.
+            if (pos++ < endIdx) { return; }
             append([l]);
         };
+        src.addEventListener('meta', function (e) {
+            if (es !== src) { return; }
+            try {
+                var m = JSON.parse(e.data);
+                if (m && typeof m.skipped === 'number') { pos = m.skipped; }
+            } catch (x) { /* keep counting from where we are */ }
+        });
+        src.addEventListener('reset', function () {
+            if (es !== src) { return; }
+            aligned = false;
+            sync();
+        });
         src.addEventListener('done', function () { if (es === src) { finish(); } });
         src.onerror = function () {
             if (es !== src) { return; }
             closeStream();
             showBanner(true);
         };
+    }
+
+    // sync fetches the lines after the last shown one from the logs API and
+    // appends them. Calls while a fetch is running are folded into one more.
+    var syncing = false, syncAgain = false;
+    function sync() {
+        if (syncing) { syncAgain = true; return; }
+        syncing = true;
+        var from = endIdx;
+        fetch(panels.logs.getAttribute('data-api') + '?from=' + from, { headers: { Accept: 'application/json' } }).then(function (r) {
+            if (!r.ok) { throw new Error('status ' + r.status); }
+            return r.json();
+        }).then(function (data) {
+            if (data.step_starts) { stepStartList = data.step_starts; }
+            if (data.total !== undefined) { shownTotal = Math.max(shownTotal, data.total); }
+            if (data.start === endIdx && data.lines && data.lines.length) { append(data.lines, true); }
+        }).catch(function () { /* the next stream message tries again */ }).then(function () {
+            syncing = false;
+            if (syncAgain) { syncAgain = false; sync(); }
+        });
     }
 
     // reconnect fetches what was written while the stream was down, from the
