@@ -271,12 +271,6 @@
             if (!stackOff(i)) return;
             back += '<g class="dag-stack" data-stack="' + esc(i.n.step.name) + '">' + shape('workflow', i.x - i.w / 2, i.y - i.h / 2, i.w, i.h, true) + '</g>';
         });
-        // A poll hexagon's points sit on the page's left and right, 14 px in from
-        // its box; an edge attached off-centre by `o` along the box side meets the
-        // outline that much further in.
-        function inset(i, o) {
-            return !i.n.pill && i.n.step && i.n.step.type === 'poll' ? 14 * Math.abs(o) / (STEP_H / 2) : 0;
-        }
         var detours = 0, out = '';
         var routes = [];
         L.edges.forEach(function (e) {
@@ -287,7 +281,7 @@
             if (dl === 0 && Math.abs(dc) === 1) {
                 sign = paired ? (dc > 0 ? -1 : 1) : 0;
                 var o = sign * 10, s = dc > 0 ? 1 : -1;
-                pts = [[a.m + s * (a.hm - (ttb ? 0 : inset(a, o))), a.c + o], [b.m - s * (b.hm - (ttb ? 0 : inset(b, o))), b.c + o]];
+                pts = [[a.m + s * (a.hm), a.c + o], [b.m - s * (b.hm), b.c + o]];
             } else if (dl === 0) {
                 var cd = a.c + a.hc + 18 + 10 * detours++;
                 pts = [[a.m, a.c + a.hc], [a.m, cd], [b.m, cd], [b.m, b.c + b.hc]];
@@ -298,7 +292,7 @@
             } else if (dc === 0) {
                 sign = paired ? (dl > 0 ? -1 : 1) : 0;
                 var o2 = sign * 10, s2 = dl > 0 ? 1 : -1;
-                pts = [[a.m + o2, a.c + s2 * (a.hc - (ttb ? inset(a, o2) : 0))], [b.m + o2, b.c - s2 * (b.hc - (ttb ? inset(b, o2) : 0))]];
+                pts = [[a.m + o2, a.c + s2 * (a.hc)], [b.m + o2, b.c - s2 * (b.hc)]];
             } else if (dl > 0 && blocked(a.n, b.n)) {
                 // A node sits in the way: run along the empty gap between lanes
                 // instead (shared by every edge taking this route) and drop in.
