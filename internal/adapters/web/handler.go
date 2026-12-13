@@ -1580,6 +1580,10 @@ func streamBroadcastLog(w http.ResponseWriter, flusher http.Flusher, r *http.Req
 		}
 		seq++
 	}
+	// The replay is complete. The client compares how many lines it covered
+	// with the logs API's count: this stream covers the host run only, so it
+	// can fall short without any reset.
+	fmt.Fprintf(w, "event: live\ndata: replayed\n\n")
 	flusher.Flush()
 
 	ctx := r.Context()

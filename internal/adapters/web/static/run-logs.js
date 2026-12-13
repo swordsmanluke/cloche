@@ -456,6 +456,14 @@
                 if (m && typeof m.skipped === 'number') { pos = m.skipped; }
             } catch (x) { /* keep counting from where we are */ }
         });
+        // "live" ends the replay. If it covered fewer lines than the API has
+        // shown (the stream spans only the host run), its numbering cannot be
+        // compared with the API's, so treat it like a reset: the stream only
+        // signals new lines and the API supplies them.
+        src.addEventListener('live', function () {
+            if (es !== src || !aligned) { return; }
+            if (pos < endIdx) { aligned = false; sync(); }
+        });
         src.addEventListener('reset', function () {
             if (es !== src) { return; }
             aligned = false;

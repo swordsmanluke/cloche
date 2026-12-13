@@ -278,7 +278,8 @@ tail** pressed) and opens `GET /api/attempts/{id}/stream`. New lines are appende
 one, the well stays pinned to the end, and the stream's replay of lines already shown is skipped. On every connection the stream replays
 the tail of the log (the last 1000 lines) after an `event: meta` that says how many leading lines
 it skipped; replayed lines are told from new ones by position (counting from `skipped`, the
-numbering the logs API uses), not by timestamp or content. A `reset` event means the stream no
+numbering the logs API uses), not by timestamp or content. The stream ends its replay with an `event: live`; if the replay covered fewer lines than the tab
+already shows (the stream covers only the host run, while the logs API also merges child runs and archived lines), its numbering is not comparable either, and the tab handles it like a `reset`. A `reset` event means the stream no
 longer lines up with the API, so the tab fetches the lines after the last one shown from
 `GET /api/attempts/{id}/logs?from=<index>` instead: a new line identical to a shown line still appears, including when the
 window starts mid-log and an earlier line shares the window's first timestamp and content.

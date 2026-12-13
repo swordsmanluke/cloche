@@ -67,6 +67,7 @@ class FakeES {
       // skip is set: the replay is tail-limited and announced by a meta event.
       if (skip !== null && this.l.meta) this.l.meta({ data: JSON.stringify({ total_lines: history.length, skipped: skip }) });
       for (const h of (skip === null ? history : history.slice(skip))) this.msg(h);
+      if (this.l.live) this.l.live({});
     }, 5);
   }
   addEventListener(t, f) { this.l[t] = f; }
