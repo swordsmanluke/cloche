@@ -65,9 +65,14 @@ function spineOf(w) {
 function geometry(html) {
     const num = (s, k) => parseFloat(new RegExp('(?<![a-z])' + k + '="([-0-9.]+)"').exec(s)[1]);
     const svg = /<svg[^>]*>/.exec(html)[0];
-    const rects = [...html.matchAll(/<rect [^>]*>/g)].map((m) => ({
-        x: num(m[0], 'x'), y: num(m[0], 'y'), w: num(m[0], 'width'), h: num(m[0], 'height')
-    }));
+    // One box per node: the bounding box of its front shape (the last outline in its group).
+    const rects = [...html.matchAll(/<g class="dag-(?:node|pill)[^>]*>(.*?)<\/g>/g)].map((g) => {
+        const sh = g[1].match(/<(?:rect|polygon) [^>]*>/g).pop();
+        if (sh.startsWith('<rect')) return { x: num(sh, 'x'), y: num(sh, 'y'), w: num(sh, 'width'), h: num(sh, 'height') };
+        const pts = /points="([^"]*)"/.exec(sh)[1].split(' ').map((p) => p.split(',').map(Number));
+        const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+        return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    });
     const labels = [...html.matchAll(/<text class="dag-edge-label" text-anchor="(\w+)" x="([-0-9.]+)" y="([-0-9.]+)">([^<]*)<\/text>/g)]
         .map((m) => {
             const w = m[4].length * 6.6, x = +m[2], y = +m[3];
@@ -254,3 +259,87 @@ test('pill text is readable against the tone fills', () => {
     const tx = token('tx');
     for (const t of ['ok-bg', 'bad-bg']) assert.ok(contrast(tx, token(t)) >= 4.5, t);
 });
+
+// ---- silhouettes per step type ----
+const shapeWf = {
+    name: 'w', entry_step: 'a',
+    steps: [{ name: 'a', type: 'agent' }, { name: 's', type: 'script' }, { name: 'p', type: 'poll' }, { name: 'c', type: 'workflow' }],
+    wires: [
+        { from: 'a', result: 'ok', to: 's' }, { from: 's', result: 'ok', to: 'p' },
+        { from: 'p', result: 'ok', to: 'c' }, { from: 'c', result: 'ok', to: 'done' },
+        { from: 'c', result: 'bad', to: 'a' }
+    ]
+};
+const nodeMarkup = (svg, name) => {
+    const m = svg.match(new RegExp('<g class="dag-node" data-node="' + name + '"[^>]*>(.*?)<text', 's'));
+    return m[1];
+};
+const shapesOf = (markup) => markup.match(/<(rect|polygon)[^>]*\/>/g) || [];
+
+test('each step type is drawn with its own silhouette', () => {
+    const svg = Dag.svg(Dag.layout(shapeWf)).svg;
+    const agent = shapesOf(nodeMarkup(svg, 'a'));
+    assert.equal(agent.length, 1);
+    assert.match(agent[0], /^<rect[^>]* rx="8"/);
+    const script = shapesOf(nodeMarkup(svg, 's'));
+    assert.equal(script.length, 1);
+    assert.match(script[0], /^<polygon/);
+    assert.doesNotMatch(script[0], /rx=/);
+    assert.equal(script[0].match(/points="([^"]*)"/)[1].split(' ').length, 8);
+    const poll = shapesOf(nodeMarkup(svg, 'p'));
+    assert.equal(poll.length, 1);
+    const pts = poll[0].match(/points="([^"]*)"/)[1].split(' ').map((p) => p.split(',').map(Number));
+    assert.equal(pts.length, 6);
+    const ys = pts.map((p) => p[1]), xs = pts.map((p) => p[0]);
+    const mid = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const left = pts.filter((p) => p[0] === Math.min(...xs)), right = pts.filter((p) => p[0] === Math.max(...xs));
+    assert.deepEqual([left.length, left[0][1]], [1, mid]);
+    assert.deepEqual([right.length, right[0][1]], [1, mid]);
+    const wfShapes = shapesOf(nodeMarkup(svg, 'c'));
+    assert.equal(wfShapes.length, 3);
+    const xy = wfShapes.map((s) => [Number(s.match(/ x="([^"]*)"/)[1]), Number(s.match(/ y="([^"]*)"/)[1])]);
+    assert.ok(xy[0][0] > xy[1][0] && xy[1][0] > xy[2][0], 'back cards offset behind the front card, which is last');
+});
+
+test('shape carries node-rect and type classes; one data-node per step', () => {
+    const svg = Dag.svg(Dag.layout(shapeWf)).svg;
+    for (const [n, t] of [['a', 'agent'], ['s', 'script'], ['p', 'poll'], ['c', 'workflow']]) {
+        for (const sh of shapesOf(nodeMarkup(svg, n))) assert.match(sh, new RegExp('class="dag-node-rect dag-type-' + t + '"'));
+    }
+    assert.equal((svg.match(/data-node="/g) || []).length, 4 + 2);
+});
+
+for (const ttb of [false, true]) {
+    test('edges meet front outlines and every shape fits the svg (ttb=' + ttb + ')', () => {
+        const r = Dag.svg(Dag.layout(shapeWf), { orientation: ttb ? 'ttb' : 'ltr' });
+        assert.equal(r.orientation, ttb ? 'ttb' : 'ltr');
+        const num = (s, k) => Number(s.match(new RegExp(' ' + k + '="([^"]*)"'))[1]);
+        const box = {};
+        for (const n of ['a', 's', 'p', 'c']) {
+            const front = shapesOf(nodeMarkup(r.svg, n)).pop();
+            if (front.startsWith('<rect')) box[n] = [num(front, 'x'), num(front, 'y'), num(front, 'x') + num(front, 'width'), num(front, 'y') + num(front, 'height')];
+        }
+        for (const sh of r.svg.match(/<(rect|polygon)[^>]*\/>/g)) {
+            if (sh.startsWith('<rect')) {
+                assert.ok(num(sh, 'x') >= 0 && num(sh, 'y') >= 0);
+                assert.ok(num(sh, 'x') + num(sh, 'width') <= r.w && num(sh, 'y') + num(sh, 'height') <= r.h);
+            } else if (/class="dag-node-rect/.test(sh)) {
+                for (const p of sh.match(/points="([^"]*)"/)[1].split(' ')) {
+                    const [px, py] = p.split(',').map(Number);
+                    assert.ok(px >= 0 && py >= 0 && px <= r.w && py <= r.h);
+                }
+            }
+        }
+        // Edge endpoints on a rect front card (agent, workflow) lie on its box sides.
+        const near = (v, t) => Math.abs(v - t) < 0.5;
+        const onSide = (b, [px, py]) => ((near(px, b[0]) || near(px, b[2])) && py >= b[1] - 0.5 && py <= b[3] + 0.5) ||
+            ((near(py, b[1]) || near(py, b[3])) && px >= b[0] - 0.5 && px <= b[2] + 0.5);
+        let checked = 0;
+        for (const m of r.svg.matchAll(/<path class="dag-edge" data-from="([^"]*)" data-to="([^"]*)"[^>]* d="([^"]*)"/g)) {
+            const pts = m[3].split(/[ML]/).filter(Boolean).map((p) => p.trim().split(' ').map(Number));
+            if (box[m[1]]) { assert.ok(onSide(box[m[1]], pts[0]), 'start of ' + m[1] + '->' + m[2]); checked++; }
+            if (box[m[2]]) { assert.ok(onSide(box[m[2]], pts[pts.length - 1]), 'end of ' + m[1] + '->' + m[2]); checked++; }
+        }
+        assert.ok(checked > 0);
+    });
+}

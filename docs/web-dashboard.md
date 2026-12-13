@@ -411,7 +411,7 @@ The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflo
 `.cloche` file's path and revision, and **View source**. The graph is drawn left to right when it
 fits the panel; a large workflow, whose left-to-right drawing would need sideways scrolling, is drawn
 top to bottom instead (happy path down the left, fix loops and abort in lanes beside it), and the
-choice is made again when the panel is resized. Prompt and script steps are coloured differently, the start and `done` pills are green and the `abort` pill is red, and wires are labelled with
+choice is made again when the panel is resized. Each step type has its own tint and outline, so none is black and they can be told apart without colour: prompt (agent) steps are purple rounded rectangles, script steps blue rectangles with cut corners, workflow steps teal stacks of cards, and poll steps grey hexagon-ended rectangles (pointed left and right); the legend shows the same shapes. The start and `done` pills are green and the `abort` pill is red, and wires are labelled with
 their result names. Select a step (click, or Tab to it and press Enter or Space) to see its
 results, timeout, prompt or script with line numbers, and a link to Trends. The selected step and
 its incoming and outgoing wires stay highlighted until you deselect it: clicking a step selects it,

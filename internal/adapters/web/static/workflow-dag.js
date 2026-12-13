@@ -342,13 +342,14 @@
             var i = info[id];
             var x = i.x - i.w / 2, y = i.y - i.h / 2;
             grow(x + i.w, y + i.h);
+            if (!i.n.pill && i.n.step.type === 'workflow') grow(x + i.w + CARD_OFF * 2, y + i.h + CARD_OFF * 2);
             if (i.n.pill) {
                 out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + pillToneClass(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
                     '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 4) + '">' + esc(i.n.pill) + '</text></g>';
             } else {
                 var s = i.n.step;
                 out += '<g class="dag-node" data-node="' + esc(s.name) + '" data-workflow="' + esc(L.wfName) + '" data-step="' + esc(s.name) + '">' +
-                    '<rect class="dag-node-rect dag-type-' + esc(s.type) + '" rx="8" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
+                    shape(s.type, x, y, i.w, i.h) +
                     '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y - 3) + '">' + esc(s.name) + '</text>' +
                     '<text class="dag-node-sub" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 14) + '">' + esc(s.type) + '</text></g>';
             }
@@ -358,6 +359,31 @@
         var head = '<svg class="dag-svg" data-orientation="' + (ttb ? 'ttb' : 'ltr') + '" width="' + w + '" height="' + h + '"><defs>' +
             '<marker id="dag-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon class="dag-arrow" fill="context-stroke" points="0 0, 8 3, 0 6"/></marker></defs>';
         return { svg: head + out + '</svg>', w: w, h: h, orientation: ttb ? 'ttb' : 'ltr' };
+    }
+
+    // shape draws a step's silhouette inside the box x,y,w,h: agent a rounded
+    // rectangle, script a rectangle with chamfered corners, poll an elongated
+    // hexagon (pointed left and right), workflow a stack of cards. The front
+    // shape is always exactly the box, so edges attach to it; the workflow's two
+    // back cards peek out CARD_OFF and 2*CARD_OFF below and to the right of it.
+    var CHAMFER = 8, CARD_OFF = 4;
+    function shape(type, x, y, w, h) {
+        var cls = 'dag-node-rect dag-type-' + esc(type);
+        function poly(pts) {
+            return '<polygon class="' + cls + '" points="' + pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/>';
+        }
+        function card(dx) {
+            return '<rect class="' + cls + '" rx="8" x="' + (x + dx) + '" y="' + (y + dx) + '" width="' + w + '" height="' + h + '"/>';
+        }
+        var r = x + w, b = y + h, c = CHAMFER, m = y + h / 2;
+        if (type === 'script') {
+            return poly([[x + c, y], [r - c, y], [r, y + c], [r, b - c], [r - c, b], [x + c, b], [x, b - c], [x, y + c]]);
+        }
+        if (type === 'poll') {
+            return poly([[x + 14, y], [r - 14, y], [r, m], [r - 14, b], [x + 14, b], [x, m]]);
+        }
+        if (type === 'workflow') return card(CARD_OFF * 2) + card(CARD_OFF) + card(0);
+        return card(0);
     }
 
     // highlight marks the edges leaving each named step (and the nodes they
@@ -382,5 +408,5 @@
         });
     }
 
-    return { layout: layout, svg: svg, highlight: highlight };
+    return { layout: layout, svg: svg, shape: shape, highlight: highlight };
 }));

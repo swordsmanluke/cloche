@@ -174,16 +174,10 @@ h2 {
 }
 
 /* DAG: layout lives in workflow-dag.js. The Workflows tab's colours are under
-   .rd .pw-graph below.
-   TODO: the --dag-* colours used here and by .pw-poll/.pw-workflow are not
-   defined, so poll and workflow nodes and their swatches get no colour. */
+   .rd .pw-graph below. */
 .dag-svg { display: block; }
 
 .dag-node-rect { fill: var(--dag-pill-bg); stroke: var(--dag-pill-ln); stroke-width: 1.5; }
-.dag-type-agent { fill: var(--dag-agent-bg); stroke: var(--dag-agent-ln); }
-.dag-type-script { fill: var(--dag-script-bg); stroke: var(--dag-script-ln); }
-.dag-type-poll { fill: var(--dag-poll-bg); stroke: var(--dag-poll-ln); }
-.dag-type-workflow { fill: var(--dag-workflow-bg); stroke: var(--dag-workflow-ln); }
 
 .dag-node { cursor: pointer; }
 .dag-node:hover .dag-node-rect { stroke-width: 2.5; }
@@ -842,18 +836,27 @@ h2 {
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rd .pw-graph .dag-node { cursor: pointer; }
 .rd .pw-graph .dag-type-agent { fill: #2d2757; stroke: #8e7cf0; }
-.rd .pw-graph .dag-type-script { fill: #123b30; stroke: #2fd0a0; }
+.rd .pw-graph .dag-type-script { fill: #16293f; stroke: #5aa9ff; }
+.rd .pw-graph .dag-type-poll { fill: #263040; stroke: #8b95a5; }
+.rd .pw-graph .dag-type-workflow { fill: #0f3338; stroke: #3fc1c9; }
 .rd .pw-graph .dag-pill .dag-node-rect { fill: #263040; stroke: #8b95a5; }
 .rd .pw-graph .dag-pill-ok .dag-node-rect { fill: var(--ok-bg); stroke: var(--ok); }
 .rd .pw-graph .dag-pill-bad .dag-node-rect { fill: var(--bad-bg); stroke: var(--bad); }
 .rd .pw-graph .pw-selected .dag-node-rect { stroke: var(--ac); stroke-width: 2.5px; }
 .rd .pw-graph .dag-node:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 .rd .pw-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 16px; color: var(--mu); font-size: 12px; border-top: 1px solid var(--ln); }
-.rd .pw-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 1px solid; border-radius: 3px; vertical-align: -2px; }
+.rd .pw-swatch { display: inline-block; width: 14px; height: 12px; margin-right: 6px; border: 1px solid; border-radius: 3px; vertical-align: -2px; position: relative; box-sizing: border-box; }
 .rd .pw-agent { background: #2d2757; border-color: #8e7cf0; }
-.rd .pw-script { background: #123b30; border-color: #2fd0a0; }
-.rd .pw-poll { background: var(--dag-poll-bg); border-color: var(--dag-poll-ln); }
-.rd .pw-workflow { background: var(--dag-workflow-bg); border-color: var(--dag-workflow-ln); }
+/* Script and poll swatches are clipped, so their outline is drawn by a
+   clipped ::before inset by 1px inside a clipped border-coloured box. */
+.rd .pw-script, .rd .pw-poll { border: 0; }
+.rd .pw-script { background: #5aa9ff; clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 0 calc(100% - 3px), 0 3px); }
+.rd .pw-poll { background: #8b95a5; clip-path: polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%); }
+.rd .pw-script::before, .rd .pw-poll::before { content: ""; position: absolute; inset: 1px; }
+.rd .pw-script::before { background: #16293f; clip-path: polygon(2px 0, calc(100% - 2px) 0, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 0 calc(100% - 2px), 0 2px); }
+.rd .pw-poll::before { background: #263040; clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 50%, calc(100% - 3px) 100%, 3px 100%, 0 50%); }
+/* Workflow: a stack of cards (two offset copies behind the front one). */
+.rd .pw-workflow { background: #0f3338; border-color: #3fc1c9; box-shadow: 2px 2px 0 -1px #0f3338, 2px 2px 0 0 #3fc1c9, 4px 4px 0 -1px #0f3338, 4px 4px 0 0 #3fc1c9; margin-right: 10px; }
 .rd .pw-problem { margin: 0; padding: 12px 16px; color: var(--tx); overflow-wrap: anywhere; }
 .rd .pw-problem p { margin: 0 0 8px; }
 .rd p.pw-problem { border-left: 2px solid var(--warn, #e0a020); }

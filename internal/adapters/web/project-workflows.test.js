@@ -273,7 +273,9 @@ test('the graph is drawn top to bottom when its left-to-right drawing is wider t
     width = 700;
     w.dispatchEvent(new w.Event('resize'));
     assert.equal(graph.dataset.orientation, 'ttb');
-    const y = (n) => +node(w, n).querySelector('rect').getAttribute('y');
+    const front = (n) => [...node(w, n).querySelectorAll('.dag-node-rect')].pop();
+    const ys = (n) => (front(n).getAttribute('points') || '').split(' ').map((p) => +p.split(',')[1]);
+    const y = (n) => front(n).hasAttribute('y') ? +front(n).getAttribute('y') : Math.min(...ys(n));
     assert.ok(y('test') > y('implement'));
     assert.ok(+graph.querySelector('svg').getAttribute("width") <= 700);
     width = 5000;
@@ -286,7 +288,7 @@ test('the graph names its steps and wires in words as well as colour', () => {
     const steps = [...w.document.querySelectorAll('#pw-graph [data-node]')].map((e) => e.getAttribute('data-node'));
     for (const s of ['implement', 'test', 'done', 'abort']) assert.ok(steps.includes(s), s);
     // Prompt and script steps differ in drawing, and the legend names both.
-    const cls = (n) => node(w, n).querySelector('rect').getAttribute('class');
+    const cls = (n) => node(w, n).querySelector('.dag-node-rect').getAttribute('class');
     assert.notEqual(cls('implement'), cls('test'));
     for (const word of ['prompt step', 'script step']) assert.ok(text(w, '.pw-legend').includes(word), word);
     const label = (from, to) => [...w.document.querySelectorAll('#pw-graph .dag-edge-label')].find((e) => e.dataset.from === from && e.dataset.to === to);
@@ -345,7 +347,12 @@ function drawnTopToBottom(offPath) {
     const svg = graph.querySelector('svg');
     return {
         nodes: [...svg.querySelectorAll('[data-node]')].map((n) => {
-            const r = n.querySelector('rect');
+            const r = n.querySelector('rect:last-of-type, polygon');
+            if (r.tagName === 'polygon') {
+                const pts = r.getAttribute('points').split(' ').map((p) => p.split(',').map(Number));
+                const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+                return { id: n.getAttribute('data-node'), x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+            }
             return { id: n.getAttribute('data-node'), x: num(r, 'x'), y: num(r, 'y'), w: num(r, 'width'), h: num(r, 'height') };
         }),
         edges: [...svg.querySelectorAll('path.dag-edge')].map((p) => ({
@@ -405,3 +412,52 @@ test('in the top-to-bottom drawing the fix loop and abort step sit in separate l
         for (const b of d.nodes.slice(i + 1)) assert.ok(!overlaps(nodeBox(a), nodeBox(b)), 'step boxes ' + a.id + ' and ' + b.id + ' overlap');
     });
 });
+
+// ---- tinted palette and silhouettes ----
+{
+    const css = read('static/style.css');
+    const rule = (sel) => {
+        const m = css.match(new RegExp('(?:^|\\n)' + sel.replace(/[.]/g, '\\.') + ' \\{([^}]*)\\}'));
+        assert.ok(m, 'rule ' + sel);
+        return m[1];
+    };
+    const PAL = { agent: ['#2d2757', '#8e7cf0'], script: ['#16293f', '#5aa9ff'], workflow: ['#0f3338', '#3fc1c9'], poll: ['#263040', '#8b95a5'] };
+    test('graph steps use the tinted palette', () => {
+        for (const [t, [bg, ln]] of Object.entries(PAL)) {
+            const r = rule('.rd .pw-graph .dag-type-' + t);
+            assert.match(r, new RegExp('fill: ' + bg)); assert.match(r, new RegExp('stroke: ' + ln));
+        }
+    });
+    test('swatches use the palette and distinct shapes', () => {
+        for (const [t, [bg, ln]] of Object.entries(PAL)) {
+            // The fill and outline colours both appear in the swatch's rules (the
+            // clipped swatches draw the fill in ::before and the outline in the box).
+            const r = rule('.rd .pw-' + t) + (css.includes('.rd .pw-' + t + '::before {') ? rule('.rd .pw-' + t + '::before') : '');
+            assert.ok(r.includes(bg), t + ' fill');
+            assert.ok(r.includes(ln), t + ' outline');
+        }
+        assert.match(rule('.rd .pw-script'), /clip-path/);
+        assert.match(rule('.rd .pw-poll'), /clip-path/);
+        assert.match(rule('.rd .pw-workflow'), /box-shadow/);
+        assert.notEqual(rule('.rd .pw-script').match(/clip-path:[^;]*/)[0], rule('.rd .pw-poll').match(/clip-path:[^;]*/)[0]);
+        assert.match(rule('.rd .pw-swatch'), /border-radius/);
+        for (const t of ['script', 'poll']) assert.ok(css.includes('.rd .pw-' + t + '::before'), 'inner fill for ' + t);
+        const tpl = read('templates/project_workflows.html');
+        for (const t of ['agent', 'script', 'poll', 'workflow']) assert.ok(tpl.includes('pw-swatch pw-' + t));
+    });
+    test('no undefined step-type colour variables or TODO remain', () => {
+        assert.ok(!css.includes('TODO: the --dag-'));
+        assert.doesNotMatch(css, /var\(--dag-(agent|script|poll|workflow)-(bg|ln)\)/);
+    });
+    test('selection stays amber and script differs from the green pills', () => {
+        assert.match(rule('.rd .pw-graph .pw-selected .dag-node-rect'), /stroke: var\(--ac\)/);
+        const s = rule('.rd .pw-graph .dag-type-script');
+        assert.doesNotMatch(s, /#123b30|#2fd0a0/);
+        assert.doesNotMatch(s, /--ok/);
+    });
+    test('docs describe the palette and silhouettes', () => {
+        const d = fs.readFileSync(path.join(__dirname, '../../../docs/web-dashboard.md'), 'utf8');
+        assert.doesNotMatch(d, /coloured differently/);
+        assert.match(d, /poll steps/); assert.match(d, /workflow steps/); assert.match(d, /cut corners/);
+    });
+}
