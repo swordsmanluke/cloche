@@ -978,3 +978,21 @@ func TestSlotsLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestCmdStatusTaskLatest_PrintsTheBaseBranchWhenKnown(t *testing.T) {
+	for _, tc := range []struct {
+		base, want string
+	}{
+		{"release/1.x", "Base:    release/1.x\n"},
+		{"", ""},
+	} {
+		client := &statusMockClient{taskResp: &pb.GetTaskResponse{TaskId: "T-1", Status: "running", BaseBranch: tc.base}}
+		out := captureStdout(t, func() { cmdStatusTaskLatest(context.Background(), client, "T-1") })
+		if tc.want != "" && !strings.Contains(out, tc.want) {
+			t.Errorf("base %q: output lacks %q:\n%s", tc.base, tc.want, out)
+		}
+		if tc.want == "" && strings.Contains(out, "Base:") {
+			t.Errorf("no base branch: output has a Base line:\n%s", out)
+		}
+	}
+}

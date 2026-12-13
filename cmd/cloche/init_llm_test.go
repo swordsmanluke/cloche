@@ -387,3 +387,30 @@ func TestCollectProjectContext_ExcludesNodeModules(t *testing.T) {
 		t.Error("context should include package.json contents")
 	}
 }
+
+// A workflow without placeholders is never sent to the fill request, so a
+// bogus answer for it must not replace it; the Dockerfile is still filled.
+func TestRunLLMInitPhase_BogusWorkflowDoesNotReplaceAWorkflowWithoutPlaceholders(t *testing.T) {
+	dir := t.TempDir()
+	origDir, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(origDir)
+
+	cmdInit([]string{"--new", "--no-llm"})
+	built := "workflow develop {\n  step build {\n    run = \"true\"\n    results = [success, fail]\n  }\n  build:success -> done\n  build:fail -> abort\n}\n"
+	wfPath := filepath.Join(".cloche", "develop.cloche")
+	if err := os.WriteFile(wfPath, []byte(built), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mockResponse := "```.cloche/develop.cloche\nBOGUS WORKFLOW\n```\n\n" +
+		"```.cloche/Dockerfile\nFROM cloche-agent:latest\nUSER agent\n```\n"
+	runLLMInitPhase(writeMockLLMScript(t, mockResponse), "develop")
+
+	if got, _ := os.ReadFile(wfPath); string(got) != built {
+		t.Errorf("workflow was replaced:\n%s", got)
+	}
+	if df, _ := os.ReadFile(filepath.Join(".cloche", "Dockerfile")); strings.Contains(string(df), "TODO(cloche-init)") {
+		t.Error("Dockerfile should still be filled")
+	}
+}

@@ -1,0 +1,324 @@
+package integration_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// These tests run the real Makefile `install` recipe and
+// scripts/install-init-script.sh against a fake host in a temp dir:
+//
+//	<dir>/repo     copy of Makefile + the script, with fake bin/ binaries
+//	<dir>/fakebin  fake sudo, id, pgrep, pkill, cloche and service managers
+//	<dir>/toolbin  symlinks to the real coreutils the recipe needs
+//	<dir>/root     fake filesystem root (CLOCHE_INIT_ROOT)
+//	<dir>/state    fake daemon / sudo / service-manager bookkeeping
+//
+// Nothing touches the real host: make runs with -o build -o docker-build.
+
+const installUser = "installer"
+
+type installHost struct {
+	dir      string
+	sudoMode string // "allow", "deny" or "absent"
+	before   map[string]string
+	out      string
+	exitCode int
+}
+
+func (h *installHost) p(parts ...string) string {
+	return filepath.Join(append([]string{h.dir}, parts...)...)
+}
+
+func writeExec(t *testing.T, path, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o755))
+}
+
+// newInstallHost creates a fake host: "systemd" or "init.d".
+func newInstallHost(t *testing.T, kind string) *installHost {
+	t.Helper()
+	h := &installHost{dir: t.TempDir(), sudoMode: "allow"}
+	dirs := []string{"root/etc", "prefix", "home", "state", "fakebin", "toolbin"}
+	if kind == "systemd" {
+		dirs = append(dirs, "root/run/systemd/system", "root/etc/systemd/system")
+	} else {
+		dirs = append(dirs, "root/etc/init.d")
+	}
+	for _, d := range dirs {
+		require.NoError(t, os.MkdirAll(h.p(d), 0o755))
+	}
+	return h
+}
+
+func (h *installHost) unitPath() string { return h.p("root/etc/systemd/system/cloched.service") }
+
+func (h *installHost) buildSandbox(t *testing.T) string {
+	t.Helper()
+	for src, dst := range map[string]string{
+		"../../Makefile":                       "repo/Makefile",
+		"../../scripts/install-init-script.sh": "repo/scripts/install-init-script.sh",
+	} {
+		b, err := os.ReadFile(src)
+		require.NoError(t, err)
+		writeExec(t, h.p(dst), string(b))
+	}
+	state := h.p("state")
+	// Service-manager fakes log "<root|user> <cmd> <args>" (root = run via the
+	// fake sudo) and refuse to change anything unless run as root.
+	svcPrelude := fmt.Sprintf(`#!/bin/sh
+who=user; [ "${FAKE_SUDO:-}" = 1 ] && who=root
+echo "$who $(basename "$0") $*" >> %q/service.log
+[ $who = root ] || { echo "$(basename "$0"): access denied" >&2; exit 1; }
+`, state)
+	svcStartStop := fmt.Sprintf(`  start) echo service >> %q/procs ;;
+  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;
+`, state, state, state)
+	fakes := map[string]string{
+		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\necho nohup >> %q/procs\n", state, state),
+		"repo/bin/cloche":       "#!/bin/sh\nexit 0\n",
+		"repo/bin/cloche-agent": "#!/bin/sh\nexit 0\n",
+		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\nsed -n '=' %q/procs | sed 's/^/424/'\n", state, state),
+		"fakebin/pkill":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
+		"fakebin/cloche":        fmt.Sprintf("#!/bin/sh\n[ \"$1\" = shutdown ] && [ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
+		"fakebin/id": "#!/bin/sh\ncase \"$1\" in\n  -u) echo 1000 ;;\n  -un|-nu) echo " + installUser +
+			" ;;\n  -gn|-ng) echo " + installUser + " ;;\n  *) echo 'uid=1000(" + installUser + ")' ;;\nesac\n",
+		"fakebin/systemctl":   svcPrelude + "case \"$1\" in\n" + svcStartStop + "esac\n",
+		"fakebin/update-rc.d": svcPrelude,
+		"fakebin/service":     svcPrelude + "case \"$2\" in\n" + svcStartStop + "esac\n",
+	}
+	if h.sudoMode != "absent" {
+		deny := "0"
+		if h.sudoMode == "deny" {
+			deny = "1"
+		}
+		// Fake sudo: logs each call, then grants or denies.
+		fakes["fakebin/sudo"] = fmt.Sprintf(`#!/bin/sh
+echo "sudo $*" >> %q/sudo.log
+if [ %s = 1 ]; then
+  [ "$1" = -v ] && echo "sudo: 3 incorrect password attempts" >&2
+  exit 1
+fi
+case "$1" in
+  -n) [ "$2" = true ] && exit 0; shift ;;
+  -v) exit 0 ;;
+esac
+FAKE_SUDO=1 exec "$@"
+`, state, deny)
+	}
+	for rel, content := range fakes {
+		writeExec(t, h.p(rel), content)
+	}
+	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename"} {
+		if real, err := exec.LookPath(tool); err == nil {
+			require.NoError(t, os.Symlink(real, h.p("toolbin", tool)))
+		}
+	}
+	return h.p("fakebin") + ":" + h.p("toolbin")
+}
+
+// snapshot maps every file under the fake root to its content.
+func (h *installHost) snapshot(t *testing.T) map[string]string {
+	t.Helper()
+	snap := map[string]string{}
+	root := h.p("root")
+	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		b, err := os.ReadFile(path)
+		snap[rel] = string(b)
+		return err
+	}))
+	return snap
+}
+
+// makeInstall runs `make <args>` (e.g. "install INSTALL_LAUNCHER=1").
+func (h *installHost) makeInstall(t *testing.T, args ...string) {
+	t.Helper()
+	makeBin, err := exec.LookPath("make")
+	if err != nil {
+		t.Skip("make not available")
+	}
+	pathEnv := h.buildSandbox(t)
+	h.before = h.snapshot(t)
+	full := append([]string{"-C", h.p("repo"), "-o", "build", "-o", "docker-build"}, args...)
+	full = append(full, "PREFIX="+h.p("prefix"))
+	cmd := exec.Command(makeBin, full...)
+	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root")}
+	out, err := cmd.CombinedOutput()
+	h.out = string(out)
+	if ee, ok := err.(*exec.ExitError); ok {
+		h.exitCode = ee.ExitCode()
+	} else {
+		require.NoError(t, err)
+	}
+}
+
+func (h *installHost) read(t *testing.T, parts ...string) string {
+	t.Helper()
+	b, err := os.ReadFile(h.p(parts...))
+	require.NoError(t, err, h.out)
+	return string(b)
+}
+
+func (h *installHost) readOptional(parts ...string) string {
+	b, _ := os.ReadFile(h.p(parts...))
+	return string(b)
+}
+
+func (h *installHost) requireInstalled(t *testing.T) {
+	t.Helper()
+	require.Equal(t, 0, h.exitCode, h.out)
+	for _, b := range []string{"cloche", "cloched", "cloche-agent"} {
+		assert.FileExists(t, h.p("prefix", "bin", b))
+	}
+}
+
+func (h *installHost) assertServiceLogInOrder(t *testing.T, want ...string) {
+	t.Helper()
+	var lines []string
+	if log := h.readOptional("state", "service.log"); log != "" {
+		lines = strings.Split(log, "\n")
+	}
+	i := 0
+	for _, line := range lines {
+		if i < len(want) && line == want[i] {
+			i++
+		}
+	}
+	require.Equal(t, len(want), i, "service manager calls %q missing from:\n%s", want, strings.Join(lines, "\n"))
+}
+
+func (h *installHost) assertRootUnchanged(t *testing.T) {
+	t.Helper()
+	assert.Equal(t, h.before, h.snapshot(t), "fake root must be untouched")
+}
+
+func TestInstall_SystemdHostInstallsUnitThatLoadsTheEnvFile(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	envFile := h.p("home", ".config", "cloche", "env")
+	require.NoError(t, os.MkdirAll(filepath.Dir(envFile), 0o755))
+	require.NoError(t, os.WriteFile(envFile, []byte("PROJECT_REGION=eu\n"), 0o600))
+
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+
+	unit := h.read(t, "root/etc/systemd/system/cloched.service")
+	assert.Contains(t, unit, "ExecStart="+h.p("prefix", "bin", "cloched")+"\n")
+	assert.Regexp(t, `(?m)^User=`+installUser+`$`, unit)
+	// One optional EnvironmentFile line, from the installing user's home,
+	// after the PATH line.
+	var envLines []string
+	for _, line := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(line, "EnvironmentFile=") {
+			envLines = append(envLines, line)
+		}
+	}
+	assert.Equal(t, []string{"EnvironmentFile=-" + h.p("home") + "/.config/cloche/env"}, envLines)
+	assert.Less(t, strings.Index(unit, "\nEnvironment=\"PATH="), strings.Index(unit, "\nEnvironmentFile="), unit)
+	h.assertServiceLogInOrder(t, "root systemctl daemon-reload", "root systemctl enable cloched.service")
+	// The installer never touches an existing env file.
+	assert.Equal(t, "PROJECT_REGION=eu\n", h.read(t, "home", ".config", "cloche", "env"))
+	// sudo is first asked for after the binaries are installed.
+	assert.NotEmpty(t, h.readOptional("state", "sudo.log"))
+}
+
+func TestInstall_InitdHostInstallsExecutableScriptWithoutEnvFile(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+
+	assert.Regexp(t, `(?m)^==> Boot mechanism: init\.d$`, h.out)
+	path := h.p("root/etc/init.d/cloched")
+	fi, err := os.Lstat(path)
+	require.NoError(t, err, h.out)
+	assert.Equal(t, os.FileMode(0o755), fi.Mode().Perm())
+	script := h.read(t, "root/etc/init.d/cloched")
+	assert.Contains(t, script, `DAEMON="`+h.p("prefix", "bin", "cloched")+`"`+"\n")
+	assert.Regexp(t, `(?m)^RUN_AS="`+installUser+`"$`, script)
+	assert.NotContains(t, script, `RUN_AS="root"`)
+	assert.NotContains(t, script, ".config/cloche/env")
+	h.assertServiceLogInOrder(t, "root update-rc.d cloched defaults")
+}
+
+func TestInstall_ExistingUnitIsLeftUntouched(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	require.NoError(t, os.WriteFile(h.unitPath(), []byte("# hand-edited cloched unit\n[Service]\nUser=someone\n"), 0o644))
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	assert.Regexp(t, `(?m)^==> cloched service already installed at \S+, leaving untouched$`, h.out)
+	h.assertRootUnchanged(t)
+}
+
+func TestInstall_WithoutInstallLauncherTheStepIsSkippedWithoutSudo(t *testing.T) {
+	for name, existing := range map[string]bool{"no unit installed": false, "existing unit": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newInstallHost(t, "systemd")
+			if existing {
+				require.NoError(t, os.WriteFile(h.unitPath(), []byte("[Service]\nUser=someone\n"), 0o644))
+			}
+			h.makeInstall(t, "install")
+			h.requireInstalled(t)
+			assert.Empty(t, h.readOptional("state", "sudo.log"), "sudo must not be requested")
+			assert.Equal(t, 1, strings.Count(h.out, "==> Boot-time init script step skipped"), h.out)
+			h.assertRootUnchanged(t)
+		})
+	}
+}
+
+func TestInstall_UnusableSudoWarnsAndStillSucceeds(t *testing.T) {
+	for _, mode := range []string{"deny", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newInstallHost(t, "systemd")
+			h.sudoMode = mode
+			h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+			h.requireInstalled(t)
+			assert.Regexp(t, `(?m)^==> WARNING: boot-time init script `+regexp.QuoteMeta("/etc/systemd/system/cloched.service")+` was NOT installed`, h.out)
+			h.assertRootUnchanged(t)
+			// The daemon is still started directly.
+			assert.FileExists(t, h.p("state", "cloched.started"), h.out)
+			assert.Regexp(t, `(?m)^==> cloched running \(pid \d+\)$`, h.out)
+		})
+	}
+}
+
+func TestInstall_WithAnInstalledUnitClochedRestartsThroughTheServiceManager(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	unit := "[Service]\nUser=" + installUser + "\nExecStart=" + h.p("prefix", "bin", "cloched") + "\n"
+	require.NoError(t, os.WriteFile(h.unitPath(), []byte(unit), 0o644))
+	require.NoError(t, os.WriteFile(h.p("state", "procs"), []byte("service\n"), 0o644))
+
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	h.assertServiceLogInOrder(t, "root systemctl stop cloched.service", "root systemctl start cloched.service")
+	assert.Equal(t, []string{"service"}, strings.Fields(h.read(t, "state", "procs")), "exactly one cloched must run")
+}
+
+// The sudo-home shell test runs the installer as if under sudo (HOME=/root,
+// SUDO_USER=alice) and asserts ExecStart and PATH under alice's home, no
+// /root, an explicit PREFIX winning, and the real /etc untouched.
+func TestInstallScript_UnderSudoUsesTheInstallingUsersHome(t *testing.T) {
+	out, err := exec.Command("bash", "../../scripts/install-init-script_sudo_home_test.sh").CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "PASS")
+
+	// The env file line also names alice's home, never root's.
+	dir := t.TempDir()
+	sb, err := exec.Command("bash", "../../scripts/install-init-script_sudo_home_test.sh", "--sandbox", dir, "sudo").CombinedOutput()
+	require.NoError(t, err, string(sb))
+	b, err := os.ReadFile(filepath.Join(dir, "root/etc/systemd/system/cloched.service"))
+	require.NoError(t, err)
+	assert.Contains(t, string(b), "\nEnvironmentFile=-"+dir+"/home/alice/.config/cloche/env\n")
+	assert.NotContains(t, string(b), "/root")
+}

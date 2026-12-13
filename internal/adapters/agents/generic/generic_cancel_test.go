@@ -105,3 +105,21 @@ func testCancelKillsBackgroundChild(t *testing.T, delay string) {
 		return i >= 0 && strings.HasPrefix(string(stat)[i+2:], "Z")
 	}, 3*time.Second, 50*time.Millisecond, "background child still running")
 }
+
+// Cancelling the context after Execute returned is harmless: the earlier
+// successful result stands.
+func TestGenericAdapter_CancelAfterStepExitedIsHarmless(t *testing.T) {
+	step := &domain.Step{
+		Name:    "done",
+		Type:    domain.StepTypeScript,
+		Results: []string{"success", "fail"},
+		Config:  map[string]string{"run": "true"},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sr, err := generic.New().Execute(ctx, step, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, "success", sr.Result)
+	cancel()
+	assert.Equal(t, "success", sr.Result)
+}

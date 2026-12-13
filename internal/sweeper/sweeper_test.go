@@ -7,12 +7,14 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web/systemtest"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/sweeper"
 )
 
@@ -252,5 +254,120 @@ func TestUnkeepKeepsConcurrentRunChange(t *testing.T) {
 	got, _ := st.GetRun(ctx, "r1")
 	if got.ContainerKept || got.State != domain.RunStateCancelled || got.ErrorMessage != "stopped by user" {
 		t.Fatalf("kept=%v state=%s err=%q", got.ContainerKept, got.State, got.ErrorMessage)
+	}
+}
+
+func TestSweepFailedContainersAgeOutAfterTheKeepDays(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	seedOld(t, st, d, "old", "r-old", now.Add(-8*24*time.Hour))
+	seedOld(t, st, d, "recent", "r-recent", now.Add(-6*24*time.Hour))
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return 40 }, Now: func() time.Time { return now }}
+	got, err := s.Sweep(ctx) // default keep setting: 7 days
+	if err != nil || len(got) != 1 || got[0] != "old" {
+		t.Fatalf("deleted %v (err %v), want only old", got, err)
+	}
+	if d.Exists("old") || !d.Exists("recent") {
+		t.Errorf("old exists = %v, recent exists = %v", d.Exists("old"), d.Exists("recent"))
+	}
+	if r, _ := st.GetRun(ctx, "r-old"); r.ContainerKept {
+		t.Error("deleted container's run is still kept")
+	}
+}
+
+// Settings are read on every sweep, so a change applies without a restart.
+func TestSweepAppliesNewSettingsWithoutRestart(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	seedOld(t, st, d, "c3", "r3", now.Add(-3*24*time.Hour))
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return 40 }, Now: func() time.Time { return now }}
+	if got, err := s.Sweep(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("default settings deleted %v (err %v), want nothing", got, err)
+	}
+	if err := sweeper.Save(ctx, st, sweeper.Settings{KeepFailedDays: 2, DiskThresholdPercent: 90, FullDiskAgeHours: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Sweep(ctx); err != nil || len(got) != 1 || got[0] != "c3" {
+		t.Fatalf("after saving 2 days deleted %v (err %v), want c3", got, err)
+	}
+}
+
+// countingRuns counts sweeps: each one lists the runs once.
+type countingRuns struct {
+	ports.RunStore
+	n *int
+}
+
+func (c countingRuns) ListRuns(ctx context.Context, since time.Time) ([]*domain.Run, error) {
+	*c.n++
+	return c.RunStore.ListRuns(ctx, since)
+}
+
+func TestRunSweepsOnceADay(t *testing.T) {
+	st, d, now := edgeEnv(t)
+	var sweeps int
+	var mu sync.Mutex
+	virtual := time.Duration(0)
+	idle := make(chan struct{})
+	s := &sweeper.Sweeper{Runs: countingRuns{st, &sweeps}, Settings: st, Containers: d, DiskPercent: func() int { return 40 }}
+	s.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now.Add(virtual) }
+	s.After = func(wait time.Duration) <-chan time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		virtual += wait
+		if virtual > 49*time.Hour {
+			select {
+			case <-idle:
+			default:
+				close(idle)
+			}
+			return nil // the daemon would still be waiting
+		}
+		ch := make(chan time.Time, 1)
+		ch <- now.Add(virtual)
+		return ch
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(ctx) }()
+	select {
+	case <-idle:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweeper did not reach the end of the 49 hours")
+	}
+	cancel()
+	<-done
+	if sweeps < 2 || sweeps > 3 {
+		t.Fatalf("the sweeper ran %d times in 49 hours, want 2 or 3", sweeps)
+	}
+}
+
+func TestSweepLogsWhatItDeletedAndWhy(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	logs := captureLog(t)
+	seedOld(t, st, d, "failed-9d", "r1", now.Add(-9*24*time.Hour))
+	d.Add("stopped-5h", 1)
+	if err := systemtest.SeedRun(ctx, st, systemtest.Run{ID: "r2", ProjectDir: "/p", Container: "stopped-5h", State: domain.RunStateCancelled, Kept: true, Ended: now.Add(-5 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return 95 }, Now: func() time.Time { return now }}
+	if got, err := s.Sweep(ctx); err != nil || len(got) != 2 {
+		t.Fatalf("deleted %v (err %v), want both", got, err)
+	}
+	line := func(id string) string {
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "deleted container "+id) {
+				return l
+			}
+		}
+		t.Fatalf("the log does not name %s as deleted:\n%s", id, logs)
+		return ""
+	}
+	if l := line("failed-9d"); !strings.Contains(l, "keep setting") || strings.Contains(l, "disk") {
+		t.Errorf("the old failed container's line gives no age reason: %q", l)
+	}
+	if l := line("stopped-5h"); !strings.Contains(l, "disk 95% full") || strings.Contains(l, "keep setting") {
+		t.Errorf("the other container's line gives no full-disk reason: %q", l)
 	}
 }
