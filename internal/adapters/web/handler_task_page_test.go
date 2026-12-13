@@ -5,6 +5,8 @@ import (
 	"github.com/swordsmanluke/cloche/internal/host"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,6 +147,33 @@ func TestTaskPage_ActionsReflectClaimAndProvider(t *testing.T) {
 
 	_, free := taskPageSetup{tasks: []TaskEntry{{ID: "ck-42", Status: "open"}}}.get(t, "/rocket/tasks/ck-42")
 	assert.Contains(t, free, "Cloche does not hold a claim on this task.")
+}
+
+// The explanatory notes on Release and Close follow the action key, not the
+// button's position, so they survive a Stop button in front of them.
+func TestTaskPage_ActionNotesFollowActionKey(t *testing.T) {
+	btnRe := regexp.MustCompile(`(?s)<button[^>]*data-action="([^"]+)"([^>]*)>`)
+	cases := []struct {
+		name     string
+		state    domain.RunState
+		wantKeys string
+	}{
+		{"active run puts Stop first", domain.RunStateRunning, "stop,run-once,release,close"},
+		{"no active run has no Stop", domain.RunStateFailed, "run-once,release,close"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// A provider with no entry for the task: Release and Close both carry notes.
+			_, body := taskPageSetup{runs: []*domain.Run{taskRun("r1", c.state, t0, 5)}}.get(t, "/rocket/tasks/ck-42")
+			var keys []string
+			for _, m := range btnRe.FindAllStringSubmatch(body, -1) {
+				keys = append(keys, m[1])
+				wantNote := m[1] == "release" || m[1] == "close"
+				assert.Equal(t, wantNote, strings.Contains(m[2], "data-note="), "note on %q", m[1])
+			}
+			assert.Equal(t, c.wantKeys, strings.Join(keys, ","))
+		})
+	}
 }
 
 func TestTaskPage_UnknownTaskAndProjectAre404Pages(t *testing.T) {

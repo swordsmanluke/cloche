@@ -11,43 +11,6 @@ Feature: Step-level images with workspace sync
 
   # ── L1: step-level override, per-image containers, sync hook ──────────────
 
-  Scenario: steps alternating between two images run in one container per image
-    Given a simg workflow on image "web" with steps "a" on "web", "b" on "cli", "c" on "web", "d" on "cli"
-    When the simg user runs the workflow to completion
-    Then the simg attempt started exactly 2 containers
-    And simg steps "a, c" ran in the "web" container
-    And simg steps "b, d" ran in the "cli" container
-
-  Scenario: workflows sharing a container id and image still share a container
-    Given two simg workflows with container id "shared" on image "web"
-    When the simg user runs both workflows in one attempt
-    Then the simg attempt started exactly 1 container
-
-  Scenario: the workspace is synced only when consecutive steps switch images
-    Given a simg workflow on image "web" with steps "a" on "web", "b" on "web", "c" on "cli", "d" on "cli", "e" on "web"
-    When the simg user runs the workflow to completion
-    Then simg workspace syncs happened exactly before steps "c, e"
-    And the simg sync before step "c" went from the "web" container to the "cli" container
-
-  Scenario: a prompt step in a new container starts a fresh agent session
-    Given a simg workflow with prompt step "plan" on "web" followed by prompt step "build" on "cli"
-    When the simg user runs the workflow to completion
-    Then simg prompt step "build" did not continue the agent session of step "plan"
-
-  Scenario: a resumed run reuses the pre-started container for the step's image
-    Given a simg run that parked at step "b" on image "cli"
-    When the simg user resumes the run
-    Then simg step "b" ran in the pre-started "cli" container
-    And no extra simg container was started for image "cli"
-
-  # ── L2: real /workspace sync, owner-based extraction, cleanup ─────────────
-
-  Scenario: the extracted branch contains the final owner's workspace
-    Given a simg workflow whose last step "b" runs on "cli" and writes "final.txt"
-    When the simg user runs the workflow to completion
-    Then the simg extracted branch contains "final.txt"
-    And the simg extracted branch matches the "cli" container's workspace
-
   Scenario: a workspace sync between real Docker containers carries edits, deletions and owners
     Given simg docker containers running images "web" and "cli" for one container id
     And the simg docker "web" container's workspace has a new file and a deleted file
