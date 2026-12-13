@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,56 @@ func TestStaticFontsSelfHosted(t *testing.T) {
 	body := w.Body.Bytes()
 	require.GreaterOrEqual(t, len(body), 4)
 	assert.Equal(t, "wOF2", string(body[:4]), "expected a woff2 font file served from the app itself, not a network fetch")
+}
+
+// TestDashboardLoadsNothingFromAnotherHost serves each page, its stylesheet and
+// its scripts, and wants every reference and every font local.
+func TestDashboardLoadsNothingFromAnotherHost(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "run-rocket", "develop", domain.RunStateSucceeded, "/work/acme/rocket")
+	get := func(path string) string {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		require.Equal(t, http.StatusOK, w.Code, path)
+		return w.Body.String()
+	}
+	refs := regexp.MustCompile(`(?:\b(?:href|src)="|url\("?|@import\s+"?)([^"')\s;]+)`)
+	scripts := regexp.MustCompile(`<script src="([^"]+)"`)
+	local := func(from, body string) {
+		for _, m := range refs.FindAllStringSubmatch(body, -1) {
+			ref, err := url.Parse(m[1])
+			require.NoError(t, err)
+			assert.Empty(t, ref.Host+ref.Scheme, "%s loads %s", from, m[1])
+		}
+	}
+	assets := map[string]bool{"/static/style.css": true}
+	for _, path := range []string{"/", "/trends", "/system", "/rocket"} {
+		page := get(path)
+		local(path, page)
+		for _, m := range scripts.FindAllStringSubmatch(page, -1) {
+			assets[m[1]] = true
+		}
+	}
+	remote := regexp.MustCompile(`["'\x60](?:https?:)?//[\w.-]+\.[a-z]{2,}`)
+	for asset := range assets {
+		body := get(asset)
+		if strings.HasSuffix(asset, ".css") {
+			local(asset, body)
+			continue
+		}
+		// The SVG namespace is an identifier, never fetched.
+		body = strings.ReplaceAll(body, "'http://www.w3.org/2000/svg'", "")
+		assert.Empty(t, remote.FindString(body), "%s names another host", asset)
+	}
+
+	css := get("/static/style.css")
+	for _, family := range []string{"IBM Plex Sans", "IBM Plex Mono"} {
+		files := regexp.MustCompile(`@font-face\s*\{[^}]*"`+family+`"[^}]*url\("(/static/fonts/[^"]+)"\)`).FindAllStringSubmatch(css, -1)
+		require.NotEmpty(t, files, "no self-hosted @font-face for %s", family)
+		for _, m := range files {
+			get(m[1])
+		}
+	}
 }
 
 func TestHelpers(t *testing.T) {

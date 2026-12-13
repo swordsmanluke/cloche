@@ -172,6 +172,7 @@ func TestStatusPage_LiveRunningRun(t *testing.T) {
 	assert.Contains(t, body, "First attempt")
 	assert.Contains(t, body, `<span class="num">1.5k</span>`)
 	assert.Contains(t, body, `data-stop-url="/api/runs/run-1/stop"`)
+	assert.Contains(t, body, `<a class="lnk task-logs-link" href="/myapp/tasks/task-1/runs/run-1?tab=logs"`)
 }
 
 func TestStatusPage_LiveElapsedWithoutLaterRunIsTheAttemptsAge(t *testing.T) {

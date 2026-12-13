@@ -113,6 +113,7 @@ func TestTaskPage_RealData(t *testing.T) {
 		">Parent<", ">Blocks<", ">Same parent<", "1 of 3 done", "12m", `href="/rocket/tasks/ck-52"`, "Classify errors",
 		"Attempt 2 passed", "Attempt 1 started",
 		`<a class="btn" href="/rocket/ck-42">Compare attempts</a>`,
+		`<a class="btn task-logs-link" href="/rocket/tasks/ck-42/runs/run-b?tab=logs">Logs</a>`, // the latest attempt
 	} {
 		assert.Contains(t, body, want)
 	}
@@ -128,6 +129,7 @@ func TestTaskPage_EmptyRelatedAndHistory(t *testing.T) {
 	assert.Contains(t, body, "No related tasks.")
 	assert.Contains(t, body, "No history yet.")
 	assert.Contains(t, body, "No attempts yet.")
+	assert.NotContains(t, body, "task-logs-link", "a task with no attempt has no Logs link")
 	assert.Contains(t, body, "The tracker has no description")
 	for _, section := range []string{"Description", "Attempts", "Related tasks", "History"} {
 		assert.Contains(t, body, ">"+section)

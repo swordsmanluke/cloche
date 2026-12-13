@@ -39,7 +39,7 @@ const DATA = {
 };
 
 // The page's template markup, enough of it for the scripts.
-function markup() {
+function markup(data = DATA) {
     const body = (file, name) => {
         const raw = read(file);
         return raw.slice(raw.indexOf('{{define "' + name + '"}}') + name.length + 13);
@@ -47,7 +47,7 @@ function markup() {
     const page = body('templates/project_workflows.html', 'content');
     const dialog = body('templates/project_head.html', 'project-head').match(/<form method="post"[\s\S]*?<\/dialog>/)[0];
     return page.slice(0, page.indexOf('{{define "scripts"}}'))
-        .replace('{{.Workflows}}', JSON.stringify(DATA))
+        .replace('{{.Workflows}}', JSON.stringify(data))
         .replace('{{template "project-head" .Head}}', '<span id="pp-loop-pill"><span>Loop </span>Running</span><p id="pp-error" hidden></p>' +
             dialog.replace(/\{\{if \.Running\}\}(.*?)\{\{else\}\}.*?\{\{end\}\}/g, '$1').replace(/\{\{[^}]*\}\}/g, 'cloche'))
         .replace(/\{\{end\}\}/g, '');
@@ -55,8 +55,8 @@ function markup() {
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
-function boot(fetchStub, query) {
-    const dom = new JSDOM('<!DOCTYPE html><body>' + markup() + '</body>', { url: 'http://localhost/cloche/workflows' + (query || ''), runScripts: 'outside-only' });
+function boot(fetchStub, query, data) {
+    const dom = new JSDOM('<!DOCTYPE html><body>' + markup(data) + '</body>', { url: 'http://localhost/cloche/workflows' + (query || ''), runScripts: 'outside-only' });
     const w = dom.window;
     w.fetch = fetchStub || (() => Promise.reject(new TypeError('no fetch')));
     for (const js of ['static/workflow-dag.js', 'static/project.js', 'static/project-workflows.js']) w.eval(read(js));
@@ -248,4 +248,91 @@ test('the graph is drawn top to bottom when its left-to-right drawing is wider t
     width = 5000;
     w.dispatchEvent(new w.Event('resize'));
     assert.equal(graph.dataset.orientation, 'ltr');
+});
+
+// A twelve step chain with a labelled result on every edge, optionally with a fix loop and an abort step.
+function bigWorkflow(offPath) {
+    const id = (i) => 'step-' + String(i).padStart(2, '0');
+    const steps = [], wires = [];
+    for (let i = 1; i <= 12; i++) {
+        steps.push(step(id(i), 'script'));
+        wires.push({ from: id(i), result: 'passed-' + String(i).padStart(2, '0'), to: i < 12 ? id(i + 1) : 'done' });
+    }
+    if (offPath) {
+        steps.push(step('fix', 'agent'));
+        wires.push({ from: id(5), result: 'fail', to: 'fix' }, { from: 'fix', result: 'success', to: id(5) }, { from: id(3), result: 'fail', to: 'abort' });
+    }
+    return { workflows: [{ name: 'big', kind: 'container', file: '.cloche/big.cloche', revision: 'abc', source: 'x', trendsURL: '/t', entry_step: id(1), steps, wires }] };
+}
+
+// The graph drawn top to bottom in a 900px panel: boxes, edges and labels.
+function drawnTopToBottom(offPath) {
+    const w = boot(undefined, undefined, bigWorkflow(offPath));
+    const graph = w.document.getElementById('pw-graph');
+    Object.defineProperty(graph, 'clientWidth', { get: () => 900 });
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(graph.dataset.orientation, 'ttb');
+    const num = (e, a) => parseFloat(e.getAttribute(a));
+    const svg = graph.querySelector('svg');
+    return {
+        nodes: [...svg.querySelectorAll('[data-node]')].map((n) => {
+            const r = n.querySelector('rect');
+            return { id: n.getAttribute('data-node'), x: num(r, 'x'), y: num(r, 'y'), w: num(r, 'width'), h: num(r, 'height') };
+        }),
+        edges: [...svg.querySelectorAll('path.dag-edge')].map((p) => ({
+            from: p.dataset.from, to: p.dataset.to,
+            pts: p.getAttribute('d').split(/[ML]/).filter(Boolean).map((s) => s.trim().split(' ').map(Number)),
+        })),
+        labels: [...svg.querySelectorAll('text.dag-edge-label')].map((t) => ({
+            from: t.dataset.from, to: t.dataset.to, text: t.textContent, x: num(t, 'x'), y: num(t, 'y'), anchor: t.getAttribute('text-anchor'),
+        })),
+    };
+}
+
+const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const nodeBox = (n) => [n.x, n.y, n.x + n.w, n.y + n.h];
+// The label's text box, at the 6.6px a character the drawing allows for.
+function labelBox(l) {
+    const tw = l.text.length * 6.6;
+    const x0 = l.anchor === 'middle' ? l.x - tw / 2 : l.anchor === 'end' ? l.x - tw : l.x;
+    return [x0, l.y - 11, x0 + tw, l.y + 3];
+}
+function distToSegment(px, py, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
+    const t = len > 0 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / len)) : 0;
+    return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+}
+
+test('in the top-to-bottom drawing every edge label sits by its edge and overlaps no step box or label', () => {
+    const d = drawnTopToBottom(false);
+    for (let i = 1; i <= 12; i++) {
+        const from = 'step-' + String(i).padStart(2, '0'), text = 'passed-' + String(i).padStart(2, '0');
+        const label = d.labels.find((l) => l.from === from && l.text === text);
+        assert.ok(label, 'no label ' + text + ' on the edge from ' + from);
+        const b = labelBox(label), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+        let best = Infinity;
+        for (const e of d.edges.filter((e) => e.from === from && e.to === label.to)) {
+            for (let j = 0; j + 1 < e.pts.length; j++) best = Math.min(best, distToSegment(cx, cy, e.pts[j], e.pts[j + 1]));
+        }
+        assert.ok(best <= 60, 'label ' + text + ' is ' + Math.round(best) + 'px from its edge');
+    }
+    d.labels.forEach((l, i) => {
+        for (const n of d.nodes) assert.ok(!overlaps(labelBox(l), nodeBox(n)), 'label ' + l.text + ' overlaps step ' + n.id);
+        for (const m of d.labels.slice(i + 1)) assert.ok(!overlaps(labelBox(l), labelBox(m)), 'labels ' + l.text + ' and ' + m.text + ' overlap');
+    });
+});
+
+test('in the top-to-bottom drawing the fix loop and abort step sit in separate lanes beside the spine and no step boxes overlap', () => {
+    const d = drawnTopToBottom(true);
+    const byId = (id) => d.nodes.find((n) => n.id === id);
+    const spine = byId('step-01');
+    assert.ok(spine, 'no spine');
+    for (const id of ['fix', 'abort']) {
+        assert.ok(byId(id), 'no step ' + id);
+        assert.ok(byId(id).x >= spine.x + spine.w, id + ' is not beside the spine');
+    }
+    assert.notEqual(byId('fix').x, byId('abort').x, 'fix and abort share a lane');
+    d.nodes.forEach((a, i) => {
+        for (const b of d.nodes.slice(i + 1)) assert.ok(!overlaps(nodeBox(a), nodeBox(b)), 'step boxes ' + a.id + ' and ' + b.id + ' overlap');
+    });
 });

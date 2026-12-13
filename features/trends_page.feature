@@ -51,12 +51,6 @@ Feature: Trends page shows KPIs and pass rate by day with change markers
     And a change row shows revisions "9c2e1f0 -> e0ad5d4", pass rate "64% -> 81%" with verdict "better", attempts "2.1 -> 1.5" and "23 and 26" tasks compared
     And a change row shows the verdict "no clear change yet"
 
-  Scenario: The page fits a phone screen
-    Given the web dashboard has no run history
-    When the user opens the Trends page at 375 pixels wide
-    Then the page does not scroll horizontally
-    And the change table scrolls inside its own panel
-
   Scenario: Real run history replaces the sample data
     Given the project has finished runs over the last 30 days
     And the prompt "implement.md" was edited 10 days ago

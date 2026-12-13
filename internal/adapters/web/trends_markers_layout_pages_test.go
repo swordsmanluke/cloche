@@ -34,7 +34,8 @@ func crowdedTrends(n int) TrendsData {
 }
 
 // TestWriteTrendsMarkersLayoutPage renders the Trends page with twelve edits on
-// consecutive days into trends-markers.html in CLOCHE_MARKERS_LAYOUT_DIR.
+// consecutive days into trends-markers.html, and the sample page into
+// trends-sample.html, in CLOCHE_MARKERS_LAYOUT_DIR.
 // trends-markers-layout.test.js runs it.
 func TestWriteTrendsMarkersLayoutPage(t *testing.T) {
 	out := os.Getenv(markersLayoutEnv)
@@ -45,6 +46,10 @@ func TestWriteTrendsMarkersLayoutPage(t *testing.T) {
 	WithTrendsProvider(fakeTrends{crowdedTrends(12)})(h)
 	body := getTrends(t, h, "/trends")
 	require.NoError(t, os.WriteFile(filepath.Join(out, "trends-markers.html"), []byte(body), 0o644))
+
+	// The sample page a daemon with no run history shows.
+	sample, _ := setupHandler(t)
+	require.NoError(t, os.WriteFile(filepath.Join(out, "trends-sample.html"), []byte(getTrends(t, sample, "/trends")), 0o644))
 }
 
 func TestLayoutMarkers_BadgesNeverOverlap(t *testing.T) {
