@@ -188,3 +188,46 @@ func TestLoadLogsFallbacks(t *testing.T) {
 		t.Fatalf("log wrong: %s", out)
 	}
 }
+
+func TestLoadRejectsOutOfRangeValues(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		key, val string
+		get      func(sweeper.Settings) int
+		want     int
+		bad      bool
+	}{
+		{"cleanup.keep_failed_days", "3650", func(s sweeper.Settings) int { return s.KeepFailedDays }, 3650, false},
+		{"cleanup.keep_failed_days", "3651", func(s sweeper.Settings) int { return s.KeepFailedDays }, 7, true},
+		{"cleanup.keep_failed_days", "9999999999", func(s sweeper.Settings) int { return s.KeepFailedDays }, 7, true},
+		{"cleanup.disk_threshold_percent", "100", func(s sweeper.Settings) int { return s.DiskThresholdPercent }, 100, false},
+		{"cleanup.disk_threshold_percent", "101", func(s sweeper.Settings) int { return s.DiskThresholdPercent }, 90, true},
+		{"cleanup.disk_threshold_percent", "-5", func(s sweeper.Settings) int { return s.DiskThresholdPercent }, 90, true},
+		{"cleanup.full_disk_age_hours", "87600", func(s sweeper.Settings) int { return s.FullDiskAgeHours }, 87600, false},
+		{"cleanup.full_disk_age_hours", "87601", func(s sweeper.Settings) int { return s.FullDiskAgeHours }, 4, true},
+	}
+	for _, c := range cases {
+		st, err := sqlite.NewStore(filepath.Join(t.TempDir(), "c.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetSetting(ctx, c.key, c.val); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		s, err := sweeper.Load(ctx, st)
+		log.SetOutput(prev)
+		st.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.get(s); got != c.want {
+			t.Errorf("%s=%s: got %d, want %d", c.key, c.val, got, c.want)
+		}
+		if logged := strings.Contains(buf.String(), c.key); logged != c.bad {
+			t.Errorf("%s=%s: logged=%v, want %v (%q)", c.key, c.val, logged, c.bad, buf.String())
+		}
+	}
+}

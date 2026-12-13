@@ -21,15 +21,22 @@ type Settings struct {
 // Defaults are the settings of a daemon whose owner never changed them.
 var Defaults = Settings{KeepFailedDays: 7, DiskThresholdPercent: 90, FullDiskAgeHours: 4}
 
+// Bounds of the values the System page saves; Load applies the same ones to stored values.
+const (
+	maxKeepDays  = 3650
+	maxDiskPct   = 100
+	maxFullHours = 87600
+)
+
 // Validate says what is wrong with s, or returns nil.
 func (s Settings) Validate() error {
-	if s.KeepFailedDays < 1 || s.KeepFailedDays > 3650 {
+	if s.KeepFailedDays < 1 || s.KeepFailedDays > maxKeepDays {
 		return fmt.Errorf("keep failed containers for must be a whole number of days from 1 to 3650")
 	}
-	if s.DiskThresholdPercent < 1 || s.DiskThresholdPercent > 100 {
+	if s.DiskThresholdPercent < 1 || s.DiskThresholdPercent > maxDiskPct {
 		return fmt.Errorf("disk fullness threshold must be a whole number of percent from 1 to 100")
 	}
-	if s.FullDiskAgeHours < 1 || s.FullDiskAgeHours > 87600 {
+	if s.FullDiskAgeHours < 1 || s.FullDiskAgeHours > maxFullHours {
 		return fmt.Errorf("full-disk container age must be a whole number of hours from 1 to 87600")
 	}
 	return nil
@@ -47,24 +54,33 @@ const (
 	keyFullHours = "cleanup.full_disk_age_hours"
 )
 
-// Load reads the settings; one never saved has its default, and so does one unreadable
-// as a positive number (that fallback is logged).
+// Load reads the settings; one never saved has its default, and so does one that is
+// not a whole number or is outside the range Validate allows (that fallback is logged).
 func Load(ctx context.Context, st SettingsStore) (Settings, error) {
 	s := Defaults
-	for key, dst := range map[string]*int{keyKeepDays: &s.KeepFailedDays, keyDiskPct: &s.DiskThresholdPercent, keyFullHours: &s.FullDiskAgeHours} {
-		v, ok, err := st.GetSetting(ctx, key)
+	for _, f := range []struct {
+		key, label string
+		dst        *int
+		min, max   int
+	}{
+		{keyKeepDays, "keep days", &s.KeepFailedDays, 1, maxKeepDays},
+		{keyDiskPct, "disk threshold", &s.DiskThresholdPercent, 1, maxDiskPct},
+		{keyFullHours, "full-disk age", &s.FullDiskAgeHours, 1, maxFullHours},
+	} {
+		v, ok, err := st.GetSetting(ctx, f.key)
 		if err != nil {
-			return Defaults, fmt.Errorf("reading setting %s: %w", key, err)
+			return Defaults, fmt.Errorf("reading setting %s: %w", f.key, err)
 		}
 		if !ok {
 			continue
 		}
 		n, convErr := strconv.Atoi(v)
-		if convErr != nil || n <= 0 {
-			log.Printf("sweeper: stored setting %s = %q is not a positive whole number; using the default %d", key, v, *dst)
+		if convErr != nil || n < f.min || n > f.max {
+			log.Printf("sweeper: the %s setting was out of range (stored %s = %q, allowed whole numbers %d to %d) and the default %d was used",
+				f.label, f.key, v, f.min, f.max, *f.dst)
 			continue
 		}
-		*dst = n
+		*f.dst = n
 	}
 	return s, nil
 }

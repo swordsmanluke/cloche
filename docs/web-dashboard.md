@@ -400,7 +400,8 @@ what is wrong with what was typed.
 The sweeper never touches running containers, containers of runs that have not finished
 (including parked runs), or containers Cloche did not create (those not recorded in a run).
 Settings are read at the start of every sweep, so a change applies to the next sweep with no
-daemon restart. A stored value that is not a positive whole number is replaced by the
+daemon restart. A stored value that is not a whole number, or is outside the range the page saves (keep days
+1 to 3650, disk threshold 1 to 100 percent, full-disk age 1 to 87600 hours), is replaced by the
 default for that sweep, and the log names the setting. A container whose runs have no start
 or completion time has no known age, so the sweeper skips it and logs that. When it clears a
 kept container's flag, it re-reads each run first, so a change made to the run since the
