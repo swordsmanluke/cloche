@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,4 +289,108 @@ func TestSweepOrphanedEgress(t *testing.T) {
 	assert.NotContains(t, calls, "rm -f cloche-locked-live-egress")
 	assert.NotContains(t, calls, "network rm cloche-locked-live")
 	assert.NotContains(t, calls, "network rm bridge")
+}
+
+// A project holding a dangling symlink passes the lock-down: symlinks are
+// locked as links (chown -h, never chmod) and the agent starts, while every
+// regular file and directory is made root-owned and non-writable. find and
+// chmod are real; chown (GNU-like: it fails on a dangling link without -h),
+// mkdir, touch and gosu are stubs.
+func TestLockedWrapperCmd_DanglingSymlinkPassesLockdown(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "workspace")
+	bin, logs := filepath.Join(tmp, "bin"), filepath.Join(tmp, "logs")
+	for _, d := range []string{bin, logs, filepath.Join(root, ".cloche", "runs"), filepath.Join(root, "data", "audio")} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte("hello\n"), 0o644))
+	link := filepath.Join(root, "data", "audio", "x.wav")
+	require.NoError(t, os.Symlink("/nonexistent/x.wav", link))
+	realChmod, err := exec.LookPath("chmod")
+	require.NoError(t, err)
+	realFind, err := exec.LookPath("find")
+	require.NoError(t, err)
+	// The mode pass removes u-w from directories; restore it so cleanup works.
+	t.Cleanup(func() { _ = exec.Command(realChmod, "-R", "u+w", root).Run() })
+
+	logArgs := func(name string) string {
+		return `{ for a in "$@"; do printf '%s\n' "$a"; done; echo ---; } >> ` + filepath.Join(logs, name)
+	}
+	for name, body := range map[string]string{
+		"chown": logArgs("chown") + `
+noderef=0
+for a in "$@"; do [ "$a" = -h ] && noderef=1; done
+if [ $noderef = 0 ]; then
+  for a in "$@"; do
+    if [ -L "$a" ] && [ ! -e "$a" ]; then echo "chown: cannot dereference '$a'" >&2; exit 1; fi
+  done
+fi
+exit 0`,
+		"chmod": logArgs("chmod") + "\nexec " + realChmod + ` "$@"`,
+		"find":  "exec " + realFind + ` "$@"`,
+		"mkdir": "exit 0",
+		"touch": "exit 0",
+		"gosu":  "echo called >> " + filepath.Join(logs, "gosu"),
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
+	}
+	script := lockedWrapperCmd([]string{"cloche-agent"})
+	script = strings.ReplaceAll(script, "/home/agent/.claude", filepath.Join(tmp, "no-claude"))
+	script = strings.ReplaceAll(script, "/workspace", root)
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.FileExists(t, filepath.Join(logs, "gosu"), "the agent command must start")
+
+	calls := func(name string) [][]string {
+		data, err := os.ReadFile(filepath.Join(logs, name))
+		require.NoError(t, err)
+		var all [][]string
+		for _, c := range strings.Split(strings.TrimSuffix(string(data), "---\n"), "---\n") {
+			all = append(all, strings.Split(strings.TrimSuffix(c, "\n"), "\n"))
+		}
+		return all
+	}
+	// The link is chowned itself (-h); no permission change touches a symlink.
+	linkChowned := false
+	for _, call := range calls("chown") {
+		if slices.Contains(call, link) {
+			assert.Contains(t, call, "-h", "symlink must be chowned without following it")
+			linkChowned = true
+		}
+	}
+	assert.True(t, linkChowned, "the symlink was never chowned")
+	for _, call := range calls("chmod") {
+		for _, a := range call {
+			if fi, err := os.Lstat(a); err == nil {
+				assert.Zero(t, fi.Mode()&os.ModeSymlink, "chmod was handed the symlink %s", a)
+			}
+		}
+	}
+	// Every regular file and directory (but the pruned runs dir) is chowned to
+	// root:root and made non-writable.
+	rootOwned := map[string]bool{}
+	for _, call := range calls("chown") {
+		if slices.Contains(call, "root:root") {
+			for _, a := range call {
+				rootOwned[a] = true
+			}
+		}
+	}
+	runs := filepath.Join(root, ".cloche", "runs")
+	require.NoError(t, filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == runs {
+			return filepath.SkipDir
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		assert.True(t, rootOwned[p], "%s was not chowned to root:root", p)
+		assert.Zero(t, fi.Mode().Perm()&0o222, "%s is still writable (%v)", p, fi.Mode().Perm())
+		return nil
+	}))
 }

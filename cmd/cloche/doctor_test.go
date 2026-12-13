@@ -718,3 +718,24 @@ func TestCheckModules_ignoresModulesNothingLoads(t *testing.T) {
 		t.Fatalf("want one failure naming the missing binary, got %+v", got)
 	}
 }
+
+// A leftover .clocheignore is reported as a warning (never a failure); with no
+// file the check reports nothing.
+func TestCheckLeftoverIgnore(t *testing.T) {
+	dir := t.TempDir()
+	dr := &doctorRunner{projectDir: dir}
+	if _, ok := dr.checkLeftoverIgnore(); ok {
+		t.Error("no .clocheignore: the check must report nothing")
+	}
+	os.WriteFile(filepath.Join(dir, ".clocheignore"), []byte("secrets/\n"), 0644)
+	r, ok := dr.checkLeftoverIgnore()
+	if !ok {
+		t.Fatal("a leftover .clocheignore must be reported")
+	}
+	if r.status != checkWarning {
+		t.Errorf("status = %v, want checkWarning", r.status)
+	}
+	if !strings.Contains(r.detail, ".clocheignore is no longer read; delete it") {
+		t.Errorf("detail = %q", r.detail)
+	}
+}

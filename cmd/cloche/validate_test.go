@@ -117,6 +117,11 @@ func TestValidateProject_LeftoverIntentIsIgnored(t *testing.T) {
 	if errs := validateProject(dir, ""); len(errs) != 0 {
 		t.Errorf("expected no validation errors, got: %v", errs)
 	}
+	for _, w := range validateProjectWarnings(dir, "") {
+		if strings.Contains(strings.ToLower(w), "intent") {
+			t.Errorf("unexpected intent warning: %s", w)
+		}
+	}
 }
 
 func TestValidateProject_InvalidWorkflowSyntax(t *testing.T) {
@@ -923,5 +928,33 @@ func TestSplitRepoList(t *testing.T) {
 	got := splitRepoList(" pickup, ,anarkana,")
 	if len(got) != 2 || got[0] != "pickup" || got[1] != "anarkana" {
 		t.Errorf("got %v", got)
+	}
+}
+
+// A leftover .clocheignore draws a warning, never an error; a project without
+// one gets none.
+func TestValidateProject_LeftoverClocheignoreWarns(t *testing.T) {
+	const want = ".clocheignore is no longer read; delete it"
+	for _, tc := range []struct {
+		name    string
+		file    bool
+		wantMsg bool
+	}{
+		{"leftover file", true, true},
+		{"no file", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupValidProject(t)
+			if tc.file {
+				os.WriteFile(filepath.Join(dir, ".clocheignore"), []byte("secrets/\n"), 0644)
+			}
+			if errs := validateProject(dir, ""); len(errs) != 0 {
+				t.Errorf("a leftover .clocheignore must not fail validation, got: %v", errs)
+			}
+			got := strings.Join(validateProjectWarnings(dir, ""), "\n")
+			if strings.Contains(got, want) != tc.wantMsg {
+				t.Errorf("warnings = %q, want %q present = %v", got, want, tc.wantMsg)
+			}
+		})
 	}
 }

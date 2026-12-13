@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -637,4 +638,43 @@ func TestSystemPage_RetainedScanRunsInTheBackground(t *testing.T) {
 			}
 		})
 	}
+}
+
+// cleanupInputs reads the three cleanup settings out of the System page.
+func cleanupInputs(t *testing.T, page string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, name := range []string{"keep_days", "disk_percent", "full_disk_hours"} {
+		m := regexp.MustCompile(`<input[^>]*name="` + name + `"[^>]*value="(\d+)"`).FindStringSubmatch(page)
+		require.NotNil(t, m, "the System page has no %s setting", name)
+		got[name] = m[1]
+	}
+	return got
+}
+
+func TestSystemCleanupSettings_DefaultsThenSavedAndShownAfterReload(t *testing.T) {
+	d := systemDaemon(t)
+	h, err := web.NewHandler(d.Store, d.Store, web.WithCleanupSettings(d.Store))
+	require.NoError(t, err)
+	t.Cleanup(h.Close)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	page := func() map[string]string {
+		resp, err := http.Get(srv.URL + "/system")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		b, _ := io.ReadAll(resp.Body)
+		return cleanupInputs(t, string(b))
+	}
+
+	assert.Equal(t, map[string]string{"keep_days": "7", "disk_percent": "90", "full_disk_hours": "4"}, page())
+
+	// The redirect back to the System page is followed.
+	resp, err := http.PostForm(srv.URL+"/system/cleanup", url.Values{"keep_days": {"3"}, "disk_percent": {"80"}, "full_disk_hours": {"2"}})
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	assert.Equal(t, map[string]string{"keep_days": "3", "disk_percent": "80", "full_disk_hours": "2"}, page())
 }

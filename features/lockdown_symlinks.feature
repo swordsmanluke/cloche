@@ -9,42 +9,6 @@ Feature: Locked-container lock-down tolerates symlinks in the project (ruling CL
   # L1: the lock-down command, run against a temp project with stubbed
   # chown/gosu (real find/chmod), no Docker.
 
-  @L1
-  Scenario: A project with a dangling symlink passes lock-down and the agent starts
-    Given a locked project containing a regular file
-    And the locked project contains a dangling symlink "data/audio/x.wav"
-    When the locked-container lock-down runs
-    Then the lock-down succeeds
-    And the agent command is started
-
-  @L1
-  Scenario: Lock-down changes the owner of a symlink without following it
-    Given a locked project containing a regular file
-    And the locked project contains a dangling symlink "data/audio/x.wav"
-    When the locked-container lock-down runs
-    Then the ownership change is applied to the symlink "data/audio/x.wav" itself
-    And no permission change is applied to any symlink
-
-  @L1
-  Scenario: Regular files and directories are still locked down
-    Given a locked project containing a regular file
-    And the locked project contains a dangling symlink "data/audio/x.wav"
-    When the locked-container lock-down runs
-    Then every regular file and directory in the project is made root-owned
-    And every regular file and directory in the project is made non-writable
-
-  @L1
-  Scenario: A failing lock-down step still refuses to start the agent
-    Given a locked project containing a regular file
-    And a lock-down step fails for a reason other than a symlink
-    When the locked-container lock-down runs
-    Then the lock-down exits with status 97
-    And the agent command is not started
-
-  # L2: a real locked container (skipped when Docker or the cloche-agent
-  # image is missing).
-
-  @L2
   Scenario: The agent user cannot write project files or replace the symlink
     Given Docker and the agent image are available
     And a locked project with a regular file, a dangling symlink in a nested data folder and a symlink pointing outside the workspace
