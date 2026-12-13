@@ -3315,6 +3315,10 @@ func (s *ClocheServer) GetStatus(ctx context.Context, req *pb.GetStatusRequest) 
 		IsHost:       run.IsHost,
 	}
 
+	if run.State == domain.RunStateFailed && run.TaskID != "" {
+		resp.FailedStep, resp.FailedRunId = s.failedStepForTask(ctx, run)
+	}
+
 	// Check container liveness
 	if run.ContainerID != "" && s.container != nil {
 		if cs, err := s.container.Inspect(ctx, run.ContainerID); err == nil {
@@ -6007,6 +6011,22 @@ func (s *ClocheServer) loadAttemptSteps(ctx context.Context, runs []*domain.Run,
 		}
 	}
 	return loaded
+}
+
+// failedStepForTask finds where the task's latest failed attempt failed, the
+// same way the repeat-failure signal does: the deepest failed child run's
+// step, else the host run's own. Empty strings when none was recorded.
+func (s *ClocheServer) failedStepForTask(ctx context.Context, run *domain.Run) (step, runID string) {
+	runs, err := s.store.ListRunsFiltered(ctx, domain.RunListFilter{TaskID: run.TaskID})
+	if err != nil {
+		// Best effort: the client falls back to the resolved run's own steps.
+		return "", ""
+	}
+	streak := attention.TaskFailureStreak(runs, run.TaskID)
+	if streak.Count > 0 && streak.FailedStep == "" && s.loadAttemptSteps(ctx, runs, streak.LatestRunID) {
+		streak = attention.TaskFailureStreak(runs, run.TaskID)
+	}
+	return streak.FailedStep, streak.FailedRunID
 }
 
 // failureOutputLines is how much of a failing step's output is attached to a

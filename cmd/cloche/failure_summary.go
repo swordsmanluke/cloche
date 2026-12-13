@@ -30,8 +30,13 @@ func cmdFailureSummary(ctx context.Context, client pb.ClocheServiceClient, args 
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	step := lastFailedStep(st.StepExecutions)
-	fmt.Print(formatFailureSummary(taskID, st, step, stepOutputTail(client, st.RunId, step)))
+	// The daemon resolves the deepest failed child run's step; fall back to the
+	// resolved run's own steps for a daemon that does not report one.
+	step, runID := st.FailedStep, st.FailedRunId
+	if step == "" {
+		step, runID = lastFailedStep(st.StepExecutions), st.RunId
+	}
+	fmt.Print(formatFailureSummary(taskID, st, step, stepOutputTail(client, runID, step)))
 }
 
 func lastFailedStep(execs []*pb.StepExecutionStatus) string {

@@ -287,7 +287,12 @@ type GetStatusResponse struct {
 	// Populated when state == "waiting": number of times the poll script has been invoked.
 	PollCount int32 `protobuf:"varint,14,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
 	// Populated when state == "parked": why the run is parked (e.g. "budget").
-	ParkedTitle   string `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	ParkedTitle string `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	// For a failed task: the step that failed deepest in the latest attempt (a
+	// child run's step if one failed, else the host run's), and the run that
+	// recorded it. Empty when no failing step was recorded.
+	FailedStep    string `protobuf:"bytes,19,opt,name=failed_step,json=failedStep,proto3" json:"failed_step,omitempty"`
+	FailedRunId   string `protobuf:"bytes,20,opt,name=failed_run_id,json=failedRunId,proto3" json:"failed_run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -423,6 +428,20 @@ func (x *GetStatusResponse) GetPollCount() int32 {
 func (x *GetStatusResponse) GetParkedTitle() string {
 	if x != nil {
 		return x.ParkedTitle
+	}
+	return ""
+}
+
+func (x *GetStatusResponse) GetFailedStep() string {
+	if x != nil {
+		return x.FailedStep
+	}
+	return ""
+}
+
+func (x *GetStatusResponse) GetFailedRunId() string {
+	if x != nil {
+		return x.FailedRunId
 	}
 	return ""
 }
@@ -5897,7 +5916,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x0ebudget_warning\x18\x04 \x01(\tR\rbudgetWarning\"9\n" +
 	"\x10GetStatusRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\xfd\x04\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\"\xc2\x05\n" +
 	"\x11GetStatusResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
 	"\rworkflow_name\x18\x02 \x01(\tR\fworkflowName\x12\x14\n" +
@@ -5916,7 +5935,10 @@ const file_cloche_proto_rawDesc = "" +
 	"lastPollAt\x12\x1d\n" +
 	"\n" +
 	"poll_count\x18\x0e \x01(\x05R\tpollCount\x12!\n" +
-	"\fparked_title\x18\x12 \x01(\tR\vparkedTitleJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11J\x04\b\x11\x10\x12R\x14pending_help_addressR\x12pending_help_titleR\x15parked_thread_address\"\x8d\x02\n" +
+	"\fparked_title\x18\x12 \x01(\tR\vparkedTitle\x12\x1f\n" +
+	"\vfailed_step\x18\x13 \x01(\tR\n" +
+	"failedStep\x12\"\n" +
+	"\rfailed_run_id\x18\x14 \x01(\tR\vfailedRunIdJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11J\x04\b\x11\x10\x12R\x14pending_help_addressR\x12pending_help_titleR\x15parked_thread_address\"\x8d\x02\n" +
 	"\x13StepExecutionStatus\x12\x1b\n" +
 	"\tstep_name\x18\x01 \x01(\tR\bstepName\x12\x16\n" +
 	"\x06result\x18\x02 \x01(\tR\x06result\x12\x1d\n" +

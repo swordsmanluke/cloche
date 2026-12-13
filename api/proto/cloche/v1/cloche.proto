@@ -157,6 +157,11 @@ message GetStatusResponse {
   reserved "pending_help_address", "pending_help_title", "parked_thread_address";
   // Populated when state == "parked": why the run is parked (e.g. "budget").
   string parked_title = 18;
+  // For a failed task: the step that failed deepest in the latest attempt (a
+  // child run's step if one failed, else the host run's), and the run that
+  // recorded it. Empty when no failing step was recorded.
+  string failed_step = 19;
+  string failed_run_id = 20;
 }
 
 message StepExecutionStatus {
