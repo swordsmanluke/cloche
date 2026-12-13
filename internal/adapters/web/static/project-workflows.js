@@ -163,6 +163,13 @@
             node.classList.toggle('pw-selected', on);
             node.setAttribute('aria-pressed', String(on));
         });
+        // A workflow step's back cards live in their own group before the
+        // edges, outside .dag-node, so they follow the node's state here.
+        Array.prototype.forEach.call(graph.querySelectorAll('.dag-stack'), function (stack) {
+            var name = stack.getAttribute('data-stack');
+            stack.classList.toggle('pw-selected', name === selected);
+            stack.classList.toggle('dag-stack-hover', name === hovered);
+        });
     }
 
     function fact(list, term, value, cls) {
