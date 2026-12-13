@@ -392,7 +392,11 @@ what is wrong with what was typed.
 The sweeper never touches running containers, containers of runs that have not finished
 (including parked runs), or containers Cloche did not create (those not recorded in a run).
 Settings are read at the start of every sweep, so a change applies to the next sweep with no
-daemon restart. The daemon log gets one line per deleted container, naming it and the reason
+daemon restart. A stored value that is not a positive whole number is replaced by the
+default for that sweep, and the log names the setting. A container whose runs have no start
+or completion time has no known age, so the sweeper skips it and logs that. When it clears a
+kept container's flag, it re-reads each run first, so a change made to the run since the
+sweep started is not overwritten. The daemon log gets one line per deleted container, naming it and the reason
 (the keep setting, or the disk being full), and one summary line per sweep.
 
 ---

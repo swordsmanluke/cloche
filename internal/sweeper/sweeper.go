@@ -116,6 +116,10 @@ func (s *Sweeper) Sweep(ctx context.Context) ([]string, error) {
 
 	var deleted []string
 	for _, c := range order {
+		if c.ended.IsZero() {
+			log.Printf("sweeper: skipping container %s of run %s: its runs have no start or completion time, so its age is unknown", c.id, c.runs[0].ID)
+			continue
+		}
 		age := now.Sub(c.ended)
 		var reason string
 		switch {
@@ -161,8 +165,23 @@ func (s *Sweeper) delete(ctx context.Context, c *candidate) error {
 
 func (s *Sweeper) unkeep(ctx context.Context, c *candidate) error {
 	for _, r := range c.runs {
-		r.ContainerKept = false
-		if err := s.Runs.UpdateRun(ctx, r); err != nil {
+		// Re-read the run: the copy from the start of the sweep may be stale,
+		// and writing it back would overwrite changes made since.
+		var fresh *domain.Run
+		var err error
+		if r.AttemptID != "" {
+			fresh, err = s.Runs.GetRunByAttempt(ctx, r.AttemptID, r.ID)
+		} else {
+			fresh, err = s.Runs.GetRun(ctx, r.ID)
+		}
+		if err != nil {
+			return fmt.Errorf("reading run %s: %w", r.ID, err)
+		}
+		if !fresh.ContainerKept {
+			continue
+		}
+		fresh.ContainerKept = false
+		if err := s.Runs.UpdateRun(ctx, fresh); err != nil {
 			return fmt.Errorf("updating run %s: %w", r.ID, err)
 		}
 	}

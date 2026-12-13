@@ -1,8 +1,12 @@
 package sweeper_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,5 +64,127 @@ func TestSettingsValidate(t *testing.T) {
 	}
 	if err := sweeper.Defaults.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	var b bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&b)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return &b
+}
+
+func edgeEnv(t *testing.T) (*sqlite.Store, *systemtest.Docker, time.Time) {
+	st, err := sqlite.NewStore(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st, systemtest.NewDocker(), time.Now()
+}
+
+func seedOld(t *testing.T, st *sqlite.Store, d *systemtest.Docker, id, run string, ended time.Time) {
+	t.Helper()
+	d.Add(id, 1)
+	if err := systemtest.SeedRun(context.Background(), st, systemtest.Run{ID: run, ProjectDir: "/p", Container: id, State: domain.RunStateFailed, Kept: true, Ended: ended}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSweepZeroTimestampsSkipped(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	logs := captureLog(t)
+	seedOld(t, st, d, "c1", "r1", now)
+	r, _ := st.GetRun(ctx, "r1")
+	r.StartedAt, r.CompletedAt = time.Time{}, time.Time{}
+	if err := st.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return 99 }, Now: func() time.Time { return now }}
+	got, err := s.Sweep(ctx)
+	if err != nil || len(got) != 0 || !d.Exists("c1") {
+		t.Fatalf("deleted %v (err %v), exists %v", got, err, d.Exists("c1"))
+	}
+	if !strings.Contains(logs.String(), "no start or completion time") {
+		t.Fatalf("skip not logged: %s", logs)
+	}
+}
+
+func TestSweepContainerErrors(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	logs := captureLog(t)
+	old := now.Add(-30 * 24 * time.Hour)
+	seedOld(t, st, d, "bad-inspect", "r1", old)
+	seedOld(t, st, d, "bad-remove", "r2", old)
+	seedOld(t, st, d, "good", "r3", old)
+	d.InspectErr["bad-inspect"] = errors.New("inspect boom")
+	d.RemoveErr["bad-remove"] = errors.New("remove boom")
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return -1 }, Now: func() time.Time { return now }}
+	got, err := s.Sweep(ctx)
+	if err != nil || len(got) != 1 || got[0] != "good" {
+		t.Fatalf("deleted %v (err %v), want only good", got, err)
+	}
+	for _, want := range []string{"inspect boom", "remove boom"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log lacks %q", want)
+		}
+	}
+	for _, id := range []string{"r1", "r2"} {
+		if r, _ := st.GetRun(ctx, id); !r.ContainerKept {
+			t.Errorf("run %s lost its kept flag", id)
+		}
+	}
+	if r, _ := st.GetRun(ctx, "r3"); r.ContainerKept {
+		t.Error("deleted container's run is still kept")
+	}
+}
+
+func TestSweepNotFoundAndSharedContainer(t *testing.T) {
+	ctx := context.Background()
+	st, d, now := edgeEnv(t)
+	old := now.Add(-30 * 24 * time.Hour)
+	seedOld(t, st, d, "gone", "g1", old)
+	d.Remove(ctx, "gone") // Docker no longer has it
+	seedOld(t, st, d, "shared", "s1", old)
+	if err := systemtest.SeedRun(ctx, st, systemtest.Run{ID: "s2", ProjectDir: "/p", Container: "shared", State: domain.RunStateFailed, Kept: true, Ended: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	s := &sweeper.Sweeper{Runs: st, Settings: st, Containers: d, DiskPercent: func() int { return -1 }, Now: func() time.Time { return now }}
+	got, err := s.Sweep(ctx)
+	if err != nil || len(got) != 1 || got[0] != "gone" {
+		t.Fatalf("deleted %v (err %v), want only gone", got, err)
+	}
+	if r, _ := st.GetRun(ctx, "g1"); r.ContainerKept {
+		t.Error("not-found container's kept flag not cleared")
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if r, _ := st.GetRun(ctx, id); !r.ContainerKept {
+			t.Errorf("run %s of the shared container was modified", id)
+		}
+	}
+}
+
+func TestLoadLogsFallbacks(t *testing.T) {
+	ctx := context.Background()
+	st, _, _ := edgeEnv(t)
+	logs := captureLog(t)
+	st.SetSetting(ctx, "cleanup.keep_failed_days", "x")
+	st.SetSetting(ctx, "cleanup.full_disk_age_hours", "-3")
+	st.SetSetting(ctx, "cleanup.disk_threshold_percent", "80")
+	got, err := sweeper.Load(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sweeper.Defaults
+	want.DiskThresholdPercent = 80
+	if got != want {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "keep_failed_days") || !strings.Contains(out, "full_disk_age_hours") || strings.Contains(out, "disk_threshold_percent") {
+		t.Fatalf("log wrong: %s", out)
 	}
 }

@@ -7,6 +7,7 @@ package sweeper
 import (
 	"context"
 	"fmt"
+	"log"
 	"strconv"
 )
 
@@ -46,8 +47,8 @@ const (
 	keyFullHours = "cleanup.full_disk_age_hours"
 )
 
-// Load reads the settings; one never saved (or unreadable as a number) has its
-// default.
+// Load reads the settings; one never saved has its default, and so does one unreadable
+// as a positive number (that fallback is logged).
 func Load(ctx context.Context, st SettingsStore) (Settings, error) {
 	s := Defaults
 	for key, dst := range map[string]*int{keyKeepDays: &s.KeepFailedDays, keyDiskPct: &s.DiskThresholdPercent, keyFullHours: &s.FullDiskAgeHours} {
@@ -55,9 +56,15 @@ func Load(ctx context.Context, st SettingsStore) (Settings, error) {
 		if err != nil {
 			return Defaults, fmt.Errorf("reading setting %s: %w", key, err)
 		}
-		if n, convErr := strconv.Atoi(v); ok && convErr == nil && n > 0 {
-			*dst = n
+		if !ok {
+			continue
 		}
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n <= 0 {
+			log.Printf("sweeper: stored setting %s = %q is not a positive whole number; using the default %d", key, v, *dst)
+			continue
+		}
+		*dst = n
 	}
 	return s, nil
 }
