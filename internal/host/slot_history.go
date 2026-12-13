@@ -56,12 +56,17 @@ func (l *Loop) slotGranted(since time.Time) {
 	l.onSlotWait(l.MaxConcurrent(), wait)
 }
 
-// SlotCounts returns the busy slots and the number of tasks and resuming runs
-// waiting for one.
-func (l *Loop) SlotCounts(ctx context.Context) (busy, queued int, err error) {
+// SlotCounts returns the busy slots, the number of tasks and resuming runs
+// waiting for one, and the runs parked at a poll step. A run at a poll step is
+// in state waiting and holds no slot, so polls is not part of busy.
+func (l *Loop) SlotCounts(ctx context.Context) (busy, queued, polls int, err error) {
 	busy, err = l.store.CountActiveRunsByProject(ctx, l.config.ProjectDir, true)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
+	}
+	polls, err = l.store.CountWaitingRunsByProject(ctx, l.config.ProjectDir, true)
+	if err != nil {
+		return 0, 0, 0, err
 	}
 	l.dedupMu.Lock()
 	queued = len(l.slotWaiting)
@@ -69,5 +74,5 @@ func (l *Loop) SlotCounts(ctx context.Context) (busy, queued int, err error) {
 	if l.pollCoord != nil {
 		queued += l.pollCoord.PendingResumeCount(l.config.ProjectDir)
 	}
-	return busy, queued, nil
+	return busy, queued, polls, nil
 }

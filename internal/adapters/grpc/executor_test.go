@@ -760,6 +760,9 @@ func (f *fakeRunStore) ListRecentRunsByProject(_ context.Context, _ string, _ in
 func (f *fakeRunStore) CountActiveRunsByProject(_ context.Context, _ string, _ bool) (int, error) {
 	return 0, nil
 }
+func (f *fakeRunStore) CountWaitingRunsByProject(_ context.Context, _ string, _ bool) (int, error) {
+	return 0, nil
+}
 func (f *fakeRunStore) ListRunsFiltered(_ context.Context, _ domain.RunListFilter) ([]*domain.Run, error) {
 	return nil, nil
 }

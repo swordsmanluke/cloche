@@ -44,6 +44,11 @@ type RunStore interface {
 	// for a project. hostOnly restricts the count to host-orchestration
 	// runs (used by the occupancy summary's no-loop-registered fallback).
 	CountActiveRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error)
+	// CountWaitingRunsByProject returns the number of runs of a project
+	// parked at a poll step (state waiting). They hold no concurrency slot,
+	// so CountActiveRunsByProject does not count them. hostOnly restricts the
+	// count to host-orchestration runs.
+	CountWaitingRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error)
 	ListRunsFiltered(ctx context.Context, filter domain.RunListFilter) ([]*domain.Run, error)
 	// ListDoneRunsByProject returns top-level, terminal-state (succeeded/
 	// failed/cancelled) runs for projectDir with a non-zero CompletedAt,

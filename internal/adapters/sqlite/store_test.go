@@ -484,6 +484,19 @@ func TestCountActiveRunsByProject(t *testing.T) {
 	makeRun("r3", "/home/user/project-a", domain.RunStateSucceeded, false)
 	makeRun("r4", "/home/user/project-a", domain.RunStateFailed, true)
 	makeRun("r5", "/home/user/project-b", domain.RunStateRunning, false)
+	makeRun("r6", "/home/user/project-a", domain.RunStateWaiting, true)
+	makeRun("r7", "/home/user/project-a", domain.RunStateWaiting, false)
+
+	// A run waiting at a poll step holds no slot: it is counted apart.
+	waiting, err := store.CountWaitingRunsByProject(ctx, "/home/user/project-a", false)
+	require.NoError(t, err)
+	assert.Equal(t, 2, waiting)
+	waiting, err = store.CountWaitingRunsByProject(ctx, "/home/user/project-a", true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, waiting)
+	waiting, err = store.CountWaitingRunsByProject(ctx, "/home/user/project-b", false)
+	require.NoError(t, err)
+	assert.Equal(t, 0, waiting)
 
 	count, err := store.CountActiveRunsByProject(ctx, "/home/user/project-a", false)
 	require.NoError(t, err)

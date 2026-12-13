@@ -1,0 +1,87 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main" data-measure="{{.Measure}}" data-state="{{.State}}">
+        <nav class="crumb" aria-label="Breadcrumb"><a class="lnk" href="{{.TrendsHref}}">Trends</a> / {{.Heading}}</nav>
+        <div class="page-head"><h1>{{.Heading}}</h1></div>
+
+        {{if eq .State "unknown"}}
+        <p class="trends-empty">{{.Message}} <a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a></p>
+        {{else}}
+        <div class="trends-pickers">
+            {{range .Pickers}}
+            <form class="picker" method="get" action="{{$.Action}}" role="group" aria-label="{{.Label}}">
+                <span class="picker-label">{{.Label}}</span>
+                {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+                {{$name := .Name}}
+                {{range .Options}}<button type="submit" class="btn"{{if .Value}} name="{{$name}}" value="{{.Value}}"{{end}} aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">{{.Label}}</button>{{end}}
+            </form>
+            {{end}}
+        </div>
+        {{if .PeriodLabel}}<p class="trends-period">{{.PeriodLabel}}</p>{{end}}
+
+        {{if or (eq .State "empty") (eq .State "error")}}
+        <p class="trends-empty" role="{{if eq .State "error"}}alert{{else}}status{{end}}">{{.Message}} <a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a></p>
+        {{else}}
+        {{if eq .Measure "capacity"}}
+            {{range .Panels}}{{template "detail-chart-panel" .}}{{end}}
+            <section class="panel detail-panel" data-panel="by-project" aria-labelledby="by-project-h">
+                <h2 id="by-project-h" class="detail-h">By project</h2>
+                <table class="detail-table">
+                    <thead><tr><th scope="col">Project</th><th scope="col" class="n">Slots busy</th><th scope="col" class="n">At limit</th><th scope="col" class="n">Waiting at poll (avg / peak)</th><th scope="col" class="n">Median wait</th></tr></thead>
+                    <tbody>
+                    {{range .Rows}}<tr data-project="{{.Name}}"><th scope="row">{{.Name}}</th><td class="n">{{.Slots}}</td><td class="n">{{.AtLimit}}</td><td class="n">{{.Polls}}</td><td class="n">{{.Wait}}</td></tr>
+                    {{end}}
+                    </tbody>
+                </table>
+            </section>
+        {{else}}
+            <section class="panel detail-panel" data-panel="now" aria-labelledby="now-h">
+                <h2 id="now-h" class="detail-h">Now</h2>
+                <p class="detail-value mono">{{.Now}}</p>
+                <p class="detail-note" data-note="change">{{.NowNote}}</p>
+                {{range .Panels}}{{template "detail-chart" .Chart}}{{end}}
+            </section>
+            {{if .AvgPeak}}<section class="panel detail-panel" data-panel="avg-peak"><p class="detail-note">{{.AvgPeak}}</p></section>{{end}}
+            {{if .ShowBreakdown}}
+            <section class="panel detail-panel" data-panel="by-use" aria-labelledby="by-use-h">
+                <h2 id="by-use-h" class="detail-h">Now, by use <span class="detail-sub">as on System</span></h2>
+                {{if .BreakdownError}}<p class="sys-error">{{.BreakdownError}}</p>{{else}}
+                <table class="detail-table">
+                    <thead><tr><th scope="col">Used by</th><th scope="col" class="n">Size</th></tr></thead>
+                    <tbody>{{range .Breakdown}}<tr><th scope="row">{{.Label}}</th><td class="n">{{.Size}}</td></tr>
+                    {{end}}</tbody>
+                </table>{{end}}
+                <a class="lnk detail-go" href="{{.RetainedHref}}">Review retained containers on System &rarr;</a>
+            </section>
+            {{end}}
+        {{end}}
+        {{end}}
+        {{end}}
+    </main>
+</div>
+{{end}}
+
+{{define "detail-chart-panel"}}
+<section class="panel detail-panel" data-panel="{{.Key}}" aria-labelledby="{{.Key}}-h">
+    <h2 id="{{.Key}}-h" class="detail-h">{{.Title}}{{if .Sub}} <span class="detail-sub">{{.Sub}}</span>{{end}}</h2>
+    {{template "detail-chart" .Chart}}
+    {{if .Note}}<p class="detail-note" data-note="{{.Key}}">{{.Note}}</p>{{end}}
+</section>
+{{end}}
+
+{{define "detail-chart"}}
+<svg class="trends-svg detail-svg" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" role="img" tabindex="0" aria-label="{{.Label}}">
+    {{range .YTicks}}
+    <line class="grid" x1="{{$.PlotL}}" x2="{{$.PlotR}}" y1="{{.GY}}" y2="{{.GY}}"/>
+    <text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>
+    {{end}}
+    {{range .XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+    {{if .Threshold}}<line class="threshold" x1="{{.PlotL}}" x2="{{.PlotR}}" y1="{{.Threshold.Y}}" y2="{{.Threshold.Y}}" stroke-dasharray="2 3"/>{{end}}
+    {{range .Lines}}{{if .Points}}<polyline class="line line-{{.Class}}" data-series="{{.Name}}" points="{{.Points}}"{{if .Dash}} stroke-dasharray="{{.Dash}}"{{end}}/>{{end}}{{end}}
+</svg>
+<ul class="chart-legend" aria-label="Legend">
+    {{range .Legend}}<li data-legend="{{.Text}}"><svg class="legend-swatch swatch-{{.Class}}" width="24" height="8" viewBox="0 0 24 8" aria-hidden="true"><line x1="0" x2="24" y1="4" y2="4"{{if .Dash}} stroke-dasharray="{{.Dash}}"{{end}}/></svg> {{.Text}}</li>
+    {{end}}
+</ul>
+{{end}}

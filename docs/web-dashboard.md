@@ -51,7 +51,8 @@ Work cards' series are the daily pass rate, median duration, attempts per passed
 per passed task. A card is one link, named "See breakdown of <label>", to `/trends/{measure}`
 (`pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load`).
 The link carries the Project, Workflow and period choices; Host cards carry only the period.
-The detail pages arrive with later tasks, so the links answer 404 until then. Each chart is an
+The Engine capacity and Host pages exist (see Trends detail pages below); the Work pages arrive
+with a later task, so their links answer 404 until then. Each chart is an
 image with a text alternative that states the value and change, such as "Disk 91% used, above
 the alert threshold".
 
@@ -67,6 +68,37 @@ does not scroll sideways from 375px to 1440px.
 
 The Changes table, Step performance and Tokens by agent are no longer on the overview; the
 pass-rate-by-day graph below the cards stays.
+
+### Trends detail pages: Engine capacity and Host
+
+`/trends/capacity`, `/trends/disk`, `/trends/cpu`, `/trends/memory` and `/trends/load` read the
+history samples (see below) for the period (`?days=7|30|90`). Engine capacity also takes
+`?project=`; the Host pages have only the period. An unknown measure, and the Work measures until
+their pages exist, answer 404 "No such measure" with **Back to Trends**. With no samples a page
+says since when history has been collected; if the history cannot be read it says "Could not
+load this measure" with **Try again**.
+
+**Engine capacity** has four panels:
+
+- **Slots busy and polls**: slots busy (solid), runs waiting at a poll step (a separate dashed
+  line) and the slot limit (dotted). The note gives the poll line's average, peak and change
+  against the period before. A run at a poll step is in state `waiting` and holds no slot, so the
+  poll line is on top of slots busy and is not counted in it. A rising poll line shows tasks
+  backing up on pollers.
+- **Queue depth** (daily peak) and **Wait for a slot** (daily median, with the `wait_alert`
+  threshold dotted).
+- **By project**: slots busy, how often the project was at its limit, **Waiting at poll
+  (avg / peak)** and median wait. The Project picker narrows the table to one project.
+
+**Disk, CPU, Memory and Load** each show a chart with the alert threshold dotted (Load's default is
+the CPU core count), a "Now" value with how it compares with the threshold and with the first day
+of the period, and the daily average and peak. Disk samples the host could not read are left out.
+Disk adds **Now, by use** (Docker images, retained containers, run logs, `cloche.db`, as on System)
+with a link to Retained containers on System.
+
+Each chart is an image with a text alternative stating its value and change; the poll line is
+described in the capacity chart's. Lines differ in dash as well as colour, and the legend names
+each one.
 
 ### Trends pass-rate graph
 

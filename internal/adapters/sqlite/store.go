@@ -756,7 +756,21 @@ func splitRepositories(s string) []string {
 // web.Handler.countVisibleActiveRuns for that). hostOnly, when true,
 // restricts the count to host-orchestration runs.
 func (s *Store) CountActiveRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error) {
-	query := `SELECT COUNT(*) FROM runs WHERE project_dir = ? AND state IN ('pending', 'running')`
+	return s.countRunsByProject(ctx, projectDir, hostOnly, "'pending', 'running'")
+}
+
+// CountWaitingRunsByProject returns the number of runs of a project waiting at
+// a poll step. Such a run holds no slot, so it is not in
+// CountActiveRunsByProject. hostOnly restricts the count to host-orchestration
+// runs.
+func (s *Store) CountWaitingRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error) {
+	return s.countRunsByProject(ctx, projectDir, hostOnly, "'waiting'")
+}
+
+// countRunsByProject counts a project's runs in the given states (a SQL list
+// of constants, never user input).
+func (s *Store) countRunsByProject(ctx context.Context, projectDir string, hostOnly bool, states string) (int, error) {
+	query := `SELECT COUNT(*) FROM runs WHERE project_dir = ? AND state IN (` + states + `)`
 	if hostOnly {
 		query += ` AND is_host = 1`
 	}
