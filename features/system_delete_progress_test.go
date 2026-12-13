@@ -291,7 +291,6 @@ func initSystemDeleteProgressScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no spinner is left on the page$`, w.noSpinner)
 	ctx.Step(`^the container is no longer listed$`, w.gone)
 	ctx.Step(`^the page shows the error "([^"]*)"$`, w.showsError)
-	ctx.Step(`^the spinner is gone$`, w.noSpinner)
 	ctx.Step(`^the Delete button of that row is enabled again$`, w.enabledAgain)
 	ctx.Step(`^the container is still listed$`, w.stillListed)
 	ctx.Step(`^no delete request is sent$`, w.noRequest)

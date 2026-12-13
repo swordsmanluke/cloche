@@ -29,7 +29,7 @@ Feature: System page shows progress while deleting a retained container
     Given the System page lists a retained container
     When the user confirms deleting that container and the delete fails with "docker: removal in progress"
     Then the page shows the error "docker: removal in progress"
-    And the spinner is gone
+    And no spinner is left on the page
     And the Delete button of that row is enabled again
     And the container is still listed
 

@@ -53,7 +53,7 @@ func newEngineWorld(t *testing.T) *engineWorld {
 	require.NoError(t, err)
 	t.Cleanup(func() { store.Close() })
 	return &engineWorld{t: t, store: store, occ: map[string]LoopOccupancy{}, loops: map[string]bool{},
-		attn: fakeAttention{}, probe: &fakeHostProbe{}, alert: 90, now: time.Now()}
+		attn: fakeAttention{}, probe: &fakeHostProbe{}, alert: 90, now: noonToday()}
 }
 
 func (w *engineWorld) project(dir string, running bool, slots, busy, queued, warnings int) {
@@ -95,7 +95,10 @@ func (w *engineWorld) status(project string) EngineStatus {
 		WithEngineStatusConfig(EngineStatusConfig{DataDir: "/data", DiskAlertPercent: w.alert}))
 	require.NoError(w.t, err)
 	w.handler = h
-	return liveEngineStatus{h: h, now: func() time.Time { return w.now }}.EngineStatus(context.Background(), project)
+	// Serve pages from the same pinned clock, not the wall clock.
+	live := liveEngineStatus{h: h, now: func() time.Time { return w.now }}
+	h.engineStatus = live
+	return live.EngineStatus(context.Background(), project)
 }
 
 func (w *engineWorld) page(target string) (map[string]renderedWidget, string) {
@@ -124,7 +127,6 @@ func statusStrip(t *testing.T, h *Handler, target string) (map[string]renderedWi
 
 func TestEngineStatus_SeededState(t *testing.T) {
 	w := newEngineWorld(t)
-	w.now = noonToday() // fixtures reach 30 minutes back; keep them inside "today"
 	w.project("/work/cloche", true, 3, 2, 1, 2)
 	w.project("/work/weave", false, 2, 0, 0, 1)
 	w.disk = 40
@@ -292,7 +294,7 @@ func TestBuildStrip_UnknownDiskIsNotZeroPercent(t *testing.T) {
 	t.Fatal("no disk widget")
 }
 
-// noonToday pins the fake clock to midday so "N minutes ago" fixtures never
+// noonToday is the only wall-clock read in this file. It pins the fake clock to midday so "N minutes ago" fixtures never
 // cross midnight and fall out of "today".
 func noonToday() time.Time {
 	n := time.Now()
