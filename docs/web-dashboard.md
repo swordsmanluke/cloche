@@ -384,8 +384,16 @@ stopped containers. It has three settings, saved with **Save cleanup settings**
 
 The sweeper runs when the daemon starts and then once a day (the daily sweep). Each sweep
 applies two rules: failed containers older than the keep days go, and, if the disk is fuller
-than the threshold, so does every stopped container older than the full-disk age. Age is
-counted from the end of the container's last run. Values must be whole numbers (days 1 or
+than the threshold, so does every stopped container older than the full-disk age.
+
+The disk measured is the one holding Docker's data (Docker's root directory, from
+`docker info`); when Docker cannot report it, the disk holding the daemon database is used.
+Between daily sweeps the sweeper checks the disk fullness every 15 minutes (a cheap check,
+so a disk that fills mid-day is cleaned up within a quarter hour) and, while the disk is
+fuller than the threshold, applies the full-disk rule. The failed-container rule still runs
+daily, with the daily sweep.
+
+Age is counted from the end of the container's last run. Values must be whole numbers (days 1 or
 more, percent 1 to 100, hours 1 or more); invalid input saves nothing and the panel shows
 what is wrong with what was typed.
 

@@ -388,8 +388,12 @@ func (d *docWorld) describes() error {
 	return nil
 }
 
+// sweepShared is the sweep world of the scenario being run; the disk-watch
+// scenarios reuse its stand-in daemon and its container steps.
+var sweepShared = &sweepWorld{}
+
 func initContainerSweeperScenarios(ctx *godog.ScenarioContext) {
-	w := &sweepWorld{}
+	w := sweepShared
 	d := &docWorld{}
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		w.close()

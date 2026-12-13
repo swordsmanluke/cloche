@@ -304,11 +304,12 @@ func main() {
 	go history.Recorder{Store: store, Engine: srv.EngineSample,
 		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
 
-	// Delete old stopped containers once a day, and when the disk is too full.
+	// Delete old stopped containers once a day, and check Docker's disk every
+	// few minutes, deleting them while it is too full.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
 	defer sweepCancel()
 	go (&sweeper.Sweeper{Runs: store, Settings: store, Containers: runtime,
-		DiskPercent: func() int { return web.DiskPercent(filepath.Dir(dbPath)) }}).Run(sweepCtx)
+		DiskPercent: sweeper.DiskPercentFunc(sweeper.DockerRootDir, filepath.Dir(dbPath), web.DiskPercent)}).Run(sweepCtx)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)

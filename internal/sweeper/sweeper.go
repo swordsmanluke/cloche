@@ -11,8 +11,11 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-// Interval is the time between sweeps.
+// Interval is the time between full (daily) sweeps.
 const Interval = 24 * time.Hour
+
+// DiskCheckInterval is the time between checks of the disk's fullness.
+const DiskCheckInterval = 15 * time.Minute
 
 // Containers is the container runtime as the sweeper needs it.
 type Containers interface {
@@ -42,22 +45,56 @@ func (s *Sweeper) now() time.Time {
 	return time.Now()
 }
 
-// Run sweeps now and then every Interval until ctx ends.
+// Run sweeps now and then every Interval until ctx ends. Between those daily
+// sweeps it checks the disk every DiskCheckInterval and, when the disk is
+// fuller than the threshold, runs the full-disk rule alone (the failed-container
+// rule stays daily).
 func (s *Sweeper) Run(ctx context.Context) {
 	after := s.After
 	if after == nil {
 		after = time.After
 	}
+	var sinceDaily time.Duration // waited since the last daily sweep
 	for {
-		if _, err := s.Sweep(ctx); err != nil {
+		if _, err := s.sweep(ctx, true); err != nil {
 			log.Printf("sweeper: sweep failed: %v", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-after(Interval):
+		sinceDaily = 0
+		for sinceDaily < Interval {
+			wait := DiskCheckInterval
+			if rest := Interval - sinceDaily; rest < wait {
+				wait = rest
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-after(wait):
+			}
+			sinceDaily += wait
+			if sinceDaily < Interval {
+				if err := s.checkDisk(ctx); err != nil {
+					log.Printf("sweeper: disk check failed: %v", err)
+				}
+			}
 		}
 	}
+}
+
+// checkDisk runs the full-disk rule if the disk is fuller than the threshold.
+// A disk that is not full costs one Statfs and a settings read.
+func (s *Sweeper) checkDisk(ctx context.Context) error {
+	if s.DiskPercent == nil {
+		return nil
+	}
+	set, err := Load(ctx, s.Settings)
+	if err != nil {
+		return err
+	}
+	if s.DiskPercent() <= set.DiskThresholdPercent {
+		return nil
+	}
+	_, err = s.sweep(ctx, false)
+	return err
 }
 
 type candidate struct {
@@ -70,7 +107,10 @@ type candidate struct {
 // Sweep deletes what the current settings say is due and returns the ids
 // deleted. A container that cannot be deleted is logged and left for the next
 // sweep.
-func (s *Sweeper) Sweep(ctx context.Context) ([]string, error) {
+func (s *Sweeper) Sweep(ctx context.Context) ([]string, error) { return s.sweep(ctx, true) }
+
+// sweep applies the full-disk rule, and the failed-container rule when failedRule is set.
+func (s *Sweeper) sweep(ctx context.Context, failedRule bool) ([]string, error) {
 	set, err := Load(ctx, s.Settings)
 	if err != nil {
 		return nil, err
@@ -123,7 +163,7 @@ func (s *Sweeper) Sweep(ctx context.Context) ([]string, error) {
 		age := now.Sub(c.ended)
 		var reason string
 		switch {
-		case c.state == domain.RunStateFailed && age > time.Duration(set.KeepFailedDays)*24*time.Hour:
+		case failedRule && c.state == domain.RunStateFailed && age > time.Duration(set.KeepFailedDays)*24*time.Hour:
 			reason = fmt.Sprintf("failed container older than the %d-day keep setting", set.KeepFailedDays)
 		case full && age > time.Duration(set.FullDiskAgeHours)*time.Hour:
 			reason = fmt.Sprintf("disk %d%% full, above the %d%% threshold, and the container is older than %d hours", disk, set.DiskThresholdPercent, set.FullDiskAgeHours)
