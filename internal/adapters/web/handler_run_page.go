@@ -33,6 +33,10 @@ type runPageData struct {
 	Steps         runStepsView
 	AttemptID     string // the attempt whose log the Logs tab reads
 	LogsTab       bool   // ?tab=logs: the Logs tab is the selected one
+	Live          bool   // the attempt is still running: the Logs tab follows its stream
+	EndWord       string // finished attempts: "failed", "succeeded", "cancelled"
+	EndWhere      string // "develop > test" when a step failed
+	EndAt         string // clock time the attempt ended, "15:04:05" UTC
 	RepeatNote    string // set when every attempt failed with the same first error
 }
 
@@ -164,8 +168,17 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 	// same run stop endpoint as the Task page's Stop.
 	switch domain.RunState(sm.state) {
 	case domain.RunStatePending, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStateParked:
-		d.Actions = append([]runAction{{Label: "Stop", Key: "stop", Confirm: stopConfirm,
+		d.Live = true
+		d.Actions = append([]runAction{{Label: "Stop", Key: "stop",
+			Confirm: fmt.Sprintf("%s This stops Attempt %d.", stopConfirm, d.AttemptNum),
 			StopURL: "/api/runs/" + url.PathEscape(run.ID) + "/stop"}}, d.Actions...)
+	default:
+		d.EndWord, d.EndWhere = sm.state, sm.stopped
+		if state := domain.RunState(sm.state); state == domain.RunStateSucceeded || state == domain.RunStateFailed || state == domain.RunStateCancelled {
+			if !run.CompletedAt.IsZero() {
+				d.EndAt = run.CompletedAt.UTC().Format("15:04:05")
+			}
+		}
 	}
 	d.BannerPill, d.BannerCls = outcomePill(domain.RunState(sm.state))
 	d.BannerText = runBannerText(sm, rows, cur)

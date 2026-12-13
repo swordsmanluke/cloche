@@ -284,7 +284,7 @@ func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^the confirmation text is the one the Task page's Stop asks$`, func() error {
 		want := taskConfirm
-		if len(last.Confirms) != 1 || last.Confirms[0] != want {
+		if len(last.Confirms) != 1 || !strings.HasPrefix(last.Confirms[0], want) {
 			return fmt.Errorf("confirmation %q, Task page asks %q", last.Confirms, want)
 		}
 		return nil

@@ -224,8 +224,26 @@ nothing. The same applies to `#step=<step id>` on opening.
 
 **Errors only** hides every line that is not a failed line (containing "fail", "error" or
 "panic", other than system lines). It filters the loaded lines. If none match, the well says "No failed lines";
-turning the toggle off shows the lines again. Following the tail is not part of this view yet: the
-**Follow tail** toggle is a placeholder.
+turning the toggle off shows the lines again.
+
+**Following a running attempt.** The Logs tab of a running attempt opens in follow mode (**Follow
+tail** pressed) and opens `GET /api/attempts/{id}/stream`. New lines are appended after the last
+one, the well stays pinned to the end, and the stream's replay of lines already shown is skipped.
+Scrolling up by hand turns Follow off; lines that arrive meanwhile do not move the viewport and are
+counted in a pill at the bottom of the well ("4 new lines ↓", a polite live region). Clicking the
+pill, or pressing **Follow tail**, jumps to the last line and turns Follow on. A `step_started` line
+adds the step to the sidebar with a "running" pill and the previous step's pill leaves "running"
+(a `step_completed` line sets its result). If the stream drops, a banner "Live updates paused" with a
+**Reconnect** button appears; Reconnect fetches the lines after the last one shown
+(`GET /api/attempts/{id}/logs?from=<index>`), appends them, and opens the stream again. When the
+attempt ends the stream closes, Follow turns off, the page header and outcome banner refresh (the
+Stop button goes) and a last row "Attempt failed at develop > test · 09:20:03" (or "succeeded" /
+"cancelled", without the step when none failed) closes the well.
+
+**Stop.** While an attempt can be stopped the page header offers **Stop**, outside the tabs. It asks
+the Task page's question followed by the attempt it applies to ("Stop the running attempt for this
+task? This stops Attempt 3.") and sends `POST /api/runs/{id}/stop`; cancelling the dialog sends
+nothing.
 
 ### Workflows
 

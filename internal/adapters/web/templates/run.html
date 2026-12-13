@@ -115,7 +115,7 @@
                 </div>
             </div>
             </div>
-            <div role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" class="logs-panel" data-logs data-api="/api/attempts/{{.AttemptID}}/logs"{{if not .LogsTab}} hidden{{end}}>
+            <div role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" class="logs-panel" data-logs data-api="/api/attempts/{{.AttemptID}}/logs" data-stream="/api/attempts/{{.AttemptID}}/stream"{{if .Live}} data-live{{end}}{{with .EndWord}} data-end="{{.}}"{{end}}{{with .EndWhere}} data-end-where="{{.}}"{{end}}{{with .EndAt}} data-end-at="{{.}}"{{end}}{{if not .LogsTab}} hidden{{end}}>
                 <div class="logs-cols">
                     <nav class="logs-side" aria-label="Step history">
                         <div class="logs-side-h">Step history</div>
@@ -136,7 +136,11 @@
                         </div>
                         <div class="logs-note" data-jump-note role="status" hidden></div>
                         <div class="logs-state" data-state hidden></div>
-                        <div class="logs-well" role="log" aria-live="off" aria-label="Attempt log" tabindex="0" data-well></div>
+                        <div class="logs-banner" data-banner role="status" hidden><span>Live updates paused</span> <button type="button" class="btn" data-reconnect>Reconnect</button></div>
+                        <div class="logs-wellwrap">
+                            <div class="logs-well" role="log" aria-live="off" aria-label="Attempt log" tabindex="0" data-well></div>
+                            <button type="button" class="logs-pill" data-newpill aria-live="polite" hidden></button>
+                        </div>
                     </div>
                 </div>
             </div>

@@ -86,8 +86,13 @@
                 if (cur && fresh) { cur.replaceWith(fresh); }
             });
             if (stopStatus) { stopStatus.hidden = true; stopStatus.textContent = ''; }
+            return next;
         });
     }
+
+    // The Logs tab calls this when its attempt ends, to drop Stop and show the
+    // outcome; it gets the fresh page back.
+    window.clochRunRefresh = refreshInPlace;
 
     function stop(btn) {
         if (btn.dataset.confirm && !window.confirm(btn.dataset.confirm)) { return; }

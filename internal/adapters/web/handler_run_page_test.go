@@ -198,7 +198,7 @@ func TestRunPage_StopOnlyWhileTheAttemptIsActive(t *testing.T) {
 		assert.Equal(t, want, strings.Contains(body, `data-action="stop"`), "state %s", state)
 		if want {
 			assert.Contains(t, body, `data-stop-url="/api/runs/r1/stop"`)
-			assert.Contains(t, body, `data-confirm="`+stopConfirm+`"`)
+			assert.Contains(t, body, `data-confirm="`+stopConfirm+` This stops Attempt 1."`)
 		}
 	}
 }

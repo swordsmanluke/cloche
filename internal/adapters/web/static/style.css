@@ -719,6 +719,11 @@ h2 {
 .rd .logs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border-bottom: 1px solid var(--ln); color: var(--mu); font-size: 12px; }
 .rd .logs-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
 .rd .logs-well { max-height: 480px; overflow-y: auto; padding: 6px 0; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+.rd .logs-wellwrap { position: relative; }
+.rd .logs-pill { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); min-height: 32px; padding: 4px 14px; border: 1px solid var(--ac); border-radius: 16px; background: var(--pnl2); color: var(--tx); font: inherit; font-size: 12px; cursor: pointer; }
+.rd .logs-pill[hidden], .rd .logs-banner[hidden] { display: none; }
+.rd .logs-banner { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--ln); background: var(--pnl2); color: var(--warn-fg, var(--tx)); font-size: 13px; }
+.rd .log-end { margin-top: 6px; padding: 4px 8px 4px 11px; border-top: 1px solid var(--ln); color: var(--tx); font-weight: 600; }
 .rd .logs-well[hidden], .rd .logs-state[hidden] { display: none; }
 .rd .logs-state { padding: 16px; }
 .rd .logs-state h3 { margin: 0 0 4px; font-size: 14px; }
