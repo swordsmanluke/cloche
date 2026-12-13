@@ -11,11 +11,13 @@
         // A row with nothing to cancel (no run id, no task id) does nothing.
         if (!url) return;
         btn.disabled = true;
+        btn.setAttribute('data-inflight', '');
         fetch(url, { method: 'POST' }).then(function (res) {
             if (!res.ok) throw new Error('HTTP ' + res.status);
             window.location.reload();
         }).catch(function (err) {
             btn.disabled = false;
+            btn.removeAttribute('data-inflight');
             window.alert('Could not cancel ' + target + ': ' + err.message);
         });
     });
@@ -54,7 +56,7 @@
     function send(btn, payload) {
         var row = rowOf(btn);
         var buttons = row.querySelectorAll('.attn-actions button:not([data-note])');
-        buttons.forEach(function (b) { b.disabled = true; });
+        buttons.forEach(function (b) { b.disabled = true; b.setAttribute('data-inflight', ''); });
         message(row, 'Working…', false);
         var opts = { method: 'POST' };
         if (payload) {
@@ -67,7 +69,7 @@
                 window.location.reload();
             });
         }).catch(function (err) {
-            buttons.forEach(function (b) { b.disabled = false; });
+            buttons.forEach(function (b) { b.disabled = false; b.removeAttribute('data-inflight'); });
             message(row, err.message && err.message !== 'Failed to fetch' ? err.message : 'Could not reach the daemon.', true);
         });
     }

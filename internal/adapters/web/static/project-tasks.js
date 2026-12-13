@@ -54,10 +54,16 @@
     function tickAll() {
         var now = win.Date.now(), secs = {};
         var marks = doc.querySelectorAll('#live-ticks i');
-        for (var m = 0; m < marks.length; m++) secs[marks[m].getAttribute('data-href')] = marks[m];
+        // Rows sharing a link take the marks sharing it in order.
+        for (var m = 0; m < marks.length; m++) {
+            var h = marks[m].getAttribute('data-href');
+            (secs[h] = secs[h] || []).push(marks[m]);
+        }
+        var seen = {};
         var rows = doc.querySelectorAll(RUNNING + ' .status-row:not(.status-head)');
         for (var i = 0; i < rows.length; i++) {
-            var mark = secs[rowHref(rows[i])];
+            var href = rowHref(rows[i]), n = seen[href] = (seen[href] || 0) + 1;
+            var mark = (secs[href] || [])[n - 1];
             if (!mark) continue;
             [['data-in-step', 3], ['data-elapsed', 4]].forEach(function (spec) {
                 var el = rows[i].children[spec[1]], base = Number(mark.getAttribute(spec[0]));
@@ -72,15 +78,21 @@
 
     // ---- in-place morph ----
 
-    // A row is matched by what names it: a running row by its task link, a
-    // queued row by its Cancel target, a Needs attention row by kind and title.
-    // data-key overrides.
+    // A row is matched by what names it: a running row by its task link and
+    // Cancel target (run id), a queued row by its Cancel target, a Needs
+    // attention row by kind and title. data-key overrides. A row with nothing
+    // to name it has no key, and keys that are not unique among their siblings
+    // are dropped by morphChildren: such rows are matched by position.
     function keyOf(node) {
         if (node.nodeType !== 1) return null;
         var k = node.getAttribute('data-key');
         if (k) return k;
         var cl = node.classList, q;
-        if (cl.contains('status-row') && !cl.contains('status-head')) return 'run:' + rowHref(node);
+        if (cl.contains('status-row') && !cl.contains('status-head')) {
+            var href = rowHref(node), c = node.querySelector('[data-cancel-target]');
+            var target = c ? c.getAttribute('data-cancel-target') : '';
+            return href || target ? 'run:' + href + '|' + target : null;
+        }
         if (cl.contains('status-queued') && (q = node.querySelector('[data-cancel-target]'))) return 'queued:' + q.getAttribute('data-cancel-target');
         if (cl.contains('attn-row') && (q = node.querySelector('.attn-title'))) return 'attn:' + node.getAttribute('data-kind') + ':' + q.textContent;
         return null;
@@ -88,12 +100,17 @@
 
     function syncAttrs(o, n) {
         var i, a;
+        // A button the page disabled while its request is in flight
+        // (data-inflight, set by status.js) is not the server's to re-enable.
+        var held = o.hasAttribute('data-inflight');
+        function skip(name) { return held && (name === 'disabled' || name === 'data-inflight'); }
         for (i = o.attributes.length - 1; i >= 0; i--) {
             a = o.attributes[i];
-            if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+            if (!n.hasAttribute(a.name) && !skip(a.name)) o.removeAttribute(a.name);
         }
         for (i = 0; i < n.attributes.length; i++) {
             a = n.attributes[i];
+            if (skip(a.name)) continue;
             if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
         }
     }
@@ -117,18 +134,25 @@
 
     function morphChildren(o, n) {
         var old = Array.prototype.slice.call(o.childNodes), keyed = {}, unkeyed = [], u = 0;
+        var fresh = Array.prototype.slice.call(n.childNodes);
+        // A key seen more than once on either side names nothing: those rows
+        // are matched by position, like rows without a key.
+        var oldCount = {}, newCount = {};
+        function tally(count) { return function (c) { var k = keyOf(c); if (k) count[k] = (count[k] || 0) + 1; }; }
+        old.forEach(tally(oldCount));
+        fresh.forEach(tally(newCount));
+        function uniqueKey(c) { var k = keyOf(c); return k && (oldCount[k] || 0) <= 1 && (newCount[k] || 0) <= 1 ? k : null; }
         old.forEach(function (c) {
-            var k = keyOf(c);
+            var k = uniqueKey(c);
             if (k) keyed[k] = c; else unkeyed.push(c);
         });
-        var fresh = Array.prototype.slice.call(n.childNodes);
         // Rows that are gone leave first, so the rows that stay are not moved
         // (moving a node drops its focus).
         var wanted = {};
-        fresh.forEach(function (nc) { var k = keyOf(nc); if (k) wanted[k] = true; });
+        fresh.forEach(function (nc) { var k = uniqueKey(nc); if (k) wanted[k] = true; });
         Object.keys(keyed).forEach(function (k) { if (!wanted[k]) { o.removeChild(keyed[k]); delete keyed[k]; } });
         fresh.forEach(function (nc, i) {
-            var k = keyOf(nc), match = null;
+            var k = uniqueKey(nc), match = null;
             if (k) { match = keyed[k] || null; delete keyed[k]; }
             else { while (u < unkeyed.length && unkeyed[u].parentNode !== o) u++; match = unkeyed[u++] || null; }
             var ref = o.childNodes[i] || null;
