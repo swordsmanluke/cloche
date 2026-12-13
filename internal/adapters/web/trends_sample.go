@@ -55,6 +55,9 @@ func (s sampleTrends) Trends(_ context.Context, q TrendsQuery) TrendsData {
 			PassRate: math.Round(v*100) / 100,
 		})
 	}
+	d.DurationSeries = sampleSeries(q.Days, 605, 680, 30)
+	d.AttemptsSeries = sampleSeries(q.Days, 1.9, 1.6, 0.1)
+	d.TokensSeries = sampleSeries(q.Days, 97000, 84000, 4000)
 	changes := []TrendsChange{
 		{
 			File: "implement.md", OldRev: "9c2e1f0", NewRev: "e0ad5d4", At: end.AddDate(0, 0, -10),
