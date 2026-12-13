@@ -89,3 +89,18 @@ bind read-answer = saga { env.B = "plain" }
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"A": "block", "B": "block"}, res.Env)
 }
+
+func TestResolveSlot_RootBindToAnotherModuleGivesNoSettings(t *testing.T) {
+	dir := t.TempDir()
+	flow := "workflow ask {\n host {}\n step s {\n run = \"true\"\n results = [success]\n }\n s:success -> done\n}\n"
+	for _, name := range []string{"slack", "saga"} {
+		installModule(t, dir, name, "name = \""+name+"\"\nexports = [\"ask\"]\n", flow, true)
+	}
+	write(t, filepath.Join(dir, ".cloche", module.ProjectFile), "bind ask = saga { env.SAGA_PROJECT = \"cloche\" }\nmodule slack { }\n")
+	reg, err := module.Load(dir)
+	require.NoError(t, err)
+
+	res, err := (&module.Resolver{Registry: reg}).ResolveSlot(nil, "slack::ask")
+	require.NoError(t, err)
+	assert.NotContains(t, res.Env, "SAGA_PROJECT")
+}

@@ -698,3 +698,23 @@ func TestCheckImageGit_RunsTheProbeInTheProjectImage(t *testing.T) {
 		t.Errorf("probed image %q", gotImage)
 	}
 }
+
+// TestCheckModules_ignoresModulesNothingLoads verifies doctor checks an
+// installed module only once a block loads it.
+func TestCheckModules_ignoresModulesNothingLoads(t *testing.T) {
+	dir := t.TempDir()
+	mod := filepath.Join(dir, ".cloche", "modules", "audit")
+	os.MkdirAll(mod, 0755)
+	os.WriteFile(filepath.Join(mod, "module.toml"), []byte("name = \"audit\"\nexports = [\"handle\"]\nrequires = [\"definitely-not-a-binary-xyz\"]\n"), 0644)
+	dr := &doctorRunner{projectDir: dir, timeout: 60 * time.Second}
+
+	if got := dr.checkModules(); len(got) != 0 {
+		t.Fatalf("an unloaded module was checked: %+v", got)
+	}
+
+	os.WriteFile(filepath.Join(dir, ".cloche", "project.cloche"), []byte("module audit { }\n"), 0644)
+	got := dr.checkModules()
+	if len(got) != 1 || got[0].status != checkFail || !strings.Contains(got[0].detail, "definitely-not-a-binary-xyz") {
+		t.Fatalf("want one failure naming the missing binary, got %+v", got)
+	}
+}

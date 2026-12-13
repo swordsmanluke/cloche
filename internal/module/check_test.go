@@ -260,7 +260,80 @@ workflow read-answer { step a { run = "true" results = [success, fail] } a:succe
 		rep := run(t, "bind qa = saga { env.SAGA_TOKEN = \"x\" }\n", nil)
 		assert.Empty(t, rep.Errors)
 		assert.True(t, anyContains(rep.Warnings, "SAGA_TOKEN"), rep.Warnings)
+
+		// A module block that sets it draws the same warning.
+		const tail = "sets SAGA_TOKEN, which module"
+		after := func(rep *module.Report) string {
+			for _, w := range rep.Warnings {
+				if _, rest, ok := strings.Cut(w, tail); ok {
+					return rest
+				}
+			}
+			return ""
+		}
+		fromBlock := run(t, "module saga { env.SAGA_TOKEN = \"x\" }\n", nil)
+		assert.Empty(t, fromBlock.Errors)
+		assert.NotEmpty(t, after(rep))
+		assert.Equal(t, after(rep), after(fromBlock))
 	})
+}
+
+// slackCaller is a host workflow calling "slack::ask".
+const slackCaller = `workflow dev {
+  host { }
+  step s {
+    workflow_name = "slack::ask"
+    results = [success, fail]
+  }
+  s:success -> done
+  s:fail -> abort
+}
+`
+
+func TestCheck_ModuleNotLoaded(t *testing.T) {
+	dir := t.TempDir()
+	installModule(t, dir, "slack", "name = \"slack\"\nexports = [\"ask\"]\n", `workflow ask { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }`, true)
+	proj := parseProject(t, dir, map[string]string{"dev.cloche": slackCaller})
+	rep := module.Check(dir, proj, nil)
+	assert.True(t, anyContains(rep.Errors, `module "slack" is not loaded`), rep.Errors)
+
+	loadByBlock(t, dir, "slack")
+	assert.Empty(t, module.Check(dir, proj, nil).Errors)
+}
+
+func TestCheck_IgnoredModuleIsNotCheckedUntilLoaded(t *testing.T) {
+	dir := t.TempDir()
+	// A missing binary, an unset credential, no README and an export named like a built-in workflow.
+	installModule(t, dir, "audit", "name = \"audit\"\nexports = [\"handle-notification\"]\nrequires = [\"definitely-not-a-binary-xyz\"]\ncredentials = [\"CLOCHE_TEST_CRED_UNSET\"]\n",
+		`workflow handle-notification { step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }`, false)
+
+	builtin := func(name string) (*domain.Workflow, bool) { return nil, name == "handle-notification" }
+	rep := module.Check(dir, nil, builtin)
+	assert.Empty(t, rep.Errors)
+	assert.Empty(t, rep.Warnings)
+
+	loadByBlock(t, dir, "audit")
+	rep = module.Check(dir, nil, builtin)
+	assert.True(t, anyContains(rep.Errors, "missing README"), rep.Errors)
+	assert.True(t, anyContains(rep.Errors, "definitely-not-a-binary-xyz"), rep.Errors)
+	assert.True(t, anyContains(rep.Errors, "built-in workflow"), rep.Errors)
+	assert.True(t, anyContains(rep.Warnings, "CLOCHE_TEST_CRED_UNSET"), rep.Warnings)
+}
+
+func TestCheck_BlockSettingsSatisfyContractEnv(t *testing.T) {
+	dir := t.TempDir()
+	installModule(t, dir, "slack", "name = \"slack\"\nexports = [\"ask\"]\n",
+		`workflow ask { contract { env: MBLK_CHANNEL } step a { run = "true" results = [success, fail] } a:success -> done a:fail -> abort }`, true)
+	proj := parseProject(t, dir, map[string]string{"dev.cloche": slackCaller})
+
+	loadByBlock(t, dir, "slack")
+	rep := module.Check(dir, proj, nil)
+	assert.True(t, anyContains(rep.Warnings, "requires env:MBLK_CHANNEL"), rep.Warnings)
+
+	write(t, filepath.Join(dir, ".cloche", module.ProjectFile), "module slack { env.MBLK_CHANNEL = \"#dev\" }\n")
+	rep = module.Check(dir, proj, nil)
+	assert.Empty(t, rep.Errors)
+	assert.Empty(t, rep.Warnings)
 }
 
 func TestCheck_ModuleReferenceFindings(t *testing.T) {

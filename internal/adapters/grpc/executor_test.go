@@ -2011,6 +2011,37 @@ func TestDaemonExecutor_BindEnvReachesSlotRun(t *testing.T) {
 	assert.Equal(t, "outer", got)
 }
 
+// A "m::w" call receives the env of the module's block in project.cloche, in a
+// host module's step environment and in a container module's step config.
+func TestDaemonExecutor_ModuleBlockEnvReachesModuleCall(t *testing.T) {
+	blocks := []domain.ModuleBlock{{Name: "mod", Env: map[string]string{"X": "block"}}}
+	t.Setenv("X", "daemon")
+
+	t.Run("host module", func(t *testing.T) {
+		de, _, _, outFile := moduleCallFixture(t, nil, `echo "$X" > $OUT`)
+		de.modules.Blocks = blocks
+		step := &domain.Step{Name: "ask", Type: domain.StepTypeWorkflow, Config: map[string]string{"workflow_name": "mod::check"}}
+		res, err := de.Execute(engine.WithWorkflow(context.Background(), buildHostWFForTest("main")), step)
+		require.NoError(t, err)
+		assert.Equal(t, "success", res.Result)
+		got, err := os.ReadFile(outFile)
+		require.NoError(t, err)
+		assert.Equal(t, "block", strings.TrimSpace(string(got)))
+	})
+
+	t.Run("container module", func(t *testing.T) {
+		de, _, _, _ := moduleCallFixture(t, nil, `true`)
+		de.modules.Blocks = blocks
+		resolved, err := de.resolver().ResolveSlot(nil, "mod::check")
+		require.NoError(t, err)
+		resolved.Workflow.Location = domain.LocationContainer
+		ctx := module.WithEnv(context.Background(), resolved.Env)
+
+		_, clone := de.prepareModuleStep(ctx, &domain.Step{Name: "run", Config: map[string]string{}}, resolved.Workflow)
+		assert.Equal(t, "block", clone.Config[module.StepEnvPrefix+"X"])
+	})
+}
+
 func TestDaemonExecutor_BindEnvPrecedence(t *testing.T) {
 	t.Setenv("X", "daemon")
 	// Bind beats the daemon environment.
