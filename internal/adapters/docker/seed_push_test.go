@@ -499,6 +499,7 @@ func TestRuntimeStart_LockedContainerIsSeededBeforeTheLockDown(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, create)
+	assert.Contains(t, create, " --init ", "orphaned step processes need an init to reap them")
 	assert.Less(t, strings.Index(create, workspaceReadyFile), strings.Index(create, "find /workspace"), "the wrapper waits for the marker before it locks /workspace")
 	assert.NotEmpty(t, release, "the lock-down is released after the seed")
 }

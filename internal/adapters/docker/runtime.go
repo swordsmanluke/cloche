@@ -86,6 +86,10 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		"create",
 		"--workdir", "/workspace",
 		"--log-driver", "json-file",
+		// cloche-agent is the container's first process and reaps only its own
+		// children. A step's orphans (a test's `sleep`, a killed shell's
+		// grandchildren) stayed as zombies until the container was removed.
+		"--init",
 	}
 	// Locked containers get their network from the egress sidecar below
 	// (no host-gateway, no public DNS).
