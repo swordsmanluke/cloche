@@ -18,13 +18,17 @@ func init() { registerScenarios(initLogsSSEReplayDedupeScenarios) }
 // timestamp, then 98 more. The page loads the last 100 (index 50 on), so the
 // two identical lines are the window's first two.
 
+// sharedReplayWorld is used by both replay dedupe features, whose identically
+// worded steps are bound once, to the first registration.
+var sharedReplayWorld = &followWorld{}
+
 const (
 	dedupeSame = "repeated output"
 	dedupeDiff = "different output"
 )
 
 func initLogsSSEReplayDedupeScenarios(ctx *godog.ScenarioContext) {
-	f := &followWorld{}
+	f := sharedReplayWorld
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		f.stop()
 		return c, nil

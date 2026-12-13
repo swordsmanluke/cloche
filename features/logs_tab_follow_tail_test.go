@@ -45,7 +45,7 @@ const dom = new JSDOM(fs.readFileSync(htmlPath, 'utf8'), { url: process.env.URL,
 const w = dom.window, d = w.document;
 const H = 20, VIEW = 300;
 const reqs = [], posts = [], confirms = [], sources = [];
-let history = [], answer = false, top = 0, failPage = 0;
+let history = (JSON.parse(process.env.HISTORY || '[]') || []), answer = false, top = 0, failPage = 0;
 w.fetch = (u, o) => {
   const given = new URL(u, 'http://localhost');
   const url = new URL(given.pathname + given.search, base);
@@ -282,9 +282,14 @@ func (f *followWorld) open() error {
 		return err
 	}
 	scripts := filepath.Join(abs, "static/run-page.js") + "," + filepath.Join(abs, "static/run-logs.js")
+	// The real stream replays the whole log from its first line on connect.
+	hist, err := json.Marshal(f.history)
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command("node", "-e", followDriver, htmlPath, scripts)
 	cmd.Env = append(os.Environ(), "NODE_PATH="+filepath.Join(abs, "node_modules"),
-		"BASE="+w.server.URL, "URL=http://localhost"+path)
+		"BASE="+w.server.URL, "URL=http://localhost"+path, "HISTORY="+string(hist))
 	cmd.Stderr = os.Stderr
 	if f.in, err = cmd.StdinPipe(); err != nil {
 		return err

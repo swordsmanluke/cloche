@@ -275,8 +275,10 @@ turning the toggle off shows the lines again.
 
 **Following a running attempt.** The Logs tab of a running attempt opens in follow mode (**Follow
 tail** pressed) and opens `GET /api/attempts/{id}/stream`. New lines are appended after the last
-one, the well stays pinned to the end, and the stream's replay of lines already shown is skipped. A new line identical in type and
-content to a shown line still appears, including when the window starts mid-log.
+one, the well stays pinned to the end, and the stream's replay of lines already shown is skipped. The stream replays the whole log from
+its first line on every connection, so replayed lines are told from new ones by position, not by
+timestamp or content: a new line identical to a shown line still appears, including when the
+window starts mid-log and an earlier line shares the window's first timestamp and content.
 Scrolling up by hand turns Follow off; lines that arrive meanwhile do not move the viewport and are
 counted in a pill at the bottom of the well ("4 new lines ↓", a polite live region). Clicking the
 pill, or pressing **Follow tail**, jumps to the last line and turns Follow on. A `step_started` line

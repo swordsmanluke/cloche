@@ -45,9 +45,6 @@
     var tailKey = '';      // step key of the last loaded line
     var currentStep = '';  // the step lines arriving now belong to
     var newCount = 0;      // lines that arrived while Follow was off
-    var shown = {};        // how many loaded lines carry each signature
-    var replayed = {};     // how many of those this stream connection has replayed
-    var firstMs = NaN;     // time of the first loaded line
     var followBtn = panels.logs.querySelector('[data-follow]');
     var pill = panels.logs.querySelector('[data-newpill]');
     var banner = panels.logs.querySelector('[data-banner]');
@@ -236,18 +233,12 @@
         shownCount = lines.length;
         endIdx = data.start + lines.length;
         tailKey = r.lastKey;
-        shown = {};
-        lines.forEach(count);
-        firstMs = lines.length ? Date.parse(lines[0].timestamp) : NaN;
         currentStep = stepStartList.length ? stepStartList[stepStartList.length - 1].name : '';
         setCount(shownTotal, shownCount);
         updateEdge('');
         applyErrorsOnly();
         well.scrollTop = well.scrollHeight;
     }
-
-    function sig(l) { return (l.type || '') + '\u0000' + (l.content || ''); }
-    function count(l) { shown[sig(l)] = (shown[sig(l)] || 0) + 1; }
 
     // updateEdge keeps the row at the top of the well in step with the paging
     // state: 'loading', 'error', or '' for "Start of log" at line 0 and no row
@@ -309,8 +300,6 @@
             firstDiv.parentNode.removeChild(firstDiv);
         }
         well.insertBefore(r.frag, well.firstChild);
-        lines.forEach(count);
-        if (lines.length) { firstMs = Date.parse(lines[0].timestamp); }
         startIdx = data.start;
         if (lines.length) { firstKey = lineKey(lines[0], data.start); }
         shownCount += lines.length;
@@ -440,26 +429,17 @@
     function connect() {
         closeStream();
         if (ended || !panels.logs.getAttribute('data-stream') || typeof EventSource === 'undefined') { return; }
-        replayed = {};
+        var pos = 0;           // index of the next message in the replayed log
+        var skipTo = endIdx;   // lines before this are already shown
         var src = new EventSource(panels.logs.getAttribute('data-stream'));
         es = src;
         src.onmessage = function (e) {
             if (es !== src) { return; }
             var l;
             try { l = JSON.parse(e.data); } catch (x) { return; }
-            // The stream replays its history on every connection. Lines from
-            // before the loaded window are skipped by their time, lines
-            // already shown by counting them.
-            // Lines sharing the window's first timestamp may be in the window,
-            // so those that match a shown line are counted as replayed.
-            var k = sig(l);
-            var ms = Date.parse(l.timestamp);
-            if (startIdx > 0 && ms <= firstMs) {
-                if (ms === firstMs && (replayed[k] || 0) < (shown[k] || 0)) { replayed[k] = (replayed[k] || 0) + 1; }
-                return;
-            }
-            if ((replayed[k] || 0) < (shown[k] || 0)) { replayed[k] = (replayed[k] || 0) + 1; return; }
-            replayed[k] = (replayed[k] || 0) + 1;
+            // The stream replays the whole log from index 0 on every
+            // connection: messages before skipTo are lines already shown.
+            if (pos++ < skipTo) { return; }
             append([l]);
         };
         src.addEventListener('done', function () { if (es === src) { finish(); } });
@@ -507,7 +487,6 @@
                 if (c) { stepCompleted(c[1], c[2]); }
             }
             if (!l.step_name) { l.step_name = currentStep; }
-            count(l);
         });
         var r = rows(lines, first, tailKey);
         tailKey = r.lastKey || tailKey;
