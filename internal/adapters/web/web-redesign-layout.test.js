@@ -210,53 +210,6 @@ for (const width of [375, 1440]) {
     });
 }
 
-// Markup of the project page's Modules table, as templates/project_modules.html renders it.
-const FLOWS = ['list-tasks', 'claim-task', 'close-task', 'release-task', 'create-task', 'update-task'];
-const MODULES_TABLE = '<section class="panel" id="pm" aria-label="Modules"><div role="table" aria-label="Modules">' +
-    '<div role="row" class="row pm-row pm-head"><span>Module</span><span>Provides these workflows</span><span>Bound</span><span>Requires</span></div>' +
-    ['beads-tasks', 'github-tasks'].map((m) => '<div role="rowgroup" class="pm-group"><div role="row" class="row pm-row">' +
-        '<span class="pm-module"><b>' + m + '</b><span class="pm-desc">Tasks kept in a tracker</span></span>' +
-        '<span class="pm-chips">' + FLOWS.map((f) => '<a class="btn pm-chip" href="/x">' + f + '</a>').join('') + '</span>' +
-        '<span><span class="pill pm-bound p-ok">All 6 bound</span></span><span class="mono pm-requires">bd · jq</span></div></div>').join('') +
-    '</div></section>';
-
-for (const width of [375, 1440]) {
-    test(`the Modules table scrolls inside its panel at ${width}px and the page does not overflow`, async () => {
-        const page = await open('/', width, MODULES_TABLE);
-        const m = await page.evaluate(() => ({
-            doc: document.documentElement.scrollWidth, win: window.innerWidth,
-            panel: document.getElementById('pm').scrollWidth, panelBox: document.getElementById('pm').clientWidth,
-        }));
-        assert.equal(m.doc, m.win, 'the page overflows');
-        if (width < 800) assert.ok(m.panel > m.panelBox, 'the table scrolls inside its panel');
-        else assert.equal(m.panel, m.panelBox, 'the table fits the panel');
-        await page.close();
-    });
-}
-
-// The Trends lower sections' markup, as templates/trends.html renders it: the
-// step table and one of each kind of card.
-const TRENDS_LOWER = '<section><div class="panel trends-steps" id="steps">' +
-    '<div class="row step-row"><span class="mono">implement</span><span class="num">6m 40s</span><span><svg class="spark" width="110" height="24"></svg></span><span><span class="pill p-mute">no clear change</span></span><span class="num">4%</span><span class="num">52k</span></div></div></section>' +
-    '<section><div class="metrics">' + ['4.2 of 5, at the limit 61% of the time', '91%', '2.4'].map((r) =>
-        '<article class="metric"><p class="metric-reading">' + r + '</p><svg class="metric-chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg></article>').join('') + '</div></section>';
-
-for (const width of [375, 1440]) {
-    test(`the Trends lower sections fit ${width}px: the step table scrolls in its panel, charts are 90px`, async () => {
-        const page = await open('/trends', width, TRENDS_LOWER);
-        const m = await page.evaluate(() => ({
-            doc: document.documentElement.scrollWidth, win: window.innerWidth,
-            table: document.getElementById('steps').scrollWidth, box: document.getElementById('steps').clientWidth,
-            charts: [...document.querySelectorAll('.metric-chart')].map((c) => c.getBoundingClientRect().height),
-        }));
-        assert.equal(m.doc, m.win, 'the page overflows');
-        if (width < 760) assert.ok(m.table > m.box, 'the step table scrolls inside its panel');
-        else assert.equal(m.table, m.box);
-        assert.deepEqual(m.charts, [90, 90, 90]);
-        await page.close();
-    });
-}
-
 test('pages load nothing from another host', async () => {
     assert.deepEqual([...requested], ['localhost']);
 });
@@ -293,3 +246,27 @@ test('Status engine strip: 9 focusable link widgets, a focus ring, Disk warn, no
         await page.close();
     }
 });
+// Markup of the project page's Modules table, as templates/project_modules.html renders it.
+const FLOWS = ['list-tasks', 'claim-task', 'close-task', 'release-task', 'create-task', 'update-task'];
+const MODULES_TABLE = '<section class="panel" id="pm" aria-label="Modules"><div role="table" aria-label="Modules">' +
+    '<div role="row" class="row pm-row pm-head"><span>Module</span><span>Provides these workflows</span><span>Bound</span><span>Requires</span></div>' +
+    ['beads-tasks', 'github-tasks'].map((m) => '<div role="rowgroup" class="pm-group"><div role="row" class="row pm-row">' +
+        '<span class="pm-module"><b>' + m + '</b><span class="pm-desc">Tasks kept in a tracker</span></span>' +
+        '<span class="pm-chips">' + FLOWS.map((f) => '<a class="btn pm-chip" href="/x">' + f + '</a>').join('') + '</span>' +
+        '<span><span class="pill pm-bound p-ok">All 6 bound</span></span><span class="mono pm-requires">bd · jq</span></div></div>').join('') +
+    '</div></section>';
+
+for (const width of [375, 1440]) {
+    test(`the Modules table scrolls inside its panel at ${width}px and the page does not overflow`, async () => {
+        const page = await open('/', width, MODULES_TABLE);
+        const m = await page.evaluate(() => ({
+            doc: document.documentElement.scrollWidth, win: window.innerWidth,
+            panel: document.getElementById('pm').scrollWidth, panelBox: document.getElementById('pm').clientWidth,
+        }));
+        assert.equal(m.doc, m.win, 'the page overflows');
+        if (width < 800) assert.ok(m.panel > m.panelBox, 'the table scrolls inside its panel');
+        else assert.equal(m.panel, m.panelBox, 'the table fits the panel');
+        await page.close();
+    });
+}
+

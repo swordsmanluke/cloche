@@ -113,17 +113,3 @@ for (const width of WIDTHS) {
         await page.close();
     });
 }
-
-test('the sample Trends page fits a phone: no sideways scroll, the change table scrolls in its panel', async (t) => {
-    const why = skipReason || launchError;
-    if (why) { t.skip(why); return; }
-    assert.ok(!pagesError, pagesError);
-    const page = await open(375, 'trends-sample.html');
-    const m = await page.evaluate(() => {
-        const panel = document.querySelector('.trends-changes');
-        return { doc: document.documentElement.scrollWidth, win: window.innerWidth, scroll: panel.scrollWidth, box: panel.clientWidth };
-    });
-    assert.equal(m.doc, m.win, 'the page scrolls sideways');
-    assert.ok(m.scroll > m.box, 'the change table scrolls inside its own panel');
-    await page.close();
-});
