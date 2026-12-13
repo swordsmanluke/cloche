@@ -51,7 +51,8 @@ Work cards' series are the daily pass rate, median duration, attempts per passed
 per passed task. A card is one link, named "See breakdown of <label>", to `/trends/{measure}`
 (`pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load`).
 The link carries the Project, Workflow and period choices; Host cards carry only the period.
-The detail pages arrive with later tasks, so the links answer 404 until then. Each chart is an
+The four Work links open the detail pages described below; the Engine and Host links open a page
+that says its measure is not available yet. Each chart is an
 image with a text alternative that states the value and change, such as "Disk 91% used, above
 the alert threshold".
 
@@ -68,6 +69,39 @@ does not scroll sideways from 375px to 1440px.
 
 The Changes table, Step performance and Tokens by agent are no longer on the overview; the
 pass-rate-by-day graph below the cards stays.
+
+### Trends detail pages (Work measures)
+
+`/trends/pass-rate`, `/trends/duration`, `/trends/attempts` and `/trends/tokens` break one
+measure down (mockup `mockups/trends-detail-runtime.html`). The page has a breadcrumb
+(`Trends / <measure>`), the title with the "Sample data" pill when it applies, the Project,
+Workflow and period pickers (they submit to the same page and keep the other choices in the
+query string), and then panels:
+
+- **Now**: the value, its comparison with the period before and a full-width chart. It is built
+  by the same code as the overview card, so the two cannot differ.
+- **By workflow**: one row per workflow and project with the measure's value (pass rate, median
+  duration, attempts per passed task or tokens per passed task), its change against the period
+  before and the number of tasks. A change worse by 10% (or a pass-rate drop of 5 points) is a
+  warning pill, such as "+38% slower".
+- **By step** (the Step performance table, moved here from the overview): pass rate shows the
+  failure rate; duration shows the median, a trend sparkline and the change; attempts shows where
+  retries started, "N of M" (executions of the step that were not the first of their run, out of
+  all its executions); tokens shows the step's tokens.
+- **By agent**, on the tokens page only: tokens per passed task of each agent, with a sparkline.
+
+A workflow name opens that project's Workflows tab on the workflow (`/{project}/workflows?workflow=X`)
+and a step name selects the step there (`&step=Y`); the tab selects a workflow of any kind and
+a step in it from those two parameters, and shows its default view for a name it does not know.
+
+States: with no finished runs in the period the page says "No finished runs in this period"
+with **Show 90 days** (keeping the other choices), and every panel says "No data for this
+filter" while the breadcrumb and pickers stay. If the runs cannot be read the page says "Could
+not load this measure" with **Try again**. Loading is a skeleton chart and three rows
+(`aria-busy`). An unknown `{measure}` answers 404 with "No such measure" and **Back to
+Trends**. Each chart is `role="img"` with a text alternative stating the value and change; tables
+are labelled, scroll inside their panel and have no effect on the page width (375 to 1440px).
+The "Show changes" toggle of the mockup is not drawn yet; it belongs to its own task.
 
 ### Trends pass-rate graph
 
