@@ -4,7 +4,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 func TestMergeCopyMatchesVendored(t *testing.T) {
@@ -60,5 +63,37 @@ func TestVendorMergeIsExecutableAndSkipsExisting(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "README.md")); string(b) != "mine" {
 		t.Fatal("existing file was overwritten")
+	}
+}
+
+// The modules shipped with cloche declare their interface, so binding it is
+// accepted. Missing host binaries (bd, gh, saga) are the only errors allowed.
+func TestShippedModulesDeclareTheirInterface(t *testing.T) {
+	for _, tc := range []struct{ module, iface string }{
+		{"saga", "qa"}, {"beads-tasks", "tasks"}, {"github-tasks", "tasks"}, {"merge", "merge"},
+	} {
+		t.Run(tc.module, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join("..", "..", "..", ".cloche", "modules", tc.module)
+			if err := os.CopyFS(filepath.Join(dir, ".cloche", "modules", tc.module), os.DirFS(src)); err != nil {
+				t.Fatal(err)
+			}
+			project := "module " + tc.module + " { }\nbind " + tc.iface + " = " + tc.module + "\n"
+			if err := os.WriteFile(filepath.Join(dir, ".cloche", module.ProjectFile), []byte(project), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			reg, err := module.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := reg.Modules[tc.module]; m == nil || m.Interface != tc.iface {
+				t.Fatalf("module %s should declare interface %s: %+v", tc.module, tc.iface, m)
+			}
+			for _, e := range module.Check(dir, nil, nil).Errors {
+				if !strings.Contains(e, "required binary") {
+					t.Errorf("unexpected error: %s", e)
+				}
+			}
+		})
 	}
 }

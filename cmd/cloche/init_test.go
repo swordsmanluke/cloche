@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	initdocs "github.com/swordsmanluke/cloche/docs/init"
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 // TestMain stubs the beads CLI hooks so tests never shell out to a real bd.
@@ -562,6 +563,18 @@ func TestCmdInit_UsesMergeModule(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(".cloche", "modules", "merge", f)); err != nil {
 			t.Errorf("merge module file %s not vendored: %v", f, err)
 		}
+	}
+
+	reg, err := module.Load(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := reg.Modules["merge"]; m == nil || m.Interface != "merge" {
+		t.Errorf("vendored merge module should declare interface merge: %+v", m)
+	}
+	os.WriteFile(filepath.Join(".cloche", module.ProjectFile), []byte("module merge { }\nbind merge = merge\n"), 0o644)
+	if rep := module.Check(".", nil, nil); len(rep.Errors) > 0 {
+		t.Errorf("bind merge = merge should be accepted: %v", rep.Errors)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -370,4 +371,60 @@ func TestRunClaimTask_BindEnvVisibleToRun(t *testing.T) {
 	got, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Equal(t, "cloche\n", string(got))
+}
+
+// trackerWF is a host workflow whose one step records that beads-tasks ran it.
+func trackerWF(name, marker, extra string) string {
+	return fmt.Sprintf(`workflow %s {
+  host {}
+  step s {
+    run = "echo beads-tasks >> %s%s"
+    results = [success, fail]
+  }
+  s:success -> done
+  s:fail -> abort
+}
+`, name, marker, extra)
+}
+
+func TestPhases_RunThroughATasksInterfaceBind(t *testing.T) {
+	dir := t.TempDir()
+	markers := t.TempDir()
+	mod := filepath.Join(dir, ".cloche", "modules", "beads-tasks")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"beads-tasks\"\ninterface = \"tasks\"\nexports = [\"list-tasks\", \"claim-task\"]\n")
+	writeFile(t, filepath.Join(mod, "tasks.cloche"),
+		trackerWF("list-tasks", filepath.Join(markers, "list"), `; echo '{\"id\":\"T-1\",\"status\":\"open\",\"title\":\"Ready\"}'`)+
+			trackerWF("claim-task", filepath.Join(markers, "claim"), ""))
+	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), "bind tasks = beads-tasks\n")
+	runner := &Runner{Store: newSQLiteStore(t)}
+
+	tasks, _, err := RunListTasksWorkflow(context.Background(), runner, dir)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "T-1", tasks[0].ID)
+	_, err = RunClaimTask(context.Background(), &Runner{Store: newSQLiteStore(t)}, dir, "T-1", "a1")
+	require.NoError(t, err)
+
+	for _, phase := range []string{"list", "claim"} {
+		got, err := os.ReadFile(filepath.Join(markers, phase))
+		require.NoError(t, err, phase)
+		assert.Equal(t, "beads-tasks\n", string(got), phase)
+	}
+}
+
+func TestPhases_TrackerWithoutInterfaceLineIsAnErrorNotNoTask(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "list")
+	mod := filepath.Join(dir, ".cloche", "modules", "beads-tasks")
+	writeFile(t, filepath.Join(mod, "module.toml"), "name = \"beads-tasks\"\nexports = [\"list-tasks\"]\n")
+	writeFile(t, filepath.Join(mod, "tasks.cloche"), trackerWF("list-tasks", marker, ""))
+	writeFile(t, filepath.Join(dir, ".cloche", "project.cloche"), "bind tasks = beads-tasks\n")
+
+	_, err := ResolvePhase(dir, SlotListTasks)
+	var undeclared *module.UndeclaredInterfaceError
+	require.ErrorAs(t, err, &undeclared)
+
+	_, _, err = RunListTasksWorkflow(context.Background(), &Runner{Store: newSQLiteStore(t)}, dir)
+	assert.ErrorContains(t, err, "cloche module update beads-tasks")
+	assert.NoFileExists(t, marker)
 }
