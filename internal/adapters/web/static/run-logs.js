@@ -450,8 +450,14 @@
             // The stream replays its history on every connection. Lines from
             // before the loaded window are skipped by their time, lines
             // already shown by counting them.
-            if (startIdx > 0 && Date.parse(l.timestamp) <= firstMs) { return; }
+            // Lines sharing the window's first timestamp may be in the window,
+            // so those that match a shown line are counted as replayed.
             var k = sig(l);
+            var ms = Date.parse(l.timestamp);
+            if (startIdx > 0 && ms <= firstMs) {
+                if (ms === firstMs && (replayed[k] || 0) < (shown[k] || 0)) { replayed[k] = (replayed[k] || 0) + 1; }
+                return;
+            }
             if ((replayed[k] || 0) < (shown[k] || 0)) { replayed[k] = (replayed[k] || 0) + 1; return; }
             replayed[k] = (replayed[k] || 0) + 1;
             append([l]);
