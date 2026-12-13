@@ -591,6 +591,7 @@ h2 {
 }
 .rd .rd-recent-colhead { font-size: 12px; font-weight: 500; color: var(--mu); }
 .rd .rd-recent-task { display: flex; flex-direction: column; min-width: 0; }
+.rd .rd-recent-task .task-logs-link { align-self: flex-start; justify-content: flex-start; padding-left: 0; }
 .rd .rd-recent-title { color: var(--tx); overflow-wrap: anywhere; }
 .rd .rd-recent-earlier .rd-recent-title { color: var(--tx2); }
 .rd .rd-recent-sub { color: var(--mu); font-size: 12px; }

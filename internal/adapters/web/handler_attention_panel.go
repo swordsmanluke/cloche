@@ -43,16 +43,17 @@ type attentionAction struct {
 
 // attentionRow is the view model of one row of the panel.
 type attentionRow struct {
-	Kind    string
-	Pill    string // pill text, e.g. "Failed 3 times"
-	PillCls string // p-ok / p-warn / p-bad / p-info / p-mute
-	Title   string
-	Href    string // Task or Run page; empty for items with neither
-	Reason  string
-	TaskID  string // with Project, shown before the reason
-	Project string // project slug
-	Age     string
-	Actions []attentionAction
+	Kind     string
+	Pill     string // pill text, e.g. "Failed 3 times"
+	PillCls  string // p-ok / p-warn / p-bad / p-info / p-mute
+	Title    string
+	Href     string // Task or Run page; empty for items with neither
+	LogsHref string // Logs tab of the task's latest attempt; empty when it has none
+	Reason   string
+	TaskID   string // with Project, shown before the reason
+	Project  string // project slug
+	Age      string
+	Actions  []attentionAction
 	// Repos are the repositories of the item's run, for a project's repo sub-tabs.
 	Repos []string
 
@@ -210,6 +211,7 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 
 	var rows []attentionRow
 	repoCache := map[string][]string{}
+	logs := h.newLogsLinker(ctx)
 	for _, dir := range dirs {
 		if project != "" && slugs[dir] != project {
 			continue
@@ -224,6 +226,7 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 			}
 			row := buildAttentionRow(it, slugs[dir], title, now)
 			row.Repos = h.repositoriesForRun(ctx, it.RunID, repoCache)
+			row.LogsHref = logs.href(slugs[dir], it.TaskID)
 			rows = append(rows, row)
 		}
 	}

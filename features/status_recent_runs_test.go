@@ -115,14 +115,15 @@ type srRequest struct {
 }
 
 type srRow struct {
-	Divider string   `json:"divider"`
-	ID      string   `json:"id"`
-	Outcome string   `json:"outcome"`
-	Earlier bool     `json:"earlier"`
-	Cells   []string `json:"cells"`
-	Href    string   `json:"href"`
-	Pill    string   `json:"pill"`
-	Note    string   `json:"note"`
+	Divider  string   `json:"divider"`
+	ID       string   `json:"id"`
+	Outcome  string   `json:"outcome"`
+	Earlier  bool     `json:"earlier"`
+	Cells    []string `json:"cells"`
+	Href     string   `json:"href"`
+	LogsHref string   `json:"logsHref"`
+	Pill     string   `json:"pill"`
+	Note     string   `json:"note"`
 }
 
 type srState struct {

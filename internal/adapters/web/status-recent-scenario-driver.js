@@ -58,6 +58,7 @@ async function boot(now) {
             : { id: r.dataset.id, outcome: r.dataset.outcome, earlier: !!r.querySelector('.rd-recent-earlier'),
                 cells: [...r.querySelectorAll('[role="cell"]')].map((c) => c.textContent),
                 href: r.querySelector('a.rd-recent-title')?.getAttribute('href') || '',
+                logsHref: r.querySelector('a.task-logs-link')?.getAttribute('href') || '',
                 pill: r.querySelector('.pill').textContent, note: (r.querySelector('.rd-recent-note') || {}).textContent || '' })),
         headers: [...doc.querySelectorAll('[role="columnheader"]')].map((h) => h.textContent),
         allPressed: doc.getElementById('recent-filter-all').getAttribute('aria-pressed'),

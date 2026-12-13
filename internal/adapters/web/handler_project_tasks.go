@@ -108,6 +108,7 @@ func (h *Handler) loadProjectTasks(ctx context.Context, dir, slug string) (proje
 		all = h.statusSnapshot(ctx)
 	}
 	view := buildStatusView(filterStatusSnapshot(all, slug))
+	h.addRunningLogsLinks(ctx, view.Running)
 	t := projectTasks{
 		Scoped:      true,
 		ProjectSlug: slug,

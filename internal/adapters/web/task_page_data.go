@@ -99,6 +99,9 @@ func (h *Handler) buildTaskPage(ctx context.Context, dir, slug, taskID string) (
 			Duration: attemptDuration(tr), Tokens: formatTokens(int(tokens)),
 		})
 	}
+	if n := len(data.Attempts); n > 0 {
+		data.LogsURL = data.Attempts[n-1].RunURL + "?tab=logs"
+	}
 	data.AttemptsEmpty = "No attempts yet. Cloche has not started this task."
 
 	// Facts.

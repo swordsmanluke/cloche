@@ -18,6 +18,7 @@ type taskPageData struct {
 	Facts         []taskFact
 	Description   []string // paragraphs of tracker text
 	Attempts      []taskAttemptRow
+	LogsURL       string // Logs tab of the latest attempt; empty when there is none
 	CompareURL    string // the console's compare view; empty disables the link
 	CompareNote   string // why Compare attempts is disabled
 	AttemptsEmpty string

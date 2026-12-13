@@ -72,6 +72,7 @@ type statusRunRow struct {
 	Tokens                       string
 	Target                       string // names the run in the cancel confirmation
 	StopURL                      string // POST target of Cancel
+	LogsHref                     string // Logs tab of the task's latest attempt; empty when it has none
 	Repos                        []string
 }
 
@@ -239,6 +240,7 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := h.engineStatus.EngineStatus(r.Context(), project)
 
 	view := buildStatusView(snap)
+	h.addRunningLogsLinks(r.Context(), view.Running)
 	view.Groups = groupRunning(view.Running, groupBy)
 	data := struct {
 		statusView

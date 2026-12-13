@@ -20,6 +20,7 @@
         <div class="page-head">
             <h1>{{.TaskTitle}}</h1>
             <div class="task-actions">
+                {{if .LogsURL}}<a class="btn task-logs-link" href="{{.LogsURL}}">Logs</a>{{end}}
                 {{range .Actions}}<button type="button" class="btn" data-action="{{.Key}}"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}{{if .Workflow}} data-workflow="{{.Workflow}}"{{end}}{{if .StopURL}} data-stop-url="{{.StopURL}}"{{end}}{{if .Note}} disabled aria-disabled="true" title="{{.Note}}" data-note="{{.Note}}"{{end}}>{{.Label}}</button>
                 {{end}}
             </div>

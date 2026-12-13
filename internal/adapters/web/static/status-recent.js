@@ -130,6 +130,12 @@
         row.appendChild(cell(doc, 'num', formatDuration(run.durationSec)));
         row.appendChild(cell(doc, 'num', formatTokens(run.tokens)));
         row.appendChild(cell(doc, 'num', formatFinished(run.finishedAt, nowMs)));
+        if (run.logsUrl) {
+            var logs = el(doc, 'a', 'lnk task-logs-link', 'Logs');
+            logs.href = run.logsUrl;
+            logs.setAttribute('aria-label', 'Logs: ' + run.title);
+            task.appendChild(logs);
+        }
         return row;
     }
 

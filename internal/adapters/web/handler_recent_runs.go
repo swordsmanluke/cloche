@@ -35,6 +35,8 @@ type recentRun struct {
 	DurationS   int    `json:"durationSec"`
 	Tokens      int64  `json:"tokens"`
 	FinishedAt  string `json:"finishedAt"`
+	// LogsURL is the Logs tab of the task's latest attempt; empty for a run with no task.
+	LogsURL string `json:"logsUrl,omitempty"`
 }
 
 // recentRunsSince holds the header counts for ?since=.
@@ -154,6 +156,7 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("web: recent runs: %v", err) // rows lose their project links
 	}
+	logs := h.newLogsLinker(ctx)
 	for _, run := range runs {
 		var steps []*domain.StepExecution
 		if h.captures != nil {
@@ -161,6 +164,7 @@ func (h *Handler) handleAPIRecentRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		row := buildRecentRun(run, tasks[run.TaskID], steps)
 		row.ProjectSlug = slugs[run.ProjectDir]
+		row.LogsURL = logs.href(row.ProjectSlug, run.TaskID)
 		resp.Runs = append(resp.Runs, row)
 	}
 	json.NewEncoder(w).Encode(resp)
