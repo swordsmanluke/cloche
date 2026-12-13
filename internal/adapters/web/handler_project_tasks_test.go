@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
@@ -134,4 +138,113 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func TestTasksTab_KeepsItsTasksAndHasNoRetiredConsoleControls(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "k-1", "develop", domain.RunStateSucceeded, "/home/user/myproj")
+	WithStatusRuns(fixedStatusRuns{StatusSnapshot{Running: []StatusRunningRun{
+		{RunID: "r-1", TaskID: "t-1", TaskTitle: "Add the project pages", Project: "myproj", CurrentStep: "code"},
+	}}})(h)
+
+	body := tasksPage(t, h, "/myproj")
+	assert.Contains(t, body, "Add the project pages")
+	assert.Contains(t, body, `href="/myproj/tasks/t-1"`)
+	for _, gone := range []string{"<select", "console-project-tabs", "console-tools", "console-view-overlay", "console-ledger", "intent-drawer",
+		"Requirements", "Containers", "Ledger", "console-instruments", "console-slot-meter", "console-queue", "console-burn"} {
+		assert.NotContains(t, body, gone)
+	}
+}
+
+// Two known projects, each with an attention item, a running task and a
+// finished task: a project's Tasks tab lists only its own.
+func TestTasksTab_ListsOnlyThatProjectsTasks(t *testing.T) {
+	h, store := setupHandler(t)
+	h.taskStore = store
+	items := map[string][]attention.Item{}
+	var running []StatusRunningRun
+	for _, slug := range []string{"alpha", "beta"} {
+		dir := "/home/user/" + slug
+		seedRunWithProject(t, store, slug+"-finished-run", "develop", domain.RunStateSucceeded, dir)
+		items[dir] = []attention.Item{{Kind: attention.KindRepeatFailure, ProjectDir: dir, TaskID: slug + "-failed", RunID: "run-" + slug,
+			Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-22 * time.Minute),
+			Actions: []string{"release", "run-once"}, Key: "repeat-failure:" + slug}}
+		running = append(running, StatusRunningRun{RunID: "run-" + slug + "-r", TaskID: slug + "-running", TaskTitle: "Title of " + slug + "-running",
+			Project: slug, Workflow: "develop", CurrentStep: "code"})
+	}
+	WithStatusRuns(fixedStatusRuns{StatusSnapshot{Running: running}})(h)
+	WithAttentionProvider(&mockAttentionProvider{items: items})(h)
+
+	body := tasksPage(t, h, "/alpha")
+	section := func(re string) string { return regexp.MustCompile(re).FindString(body) }
+	attn, run, recent := section(`(?s)<section aria-labelledby="attn-title">.*?</section>`),
+		section(`(?s)<section aria-labelledby="running-title">.*?</section>`), section(`(?s)<section class="rd-recent".*?</section>`)
+	for name, s := range map[string]string{"Needs attention": attn, "Running": run} {
+		assert.Contains(t, s, "alpha-", name)
+		assert.NotContains(t, s, "beta-", name)
+	}
+	assert.Contains(t, attn, "alpha-failed")
+	assert.Contains(t, run, `href="/alpha/tasks/alpha-running"`)
+	assert.Contains(t, recent, `data-recent-project="alpha"`)
+
+	var recentRuns struct{ Runs []map[string]any }
+	require.NoError(t, json.Unmarshal([]byte(tasksPage(t, h, "/api/recent-runs?limit=50&project=alpha")), &recentRuns))
+	require.NotEmpty(t, recentRuns.Runs)
+	for _, r := range recentRuns.Runs {
+		assert.Equal(t, "alpha", r["projectSlug"])
+	}
+}
+
+func TestTasksTab_RunningSectionCountsRunningAndQueuedTasks(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "c-1", "develop", domain.RunStateSucceeded, "/home/user/alpha")
+	snap := StatusSnapshot{Queued: []StatusQueuedRun{{TaskID: "alpha-queued", Project: "alpha", ProjectSlug: "alpha", Waiting: 3 * time.Minute}}}
+	for _, id := range []string{"alpha-run-1", "alpha-run-2"} {
+		snap.Running = append(snap.Running, StatusRunningRun{RunID: "run-" + id, TaskID: id, TaskTitle: "Title of " + id, Project: "alpha", Workflow: "develop", CurrentStep: "code"})
+	}
+	WithStatusRuns(fixedStatusRuns{snap})(h)
+
+	body := tasksPage(t, h, "/alpha")
+	run := regexp.MustCompile(`(?s)<section aria-labelledby="running-title">.*?</section>`).FindString(body)
+	assert.Equal(t, 2, strings.Count(run, `<div class="row status-row">`))
+	assert.Equal(t, 1, strings.Count(run, `<div class="row status-queued">`))
+	assert.Contains(t, run, "alpha-queued")
+	assert.Contains(t, run, ">3 tasks<")
+	assert.Contains(t, body, `id="pp-count-tasks">3<`)
+}
+
+// Queued rows show the task's title as a link to its Task page, in the same
+// style as a running row's, escaped, with the id, a Cancel button and a count.
+func TestTasksTab_QueuedRows(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "q-1", "develop", domain.RunStateSucceeded, "/home/user/demo")
+	const title = "Handle <b>bold</b> & quotes"
+	queued := func(id, title string) StatusQueuedRun {
+		return StatusQueuedRun{TaskID: id, TaskTitle: title, Project: "demo", ProjectSlug: "demo", Waiting: 3 * time.Minute}
+	}
+	WithStatusRuns(fixedStatusRuns{StatusSnapshot{
+		Running: []StatusRunningRun{{RunID: "run-demo-7", TaskID: "demo-7", TaskTitle: "Fix flaky login test", Project: "demo", Workflow: "develop", CurrentStep: "code"}},
+		Queued:  []StatusQueuedRun{queued("demo-42", "Add retry to the uploader"), queued("demo-43", title)},
+	}})(h)
+
+	body := tasksPage(t, h, "/demo")
+	rows := regexp.MustCompile(`(?s)<div class="row status-queued">.*?</div>`).FindAllString(body, -1)
+	require.Len(t, rows, 2)
+	titleLink := regexp.MustCompile(`<a class="([^"]*status-title[^"]*)" href="([^"]*)">([^<]*)</a>`)
+	running := titleLink.FindStringSubmatch(regexp.MustCompile(`(?s)<div class="row status-row">.*?</div>`).FindString(body))
+	require.NotNil(t, running)
+
+	for i, want := range []struct{ id, title string }{{"demo-42", "Add retry to the uploader"}, {"demo-43", title}} {
+		m := titleLink.FindStringSubmatch(rows[i])
+		require.NotNil(t, m, rows[i])
+		assert.Equal(t, running[1], m[1], "the Running rows' title style")
+		assert.Equal(t, "/demo/tasks/"+want.id, m[2])
+		assert.Equal(t, want.title, html.UnescapeString(m[3]))
+		assert.Contains(t, rows[i], ">"+want.id+"<")
+		assert.Contains(t, rows[i], `data-queued="true"`)
+		assert.Contains(t, rows[i], ">Cancel</button>")
+		assert.Contains(t, rows[i], `data-stop-url="/api/projects/demo/tasks/`+want.id+`/release"`)
+	}
+	assert.NotContains(t, body, "<b>bold</b>")
+	assert.Contains(t, body, `id="pp-count-tasks">3<`)
 }

@@ -249,3 +249,10 @@ test('on the Status page a task run links to the task page and a task-less run h
     assert.equal(doc.querySelector('[data-id="alpha-12"] a.rd-recent-title').getAttribute('href'), '/alpha/tasks/alpha-12');
     assert.equal(doc.querySelector('[data-id="run-2"] a.rd-recent-title'), null);
 });
+
+test('on the Status page a row names its project and links to the project page', async () => {
+    const { doc } = await boot(NOW - MIN, fakeServer([run('alpha-12', 'passed', 5, { project: 'cloche', projectSlug: 'cloche' })], 8));
+    const link = doc.querySelector('[data-id="alpha-12"] a.proj-link');
+    assert.equal(link.textContent, 'cloche');
+    assert.equal(link.getAttribute('href'), '/cloche');
+});

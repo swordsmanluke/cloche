@@ -2,9 +2,11 @@ package web
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/stepinput"
 )
 
@@ -322,5 +325,104 @@ func TestRunStepsLogSidebarFields(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// liveRun seeds a running attempt the way the daemon fills the store and the
+// broadcaster while it runs; e serves pages from the same broadcaster.
+type liveRun struct {
+	e   *runPageEnv
+	bc  *logstream.Broadcaster
+	run *domain.Run
+}
+
+func newLiveRun(t *testing.T) *liveRun {
+	e := newRunPageEnv(t)
+	bc := logstream.NewBroadcaster()
+	e.opts = []HandlerOption{WithLogBroadcaster(bc)}
+	r := domain.NewRun("r-1", "develop")
+	r.ProjectDir, r.TaskID, r.TaskTitle, r.AttemptID = e.dir, "ck-42", "Add retry budget", "att-r-1"
+	r.State, r.StartedAt = domain.RunStateRunning, t0
+	ctx := context.Background()
+	require.NoError(t, e.store.CreateRun(ctx, r))
+	require.NoError(t, e.store.UpdateRun(ctx, r))
+	bc.Start(r.ID)
+	return &liveRun{e: e, bc: bc, run: r}
+}
+
+func (l *liveRun) capture(runID, step string, done bool) {
+	ex := &domain.StepExecution{StepName: step, StartedAt: t0.Add(time.Minute)}
+	if done {
+		ex.Result, ex.CompletedAt = "success", ex.StartedAt.Add(time.Minute)
+	}
+	require.NoError(l.e.t, l.e.store.SaveCapture(context.Background(), runID, ex))
+}
+
+func (l *liveRun) publish(runID, step, typ, line string) {
+	l.bc.Publish(runID, logstream.LogLine{Timestamp: time.Now().Format(time.RFC3339), Type: typ, Content: line, StepName: step, RunID: runID})
+}
+
+// output is the text of the Output pane of the step detail whose row, after
+// the optional parent row, has the given data-step; "" parent is a top-level row.
+func (l *liveRun) output(parent, leaf string) string {
+	_, body := l.e.get(l.e.runURL(l.run.ID))
+	seen := parent == ""
+	for _, m := range regexp.MustCompile(`(?s)<a class="row run-step[^"]*" href="([^"]*)" data-step="([^"]*)"`).FindAllStringSubmatch(body, -1) {
+		if m[2] == parent {
+			seen = true
+		} else if seen && m[2] == leaf {
+			_, body = l.e.get(html.UnescapeString(m[1]))
+			pane := regexp.MustCompile(`(?s)<section class="run-detail-pane[^"]*" data-step="` + regexp.QuoteMeta(leaf) + `"[^>]*>.*?data-pane="output"(.*?)data-pane="log"`).FindStringSubmatch(body)
+			require.NotNil(l.e.t, pane, "no step detail for %s", leaf)
+			return html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(pane[1], " "))
+		}
+	}
+	require.Failf(l.e.t, "no row", "%s/%s", parent, leaf)
+	return ""
+}
+
+// Lines published under a host run and under the workflow run it called show
+// parent-first, however often the page is opened.
+func TestRunPage_LiveOutputUnderHostAndCalledRunIsParentFirst(t *testing.T) {
+	l := newLiveRun(t)
+	l.capture(l.run.ID, "called", false)
+	child := domain.NewRun("r-child", "called")
+	child.ProjectDir, child.TaskID, child.AttemptID = l.run.ProjectDir, l.run.TaskID, l.run.AttemptID
+	child.ParentRunID, child.ParentStepName, child.State, child.StartedAt = l.run.ID, "called", domain.RunStateRunning, l.run.StartedAt
+	require.NoError(t, l.e.store.CreateRun(context.Background(), child))
+	require.NoError(t, l.e.store.UpdateRun(context.Background(), child))
+	l.bc.Start(child.ID)
+	l.capture(child.ID, "test", true)
+	l.publish(l.run.ID, "test", "llm", "from host run")
+	l.publish(child.ID, "test", "llm", "from called run")
+
+	for i := 0; i < 20; i++ {
+		out := l.output("called", "test")
+		hostAt, calledAt := strings.Index(out, "from host run"), strings.Index(out, "from called run")
+		require.True(t, hostAt >= 0 && calledAt > hostAt, "open %d: %s", i+1, strings.Join(strings.Fields(out), " "))
+	}
+}
+
+// Each try of a step that ran twice shows only its own output.
+func TestRunPage_LiveOutputSeparatesTriesOfARetriedStep(t *testing.T) {
+	l := newLiveRun(t)
+	ctx := context.Background()
+	at := time.Date(2026, 11, 19, 9, 1, 0, 0, time.UTC)
+	require.NoError(t, l.e.store.SaveCapture(ctx, l.run.ID, &domain.StepExecution{StepName: "test", StartedAt: at}))
+	require.NoError(t, l.e.store.SaveCapture(ctx, l.run.ID, &domain.StepExecution{StepName: "test", Result: "fail", StartedAt: at, CompletedAt: at.Add(time.Minute)}))
+	l.capture(l.run.ID, "test", false)
+	started := func() { l.publish(l.run.ID, "test", "status", "step_started: test") }
+	started()
+	l.publish(l.run.ID, "test", "llm", "try one output")
+	started()
+	l.publish(l.run.ID, "test", "llm", "try two output")
+
+	for _, tc := range []struct{ id, shows, hides string }{
+		{"test-2", "try two output", "try one output"},
+		{"test-1", "try one output", "try two output"},
+	} {
+		out := l.output("", tc.id)
+		assert.Contains(t, out, tc.shows, tc.id)
+		assert.NotContains(t, out, tc.hides, tc.id)
 	}
 }

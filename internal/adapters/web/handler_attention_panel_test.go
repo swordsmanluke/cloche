@@ -119,6 +119,36 @@ func TestStatusPage_AttentionLinkActionsAreDisabledWithNote(t *testing.T) {
 	assert.Contains(t, row, `data-act="mute" data-url="/api/projects/alpha/attention/mute" data-key="builtin-failures:handle-notification"`)
 }
 
+func TestStatusPage_EachAttentionKindOffersTheActionsThatFitIt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		item    attention.Item
+		pill    string
+		actions []string
+	}{
+		{"system", attention.Item{Kind: attention.KindBudget, Reason: "daily usage cap exceeded"},
+			"System", []string{"Review containers"}},
+		{"failed-repeat", attention.Item{Kind: attention.KindRepeatFailure, TaskID: "alpha-1", RunID: "r1", Reason: "3 consecutive failed attempts, task still open in tracker",
+			Actions: []string{"release", "run-once"}, Key: "repeat-failure:alpha-1"},
+			"Failed 3 times", []string{"Compare attempts", "Run once", "Release claim"}},
+		{"waiting", attention.Item{Kind: attention.KindLongPoll, RunID: "r2", Reason: `poll step "await-answer" waiting 432h0m0s (threshold 1h0m0s)`,
+			Actions: []string{"logs", "cancel"}},
+			"Waiting for you", []string{"Cancel run"}},
+		{"repeat-failure", attention.Item{Kind: attention.KindBuiltinFailures, RunID: "r3", Reason: `8 failed "handle-notification" runs in the last 24h0m0s`,
+			Actions: []string{"retry", "logs", "mute"}, Key: "builtin-failures:handle-notification"},
+			"Repeat failure", []string{"Open latest", "Mute"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.item.ProjectDir, tc.item.Since = "/work/alpha", now().Add(-time.Hour)
+			body := attentionPage(t, map[string][]attention.Item{"/work/alpha": {tc.item}}, "")
+			rows := panelRows(body)
+			require.Len(t, rows, 1)
+			assert.Contains(t, rows[0], ">"+tc.pill+"</span>")
+			assert.Equal(t, tc.actions, actionLabels(rows[0]))
+		})
+	}
+}
+
 func TestStatusPage_AttentionKindsWithoutDesignRowReuseNearestPill(t *testing.T) {
 	body := attentionPage(t, map[string][]attention.Item{
 		"/work/alpha": {

@@ -142,3 +142,30 @@ workflow parent {
 	assert.Equal(t, map[string]string{"one": "15m", "two": "30m", "both": "72h"}, timeouts)
 	assert.Contains(t, parent.Wires, projectWire{From: "two", Result: "success", To: "both", Join: "all"})
 }
+
+func TestProjectWorkflows_NoWorkflowsSaysSoAndWhatToDo(t *testing.T) {
+	data := (&Handler{}).projectWorkflows(context.Background(), t.TempDir(), "empty")
+	assert.Empty(t, data.Workflows)
+	assert.Contains(t, data.Empty, "No workflows were found")
+	assert.Contains(t, data.Empty, "cloche init")
+}
+
+func TestProjectWorkflows_BrokenWorkflowAndMissingPromptAreExplained(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		".cloche/document.cloche": "workflow document {{{\n",
+		".cloche/develop.cloche":  "workflow develop {\n  step implement {\n    prompt  = file(\".cloche/prompts/implement.md\")\n    results = [success]\n  }\n  implement:success -> done\n}\n",
+	})
+	data := (&Handler{}).projectWorkflows(context.Background(), dir, "p")
+	byName := map[string]projectWorkflow{}
+	for _, w := range data.Workflows {
+		byName[w.Name] = w
+	}
+	for _, want := range []string{".cloche/document.cloche could not be read", "cloche validate", "then reload"} {
+		assert.Contains(t, byName["document"].Problem, want)
+	}
+	require.Len(t, byName["develop"].Steps, 1)
+	for _, want := range []string{".cloche/prompts/implement.md is missing", "then reload"} {
+		assert.Contains(t, byName["develop"].Steps[0].Problem, want)
+	}
+}

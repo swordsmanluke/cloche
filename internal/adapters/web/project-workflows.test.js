@@ -249,3 +249,41 @@ test('the graph is drawn top to bottom when its left-to-right drawing is wider t
     w.dispatchEvent(new w.Event('resize'));
     assert.equal(graph.dataset.orientation, 'ltr');
 });
+
+test('the graph names its steps and wires in words as well as colour', () => {
+    const w = boot();
+    const steps = [...w.document.querySelectorAll('#pw-graph [data-node]')].map((e) => e.getAttribute('data-node'));
+    for (const s of ['implement', 'test', 'done', 'abort']) assert.ok(steps.includes(s), s);
+    // Prompt and script steps differ in drawing, and the legend names both.
+    const cls = (n) => node(w, n).querySelector('rect').getAttribute('class');
+    assert.notEqual(cls('implement'), cls('test'));
+    for (const word of ['prompt step', 'script step']) assert.ok(text(w, '.pw-legend').includes(word), word);
+    const label = (from, to) => [...w.document.querySelectorAll('#pw-graph .dag-edge-label')].find((e) => e.dataset.from === from && e.dataset.to === to);
+    assert.equal(label('implement', 'test').textContent, 'success');
+});
+
+test('selecting a step shows what it runs: type, results, timeout, file with revision, numbered source, Trends link', () => {
+    const w = boot();
+    mouse(w, 'click', node(w, 'implement'));
+    assert.equal(text(w, '#pw-details h2'), 'implement');
+    assert.equal(text(w, '#pw-details .pw-type'), 'prompt step');
+    assert.equal(text(w, '.pw-results'), 'success -> test, fail -> abort');
+    assert.equal(text(w, '.pw-timeout'), '90m');
+    assert.match(text(w, '.pw-step-file'), /^\.cloche\/prompts\/implement\.md @ e0ad5d4/);
+    assert.deepEqual([...w.document.querySelectorAll('.pw-code li .pw-ln')].map((e) => e.textContent).slice(0, 3), ['1', '2', '3']);
+    assert.ok([...w.document.querySelectorAll('#pw-details a')].some((a) => a.textContent === 'Results by revision' && a.getAttribute('href').startsWith('/trends')));
+    key(w, 'test', 'Enter');
+    assert.equal(text(w, '#pw-details h2'), 'test');
+    assert.equal(text(w, '#pw-details .pw-type'), 'script step');
+    assert.equal(text(w, '.pw-code .pw-lt'), 'make test');
+});
+
+test('pressing w, i or l on the project page opens no other view', () => {
+    const w = boot();
+    for (const k of ['w', 'i', 'l']) {
+        const ev = new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+        w.document.body.dispatchEvent(ev);
+        assert.equal(ev.defaultPrevented, false, k);
+    }
+    assert.equal([...w.document.querySelectorAll('[class*="overlay"]')].filter((e) => !e.hidden).length, 0);
+});
