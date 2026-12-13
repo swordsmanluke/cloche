@@ -13,7 +13,7 @@ Feature: Workflows tab caches the built view and shows a building state
     Given a project whose workflow view has never been built
     And the user has opened the project's Workflows tab
     When the build finishes
-    Then the spinner is gone
+    Then the "Building workflows..." spinner is gone
     And the tab shows the project's workflows and their graphs
 
   Scenario: Second load with unchanged files reuses the cache
@@ -39,10 +39,10 @@ Feature: Workflows tab caches the built view and shows a building state
   Scenario: A failed build shows an error rather than a stuck spinner
     Given a project whose workflow view build fails
     When the user opens the project's Workflows tab and the build finishes
-    Then the spinner is gone
+    Then the "Building workflows..." spinner is gone
     And the tab names the problem instead of the workflows
 
   Scenario: The dashboard documentation describes the cache and building state
-    When the user reads docs/web-dashboard.md
+    When the user reads the Workflows section of docs/web-dashboard.md
     Then its Workflows section mentions the "Building workflows..." state
     And its Workflows section says the built view is cached by workflow file content

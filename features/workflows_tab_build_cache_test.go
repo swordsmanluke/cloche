@@ -262,7 +262,7 @@ func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 	}
 	ctx.Step(`^the page shows a spinner with the message "Building workflows\.\.\."$`, spinner)
 	ctx.Step(`^the page shows the "Building workflows\.\.\." spinner$`, spinner)
-	ctx.Step(`^the spinner is gone$`, func() error {
+	ctx.Step(`^the "Building workflows\.\.\." spinner is gone$`, func() error {
 		if w.showsSpinner() || strings.Contains(w.body, `class="pw-spinner"`) {
 			return errors.New("the page still shows the spinner")
 		}
@@ -322,7 +322,7 @@ func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^the user reads docs/web\-dashboard\.md$`, func() error {
+	ctx.Step(`^the user reads the Workflows section of docs/web\-dashboard\.md$`, func() error {
 		data, err := os.ReadFile(filepath.Join("..", "docs", "web-dashboard.md"))
 		if err != nil {
 			return err
