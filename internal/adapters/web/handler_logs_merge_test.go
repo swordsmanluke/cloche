@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 )
 
@@ -70,4 +71,49 @@ func TestUnarchivedLiveLines_DoesNotMutateArchive(t *testing.T) {
 	got := unarchivedLiveLines(archived, []logstream.LogLine{ll("a"), ll("b")})
 	assert.Equal(t, []string{"b"}, contents(got))
 	assert.Len(t, archived, 1)
+}
+
+func TestMergeAttemptLive_ChildLineEqualToArchivedHostLineIsKept(t *testing.T) {
+	bc := logstream.NewBroadcaster()
+	h := &Handler{logBroadcast: bc}
+	pub := func(run, c string) {
+		bc.Publish(run, logstream.LogLine{Type: "script", Content: c, RunID: run})
+	}
+	bc.Start("host")
+	bc.Start("child")
+	pub("host", "h1")
+	pub("host", "dup")
+	pub("child", "dup")
+	archived := []logstream.LogLine{ll("h1"), ll("dup")}
+	host := &domain.Run{ID: "host"}
+	runs := []*domain.Run{host, {ID: "child", ParentRunID: "host"}}
+
+	got := h.mergeAttemptLive(archived, host, runs)
+	assert.Equal(t, []string{"h1", "dup", "dup"}, contents(got))
+	assert.Equal(t, "child", got[2].RunID)
+}
+
+func TestMergeAttemptLive_ChildArchivedWhileHostLive_KeepsTotalAndFromConsistent(t *testing.T) {
+	bc := logstream.NewBroadcaster()
+	h := &Handler{logBroadcast: bc}
+	pub := func(run, c string) {
+		bc.Publish(run, logstream.LogLine{Type: "script", Content: c, RunID: run})
+	}
+	bc.Start("host")
+	bc.Start("child")
+	pub("host", "h1")
+	pub("child", "c1")
+	pub("child", "c2")
+	host := &domain.Run{ID: "host"}
+	runs := []*domain.Run{host, {ID: "child", ParentRunID: "host"}}
+
+	first := h.mergeAttemptLive(nil, host, runs)
+	assert.Equal(t, []string{"h1", "c1", "c2"}, contents(first))
+
+	// the child's lines are archived and it finishes; the host goes on
+	bc.Finish("child")
+	pub("host", "h2")
+	second := h.mergeAttemptLive([]logstream.LogLine{ll("c1"), ll("c2")}, host, runs)
+	assert.Equal(t, 4, len(second))
+	assert.Equal(t, []string{"h2"}, contents(second[len(first):]))
 }

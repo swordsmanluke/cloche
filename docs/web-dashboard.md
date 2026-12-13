@@ -321,8 +321,15 @@ the CLI (`cloche health`, `cloche tasks`, etc.):
   and content, not by step name, so archived lines are never listed twice, a trimmed live window
   doesn't drop newer lines, and a re-run of a step shows both executions. All runs of an
   attempt share one `full.log`, so every run's live lines (host and child) are deduplicated against
-  the archive; only unarchived ones are appended, host first, then child runs in run-ID order, so
-  ordering and `from=<index>` stay stable as lines move from live to archive.
+  the archive; only unarchived ones are appended, host first, then child runs in run-ID order.
+  The archive records no run, so matching is run-aware instead: the host run is matched first and
+  claims the archived lines it matches, and each child run is matched only against the lines still
+  unclaimed. A new child line whose text equals an archived host line is therefore kept, not
+  dropped. The line total is the archived lines plus the live lines not yet archived, so it does
+  not change when lines move from live to archive, and `from=<index>` taken from a previous
+  `end` neither repeats nor skips a line. Lines of different runs may change position relative to
+  each other when one run's lines are archived before another's. The host's lines are only told
+  apart from a child's while the host's live window still holds them (it is capped).
   `from=<index>` returns only lines at or after that index (overriding `limit`; `end` still caps),
   and an index past the total returns no lines.
 - `GET /api/projects/{name}/workflows`, `GET .../workflows/{workflow}/steps/{step}/content` —

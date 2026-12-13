@@ -1891,9 +1891,20 @@ func mergeLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
 // unarchivedLiveLines returns the live lines the archive does not hold yet
 // (see mergeLiveLines for the matching rules), leaving archived untouched.
 func unarchivedLiveLines(archived, live []logstream.LogLine) []logstream.LogLine {
+	return unarchivedUnclaimed(archived, live, map[int]bool{})
+}
+
+// unarchivedUnclaimed is unarchivedLiveLines restricted to archive positions
+// not in claimed; the archive positions it matches are added to claimed. The
+// archive carries no run attribution, so runs matched earlier claim their
+// archived lines and later runs cannot mistake them for their own.
+func unarchivedUnclaimed(archived, live []logstream.LogLine, claimed map[int]bool) []logstream.LogLine {
 	type key struct{ typ, content string }
 	pos := make(map[key][]int, len(archived))
 	for i, l := range archived {
+		if claimed[i] {
+			continue
+		}
 		k := key{l.Type, l.Content}
 		pos[k] = append(pos[k], i)
 	}
@@ -1904,6 +1915,7 @@ func unarchivedLiveLines(archived, live []logstream.LogLine) []logstream.LogLine
 		j := sort.SearchInts(idx, next)
 		if j < len(idx) {
 			next = idx[j] + 1
+			claimed[idx[j]] = true
 			continue
 		}
 		fresh = append(fresh, l)
@@ -1939,7 +1951,8 @@ func (h *Handler) liveRunLines(runID string) []logstream.LogLine {
 // mergeAttemptLive adds the live lines of an attempt's runs to the archived
 // log. All runs of an attempt share one full.log, so any run's live lines may
 // already be in the archive: each run's live lines are deduplicated against
-// the archive as read (not against each other's additions), then appended
+// the archive as read (not against each other's additions), host first, each run
+// claiming the archived lines it matched so later runs skip them, then appended
 // host first, then the other runs in run-ID order so the order is stable
 // across fetches and from=<index> stays valid as lines move into the archive.
 func (h *Handler) mergeAttemptLive(archived []logstream.LogLine, hostRun *domain.Run, runs []*domain.Run) []logstream.LogLine {
@@ -1950,9 +1963,12 @@ func (h *Handler) mergeAttemptLive(archived []logstream.LogLine, hostRun *domain
 		}
 	}
 	sort.Slice(others, func(i, j int) bool { return others[i].ID < others[j].ID })
-	merged := append(archived, unarchivedLiveLines(archived, h.liveRunLines(hostRun.ID))...)
+	// The host is matched first and claims the archived lines it holds, so a
+	// child's new line equal to an archived host line is not dropped.
+	claimed := map[int]bool{}
+	merged := append(archived, unarchivedUnclaimed(archived, h.liveRunLines(hostRun.ID), claimed)...)
 	for _, rr := range others {
-		merged = append(merged, unarchivedLiveLines(archived, h.liveRunLines(rr.ID))...)
+		merged = append(merged, unarchivedUnclaimed(archived, h.liveRunLines(rr.ID), claimed)...)
 	}
 	return merged
 }
