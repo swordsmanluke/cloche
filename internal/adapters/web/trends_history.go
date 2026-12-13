@@ -96,19 +96,20 @@ func defaultHostThresholds(diskAlert, cores int) hostThresholds {
 	return hostThresholds{Disk: diskAlert, CPU: defaultCPUAlert, Memory: defaultMemoryAlert, Load: float64(cores)}
 }
 
-// loadSamples reads the samples of the period. A read failure leaves the two
-// sections empty and the rest of the page as it is.
-func (l liveTrends) loadSamples(ctx context.Context, now time.Time, days int) []domain.HistorySample {
+// loadSamples reads the samples of the period. A read failure is returned, so
+// that the Engine and Host cards can say so, and leaves the rest of the page as
+// it is.
+func (l liveTrends) loadSamples(ctx context.Context, now time.Time, days int) ([]domain.HistorySample, error) {
 	if l.samples == nil {
-		return nil
+		return nil, nil
 	}
 	end := startOfDay(now).AddDate(0, 0, 1)
 	samples, err := l.samples.Samples(ctx, end.AddDate(0, 0, -days), end)
 	if err != nil {
 		log.Printf("web: trends: reading history samples: %v", err)
-		return nil
+		return nil, err
 	}
-	return samples
+	return samples, nil
 }
 
 // collectingSince is when the history started, zero when unknown.

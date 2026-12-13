@@ -34,8 +34,6 @@ func TestTrends_SampleData(t *testing.T) {
 		`data-kpi="Attempts per passed task"`, ">1.6<", "down from 1.9",
 		`data-kpi="Median task duration"`, ">11m 20s<", "up from 10m 05s",
 		`data-kpi="Tokens per passed task"`, ">84k<", "down from 97k",
-		"9c2e1f0 -> e0ad5d4", "64% -> 81%", ">better<", "2.1 -> 1.5", "23 and 26",
-		">no clear change yet<",
 	} {
 		assert.Contains(t, body, want)
 	}
@@ -71,7 +69,7 @@ func TestTrends_ChartStatesTrendAndMarksEdits(t *testing.T) {
 	h, _ := setupHandler(t)
 	body := getTrends(t, h, "/trends")
 
-	svg := regexp.MustCompile(`<svg[^>]*>`).FindString(body)
+	svg := regexp.MustCompile(`<svg class="trends-svg"[^>]*>`).FindString(body)
 	assert.Contains(t, svg, `role="img"`)
 	label := regexp.MustCompile(`aria-label="([^"]*)"`).FindStringSubmatch(svg)
 	require.Len(t, label, 2)
@@ -91,8 +89,6 @@ func TestTrends_ShortPeriodDropsEditsOutsideIt(t *testing.T) {
 	body := getTrends(t, h, "/trends?days=7")
 
 	assert.NotContains(t, body, "marker-name")
-	assert.Contains(t, body, "No prompt, script or workflow was edited in this period.")
-	assert.Contains(t, body, `href="/trends?days=30">Show 30 days`)
 }
 
 type fakeTrends struct{ data TrendsData }
@@ -113,7 +109,12 @@ func TestTrends_PillOnlyWhenSampleAndZeroPassesShowDashes(t *testing.T) {
 	assert.NotContains(t, body, "Sample data")
 	assert.Contains(t, body, ">0%<")
 	assert.Contains(t, body, "down from 50% in the 30 days before")
-	assert.Equal(t, 3, strings.Count(body, ">—<"), "attempts, duration and tokens show a dash")
+	work := cardRe.FindAllString(body, -1)[:4]
+	var values []string
+	for _, c := range work {
+		values = append(values, regexp.MustCompile(`kpi-value">([^<]*)<`).FindStringSubmatch(c)[1])
+	}
+	assert.Equal(t, []string{"0%", "—", "—", "—"}, values, "duration, attempts and tokens show a dash")
 	assert.NotContains(t, body, "NaN")
 	assert.NotContains(t, body, "Inf")
 	assert.Contains(t, body, "stayed near 0%")

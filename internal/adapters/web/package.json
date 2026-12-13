@@ -4,7 +4,7 @@
   "description": "JS unit/smoke tests for the dashboard's static assets. Not part of the Go build; run with `npm test` from this directory.",
   "scripts": {
     "test": "node --test project-modules.test.js project-tasks-live.test.js project-workflows.test.js run-logs-stream.test.js run-logs-tabs.test.js run-logs.test.js run-page.test.js status-attention.test.js status-recent.test.js system-page.test.js workflow-dag-hover.test.js workflow-dag.test.js",
-    "test:e2e": "node --test engine-strip-layout.test.js project-tasks-layout.test.js task-page-layout.test.js trends-markers-layout.test.js web-redesign-layout.test.js web-status-recent-layout.test.js"
+    "test:e2e": "node --test engine-strip-layout.test.js project-tasks-layout.test.js task-page-layout.test.js trends-grid-layout.test.js trends-markers-layout.test.js web-redesign-layout.test.js web-status-recent-layout.test.js"
   },
   "devDependencies": {
     "jsdom": "^25.0.0",

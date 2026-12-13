@@ -33,6 +33,41 @@ The Status page's Disk widget turns to the warning colour when the filesystem ho
 daemon's data directory is more than 90% used. Change the threshold with `disk_alert_percent`
 under `[daemon]` in `~/.config/cloche/config`.
 
+### Trends overview
+
+`/trends` is a grid of nine cards in three groups (see `docs/design/web-redesign.md`, mockup
+`mockups/trends-grid.html`):
+
+| Group | Cards |
+|---|---|
+| Work | Pass rate, Median task duration, Attempts per passed task, Tokens per passed task |
+| Engine | Engine capacity (slots busy, and how often the engine was at its limit) |
+| Host | Disk used, CPU, Memory used, Load average |
+
+Each card has its label, a 28px value, a comparison line (the Work cards against the period
+before; Disk, CPU and Memory against their alert threshold or their daily peak) and a chart of
+the period's daily series, with a dotted line at the alert threshold on Engine and Host. The
+Work cards' series are the daily pass rate, median duration, attempts per passed task and tokens
+per passed task. A card is one link, named "See breakdown of <label>", to `/trends/{measure}`
+(`pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load`).
+The link carries the Project, Workflow and period choices; Host cards carry only the period.
+The detail pages arrive with later tasks, so the links answer 404 until then. Each chart is an
+image with a text alternative that states the value and change, such as "Disk 91% used, above
+the alert threshold".
+
+The Workflow picker narrows the Work cards only. Engine capacity follows the Project picker, and
+Host follows neither; a hint under the pickers says so.
+
+States: with no finished runs in the period the Work cards read "No finished runs in this period"
+and offer **Show 90 days**; Engine and Host cards with no samples say since when history has been
+collected. If the history cannot be read, only the Engine and Host cards read "Could not load"
+with **Try again**; the Work cards still show their values. Loading is a skeleton card (grey chart,
+three lines, `aria-busy`). The cards wrap to as many columns of at least 300px as fit, so the page
+does not scroll sideways from 375px to 1440px.
+
+The Changes table, Step performance and Tokens by agent are no longer on the overview; the
+pass-rate-by-day graph below the cards stays.
+
 ### Trends pass-rate graph
 
 The pass-rate graph marks each edit of a prompt, script or workflow in the period (an event) with a
@@ -47,19 +82,19 @@ width and scrolls inside its panel, while the legend wraps to the panel's width.
 ### Trends history and alert thresholds
 
 While it runs, the daemon samples its slots and the machine every minute into `cloche.db` and
-keeps 180 days. The Trends page draws its Engine capacity and Host charts from these samples;
-a section with none says since when they have been collected. The dotted threshold lines are
+keeps 180 days. The Trends overview draws its Engine capacity and Host cards from these samples;
+a card with none says since when they have been collected. The dotted threshold lines are
 set under `[daemon]` in `~/.config/cloche/config` and read when the daemon starts:
 
 | Key | Card | Default |
 |---|---|---|
-| `slots_alert` | Slots busy | the slot limit |
-| `queue_alert` | Queue depth | the slot limit |
-| `wait_alert` | Wait for a slot (duration, e.g. `"10m"`) | `"5m"` |
+| `slots_alert` | Engine capacity (slots busy) | the slot limit |
+| `queue_alert` | Queue depth (detail page) | the slot limit |
+| `wait_alert` | Wait for a slot (detail page; duration, e.g. `"10m"`) | `"5m"` |
 | `disk_alert_percent` | Disk used (also the Status page warning) | `90` |
 | `cpu_alert_percent` | CPU | `90` |
 | `memory_alert_percent` | Memory used | `90` |
-| `load_alert` | Load | the CPU core count |
+| `load_alert` | Load average | the CPU core count |
 
 A zero, or a `wait_alert` that is not a positive duration, means the default.
 

@@ -6,7 +6,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | URL | Page | State |
 |-----|------|-------|
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
-| `/trends` | Trends: KPIs, pass rate by day, step performance, capacity | Pickers, KPI cards, pass rate by day and change table built, from run history (sample data when there is none); step performance and tokens by agent built from run history; engine capacity and host built from the samples the daemon records |
+| `/trends` | Trends: grid of nine cards, pass rate by day | Pickers, nine cards (Work, Engine, Host) and pass rate by day built, from run history (sample data when there is none) and the samples the daemon records; cards link to `/trends/{measure}` detail pages, which come later |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
 | `/{project}` | Project page, Tasks tab: the Status page's Needs attention, Running and Recent sections for this project (`templates/task_sections.html`, `handler_project_tasks.go`) | Built |
@@ -325,30 +325,28 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 - **Pickers** Project, Workflow and Period (7 / 30 / 90 days) are GET forms of `.btn` buttons with
   `aria-pressed` (44px tall). Query: `project`, `workflow`, `days` (default 30). An unknown value falls back to
   "all" (or 30). A line under them names the period: "Nov 10 to Dec 9, compared with the 30 days before".
-- **KPI cards**: Pass rate, Attempts per passed task, Median task duration, Tokens per passed task, each with
-  "up from" / "down from" / "same as" the previous period. The pass rate line adds "in the N days before". The
-  arrow is decorative and its colour (good or bad) is secondary to the words. A KPI with no passes shows a dash.
+- **Cards** (`handler_trends_cards.go`, `buildTrendsCards`, a pure function of `TrendsData`): nine cards under the
+  headings Work (Pass rate, Median task duration, Attempts per passed task, Tokens per passed task), Engine (Engine
+  capacity) and Host (Disk used, CPU, Memory used, Load average), in the order of the typed `Measure` constants
+  (`pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load`). Each card is one link to
+  `/trends/{measure}` (404 until the detail pages exist) named "See breakdown of <label>"; it carries project,
+  workflow and days, Host cards only days. A card has a label, a 28px value, a comparison line and a chart
+  (`role="img"`, `aria-label` stating value and change). Work comparisons read "up from" / "down from" / "same as" the
+  previous period; the arrow is decorative. A Work card with no passes shows a dash. The daily series of duration,
+  attempts and tokens come from `computeTrends`; attempts and tokens are `NoData` on a day with no passed task, duration
+  on a day with no finished run. Each card has a state: ok, empty (Work: "No finished runs in this period" and
+  **Show 90 days**; Engine and Host: "collecting since") or error ("Could not load" and **Try again**, only for Engine
+  and Host when the history store fails). A skeleton card (`aria-busy`) is the loading markup. Cards wrap in columns of
+  at least 300px. A hint under the pickers says Engine and Host ignore the Workflow picker.
 - **Pass rate by day**: an SVG line chart, 0 to 100%, `role="img"` with an `aria-label` such as "Pass rate by day,
   Nov 10 to Dec 9: rose from 71% to 79%. Dashed markers show edits: ...". Each edit inside the period is a dashed
   vertical line labelled "<file> edited". At 375px the chart (35rem minimum) scrolls inside its panel.
-- **Changes table**: Change (file, mono `old -> new`), Date, Pass rate 7 days before and after with a verdict pill
-  (better / no clear change yet), Attempts per passed task, Tasks compared. It scrolls inside its panel. With no
-  edits in the period it says so and links to a longer period.
-- **Lower sections** (`handler_trends_sections.go`) follow the picked period, titles included. Their data is
-  `TrendsData.Steps`, `Agents`, `Capacity` and `Host`; an empty one shows that section's own "history is still
-  being collected" state with a next action, so real numbers never sit beside example ones (Engine capacity and
-  Host add "since <date and time collection started>"). Step performance and
-  tokens by agent follow the Project and Workflow pickers, Engine capacity only Project, Host neither.
-- **Step performance**: Step, Median time, sparkline, Change, Failure rate, Tokens; scrolls inside its panel.
-  Rows are grouped by workflow for All workflows. Change is "+N% slower" (warn) at 10% or more slower,
-  "N% faster" (ok) at 10% or more faster, else "no clear change" (also with no earlier time).
-- **Tokens per passed task, by agent**: one line per agent, legend "claude · 86k now" (the last day with data).
-  claude and codex are solid `#338ced` and `#e76624`; others also get their own colour and dash pattern.
-- **Engine capacity** (Slots busy, Queue depth, Wait for a slot, each with a fixed note) and **Host** (Disk used,
-  CPU, Memory used, Load): cards with a 90px chart and a dotted threshold line. Thresholds come with the data;
-  the sample uses the 5-slot limit, a 5m wait, CPU 90%, memory 90%, `disk_alert_percent` (default 90) for disk
-  and the machine's CPU core count for load. Real data uses the same defaults. `[daemon]` keys override each one
-  (see [the dashboard guide](../web-dashboard.md#trends-history-and-alert-thresholds)).
+- The overview no longer shows the Changes table, Step performance or Tokens by agent (`TrendsData.Changes`, `Steps`
+  and `Agents` are still computed for the detail pages).
+- Engine capacity and Host cards use the dotted threshold line from the data: the sample uses the 5-slot limit, CPU
+  90%, memory 90%, `disk_alert_percent` (default 90) for disk and the machine's CPU core count for load. Real data uses
+  the same defaults. `[daemon]` keys override each one (see
+  [the dashboard guide](../web-dashboard.md#trends-history-and-alert-thresholds)).
 - The sample source gives the same numbers for every Project and Workflow choice.
 
 ## Old URLs

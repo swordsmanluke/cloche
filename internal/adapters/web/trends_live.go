@@ -110,11 +110,15 @@ func (l liveTrends) Trends(ctx context.Context, q TrendsQuery) TrendsData {
 	d.Projects, d.Workflows = projects, workflows
 	// Engine capacity follows the Project picker and Host only the period;
 	// neither follows the Workflow picker.
-	samples := l.loadSamples(ctx, t, q.Days)
-	d.Capacity = computeCapacity(samples, dir, t, q.Days)
-	d.Host = computeHost(samples, l.hosts, t, q.Days)
-	l.limits.capacity(d.Capacity)
-	if d.Capacity == nil || d.Host == nil {
+	samples, err := l.loadSamples(ctx, t, q.Days)
+	if err != nil {
+		d.CapacityFailed, d.HostFailed = true, true
+	} else {
+		d.Capacity = computeCapacity(samples, dir, t, q.Days)
+		d.Host = computeHost(samples, l.hosts, t, q.Days)
+		l.limits.capacity(d.Capacity)
+	}
+	if err == nil && (d.Capacity == nil || d.Host == nil) {
 		d.CollectingSince = l.collectingSince(ctx)
 	}
 	return d
@@ -426,6 +430,7 @@ func computeTrends(in trendsInput) TrendsData {
 		}
 		d.Changes = append(d.Changes, c)
 	}
+	d.DurationSeries, d.AttemptsSeries, d.TokensSeries = dailySeries(in.Runs, in.Now, in.Days)
 	d.Steps = computeSteps(in.Runs, in.Now, in.Days)
 	d.Agents = computeAgents(in.Runs, in.Now, in.Days)
 	return d
@@ -440,6 +445,30 @@ func periodDay(t, now time.Time, days int) (int, bool) {
 	// Rounded, because a day next to a clock change is not 24 hours long.
 	i := int(math.Round(startOfDay(t).Sub(first).Hours() / 24))
 	return i, i >= -days && i < days
+}
+
+// dailySeries is, for each day of the period ending today, the median task
+// duration in seconds, the attempts per passed task and the tokens per passed
+// task. A day on which no run finished has no data in any series; one with runs
+// but no passed task has a duration only. Runs outside the period are dropped.
+func dailySeries(runs []trendRun, now time.Time, days int) (duration, attempts, tokens []TrendsPoint) {
+	byDay := make([][]trendRun, days)
+	for _, r := range runs {
+		if i, ok := periodDay(r.Done, now, days); ok && i >= 0 {
+			byDay[i] = append(byDay[i], r)
+		}
+	}
+	all := make([]stats, days)
+	duration, attempts, tokens = make([]TrendsPoint, days), make([]TrendsPoint, days), make([]TrendsPoint, days)
+	for i, rs := range byDay {
+		all[i] = summarize(rs, time.Time{}, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC))
+		attempts[i], tokens[i] = TrendsPoint{NoData: true}, TrendsPoint{NoData: true}
+		if all[i].passedTasks > 0 {
+			attempts[i] = TrendsPoint{Value: all[i].attemptsPerPassed()}
+			tokens[i] = TrendsPoint{Value: float64(all[i].tokensPerPassed())}
+		}
+	}
+	return medianPoints(all), attempts, tokens
 }
 
 // medianPoints is each day's median duration in seconds.

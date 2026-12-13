@@ -58,11 +58,8 @@ func initTrendsPageScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the pass rate by day chart is an image with a text label that states the trend$`, w.chartLabelled)
 	ctx.Step(`^the chart's vertical axis runs from 0 to 100 percent$`, w.axisZeroTo100)
 	ctx.Step(`^the chart has a dashed marker labelled "([^"]*)"$`, w.dashedMarker)
-	ctx.Step(`^the change table has columns "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.tableColumns)
-	ctx.Step(`^a change row shows revisions "([^"]*)", pass rate "([^"]*)" with verdict "([^"]*)", attempts "([^"]*)" and "([^"]*)" tasks compared$`, w.changeRow)
-	ctx.Step(`^a change row shows the verdict "([^"]*)"$`, w.verdictShown)
 	ctx.Step(`^the page does not scroll horizontally$`, w.noPageScroll)
-	ctx.Step(`^the change table scrolls inside its own panel$`, w.tableScrolls)
+	ctx.Step(`^the pass rate chart scrolls inside its own panel$`, w.tableScrolls)
 
 	// L2: real run history.
 	ctx.Step(`^the project has finished runs over the last 30 days$`, w.finishedRuns)
@@ -70,14 +67,13 @@ func initTrendsPageScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the page does not show the "([^"]*)" pill$`, w.noPill)
 	ctx.Step(`^the KPI card "([^"]*)" shows "([^"]*)"$`, w.kpiValue)
 	ctx.Step(`^the KPI cards show values computed from those runs$`, w.kpisComputed)
-	ctx.Step(`^the change table lists that edit with pass rate before and after$`, w.changeListed)
 	ctx.Step(`^the project has finished runs in the period but none passed$`, w.noPasses)
 	ctx.Step(`^the KPI cards "([^"]*)" and "([^"]*)" show a dash$`, w.cardsShowDash)
 	ctx.Step(`^no KPI card shows "NaN" or "Infinity"$`, w.noNaN)
 	ctx.Step(`^the page offers a next action for getting real data$`, w.offersNextAction)
 }
 
-// activeTrends is the Trends world, for the steps of trends_lower_sections_test.go.
+// activeTrends is the Trends world, for the steps of trends_engine_host_cards_test.go.
 var activeTrends *trendsWorld
 
 // trendsWorld is one scenario's dashboard and the Trends page it last opened.
@@ -103,14 +99,14 @@ func (w *trendsWorld) showsPill(label string) error {
 	return nil
 }
 
-var trendsCardRe = regexp.MustCompile(`(?s)<article class="kpi" data-kpi="([^"]*)">(.*?)</article>`)
+var trendsCardRe = regexp.MustCompile(`(?s)<article class="tcard" data-measure="[^"]*" data-state="[^"]*" data-kpi="([^"]*)">(.*?)</article>`)
 
 func (w *trendsWorld) kpiShows(label, value, compare string) error {
 	for _, m := range trendsCardRe.FindAllStringSubmatch(w.text(), -1) {
 		if m[1] != label {
 			continue
 		}
-		if !strings.Contains(m[2], `<p class="kpi-value">`+value+`</p>`) {
+		if !strings.Contains(m[2], `kpi-value">`+value+`</span>`) {
 			return fmt.Errorf("card %q does not show value %q: %s", label, value, m[2])
 		}
 		if !strings.Contains(m[2], compare) {
@@ -214,7 +210,7 @@ func (w *trendsWorld) projectAndWorkflowPickers() error {
 	return nil
 }
 
-var trendsSVGRe = regexp.MustCompile(`<svg[^>]*role="img"[^>]*aria-label="([^"]*)"`)
+var trendsSVGRe = regexp.MustCompile(`<svg class="trends-svg"[^>]*role="img"[^>]*aria-label="([^"]*)"`)
 
 func (w *trendsWorld) chartLabelled() error {
 	m := trendsSVGRe.FindStringSubmatch(w.text())
@@ -246,44 +242,6 @@ func (w *trendsWorld) dashedMarker(label string) error {
 	return nil
 }
 
-func (w *trendsWorld) tableColumns(c1, c2, c3, c4, c5 string) error {
-	cols := []string{c1, c2, c3, c4, c5}
-	m := regexp.MustCompile(`(?s)<div class="row trends-row trends-head" role="row">(.*?)</div>`).FindStringSubmatch(w.text())
-	if m == nil {
-		return fmt.Errorf("no change table header")
-	}
-	var got []string
-	for _, c := range regexp.MustCompile(`<span role="columnheader"[^>]*>([^<]*)</span>`).FindAllStringSubmatch(m[1], -1) {
-		got = append(got, c[1])
-	}
-	if strings.Join(got, "|") != strings.Join(cols, "|") {
-		return fmt.Errorf("columns are %v, want %v", got, cols)
-	}
-	return nil
-}
-
-var trendsRowRe = regexp.MustCompile(`(?s)<div class="row trends-row" role="row">(.*?)</div>`)
-
-func (w *trendsWorld) changeRow(revs, pass, verdict, attempts, tasks string) error {
-	for _, m := range trendsRowRe.FindAllStringSubmatch(w.text(), -1) {
-		if strings.Contains(m[1], revs) && strings.Contains(m[1], pass) &&
-			strings.Contains(m[1], ">"+verdict+"</span>") && strings.Contains(m[1], attempts) &&
-			strings.Contains(m[1], ">"+tasks+"</span>") {
-			return nil
-		}
-	}
-	return fmt.Errorf("no change row with %s, %s %s, %s, %s in %q", revs, pass, verdict, attempts, tasks, w.text()[strings.Index(w.text(), "changes-title"):])
-}
-
-func (w *trendsWorld) verdictShown(verdict string) error {
-	for _, m := range trendsRowRe.FindAllStringSubmatch(w.text(), -1) {
-		if strings.Contains(m[1], ">"+verdict+"</span>") {
-			return nil
-		}
-	}
-	return fmt.Errorf("no change row with verdict %q", verdict)
-}
-
 func (w *trendsWorld) noPageScroll() error {
 	// "the page does not scroll horizontally" is shared with needs_attention_panel.feature,
 	// whose world holds the page when this one has none.
@@ -304,7 +262,7 @@ func (w *trendsWorld) noPageScroll() error {
 		{".rd .panel", "min-width", "0"},
 		{".rd-header", "flex-wrap", "wrap"},
 		{".rd .trends-pickers", "flex-wrap", "wrap"},
-		{".rd .kpi", "min-width", "0"},
+		{".rd .tcard", "min-width", "0"},
 	} {
 		if err := w.rd.wantDeclared(d[0], d[1], d[2]); err != nil {
 			return err
@@ -314,16 +272,12 @@ func (w *trendsWorld) noPageScroll() error {
 }
 
 func (w *trendsWorld) tableScrolls() error {
-	if !regexp.MustCompile(`class="panel trends-changes"[^>]*>\s*<div class="row trends-row trends-head"`).MatchString(w.rd.page) {
-		return fmt.Errorf("change rows are not inside the panel")
+	if !regexp.MustCompile(`class="panel trends-chart"[^>]*>\s*<svg class="trends-svg"`).MatchString(w.rd.page) {
+		return fmt.Errorf("the chart is not inside its panel")
 	}
-	if err := w.rd.wantDeclared(".rd .row", "min-width", "var(--row-min, 640px)"); err != nil {
+	if err := w.rd.wantDeclared(".rd .panel", "overflow-x", "auto"); err != nil {
 		return err
 	}
-	if err := w.rd.wantDeclared(".rd .trends-row", "--row-min", "760px"); err != nil {
-		return err
-	}
-	// The chart sits in a scrolling panel too.
 	return w.rd.wantDeclared(".rd .trends-svg", "min-width", "35rem")
 }
 
@@ -430,7 +384,7 @@ func (w *trendsWorld) noPill(label string) error {
 func (w *trendsWorld) kpiValue(label, value string) error {
 	for _, m := range trendsCardRe.FindAllStringSubmatch(w.text(), -1) {
 		if m[1] == label {
-			if !strings.Contains(m[2], `<p class="kpi-value">`+value+`</p>`) {
+			if !strings.Contains(m[2], `kpi-value">`+value+`</span>`) {
 				return fmt.Errorf("card %q does not show %q: %s", label, value, m[2])
 			}
 			return nil
@@ -445,11 +399,6 @@ func (w *trendsWorld) kpisComputed() error {
 		return err
 	}
 	return w.kpiValue("Median task duration", "5m 00s")
-}
-
-func (w *trendsWorld) changeListed() error {
-	// Before the edit 1 of 3 passed; after it 3 of 3.
-	return w.changeRow("->", "33% -> 100%", "better", "1.0 -> 1.0", "3 and 3")
 }
 
 func (w *trendsWorld) cardsShowDash(a, b string) error {

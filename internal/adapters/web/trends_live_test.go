@@ -137,14 +137,14 @@ func TestTrends_RealHistoryHidesSamplePill(t *testing.T) {
 	body := getTrends(t, h, "/trends")
 	assert.NotContains(t, body, "Sample data")
 	assert.NotContains(t, body, "examples")
-	assert.Contains(t, body, "<p class=\"kpi-value\">50%</p>")
+	assert.Contains(t, body, `<span class="tcard-value kpi-value">50%</span>`)
 	assert.Contains(t, body, "10m 00s")
 	assert.Contains(t, body, `name="project" value="cloche"`)
 	assert.Contains(t, body, `name="workflow" value="vertical"`)
 
 	// Filtering by project keeps only that project's runs.
 	body = getTrends(t, h, "/trends?project=weave&days=90")
-	assert.Contains(t, body, "<p class=\"kpi-value\">100%</p>")
+	assert.Contains(t, body, `<span class="tcard-value kpi-value">100%</span>`)
 	assert.False(t, strings.Contains(body, "Sample data"))
 }
 
@@ -320,15 +320,15 @@ func TestTrends_HistorySectionsWithRealRuns(t *testing.T) {
 	}
 
 	body := page(fakeHistoryStore{samples: samples})
-	assert.Contains(t, body, "1.0 of 4, at the limit 0% of the time")
-	assert.Contains(t, body, `<p class="metric-reading">42%</p>`)
+	assert.Contains(t, body, "1.0 of 4 slots")
+	assert.Contains(t, body, "at the limit 0% of the time")
+	assert.Contains(t, body, `<span class="tcard-value kpi-value">42%</span>`)
 
-	// The default store has no samples, and a failing one is treated the same.
-	for _, history := range []fakeHistoryStore{{}, {samples: samples, err: errors.New("boom")}} {
-		body = page(history)
-		assert.Contains(t, body, "Engine capacity history is still being collected.")
-		assert.Contains(t, body, "Host history is still being collected.")
-	}
+	// The default store has no samples; a failing one is an error, not "empty".
+	body = page(fakeHistoryStore{})
+	assert.Contains(t, body, "History is still being collected")
+	body = page(fakeHistoryStore{samples: samples, err: errors.New("boom")})
+	assert.Contains(t, body, "Could not load")
 }
 
 func TestThresholdsFromConfig(t *testing.T) {
@@ -343,12 +343,11 @@ func TestThresholdsFromConfig(t *testing.T) {
 	c := &TrendsCapacity{SlotLimit: 5}
 	limits.capacity(c)
 	assert.Equal(t, defaultWaitAlert, c.WaitAlert)
-	cards := buildCapacityCards(7, *c)
-	assert.Equal(t, "Dotted line: alert threshold of 4", cards[0].Threshold)
-	assert.Equal(t, "Dotted line: alert threshold of 6", cards[1].Threshold)
+	assert.Equal(t, 4, c.SlotsAlert)
+	assert.Equal(t, 6, c.QueueAlert)
 
 	TrendsThresholds{}.capacity(c)
-	assert.Equal(t, "Dotted line: slot limit of 5", buildCapacityCards(7, *c)[0].Threshold)
+	assert.Zero(t, c.SlotsAlert, "no threshold set: the cards use the slot limit")
 }
 
 // One project's emergency slot does not make up for another's free one.
@@ -383,4 +382,46 @@ func TestTrends_HistoryFromTheStoreSaysSinceWhenThenDrawsReadings(t *testing.T) 
 	assert.NotContains(t, body, "still being collected, since")
 	assert.Contains(t, body, "1.0 of 2")
 	assert.Contains(t, body, `<p class="metric-reading">42%</p>`)
+}
+
+func TestComputeTrends_DailySeries(t *testing.T) {
+	run := func(id, task string, daysAgo int, passed bool, dur time.Duration, tokens int64) trendRun {
+		r := tr(id, task, daysAgo, passed)
+		r.Duration, r.Tokens = dur, tokens
+		return r
+	}
+	runs := []trendRun{
+		// Two days ago: task A fails once, then passes on a second attempt.
+		run("a1", "A", 2, false, 4*time.Minute, 0),
+		run("a2", "A", 2, true, 6*time.Minute, 3000),
+		// Today: task B passes at once, task C fails.
+		run("b1", "B", 0, true, 10*time.Minute, 5000),
+		run("c1", "C", 0, false, 20*time.Minute, 0),
+		// Yesterday: nothing passed.
+		run("d1", "D", 1, false, 2*time.Minute, 0),
+		// The period before: not in the series.
+		run("old", "E", 8, true, time.Hour, 99000),
+	}
+	d := computeTrends(trendsInput{Now: trendsNow, Days: 7, Runs: runs})
+
+	require.Len(t, d.DurationSeries, len(d.Days))
+	require.Len(t, d.AttemptsSeries, len(d.Days))
+	require.Len(t, d.TokensSeries, len(d.Days))
+
+	// Index 6 is today, 5 yesterday, 4 two days ago.
+	assert.Equal(t, TrendsPoint{Value: (4*time.Minute + 6*time.Minute).Seconds() / 2}, d.DurationSeries[4])
+	assert.Equal(t, TrendsPoint{Value: (10*time.Minute + 20*time.Minute).Seconds() / 2}, d.DurationSeries[6])
+	assert.Equal(t, TrendsPoint{Value: 2}, d.AttemptsSeries[4])
+	assert.Equal(t, TrendsPoint{Value: 1}, d.AttemptsSeries[6])
+	assert.Equal(t, TrendsPoint{Value: 3000}, d.TokensSeries[4])
+	assert.Equal(t, TrendsPoint{Value: 5000}, d.TokensSeries[6])
+
+	// A day with runs but no passed task has a duration and no attempts or tokens.
+	assert.Equal(t, TrendsPoint{Value: 120}, d.DurationSeries[5])
+	assert.True(t, d.AttemptsSeries[5].NoData)
+	assert.True(t, d.TokensSeries[5].NoData)
+	// A day with no run at all has no data in any series.
+	for _, s := range [][]TrendsPoint{d.DurationSeries, d.AttemptsSeries, d.TokensSeries} {
+		assert.True(t, s[0].NoData)
+	}
 }
