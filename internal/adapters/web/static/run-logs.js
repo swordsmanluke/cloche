@@ -573,17 +573,31 @@
     // finish runs when the stream says the attempt is over: Follow turns off,
     // the page header and banner refresh (Stop goes), and a last row in the
     // well says how it ended.
+    var FINISH_TRIES = 6, FINISH_RETRY_MS = 500;
     function finish() {
         var wasPinned = following || atEnd();
         closeStream();
         showBanner(false);
         ended = true;
         setFollow(false);
-        var refreshed = window.clochRunRefresh ? window.clochRunRefresh() : Promise.reject(new Error('no refresh'));
-        refreshed.then(function (doc) {
-            var p = doc.querySelector('[data-logs]');
-            return p ? { word: p.getAttribute('data-end'), where: p.getAttribute('data-end-where'), at: p.getAttribute('data-end-at') } : {};
-        }, function () { return {}; }).then(function (o) {
+        // The run record may not be terminal yet when the stream says done, or
+        // the refetch may fail: try again a few times, a short while apart,
+        // until the fetched panel is no longer live and names an outcome.
+        var tries = 0;
+        function attempt() {
+            tries++;
+            var refreshed = window.clochRunRefresh ? window.clochRunRefresh() : Promise.reject(new Error('no refresh'));
+            return refreshed.then(function (doc) {
+                var p = doc.querySelector('[data-logs]');
+                return p ? { live: p.hasAttribute('data-live'), word: p.getAttribute('data-end'), where: p.getAttribute('data-end-where'), at: p.getAttribute('data-end-at') } : {};
+            }, function () { return {}; }).then(function (o) {
+                if ((o.live || !o.word) && tries < FINISH_TRIES) {
+                    return new Promise(function (r) { setTimeout(r, FINISH_RETRY_MS); }).then(attempt);
+                }
+                return o;
+            });
+        }
+        attempt().then(function (o) {
             var text = 'Attempt ' + (o.word || 'ended') + (o.where ? ' at ' + o.where : '') + (o.at ? ' · ' + o.at : '');
             var row = el('div', 'log-end', text);
             row.setAttribute('role', 'status');

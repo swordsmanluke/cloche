@@ -45,7 +45,7 @@ const dom = new JSDOM(fs.readFileSync(htmlPath, 'utf8'), { url: process.env.URL,
 const w = dom.window, d = w.document;
 const H = 20, VIEW = 300;
 const reqs = [], posts = [], confirms = [], sources = [];
-let history = [], answer = false, top = 0;
+let history = [], answer = false, top = 0, failPage = 0;
 w.fetch = (u, o) => {
   const given = new URL(u, 'http://localhost');
   const url = new URL(given.pathname + given.search, base);
@@ -54,6 +54,7 @@ w.fetch = (u, o) => {
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
   }
   reqs.push(url.pathname + url.search);
+  if (failPage > 0 && !url.pathname.startsWith('/api/')) { failPage--; return Promise.reject(new Error('network down')); }
   return fetch(url, o);
 };
 w.confirm = (m) => { confirms.push(m); return answer; };
@@ -106,6 +107,7 @@ const snap = () => {
     const c = JSON.parse(line);
     if (c.history) history = c.history;
     if (c.answer !== undefined) answer = c.answer;
+    if (c.failPage !== undefined) failPage = c.failPage;
     if (c.scroll !== undefined) well.scrollTop = c.scroll;
     if (c.emit) { const s = live(); if (!s) { console.log(JSON.stringify({ error: 'no open stream' })); continue; } c.emit.forEach((o) => s.msg(o)); }
     if (c.drop) { const s = live(); if (s && s.onerror) s.onerror({}); }
