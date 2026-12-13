@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // The Trends overview is a grid of cards, one per measure, under the headings
@@ -157,10 +158,17 @@ func workCard(q TrendsQuery, d TrendsData, m Measure) trendsCardView {
 		MeasureTokens:   "See breakdown by workflow, step and agent",
 	}[m]
 
-	if !hasData(d.Days) {
+	empty := ""
+	switch {
+	case !hasData(d.Days):
+		empty = "No finished runs in this period"
+	case (m == MeasureAttempts || m == MeasureTokens) && !hasPoints(series):
+		empty = "No passed tasks in this period"
+	}
+	if empty != "" {
 		c.State, c.Value, c.Arrow, c.Class = CardEmpty, "—", "", "kpi-flat"
-		c.Compare = "No finished runs in this period"
-		c.AriaLabel = c.Label + ": no finished runs in this period"
+		c.Compare = empty
+		c.AriaLabel = c.Label + ": " + strings.ToLower(empty[:1]) + empty[1:]
 		if q.Days < 90 {
 			nq := q
 			nq.Days = 90
@@ -181,6 +189,15 @@ func workCard(q TrendsQuery, d TrendsData, m Measure) trendsCardView {
 	c.Chart = cardChart(series, lo, hi, nil)
 	c.AriaLabel = c.Label + " " + c.Value + ", " + c.Compare
 	return c
+}
+
+func hasPoints(ps []TrendsPoint) bool {
+	for _, p := range ps {
+		if !p.NoData {
+			return true
+		}
+	}
+	return false
 }
 
 func hasData(days []TrendsDay) bool {

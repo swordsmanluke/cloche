@@ -186,6 +186,34 @@ func TestTrendsOverview_Empty(t *testing.T) {
 	assert.NotContains(t, cardsPage(t, d, "/trends?days=90"), "Show 90 days")
 }
 
+func TestTrendsOverview_NoPassedTasks(t *testing.T) {
+	d := cardsTrends()
+	d.KPIs.PassRate, d.KPIs.AttemptsPerPassed, d.KPIs.TokensPerPassed = 0, 0, 0
+	d.AttemptsSeries = make([]TrendsPoint, 30)
+	d.TokensSeries = make([]TrendsPoint, 30)
+	for i := range d.AttemptsSeries {
+		d.AttemptsSeries[i].NoData = true
+		d.TokensSeries[i].NoData = true
+	}
+	for i := range d.Days {
+		d.Days[i].PassRate = 0
+	}
+	cards := cardRe.FindAllString(cardsPage(t, d, "/trends"), -1)
+	require.Len(t, cards, 9)
+	for _, c := range cards[2:4] {
+		assert.Contains(t, c, `data-state="empty"`)
+		assert.Contains(t, c, "No passed tasks in this period")
+		assert.Contains(t, c, "no passed tasks in this period")
+		assert.Contains(t, c, `>Show 90 days</a>`)
+	}
+	for _, c := range cards[:2] {
+		assert.Contains(t, c, `data-state="ok"`)
+	}
+	for _, c := range cardRe.FindAllString(cardsPage(t, d, "/trends?days=90"), -1)[2:4] {
+		assert.NotContains(t, c, "Show 90 days")
+	}
+}
+
 // failingHistory fails every read.
 type failingHistory struct{ fakeHistoryStore }
 

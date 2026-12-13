@@ -59,7 +59,8 @@ The Workflow picker narrows the Work cards only. Engine capacity follows the Pro
 Host follows neither; a hint under the pickers says so.
 
 States: with no finished runs in the period the Work cards read "No finished runs in this period"
-and offer **Show 90 days**; Engine and Host cards with no samples say since when history has been
+and offer **Show 90 days**; the Attempts and Tokens cards read "No passed tasks in this period"
+(with the same action) when runs finished but none passed; Engine and Host cards with no samples say since when history has been
 collected. If the history cannot be read, only the Engine and Host cards read "Could not load"
 with **Try again**; the Work cards still show their values. Loading is a skeleton card (grey chart,
 three lines, `aria-busy`). The cards wrap to as many columns of at least 300px as fit, so the page
