@@ -124,6 +124,7 @@ func statusStrip(t *testing.T, h *Handler, target string) (map[string]renderedWi
 
 func TestEngineStatus_SeededState(t *testing.T) {
 	w := newEngineWorld(t)
+	w.now = noonToday() // fixtures reach 30 minutes back; keep them inside "today"
 	w.project("/work/cloche", true, 3, 2, 1, 2)
 	w.project("/work/weave", false, 2, 0, 0, 1)
 	w.disk = 40
@@ -289,4 +290,11 @@ func TestBuildStrip_UnknownDiskIsNotZeroPercent(t *testing.T) {
 		return
 	}
 	t.Fatal("no disk widget")
+}
+
+// noonToday pins the fake clock to midday so "N minutes ago" fixtures never
+// cross midnight and fall out of "today".
+func noonToday() time.Time {
+	n := time.Now()
+	return time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, n.Location())
 }

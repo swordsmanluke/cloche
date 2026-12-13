@@ -1028,7 +1028,10 @@ func cmdInit(args []string) {
 			plan.protect = preExisting
 			agentBuilt = buildWorkflowWithAgent(*plan)
 		}
-		if !agentBuilt && !noLLM {
+		// Fill the TODO(cloche-init) placeholders whether or not the agent built
+		// the workflow: the agent is not told about them, and runLLMInitPhase
+		// only writes the allow-listed init files.
+		if !noLLM {
 			runLLMInitPhase(agentCommand, workflow)
 		}
 	} else if len(material) > 0 {

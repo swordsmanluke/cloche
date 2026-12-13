@@ -1183,7 +1183,7 @@ Three generated files contain `TODO(cloche-init)` placeholders:
 - **`.cloche/prompts/implement.md`** — the `## Project Context` section describing
   your project's language, test command, and key conventions.
 
-After scaffolding with `--new`, `cloche init` invokes the configured LLM client
+After scaffolding with `--new` (and after the agent-built workflow below, if it succeeds), `cloche init` invokes the configured LLM client
 to analyze the project (reading `go.mod`, `package.json`, `Makefile`, etc.) and
 fill in these placeholders automatically. LLM command resolution order:
 
