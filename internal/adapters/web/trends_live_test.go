@@ -47,6 +47,15 @@ func TestComputeTrends_ZeroPasses(t *testing.T) {
 	assert.Equal(t, time.Minute, d.KPIs.MedianDuration)
 }
 
+func TestComputeTrends_HasPrev(t *testing.T) {
+	cur := []trendRun{tr("a", "t1", 1, true), tr("b", "t2", 2, true)}
+	d := computeTrends(trendsInput{Now: trendsNow, Days: 7, Runs: cur})
+	assert.False(t, d.KPIs.HasPrev, "every run is in the current period")
+
+	d = computeTrends(trendsInput{Now: trendsNow, Days: 7, Runs: append(cur, tr("c", "t3", 9, false))})
+	assert.True(t, d.KPIs.HasPrev)
+}
+
 func TestComputeTrends_PeriodBoundaries(t *testing.T) {
 	runs := []trendRun{
 		tr("today", "t1", 0, true),   // in the period

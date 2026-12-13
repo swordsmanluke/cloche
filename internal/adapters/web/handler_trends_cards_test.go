@@ -28,7 +28,7 @@ func cardsTrends() TrendsData {
 	}
 	d := TrendsData{
 		Projects: []string{"cloche"}, Workflows: []string{"develop"},
-		KPIs: TrendsKPIs{PassRate: 0.78, PassRatePrev: 0.71, AttemptsPerPassed: 1.6, AttemptsPerPassedPrev: 1.9,
+		KPIs: TrendsKPIs{PassRate: 0.78, PassRatePrev: 0.71, HasPrev: true, AttemptsPerPassed: 1.6, AttemptsPerPassedPrev: 1.9,
 			MedianDuration: 11*time.Minute + 20*time.Second, MedianDurationPrev: 10*time.Minute + 5*time.Second,
 			TokensPerPassed: 84000, TokensPerPassedPrev: 97000},
 		DurationSeries: series(600, 680), AttemptsSeries: series(1.9, 1.6), TokensSeries: series(97000, 84000),
@@ -268,4 +268,33 @@ func TestTrendsOverview_NoChangesStepsOrAgents(t *testing.T) {
 	for _, gone := range []string{"Changes</h2>", "Step performance", "Agent tokens", "by agent", "implement-step", "trends-changes", `data-section="steps"`} {
 		assert.NotContains(t, body, gone)
 	}
+}
+
+func passRateCard(t *testing.T, k TrendsKPIs) string {
+	t.Helper()
+	d := cardsTrends()
+	d.KPIs = k
+	for _, c := range cardRe.FindAllString(cardsPage(t, d, "/trends"), -1) {
+		if strings.Contains(c, `data-measure="pass-rate"`) {
+			return c
+		}
+	}
+	t.Fatal("no pass-rate card")
+	return ""
+}
+
+func TestPassRateCard_NoPreviousPeriod(t *testing.T) {
+	c := passRateCard(t, TrendsKPIs{PassRate: 0.8, PassRatePrev: 0, HasPrev: false})
+	assert.Contains(t, c, "no earlier value to compare")
+	assert.NotContains(t, c, "up from 0%")
+}
+
+func TestPassRateCard_WithPreviousPeriod(t *testing.T) {
+	assert.Contains(t, passRateCard(t, TrendsKPIs{PassRate: 0.78, PassRatePrev: 0.71, HasPrev: true}), "up from 71%")
+	assert.Contains(t, passRateCard(t, TrendsKPIs{PassRate: 0.5, PassRatePrev: 0, HasPrev: true}), "up from 0%", "a real 0% is kept")
+}
+
+func TestSampleTrends_KPIsHavePrev(t *testing.T) {
+	d := sampleTrends{}.Trends(context.Background(), TrendsQuery{Days: 30})
+	assert.True(t, d.KPIs.HasPrev)
 }

@@ -413,7 +413,7 @@ func computeTrends(in trendsInput) TrendsData {
 
 	cur, prev := summarize(in.Runs, start, end), summarize(in.Runs, prevStart, start)
 	d := TrendsData{KPIs: TrendsKPIs{
-		PassRate: cur.passRate(), PassRatePrev: prev.passRate(),
+		PassRate: cur.passRate(), PassRatePrev: prev.passRate(), HasPrev: prev.runs > 0,
 		AttemptsPerPassed: cur.attemptsPerPassed(), AttemptsPerPassedPrev: prev.attemptsPerPassed(),
 		MedianDuration: cur.median(), MedianDurationPrev: prev.median(),
 		TokensPerPassed: cur.tokensPerPassed(), TokensPerPassedPrev: prev.tokensPerPassed(),

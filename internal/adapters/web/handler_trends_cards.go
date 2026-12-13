@@ -133,7 +133,11 @@ func workCard(q TrendsQuery, d TrendsData, m Measure) trendsCardView {
 	var series []TrendsPoint
 	switch m {
 	case MeasurePassRate:
-		kc = kpiCard("Pass rate", pct(k.PassRate), pct(k.PassRatePrev), k.PassRate, k.PassRatePrev, true, true, period)
+		if k.HasPrev {
+			kc = kpiCard("Pass rate", pct(k.PassRate), pct(k.PassRatePrev), k.PassRate, k.PassRatePrev, true, true, period)
+		} else {
+			kc = trendsKPIView{Label: "Pass rate", Value: pct(k.PassRate), Class: "kpi-flat", Compare: "no earlier value to compare"}
+		}
 		for _, day := range d.Days {
 			series = append(series, TrendsPoint{Value: day.PassRate, NoData: day.NoData})
 		}
