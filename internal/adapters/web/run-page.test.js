@@ -74,3 +74,72 @@ test('selecting a step dismisses the step-not-found error', () => {
     dom.window.document.querySelector('[data-step="fix-1"].run-step').click();
     assert.equal(dom.window.document.getElementById('step-missing').hidden, true);
 });
+
+// jsdom does not lay out, so the phone-width stacking is checked on the
+// stylesheet: the two columns wrap, and neither may force the page wider.
+test('steps table and step detail stack on a narrow screen', () => {
+    const css = fs.readFileSync(path.join(__dirname, 'static/style.css'), 'utf8');
+    for (const re of [/\.rd \.run-cols \{[^}]*flex-wrap: wrap/, /\.rd \.run-steps \{[^}]*flex: 1 1 600px[^}]*min-width: 0/, /\.rd \.run-detail \{[^}]*min-width: 0/]) {
+        assert.match(css, re);
+    }
+});
+
+// Stop: the header button asks first, POSTs to its data-stop-url, then swaps
+// the header, banner, facts and Attempts table for the freshly fetched page.
+const stopPage = (running) => `<body>
+<div class="page-head"><div class="task-actions">${running ? '<button class="btn" data-action="stop" data-confirm="Stop it? This stops Attempt 1." data-stop-url="/api/runs/r1/stop">Stop</button>' : ''}</div></div>
+<div id="run-action-status" role="alert" hidden></div>
+<div class="task-banner" role="status"><span>${running ? 'Running' : 'Cancelled'}</span></div>
+<dl class="task-facts"></dl>
+<section aria-labelledby="att-title"><div class="panel"><span class="pill">${running ? 'Running' : 'Cancelled'}</span></div></section>
+</body>`;
+
+function loadStop({ confirm, reply }) {
+    const dom = new JSDOM(stopPage(true), { url: 'http://localhost/p/tasks/t/runs/r1', runScripts: 'outside-only' });
+    const w = dom.window;
+    const calls = [], confirms = [];
+    w.confirm = (m) => { confirms.push(m); return confirm; };
+    w.fetch = (u, o) => { calls.push([new URL(u, w.location.href).pathname, (o && o.method) || 'GET']); return reply(u, o); };
+    w.eval(fs.readFileSync(path.join(__dirname, 'static/run-page.js'), 'utf8'));
+    return { w, calls, confirms, stopBtn: () => w.document.querySelector('[data-action="stop"]') };
+}
+const json = (ok, body) => Promise.resolve({ ok, json: () => Promise.resolve(body) });
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test('declining the Stop confirmation sends nothing', async () => {
+    const s = loadStop({ confirm: false, reply: () => assert.fail('no request expected') });
+    s.stopBtn().click();
+    await settle();
+    assert.deepEqual(s.confirms, ['Stop it? This stops Attempt 1.']);
+    assert.deepEqual(s.calls, []);
+    assert.equal(s.stopBtn().disabled, false);
+});
+
+test('confirming Stop posts to the button URL and updates the page in place', async () => {
+    const s = loadStop({
+        confirm: true,
+        reply: (u, o) => (o && o.method === 'POST'
+            ? json(true, {})
+            : Promise.resolve({ ok: true, text: () => Promise.resolve(stopPage(false)) })),
+    });
+    s.w.document.body.setAttribute('data-marker', 'same-document');
+    s.stopBtn().click();
+    await settle();
+    assert.deepEqual(s.calls[0], ['/api/runs/r1/stop', 'POST']);
+    assert.equal(s.w.document.body.getAttribute('data-marker'), 'same-document');
+    assert.equal(s.w.document.querySelector('.task-banner').textContent.trim(), 'Cancelled');
+    assert.equal(s.w.document.querySelector('.panel .pill').textContent, 'Cancelled');
+    assert.equal(s.stopBtn(), null);
+});
+
+test('a failed Stop is shown in the banner and leaves the page as it was', async () => {
+    const s = loadStop({ confirm: true, reply: () => json(false, { error: 'daemon refused to stop ck-42' }) });
+    s.stopBtn().click();
+    await settle();
+    const box = s.w.document.getElementById('run-action-status');
+    assert.equal(box.hidden, false);
+    assert.match(box.textContent, /Stop did not work/);
+    assert.match(box.textContent, /daemon refused to stop ck-42/);
+    assert.equal(s.w.document.querySelector('.task-banner').textContent.trim(), 'Running');
+    assert.equal(s.stopBtn().disabled, false, 'Stop can be tried again');
+});

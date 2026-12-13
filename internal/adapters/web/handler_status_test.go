@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +92,8 @@ type liveFixture struct {
 	store *sqlite.Store
 	dir   string
 	occ   LoopOccupancy
+	// loopStopped hides the project's loop from the occupancy provider.
+	loopStopped bool
 }
 
 func newLiveFixture(t *testing.T) *liveFixture {
@@ -137,8 +141,12 @@ func (f *liveFixture) run(id, taskID, title string, attempts int, active string,
 }
 
 func (f *liveFixture) get() string {
+	snaps := map[string]LoopOccupancy{f.dir: f.occ}
+	if f.loopStopped {
+		snaps = nil
+	}
 	h, err := NewHandler(f.store, f.store, WithTaskStore(f.store),
-		WithOccupancyProvider(stubOccupancy{snaps: map[string]LoopOccupancy{f.dir: f.occ}}))
+		WithOccupancyProvider(stubOccupancy{snaps: snaps}))
 	require.NoError(f.t, err)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
@@ -239,4 +247,102 @@ func TestStatusPage_LiveEmpty(t *testing.T) {
 	assert.Contains(t, body, "0 of 4 slots")
 	assert.Contains(t, body, "Review project loops")
 	assert.NotContains(t, body, "data-cancel-target")
+}
+
+// ---- every running run on the server, in a loop slot or not ----
+
+// outside records a run in state with no loop slot; dir "" is a run that
+// belongs to no project, taskID "" one without a task.
+func (f *liveFixture) outside(id, taskID, dir string, state domain.RunState) {
+	ctx := context.Background()
+	r := domain.NewRun(id, "dev")
+	r.ProjectDir, r.TaskID, r.State, r.StartedAt = dir, taskID, state, time.Now().Add(-3*time.Minute)
+	if taskID != "" {
+		att := &domain.Attempt{ID: id + "-att", TaskID: taskID, StartedAt: r.StartedAt, Result: domain.AttemptResultRunning}
+		require.NoError(f.t, f.store.SaveTask(ctx, &domain.Task{ID: taskID, Title: "Title of " + taskID, Source: domain.TaskSourceExternal, ProjectDir: dir, CreatedAt: r.StartedAt}))
+		require.NoError(f.t, f.store.SaveAttempt(ctx, att))
+		r.AttemptID = att.ID
+	}
+	if state == domain.RunStateRunning {
+		r.ActiveSteps = []string{"implement"}
+	} else {
+		r.CompletedAt = time.Now()
+	}
+	require.NoError(f.t, f.store.CreateRun(ctx, r))
+}
+
+// runningRows is the HTML of each data row of the Running table.
+func runningRows(body string) []string {
+	sec := regexp.MustCompile(`(?s)aria-labelledby="running-title".*?</section>`).FindString(body)
+	locs := regexp.MustCompile(`<div class="row status-row">`).FindAllStringIndex(sec, -1)
+	var rows []string
+	for i, l := range locs {
+		end := len(sec)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		rows = append(rows, sec[l[0]:end])
+	}
+	return rows
+}
+
+func TestStatusPage_ListsEveryRunningRun(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *liveFixture)
+		check func(t *testing.T, body string, rows []string)
+	}{
+		{"a run started by hand has no slot but the same columns", func(f *liveFixture) {
+			f.outside("hand-8yc3", "wrapped_cloche-8yc3", f.dir, domain.RunStateRunning)
+		}, func(t *testing.T, body string, rows []string) {
+			require.Len(t, rows, 1)
+			assert.Contains(t, rows[0], "wrapped_cloche-8yc3 ·")
+			for _, col := range []string{`class="status-title"`, `<span>dev</span>`, `<span class="mono">implement</span>`, `class="pill`, `class="num"`,
+				`data-stop-url="/api/runs/hand-8yc3/stop"`, `class="proj-link" href="/myapp"`} {
+				assert.Contains(t, rows[0], col)
+			}
+			assert.GreaterOrEqual(t, strings.Count(rows[0], `<span class="mono">`), 3, "step, in-step and elapsed columns")
+		}},
+		{"a run still going after its loop was stopped", func(f *liveFixture) {
+			f.run("slot-wag9", "wrapped_cloche-wag9", "Title", 1, "code")
+			f.loopStopped = true
+		}, func(t *testing.T, body string, rows []string) {
+			require.Len(t, rows, 1)
+			assert.Contains(t, rows[0], "wrapped_cloche-wag9 ·")
+			assert.NotContains(t, body, "Nothing is running or queued")
+		}},
+		{"a run with no project has no project link", func(f *liveFixture) {
+			f.outside("user-k9ao", "", "", domain.RunStateRunning)
+		}, func(t *testing.T, body string, rows []string) {
+			require.Len(t, rows, 1)
+			assert.Contains(t, rows[0], "user-k9ao")
+			assert.NotContains(t, rows[0], "proj-link")
+			assert.NotContains(t, rows[0], `href="//`)
+		}},
+		{"the slot count counts only loop slots", func(f *liveFixture) {
+			f.occ.MaxConcurrency = 20
+			f.run("slot-a", "task-a", "A", 1, "code")
+			f.outside("out-b", "task-b", f.dir, domain.RunStateRunning)
+			f.outside("out-c", "task-c", f.dir, domain.RunStateRunning)
+		}, func(t *testing.T, body string, rows []string) {
+			assert.Len(t, rows, 3)
+			assert.Contains(t, body, `Running <span class="sec-count">1 of 20 slots</span>`)
+		}},
+		{"runs that are not running are left out", func(f *liveFixture) {
+			f.outside("old-ok", "task-ok", f.dir, domain.RunStateSucceeded)
+			f.outside("old-cancel", "task-cancel", f.dir, domain.RunStateCancelled)
+			f.outside("out-live", "task-live", f.dir, domain.RunStateRunning)
+		}, func(t *testing.T, body string, rows []string) {
+			require.Len(t, rows, 1)
+			assert.Contains(t, rows[0], "task-live ·")
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newLiveFixture(t)
+			c.setup(f)
+			body := f.get()
+			c.check(t, body, runningRows(body))
+		})
+	}
 }

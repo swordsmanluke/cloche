@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/stepinput"
 )
 
@@ -322,5 +324,99 @@ func TestRunStepsLogSidebarFields(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// stepOutputPane is the Output pane of the step detail the page renders for id.
+func stepOutputPane(t *testing.T, body, id string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<section class="run-detail-pane[^"]*" data-step="` + regexp.QuoteMeta(id) + `"[^>]*>.*?data-pane="output"(.*?)data-pane="log"`).FindStringSubmatch(body)
+	require.NotNil(t, m, "no step detail for %q", id)
+	return m[1]
+}
+
+// While an attempt runs, the Run page shows every step's output: a container
+// step's lines only exist in the log broadcaster until the run ends, a host
+// step's in its log file, and the step in progress shows what it printed so far.
+func TestRunPage_RunningAttemptShowsStepOutput(t *testing.T) {
+	cases := []struct {
+		name   string
+		step   string // the step selected on the page
+		seed   func(t *testing.T, e *runPageEnv, bc *logstream.Broadcaster)
+		output string
+	}{
+		{"completed container step", "build", func(t *testing.T, e *runPageEnv, bc *logstream.Broadcaster) {
+			e.runningCapture(t, "r1", "build", true)
+			e.stream(bc, "r1", "build", "compiled 42 packages")
+		}, "compiled 42 packages"},
+		{"completed host step", "prepare", func(t *testing.T, e *runPageEnv, bc *logstream.Broadcaster) {
+			e.runningCapture(t, "r1", "prepare", true)
+			dir := filepath.Join(e.dir, ".cloche", "logs", "ck-42", "att-r1")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "prepare.log"), []byte("checked out main"), 0o644))
+		}, "checked out main"},
+		{"completed step of a called workflow", "test", func(t *testing.T, e *runPageEnv, bc *logstream.Broadcaster) {
+			e.runningCapture(t, "r1", "develop", false)
+			child := domain.NewRun("r-child", "develop")
+			child.ProjectDir, child.TaskID, child.AttemptID = e.dir, "ck-42", "att-r1"
+			child.ParentRunID, child.ParentStepName = "r1", "develop"
+			child.State, child.StartedAt = domain.RunStateRunning, t0
+			require.NoError(t, e.store.CreateRun(context.Background(), child))
+			require.NoError(t, e.store.UpdateRun(context.Background(), child))
+			bc.Start("r-child")
+			e.runningCapture(t, "r-child", "test", true)
+			e.stream(bc, "r-child", "test", "ok 17 tests")
+		}, "ok 17 tests"},
+		{"step in progress", "test", func(t *testing.T, e *runPageEnv, bc *logstream.Broadcaster) {
+			e.runningCapture(t, "r1", "test", false)
+			e.stream(bc, "r1", "test", "running test 1 of 3")
+		}, "running test 1 of 3"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newRunPageEnv(t)
+			bc := logstream.NewBroadcaster()
+			e.opts = []HandlerOption{WithLogBroadcaster(bc)}
+			e.addRun("r1", 1, domain.RunStateRunning, "")
+			bc.Start("r1")
+			c.seed(t, e, bc)
+
+			code, body := e.get(e.runURL("r1") + "?step=" + c.step)
+			require.Equal(t, http.StatusOK, code)
+			assert.Contains(t, body, `data-step="`+c.step+`" aria-current="step"`)
+			assert.Contains(t, stepOutputPane(t, body, c.step), c.output)
+		})
+	}
+}
+
+func (e *runPageEnv) runningCapture(t *testing.T, runID, step string, done bool) {
+	ex := &domain.StepExecution{StepName: step, StartedAt: t0.Add(time.Minute)}
+	if done {
+		ex.Result, ex.CompletedAt = "success", ex.StartedAt.Add(time.Minute)
+	}
+	require.NoError(t, e.store.SaveCapture(context.Background(), runID, ex))
+}
+
+func (e *runPageEnv) stream(bc *logstream.Broadcaster, runID, step, line string) {
+	bc.Publish(runID, logstream.LogLine{Type: "llm", Content: line, StepName: step, RunID: runID})
+}
+
+// The Run page's tab row, panels and log well carry the roles assistive
+// technology relies on; ?tab=logs opens on the Logs tab.
+func TestRunPage_LogsTabAccessibilityRoles(t *testing.T) {
+	e := newRunPageEnv(t)
+	seedStepsRun(t, e)
+	_, body := e.get(e.runURL("r2") + "?tab=logs")
+
+	assert.Equal(t, 1, strings.Count(body, `role="tablist"`))
+	assert.Equal(t, 2, strings.Count(body, `role="tab"`))
+	assert.Equal(t, 2, strings.Count(body, `role="tabpanel"`))
+	assert.Regexp(t, `id="tab-logs"[^>]*aria-selected="true"`, body)
+	assert.Regexp(t, `id="tab-steps"[^>]*aria-selected="false"`, body)
+	assert.Regexp(t, `id="panel-steps"[^>]* hidden>`, body)
+	assert.NotRegexp(t, `id="panel-logs"[^>]* hidden>`, body)
+	assert.Regexp(t, `role="log" aria-live="off"[^>]*tabindex="0" data-well`, body)
+	for _, toggle := range []string{"data-follow", "data-errors"} {
+		assert.Regexp(t, toggle+` aria-pressed="false"`, body)
 	}
 }

@@ -198,6 +198,8 @@ func TestEngineStatus_RenderedLabels(t *testing.T) {
 	assert.Equal(t, "Token burn 118.8k tokens an hour", ws["burn"].label)
 	assert.Equal(t, "1 of 1 runs passed", ws["today"].label)
 	assert.Equal(t, "Disk 91% used, above the alert threshold", ws["disk"].label)
+	assert.Equal(t, "/trends", ws["burn"].href)
+	assert.Equal(t, "/trends", ws["today"].href)
 	assert.Contains(t, body, ">118.8k/h<")
 	assert.Contains(t, body, `aria-label="Daemon version `)
 }
