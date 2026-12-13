@@ -190,6 +190,40 @@ test('clicking another step moves the selection; at most one is selected', () =>
     assert.deepEqual(hot(w), ['implement>test', 'test>done']);
 });
 
+const withStacks = () => {
+    const wf = Object.assign({}, DATA.workflows[0], {
+        steps: DATA.workflows[0].steps.concat([step('sub', 'workflow'), step('sub2', 'workflow')])
+    });
+    return Object.assign({}, DATA, { workflows: [wf].concat(DATA.workflows.slice(1)) });
+};
+const stacks = (w, cls) => [...w.document.querySelectorAll('.dag-stack.' + cls)].map((g) => g.dataset.stack);
+
+test('a workflow step\'s back cards follow its hover', () => {
+    const w = boot(null, '', withStacks());
+    assert.equal(w.document.querySelectorAll('.dag-stack').length, 2);
+    assert.deepEqual(stacks(w, 'dag-stack-hover'), []);
+    mouse(w, 'mouseover', node(w, 'sub'));
+    assert.deepEqual(stacks(w, 'dag-stack-hover'), ['sub']);
+    mouse(w, 'mouseover', node(w, 'sub2'));
+    assert.deepEqual(stacks(w, 'dag-stack-hover'), ['sub2']);
+    mouse(w, 'mouseover', node(w, 'test'));
+    assert.deepEqual(stacks(w, 'dag-stack-hover'), []);
+    mouse(w, 'mouseover', node(w, 'sub'));
+    const g = [...w.document.querySelectorAll('.dag-stack')][0].closest('svg').parentNode;
+    g.dispatchEvent(new w.MouseEvent('mouseleave'));
+    assert.deepEqual(stacks(w, 'dag-stack-hover'), []);
+});
+
+test('selecting a workflow step marks its back cards, and only those', () => {
+    const w = boot(null, '', withStacks());
+    mouse(w, 'click', node(w, 'sub'));
+    assert.deepEqual(stacks(w, 'pw-selected'), ['sub']);
+    mouse(w, 'click', node(w, 'sub2'));
+    assert.deepEqual(stacks(w, 'pw-selected'), ['sub2']);
+    mouse(w, 'click', node(w, 'test'));
+    assert.deepEqual(stacks(w, 'pw-selected'), []);
+});
+
 test('Enter and Space toggle like a click', () => {
     const w = boot();
     key(w, 'implement', 'Enter');
@@ -454,6 +488,11 @@ test('in the top-to-bottom drawing the fix loop and abort step sit in separate l
         const s = rule('.rd .pw-graph .dag-type-script');
         assert.doesNotMatch(s, /#123b30|#2fd0a0/);
         assert.doesNotMatch(s, /--ok/);
+    });
+    test('back cards get the hover and selected strokes', () => {
+        assert.match(rule('.dag-stack.dag-stack-hover .dag-node-rect'), /stroke-width: 2\.5/);
+        // The selected rule matches any .dag-node-rect under .pw-selected, stack shapes included.
+        assert.match(rule('.rd .pw-graph .pw-selected .dag-node-rect'), /stroke-width: 2\.5px/);
     });
     test('docs describe the palette and silhouettes', () => {
         const d = fs.readFileSync(path.join(__dirname, '../../../docs/web-dashboard.md'), 'utf8');

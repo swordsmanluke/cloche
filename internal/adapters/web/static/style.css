@@ -181,6 +181,8 @@ h2 {
 
 .dag-node { cursor: pointer; }
 .dag-node:hover .dag-node-rect { stroke-width: 2.5; }
+/* Back cards sit before the node in the SVG, so hover is toggled from JS. */
+.dag-stack.dag-stack-hover .dag-node-rect { stroke-width: 2.5; }
 
 .dag-node-text {
     font-family: var(--font);
