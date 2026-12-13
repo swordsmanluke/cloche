@@ -156,3 +156,97 @@ func TestSampleTrends_PeriodSizesChart(t *testing.T) {
 		}
 	}
 }
+
+var (
+	lowerSectionRe = func(name string) *regexp.Regexp {
+		return regexp.MustCompile(`(?s)<section [^>]*data-section="` + name + `">(.*?)</section>`)
+	}
+	lowerStepRowRe = regexp.MustCompile(`(?s)<div class="row step-row" role="row" data-step="([^"]*)">(.*?)</div>`)
+	lowerMetricRe  = regexp.MustCompile(`(?s)<article class="metric" data-metric="([^"]*)">(.*?)</article>`)
+	lowerImageRe   = regexp.MustCompile(`<svg [^>]*role="img" aria-label="([^"]*)"`)
+)
+
+func lowerSection(t *testing.T, body, name string) string {
+	t.Helper()
+	m := lowerSectionRe(name).FindStringSubmatch(body)
+	require.NotNil(t, m, "no %s section", name)
+	return m[1]
+}
+
+func TestTrends_SampleStepPerformanceAndTokensByAgent(t *testing.T) {
+	h, _ := setupHandler(t)
+	body := getTrends(t, h, "/trends")
+
+	steps := lowerSection(t, body, "steps")
+	var cols []string
+	for _, c := range regexp.MustCompile(`<span role="columnheader"[^>]*>([^<]*)</span>`).FindAllStringSubmatch(steps, -1) {
+		cols = append(cols, c[1])
+	}
+	assert.Equal(t, []string{"Step", "Median time", "30-day trend", "Change", "Failure rate", "Tokens"}, cols)
+	var names []string
+	for _, row := range lowerStepRowRe.FindAllStringSubmatch(steps, -1) {
+		names = append(names, row[1])
+		img := lowerImageRe.FindStringSubmatch(row[2])
+		require.NotNil(t, img, "the %s sparkline is an image", row[1])
+		assert.True(t, strings.HasPrefix(img[1], row[1]+" median time over the last 30 days: "), img[1])
+	}
+	assert.Equal(t, []string{"implement", "test", "fix", "review", "finalize"}, names)
+	assert.Contains(t, steps, `<span class="pill p-warn">+38% slower</span>`)
+
+	agents := lowerSection(t, body, "agents")
+	for legend, colour := range map[string]string{"claude · 86k now": "#338ced", "codex · 73k now": "#e76624"} {
+		found := false
+		for _, li := range regexp.MustCompile(`(?s)<li data-agent="[^"]*">(.*?)</li>`).FindAllStringSubmatch(agents, -1) {
+			if strings.Contains(li[1], "<span>"+legend+"</span>") {
+				found = true
+				assert.Contains(t, li[1], `stroke="`+colour+`"`, legend)
+			}
+		}
+		assert.True(t, found, "no legend entry %q", legend)
+	}
+	img := lowerImageRe.FindStringSubmatch(agents)
+	require.NotNil(t, img)
+	assert.Contains(t, img[1], "claude 86k, codex 73k")
+}
+
+func TestTrends_SampleCapacityAndHostCards(t *testing.T) {
+	h, _ := setupHandler(t)
+	body := getTrends(t, h, "/trends")
+
+	cards := map[string]string{}
+	for _, m := range lowerMetricRe.FindAllStringSubmatch(body, -1) {
+		cards[m[1]] = m[2]
+	}
+	for name, reading := range map[string]string{
+		"Slots busy":      "4.2 of 5, at the limit 61% of the time",
+		"Queue depth":     "3, average 0.8",
+		"Wait for a slot": "2m 10s, longest 14m",
+		"Disk used":       "91%",
+		"CPU":             "34%",
+		"Memory used":     "61%",
+		"Load":            "2.4",
+	} {
+		card, ok := cards[name]
+		require.True(t, ok, "no card %q", name)
+		assert.Contains(t, card, `<p class="metric-reading">`+reading+`</p>`, name)
+		assert.Regexp(t, `<line class="threshold"[^>]*stroke-dasharray="2 3"`, card, "%s has a dotted threshold line", name)
+		img := lowerImageRe.FindStringSubmatch(card)
+		require.NotNil(t, img, name)
+		assert.Contains(t, img[1], reading, name)
+	}
+	capacity := lowerMetricRe.FindAllStringSubmatch(lowerSection(t, body, "capacity"), -1)
+	require.Len(t, capacity, 3)
+	for _, c := range capacity {
+		assert.Regexp(t, `<p class="metric-note">[^<\n]+</p>`, c[2], "%s has a one-line note", c[1])
+	}
+}
+
+func TestTrends_LowerSectionsFollowThePickedPeriod(t *testing.T) {
+	h, _ := setupHandler(t)
+	body := getTrends(t, h, "/trends?workflow=develop&days=7")
+
+	assert.Contains(t, lowerSection(t, body, "steps"), `<span class="sec-count">develop workflow, last 7 days against the 7 before</span>`)
+	for _, name := range []string{"steps", "agents", "capacity", "host"} {
+		assert.NotRegexp(t, `30 days|30-day|30 before`, lowerSection(t, body, name), name)
+	}
+}

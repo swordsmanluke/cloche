@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,7 +61,9 @@ func TestSystemPage_LiveRows(t *testing.T) {
 	require.NoError(t, d.AddRun("beta", domain.RunStateParked))
 
 	body := getSystem(t, d, "/system?idle=1")
-	assert.Contains(t, body, "v3.21.0 · up 6d 4h · dashboard on localhost:8080")
+	assert.Contains(t, body, "<h1>System</h1>")
+	assert.Contains(t, body, ">Daemon running</span>")
+	assert.Contains(t, body, ">v3.21.0 · up 6d 4h · dashboard on localhost:8080</span>")
 	assert.Contains(t, body, `id="sys-count">2<`)
 	assert.Contains(t, body, "1 running · 1 parked")
 	assert.Contains(t, body, "1 of 1")
@@ -425,4 +429,212 @@ func TestProjectPage_OpensFromSystemAndTaskBreadcrumbWithHeader(t *testing.T) {
 	assert.Contains(t, page, `id="pp-loop-button"`)
 	assert.Contains(t, page, `class="mono pp-dir">`+d.Dir("cloche")+`<`)
 	assert.NotContains(t, page, "<select")
+}
+
+var (
+	htmlTags     = regexp.MustCompile(`<[^>]*>`)
+	retainedRows = regexp.MustCompile(`data-container="([^"]+)"( hidden)?>`)
+)
+
+// pageText is markup as read: no tags, single spaces.
+func pageText(markup string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(htmlTags.ReplaceAllString(markup, " "))), " ")
+}
+
+// panel is the markup of the page section with the given id.
+func panel(t *testing.T, page, id string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<section class="panel" id="` + id + `".*?</section>`).FindString(page)
+	require.NotEmpty(t, m, "no %q section", id)
+	return m
+}
+
+func TestSystemRetainedSection_SummaryColumnsAndShowMore(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	samples := systemtest.Samples()
+	require.NoError(t, systemtest.SeedSamples(context.Background(), d.Store, docker, samples))
+	h := retainedHandler(t, d, docker)
+
+	section := panel(t, serve(h, "GET", "/system").Body.String(), "retained")
+	assert.Equal(t, "Retained containers 14 · 38 GB", pageText(regexp.MustCompile(`(?s)<h2.*?</h2>`).FindString(section)))
+	var cols []string
+	for _, m := range regexp.MustCompile(`role="columnheader"[^>]*>([^<]+)<`).FindAllStringSubmatch(section, -1) {
+		cols = append(cols, m[1])
+	}
+	assert.Equal(t, []string{"Task", "Run", "Kept because", "Size", "Age"}, cols)
+	assert.Contains(t, section, `role="columnheader" aria-label="Action"`)
+	assert.Equal(t, 14, strings.Count(section, ">Delete…</button>"))
+	assert.Contains(t, section, ">Show 10 more</button>")
+
+	// Samples() is already largest first; the first four are shown, the rest hidden.
+	var shown, all []string
+	for _, m := range retainedRows.FindAllStringSubmatch(section, -1) {
+		all = append(all, m[1])
+		if m[2] == "" {
+			shown = append(shown, m[1])
+		}
+	}
+	var want []string
+	for _, c := range samples {
+		want = append(want, c.Container)
+	}
+	assert.Equal(t, want, all, "every container is in the markup, largest first")
+	assert.Equal(t, want[:4], shown)
+}
+
+func TestSystemRetainedSection_NothingRetained(t *testing.T) {
+	d := systemDaemon(t)
+	h := retainedHandler(t, d, systemtest.NewDocker())
+
+	body := serve(h, "GET", "/system").Body.String()
+	section := panel(t, body, "retained")
+	assert.Contains(t, section, "No containers are retained.")
+	assert.Contains(t, section, `<a href="/">Check recent runs on Status</a>`)
+	assert.NotContains(t, body, "data-delete-all")
+	assert.NotContains(t, body, "Delete all for")
+}
+
+func TestSystemRetainedSection_ContainerAlreadyGone(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	seedKept(t, d, docker, systemtest.Run{ID: "run-vanished", Container: "vanished", Ended: time.Now()})
+	require.NoError(t, docker.Remove(context.Background(), "vanished"))
+	h := retainedHandler(t, d, docker)
+
+	assert.Equal(t, http.StatusOK, serve(h, "DELETE", "/system/containers/vanished").Code)
+	h.RescanRetained(context.Background())
+	run, err := d.Store.GetRun(context.Background(), "run-vanished")
+	require.NoError(t, err)
+	assert.False(t, run.ContainerKept, "the run is no longer flagged, not only hidden")
+	assert.Contains(t, panel(t, serve(h, "GET", "/system").Body.String(), "retained"), "No containers are retained.")
+}
+
+func TestSystemHostPanel_DiskCPUMemoryLoad(t *testing.T) {
+	var gib int64 = 1 << 30
+	d := systemDaemon(t)
+	res := web.HostResources{
+		DiskUsedBytes: 466 * gib, DiskTotalBytes: 512 * gib, DiskPercent: 91,
+		ImagesBytes: 61 * gib, ContainersBytes: 38 * gib, RunLogsBytes: int64(9.2 * float64(gib)), DatabaseBytes: 2 * gib,
+		CPUPercent: 34, MemoryUsedBytes: int64(19.5 * float64(gib)), MemoryTotalBytes: 32 * gib,
+		Load1: 2.4, Load5: 2.1, Load15: 1.9,
+	}
+	h, err := web.NewHandler(d.Store, d.Store,
+		web.WithHostResourcesSource(web.NewFakeHostResources(res, nil)),
+		web.WithEngineStatusConfig(web.EngineStatusConfig{DiskAlertPercent: 90}))
+	require.NoError(t, err)
+
+	host := panel(t, serve(h, "GET", "/system").Body.String(), "host")
+	for _, want := range []string{
+		">466 of 512 GB · 91%</span>",
+		`<span class="pill p-warn">above 90% alert</span>`,
+		`role="img" aria-label="Disk 91% used, above the alert threshold"`,
+		`<div class="host-breakdown">Docker images 61 GB · retained containers 38 GB · run logs 9.2 GB · cloche.db 2.0 GB</div>`,
+		">34%</dd>", ">19.5 of 32 GB · 61%</dd>", ">2.4 · 2.1 · 1.9</span>",
+		`href="/trends#host">30-day history</a>`,
+	} {
+		assert.Contains(t, host, want)
+	}
+}
+
+func TestSystemHostPanel_UnreadableKeepsTheRestOfThePage(t *testing.T) {
+	d := systemDaemon(t)
+	h, err := web.NewHandler(d.Store, d.Store,
+		web.WithContainerManager(systemtest.NewDocker()),
+		web.WithHostResourcesSource(web.NewFakeHostResources(web.HostResources{}, errors.New("statfs: permission denied"))))
+	require.NoError(t, err)
+	h.RescanRetained(context.Background())
+
+	body := serve(h, "GET", "/system").Body.String()
+	host := panel(t, body, "host")
+	assert.Contains(t, host, "Could not read the host figures")
+	assert.Contains(t, host, "<code>cloche doctor</code>")
+	assert.Contains(t, host, ">reload this page</a>")
+	assert.Contains(t, body, `id="sys-projects-h"`)
+	assert.NotContains(t, panel(t, body, "retained"), "Could not read")
+}
+
+// countingScan is a retained container source that counts its scans and can be
+// held up until release is closed.
+type countingScan struct {
+	list    []web.RetainedContainer
+	release chan struct{} // nil = answer at once
+	started atomic.Int32
+}
+
+func (s *countingScan) RetainedContainers(ctx context.Context) ([]web.RetainedContainer, error) {
+	s.started.Add(1)
+	if s.release != nil {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.list, nil
+}
+func (*countingScan) DeleteRetainedContainer(context.Context, string) error { return nil }
+func (*countingScan) DeleteProjectContainers(context.Context, string) error { return nil }
+
+func TestSystemPage_RetainedScanRunsInTheBackground(t *testing.T) {
+	two := []web.RetainedContainer{
+		{ContainerID: "cont-alpha-1", Project: "alpha", TaskID: "t-1", RunID: "r-1", KeptBecause: "failed", SizeBytes: 3 << 30},
+		{ContainerID: "cont-beta-2", Project: "beta", TaskID: "t-2", RunID: "r-2", KeptBecause: "cancelled", SizeBytes: 1 << 30},
+	}
+	for _, tc := range []struct {
+		name    string
+		list    []web.RetainedContainer
+		slow    bool // the first scan never finishes
+		rescan  bool // a second, held up scan runs when the page loads
+		loading bool
+		listed  []string
+		empty   bool
+	}{
+		{name: "first scan still running", slow: true, loading: true},
+		{name: "scan found containers", list: two, listed: []string{"cont-alpha-1", "cont-beta-2"}},
+		{name: "scan found none", empty: true},
+		{name: "latest result stays while a new scan runs", list: two, rescan: true, listed: []string{"cont-alpha-1", "cont-beta-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := systemDaemon(t)
+			src := &countingScan{list: tc.list, release: make(chan struct{})}
+			if !tc.slow {
+				close(src.release)
+			}
+			h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(src))
+			require.NoError(t, err)
+			t.Cleanup(h.Close)
+			if tc.slow {
+				t.Cleanup(func() { close(src.release) })
+				require.NoError(t, systemtest.Wait("the first scan to begin", func() (bool, error) { return src.started.Load() == 1, nil }))
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				require.NoError(t, h.WaitForRetainedScan(ctx))
+			}
+			if tc.rescan {
+				src.release = make(chan struct{})
+				t.Cleanup(func() { close(src.release) })
+				go h.RescanRetained(context.Background())
+				require.NoError(t, systemtest.Wait("the second scan to begin", func() (bool, error) { return src.started.Load() == 2, nil }))
+			}
+
+			// A page that waited for the held-up scan would never answer.
+			scans := src.started.Load()
+			served := make(chan string, 1)
+			go func() { served <- serve(h, "GET", "/system").Body.String() }()
+			var body string
+			select {
+			case body = <-served:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the page waited for the scan")
+			}
+			assert.Equal(t, scans, src.started.Load(), "rendering started no scan of its own")
+
+			section := pageText(panel(t, body, "retained"))
+			assert.Equal(t, tc.loading, strings.Contains(section, "Loading..."))
+			assert.Equal(t, tc.empty, strings.Contains(section, "No containers are retained."))
+			for _, id := range tc.listed {
+				assert.Contains(t, panel(t, body, "retained"), `data-container="`+id+`"`)
+			}
+		})
+	}
 }

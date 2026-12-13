@@ -104,6 +104,23 @@ func TestStatusPage_RealAttentionFromAllProjects(t *testing.T) {
 	assert.Less(t, strings.Index(body, `data-kind="waiting"`), strings.Index(body, `data-kind="failed-repeat"`))
 }
 
+func TestStatusPage_AttentionRowLinksLogsOfLatestAttempt(t *testing.T) {
+	h, store := setupHandler(t)
+	run := domain.NewRun("run-31", "develop")
+	run.ProjectDir, run.TaskID, run.State, run.StartedAt = "/work/alpha", "alpha-3", domain.RunStateFailed, now().Add(-time.Hour)
+	require.NoError(t, store.CreateRun(context.Background(), run))
+	h.taskStore = store
+	h.attentionProvider = &mockAttentionProvider{items: map[string][]attention.Item{"/work/alpha": {{
+		Kind: attention.KindRepeatFailure, ProjectDir: "/work/alpha", TaskID: "alpha-3", RunID: "run-31",
+		Reason: "3 consecutive failed attempts", Since: now().Add(-20 * time.Minute), Actions: []string{"release"}, Key: "repeat-failure:alpha-3",
+	}}}}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	assert.Contains(t, rowFor(t, w.Body.String(), `data-kind="failed-repeat"`), `href="/alpha/tasks/alpha-3/runs/run-31?tab=logs"`)
+}
+
 func TestStatusPage_AttentionLinkActionsAreDisabledWithNote(t *testing.T) {
 	body := attentionPage(t, map[string][]attention.Item{
 		"/work/alpha": {{Kind: attention.KindBuiltinFailures, ProjectDir: "/work/alpha", RunID: "r3",

@@ -262,3 +262,73 @@ func TestRunningRowTitleLinksToTaskPage(t *testing.T) {
 		assert.Contains(t, tasksPage(t, h, path), `<a class="status-title" href="/alpha/tasks/alpha-1">Fix login</a>`, path)
 	}
 }
+
+// rowHTML is the markup of the first row of class whose markup holds needle.
+func rowHTML(t *testing.T, body, class, needle string) string {
+	t.Helper()
+	for _, chunk := range strings.Split(body, `<div class="row `+class)[1:] {
+		if i := strings.Index(chunk, `<div class="row `); i >= 0 {
+			chunk = chunk[:i]
+		}
+		if strings.Contains(chunk, needle) {
+			return chunk
+		}
+	}
+	require.Failf(t, "no row", "%s row with %q", class, needle)
+	return ""
+}
+
+func TestTasksTab_LiveSectionsLinkTasksAndLogs(t *testing.T) {
+	h, store := setupHandler(t)
+	ctx := context.Background()
+	const dir = "/work/alpha"
+	for _, r := range []struct {
+		id, task, title string
+		state           domain.RunState
+	}{{"run-11", "alpha-1", "Fix login", domain.RunStateRunning}, {"run-21", "alpha-2", "Add search", domain.RunStateSucceeded}, {"run-31", "alpha-3", "Migrate db", domain.RunStateFailed}} {
+		run := domain.NewRun(r.id, "develop")
+		run.ProjectDir, run.TaskID, run.TaskTitle, run.State, run.StartedAt = dir, r.task, r.title, r.state, time.Now().Add(-time.Hour)
+		require.NoError(t, store.CreateRun(ctx, run))
+	}
+	h.taskStore = store
+	h.attentionProvider = &mockAttentionProvider{items: map[string][]attention.Item{dir: {{
+		Kind: attention.KindRepeatFailure, ProjectDir: dir, TaskID: "alpha-3", RunID: "run-31",
+		Reason: "3 consecutive failed attempts", Since: time.Now().Add(-20 * time.Minute), Actions: []string{"release"}, Key: "repeat-failure:alpha-3",
+	}}}}
+	WithStatusRuns(fixedStatusRuns{StatusSnapshot{
+		Slots: 3,
+		Running: []StatusRunningRun{
+			{RunID: "run-11", TaskID: "alpha-1", TaskTitle: "Fix login", Project: "alpha", Workflow: "develop", CurrentStep: "implement", Attempt: 1},
+			{RunID: "adhoc-run", TaskTitle: "Ad hoc run", Project: "alpha", Workflow: "develop", CurrentStep: "implement", Attempt: 1},
+		},
+		Queued: []StatusQueuedRun{
+			{TaskID: "alpha-7", TaskTitle: "Add export", Project: "alpha", ProjectSlug: "alpha"},
+			{TaskID: "alpha-8", Project: "alpha", ProjectSlug: "alpha"},
+		},
+	}})(h)
+
+	body := tasksPage(t, h, "/alpha")
+	for _, section := range []string{"Needs attention", "Running", "Recent"} {
+		assert.Contains(t, body, ">"+section+" <")
+	}
+	logs := func(task, run string) string { return `href="/alpha/tasks/` + task + `/runs/` + run + `?tab=logs"` }
+
+	running := rowHTML(t, body, "status-row", "Fix login")
+	assert.Contains(t, running, `<a class="status-title" href="/alpha/tasks/alpha-1">Fix login</a>`)
+	assert.Contains(t, running, logs("alpha-1", "run-11"))
+	adhoc := rowHTML(t, body, "status-row", "Ad hoc run")
+	assert.NotContains(t, adhoc, "<a ", "a running run with no task id is not a link")
+	assert.NotContains(t, adhoc, "/tasks/")
+
+	attn := rowHTML(t, body, "attn-row", "alpha-3")
+	assert.Contains(t, attn, `href="/alpha/tasks/alpha-3"`)
+	assert.Contains(t, attn, logs("alpha-3", "run-31"))
+
+	// Queued rows link the Task page, not the redirect-only /{project}/{task}.
+	assert.Contains(t, rowHTML(t, body, "status-queued", "Add export"), `<a class="status-title" href="/alpha/tasks/alpha-7">Add export</a>`)
+	assert.Contains(t, rowHTML(t, body, "status-queued", "alpha-7"), `<a class="proj-link" href="/alpha/tasks/alpha-7">alpha-7</a>`)
+	assert.Contains(t, rowHTML(t, body, "status-queued", "alpha-8"), `<a class="proj-link" href="/alpha/tasks/alpha-8">alpha-8</a>`)
+	for _, redirectOnly := range []string{`href="/alpha/alpha-7"`, `href="/alpha/alpha-8"`, `href="/alpha/alpha-1"`} {
+		assert.NotContains(t, body, redirectOnly)
+	}
+}

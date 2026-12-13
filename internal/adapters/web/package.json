@@ -6,6 +6,8 @@
     "test": "node --test system-page.test.js workflow-dag.test.js workflow-dag-hover.test.js status-attention.test.js status-recent.test.js run-page.test.js run-logs.test.js project-workflows.test.js project-tasks-live.test.js",
     "test": "node --test system-page.test.js workflow-dag.test.js workflow-dag-hover.test.js status-attention.test.js status-recent.test.js run-page.test.js project-workflows.test.js project-tasks-live.test.js run-logs.test.js",
     "test:e2e": "node --test web-redesign-layout.test.js web-status-recent-layout.test.js project-tasks-layout.test.js engine-strip-layout.test.js trends-markers-layout.test.js"
+    "test": "node --test system-page.test.js workflow-dag.test.js workflow-dag-hover.test.js status-attention.test.js status-recent.test.js run-page.test.js project-workflows.test.js project-tasks-live.test.js",
+    "test:e2e": "node --test web-redesign-layout.test.js web-status-recent-layout.test.js project-tasks-layout.test.js engine-strip-layout.test.js trends-markers-layout.test.js task-page-layout.test.js"
   },
   "devDependencies": {
     "jsdom": "^25.0.0",

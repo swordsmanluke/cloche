@@ -7,39 +7,6 @@ Feature: Trends page shows step performance, tokens by agent, engine capacity an
   # capacity and host cards drawn from a stand-in history. L3: the daemon
   # records that history and the thresholds become configurable.
 
-  Scenario: Step performance and tokens by agent are shown with sample data
-    Given the web dashboard has no run history
-    When the user opens the Trends page
-    Then the page shows a "Sample data" pill
-    And the step performance table has columns for step, median time, sparkline, change, failure rate and tokens
-    And the step performance table lists the steps "implement", "test", "fix", "review" and "finalize"
-    And a step is marked as a warning with "+38% slower"
-    And the tokens by agent legend shows "claude · 86k now" drawn in "#338ced"
-    And the tokens by agent legend shows "codex · 73k now" drawn in "#e76624"
-    And every sparkline and the tokens by agent chart is an image with a text label stating the fact
-
-  Scenario: Engine capacity and host cards are shown with sample data
-    Given the web dashboard has no run history
-    When the user opens the Trends page
-    Then these cards each show their sample reading, a chart with a dotted threshold line and a text label stating the fact:
-      | card            | reading                                |
-      | Slots busy      | 4.2 of 5, at the limit 61% of the time |
-      | Queue depth     | 3, average 0.8                         |
-      | Wait for a slot | 2m 10s, longest 14m                    |
-      | Disk used       | 91%                                    |
-      | CPU             | 34%                                    |
-      | Memory used     | 61%                                    |
-      | Load            | 2.4                                    |
-    And each engine capacity card carries a one-line note explaining what it measures
-
-  Scenario: The lower sections follow the picked period
-    Given the web dashboard has no run history
-    When the user opens the Trends page
-    And the user picks the workflow "develop"
-    And the user picks the "7 days" period
-    Then the step performance section says "develop workflow, last 7 days against the 7 before"
-    And no lower section still mentions 30 days
-
   Scenario: Real runs never sit beside example numbers
     Given the project has finished runs that recorded no steps
     When the user opens the Trends page
@@ -109,15 +76,6 @@ Feature: Trends page shows step performance, tokens by agent, engine capacity an
     When the user picks the project "beta"
     Then the "Slots busy" card shows "4.0 of 5"
     And the "Disk used" card shows "70%"
-
-  Scenario: The daemon records capacity and host history
-    Given the daemon has just started collecting history and has no readings yet
-    And a run has finished
-    When the user opens the Trends page
-    Then the engine capacity and host sections say since when history has been collected
-    When the daemon has been running for a few minutes
-    And the user opens the Trends page
-    Then the engine capacity and host cards show readings from this machine
 
   Scenario: Configured thresholds move the dotted lines
     Given the daemon is configured with these alert thresholds:

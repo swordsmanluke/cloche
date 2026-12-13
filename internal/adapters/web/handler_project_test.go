@@ -2,13 +2,16 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -228,4 +231,112 @@ func TestProjectConcurrencyControls(t *testing.T) {
 	got, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	assert.Equal(t, cfg, string(got))
+}
+
+func TestProjectPage_UnderSharedHeaderAndNamedAfterAPage(t *testing.T) {
+	for _, c := range []struct{ name, slug, page string }{
+		{"rocket", "rocket", ""},
+		{"trends", "acme--trends", "Trends"},
+		{"system", "acme--system", "System"},
+		{"_system", "acme--_system", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, store := setupHandler(t)
+			seedRunWithProject(t, store, "run-"+c.name, "develop", domain.RunStateSucceeded, "/work/acme/"+c.name)
+			// Activity in the System pseudo-project, which has no projectless dir of its own.
+			sys := domain.NewRun("run-sys", "develop")
+			require.NoError(t, store.CreateRun(context.Background(), sys))
+
+			code, body := getPage(t, h, "/"+c.slug)
+			require.Equal(t, http.StatusOK, code)
+			assert.Contains(t, body, "<title>"+c.name)
+			assert.Contains(t, body, `aria-current="page">Tasks <`)
+			assert.Contains(t, body, `<a href="/`+c.slug+`"`)
+			assert.Less(t, strings.Index(body, `class="rd-header"`), strings.Index(body, `class="pp-tabs"`), "the console sits under the shared header")
+			assert.Contains(t, body, `href="/static/style.css"`)
+
+			switch c.page {
+			case "":
+				if c.name == "_system" {
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, httptest.NewRequest("GET", "/_system", nil))
+					assert.Equal(t, http.StatusFound, w.Code)
+					assert.Equal(t, "/system", w.Header().Get("Location"), "the pseudo-project still leads to the System page")
+				}
+			default:
+				code, body = getPage(t, h, "/"+c.name)
+				require.Equal(t, http.StatusOK, code)
+				assert.Contains(t, body, "<h1>"+c.page+"</h1>", "the bare address is still the new page")
+			}
+		})
+	}
+}
+
+// buildCacheProject is a project directory with one workflow, known to the
+// store by a finished run, behind a handler whose workflow builds go through hook.
+func buildCacheProject(t *testing.T, hook func(string) error) (*Handler, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "wfcacheproj")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	wf := "workflow develop {\n  step start { run = \"true\"\n    results = [success, fail] }\n  step finish { run = \"true\"\n    results = [success, fail] }\n" +
+		"  start:success -> finish\n  start:fail -> abort\n  finish:success -> done\n  finish:fail -> abort\n}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "develop.cloche"), []byte(wf), 0o644))
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	seedRunWithProject(t, store, "run-old", "develop", domain.RunStateSucceeded, dir)
+	h, err := NewHandler(store, store, WithWorkflowBuildHook(hook))
+	require.NoError(t, err)
+	return h, "/wfcacheproj/workflows"
+}
+
+// waitBuildOver polls the status endpoint the page's own script polls.
+func waitBuildOver(t *testing.T, h *Handler, want string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, body := getPage(t, h, "/api/projects/wfcacheproj/workflows/status")
+		return strings.Contains(body, `"`+want+`"`)
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
+func TestWorkflowsTab_BuildLifecycleAndCache(t *testing.T) {
+	var builds atomic.Int32
+	gate := make(chan struct{})
+	h, tab := buildCacheProject(t, func(string) error { builds.Add(1); <-gate; return nil })
+
+	// The first load answers while the build is held, with a spinner.
+	code, body := getPage(t, h, tab)
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, "Building workflows...")
+	assert.Contains(t, body, `class="pw-spinner"`)
+	waitBuildOver(t, h, "building")
+	assert.EqualValues(t, 1, builds.Load())
+
+	// When the build finishes the workflows replace the spinner.
+	close(gate)
+	waitBuildOver(t, h, "built")
+	_, body = getPage(t, h, tab)
+	assert.NotContains(t, body, "Building workflows...")
+	assert.NotContains(t, body, `class="pw-spinner"`)
+	for _, want := range []string{`id="pw-graph"`, "develop", "start", "finish"} {
+		assert.Contains(t, body, want)
+	}
+
+	// Unchanged files reuse the cache: no spinner and no second build.
+	_, body = getPage(t, h, tab)
+	assert.NotContains(t, body, "Building workflows...")
+	assert.Contains(t, body, `id="pw-data"`)
+	assert.EqualValues(t, 1, builds.Load())
+}
+
+func TestWorkflowsTab_FailedBuildNamesTheProblem(t *testing.T) {
+	h, tab := buildCacheProject(t, func(string) error { return errors.New("the workflow store is unreadable") })
+	getPage(t, h, tab)
+	waitBuildOver(t, h, "failed")
+
+	_, body := getPage(t, h, tab)
+	assert.NotContains(t, body, "Building workflows...")
+	assert.Contains(t, body, "could not be built")
+	assert.Contains(t, body, "the workflow store is unreadable")
+	assert.NotContains(t, body, `id="pw-graph"`)
 }
