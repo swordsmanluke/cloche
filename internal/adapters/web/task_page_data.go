@@ -112,12 +112,11 @@ func (h *Handler) buildTaskPage(ctx context.Context, dir, slug, taskID string) (
 			trackerState = "open"
 		}
 	}
-	trackerFact := taskFact{Label: "Tracker", Value: trackerState + " · "}
+	trackerFact := taskFact{Label: "Tracker", Value: trackerState}
 	if entry != nil && entry.Metadata["url"] != "" {
+		trackerFact.Value += " · "
 		trackerFact.Href, trackerFact.Link = entry.Metadata["url"], "open in tracker"
 		data.TrackerURL = entry.Metadata["url"]
-	} else {
-		trackerFact.Href, trackerFact.Link = "/"+url.PathEscape(slug)+"/"+url.PathEscape(taskID), "open in console"
 	}
 	workflow, firstPicked := "none yet", "not yet"
 	if len(topLevel) > 0 {

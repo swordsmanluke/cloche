@@ -444,7 +444,7 @@ store, the tracker snapshot (`TaskProvider.GetLoopTasks`) and the attention cach
   waiting/parked/no attempt yet is "Waiting", passed is "Done", cancelled is "Cancelled". A failed
   latest attempt is "Failed", and "Needs you" once the last 3 attempts all failed.
 - *Facts:* tracker state is the snapshot's status; the link is the task's `url` metadata ("open
-  in tracker"), else the console view ("open in console"). Workflow is the latest top-level run's.
+  in tracker"), else no link. Workflow is the latest top-level run's.
   Totals sum top-level runs and the tokens of every step in their trees.
 - *Description:* the tracker description, split on blank lines; an empty-state line if none.
 - *Attempts:* one row per top-level run, with the failed step as "workflow > step".

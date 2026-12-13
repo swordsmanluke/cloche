@@ -167,10 +167,10 @@ func (w *taskPageWorld) seed() error {
 		if w.spec.closed {
 			status = "closed"
 		}
-		entry := web.TaskEntry{ID: w.task, Title: "Task " + w.task, Status: status, Assigned: w.spec.claimed, Description: "Tracker text for " + w.task + "."}
+		entry := web.TaskEntry{ID: w.task, Title: "Task " + w.task, Status: status, Assigned: w.spec.claimed, Metadata: map[string]string{"url": "https://tracker.example/" + w.task}, Description: "Tracker text for " + w.task + "."}
 		w.tp.tasks = append(w.tp.tasks, entry)
 		if w.spec.relations {
-			w.tp.tasks[0].Metadata = map[string]string{"parent": "demo-parent", "blocks": "demo-next"}
+			w.tp.tasks[0].Metadata = map[string]string{"url": "https://tracker.example/" + w.task, "parent": "demo-parent", "blocks": "demo-next"}
 			w.tp.tasks = append(w.tp.tasks,
 				web.TaskEntry{ID: "demo-parent", Title: "Parent task", Status: "open"},
 				web.TaskEntry{ID: "demo-next", Title: "Next task", Status: "open"},
