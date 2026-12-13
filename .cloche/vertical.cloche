@@ -325,6 +325,12 @@ workflow implement-vertical-layer {
     results      = [success, fail, give-up]
   }
 
+  // Non-fatal: both results lead to self-review, whose prompt keeps a fallback.
+  step self-review-context {
+    run     = "bash .cloche/scripts/self-review-context.sh"
+    results = [success, fail]
+  }
+
   step self-review {
     prompt       = file(".cloche/prompts/vertical-self-review.md")
     timeout      = "60m"
@@ -348,11 +354,13 @@ workflow implement-vertical-layer {
   implement:fail       -> mark-stuck
   verify:success       -> test
   verify:fail          -> mark-stuck
-  test:success         -> self-review
+  test:success         -> self-review-context
   test:fail            -> fix
   fix:success          -> test
   fix:fail             -> mark-stuck
   fix:give-up          -> mark-stuck
+  self-review-context:success -> self-review
+  self-review-context:fail    -> self-review
   self-review:success  -> mark-success
   self-review:fail     -> mark-stuck
   self-review:give-up  -> mark-stuck

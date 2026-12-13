@@ -4,9 +4,26 @@ The implement and test steps are done — tests pass on the layer branch. Before
 PR goes up to the user, do one focused self-review pass to catch and fix common
 errors that humans waste cycles flagging.
 
+## Orient first
+
+You start in `/workspace`, which is not a git repo. Read the context file first:
+
+```bash
+cat "$(clo get temp_file_dir)/self-review-context.md"
+```
+
+It names the repo directory, layer branch, base branch, diff stat and test
+command. `cd` into the repo directory named there before running any git or go
+command, and use the base branch it names.
+
+**Fallback:** if the context file is missing or unusable (it does not exist, or
+lacks a repo directory, base branch or diff stat), find them yourself: the repo
+is under `/workspace/repos/` (look for the directory containing `.git`), and the
+base branch is `$(clo get current_base_branch)`.
+
 ## What to look for
 
-Read the layer's diff against its base branch:
+Read the layer's diff against its base branch (from inside the repo directory):
 
 ```bash
 git diff "$(clo get current_base_branch)..HEAD"

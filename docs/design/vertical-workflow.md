@@ -130,7 +130,7 @@ through KV, which is what lets them run in separate runs. `main` adds `claim`,
 ### `implement-vertical-layer` (container sub-workflow)
 
 ```
-read-layer → implement → verify → test → self-review → mark-success → done
+read-layer → implement → verify → test → self-review-context → self-review → mark-success → done
                                   ↑                            
                                   └─ fix ─┘  (test:fail → fix → test)
 
@@ -143,6 +143,16 @@ writes a consolidated help-needed report to `temp_file_dir/stuck-report.md`, the
 `mark-stuck → done`. The sub-workflow always terminates in `done`; the host
 workflow's `check-layer-status` step reads `implement_status` (KV: `success` or
 `stuck`) — on `stuck` it surfaces the report in `cloche logs` and fails the job.
+
+`self-review-context` runs `.cloche/scripts/self-review-context.sh` before
+`self-review` and writes `temp_file_dir/self-review-context.md` with the repo
+directory, layer branch, base branch, diff stat and test command. It is
+non-fatal: both `success` and `fail` lead to `self-review`, and the script always
+exits 0, leaving no file if the base branch is missing or the diff stat is empty.
+The self-review prompt reads the file first and `cd`s into the repo (the agent
+starts in `/workspace`, which is not a git repo); if the file is missing or
+unusable it falls back to locating the repo under `/workspace/repos/` and using
+`current_base_branch`.
 
 `self-review` is a focused pass that catches and fixes:
 - Tests that round-trip mock data without exercising real behavior or logic.
