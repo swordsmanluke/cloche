@@ -337,15 +337,19 @@
     }
 
     // highlight marks the edges leaving each named step (and the nodes they
-    // reach) inside `root`, dimming the rest; an empty list clears it.
-    function highlight(root, names) {
+    // reach) inside `root`, dimming the rest; an empty list clears it. With
+    // `both`, the edges entering each named step are marked too (and the nodes
+    // they come from).
+    function highlight(root, names, both) {
         var on = {}, dest = {};
         names.forEach(function (n) { if (n) on[n] = true; });
         root.classList.toggle('dag-focus', Object.keys(on).length > 0);
         Array.prototype.forEach.call(root.querySelectorAll('[data-from]'), function (el) {
-            var hot = !!on[el.getAttribute('data-from')];
-            el.classList.toggle('dag-hot', hot);
-            if (hot) dest[el.getAttribute('data-to')] = true;
+            var from = el.getAttribute('data-from'), to = el.getAttribute('data-to');
+            var out = !!on[from], into = !!both && !!on[to];
+            el.classList.toggle('dag-hot', out || into);
+            if (out) dest[to] = true;
+            if (into) dest[from] = true;
         });
         Array.prototype.forEach.call(root.querySelectorAll('[data-node]'), function (el) {
             var id = el.getAttribute('data-node');

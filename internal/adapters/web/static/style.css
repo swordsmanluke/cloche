@@ -888,3 +888,4 @@ h2 {
 .rd .pw-spinner { width: 16px; height: 16px; border: 2px solid var(--ln-strong); border-top-color: var(--tx); border-radius: 50%; animation: pw-spin 0.9s linear infinite; }
 @keyframes pw-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .rd .pw-spinner { animation: none; } }
+.rd .pw-empty { margin: 0; color: var(--mu, inherit); }

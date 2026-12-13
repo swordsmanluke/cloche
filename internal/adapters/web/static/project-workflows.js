@@ -66,7 +66,7 @@
     function showWorkflow(w) {
         wf = w;
         var drawn = !!w && !w.problem;
-        selected = drawn ? w.entry_step : null;
+        selected = null; // nothing is selected until a step is clicked
         hovered = null;
         var index = w ? String(ofKind().indexOf(w)) : null;
         Array.prototype.forEach.call(tabs.children, function (b) {
@@ -82,7 +82,7 @@
         legend.hidden = !!w && !drawn;
         renderGraph();
         if (drawn) {
-            showStep(selected);
+            showStep(null);
             return;
         }
         details.textContent = '';
@@ -141,9 +141,10 @@
     }
 
     function markSelected() {
-        // Only hovering dims the other wires: a step stays selected all the
-        // time, and every wire label must stay readable.
-        WorkflowDag.highlight(graph, [hovered]);
+        // The selected step keeps its incoming and outgoing wires lit; hovering
+        // another step previews its outgoing wires until the pointer leaves.
+        if (hovered && hovered !== selected) WorkflowDag.highlight(graph, [hovered]);
+        else WorkflowDag.highlight(graph, [selected], true);
         Array.prototype.forEach.call(graph.querySelectorAll('.dag-node'), function (node) {
             var on = node.getAttribute('data-step') === selected;
             node.classList.toggle('pw-selected', on);
@@ -160,12 +161,17 @@
 
     function showStep(name) {
         selected = name;
-        var step = findStep(name);
         viewSource.setAttribute('aria-pressed', 'false');
         panel.setAttribute('aria-label', 'Selected step');
         markSelected();
 
         details.textContent = '';
+        if (!name) {
+            source.textContent = '';
+            details.appendChild(el('p', 'pw-empty', 'No step selected. Select a step in the graph to see its results, timeout and source.'));
+            return;
+        }
+        var step = findStep(name);
         var head = el('div', 'pw-step-head');
         head.appendChild(el('h2', null, step.name));
         head.appendChild(el('span', 'pill pw-type pw-' + step.type, TYPE_NAME[step.type]));
@@ -249,15 +255,20 @@
     });
 
     function nodeOf(e) { return e.target.closest ? e.target.closest('.dag-node') : null; }
+    // Selecting the selected step again clears the selection.
+    function toggleStep(node) {
+        var name = node.getAttribute('data-step');
+        showStep(name === selected ? null : name);
+    }
     graph.addEventListener('click', function (e) {
         var node = nodeOf(e);
-        if (node) showStep(node.getAttribute('data-step'));
+        if (node) toggleStep(node);
     });
     graph.addEventListener('keydown', function (e) {
         var node = nodeOf(e);
         if (!node || (e.key !== 'Enter' && e.key !== ' ')) return;
         e.preventDefault();
-        showStep(node.getAttribute('data-step'));
+        toggleStep(node);
     });
     // Hovering a step lights up its outgoing wires.
     graph.addEventListener('mouseover', function (e) {

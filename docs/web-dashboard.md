@@ -270,8 +270,13 @@ nothing.
 The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflow, the
 `.cloche` file's path and revision, and **View source**. The graph scrolls sideways inside
 its panel; prompt and script steps are coloured differently and wires are labelled with
-their result names. Select a step (click, or Tab to it and press Enter) to see its results,
-timeout, prompt or script with line numbers, and a link to Trends.
+their result names. Select a step (click, or Tab to it and press Enter or Space) to see its
+results, timeout, prompt or script with line numbers, and a link to Trends. The selected step and
+its incoming and outgoing wires stay highlighted until you deselect it: clicking a step selects it,
+clicking it again clears the selection (the panel then shows an empty state), and clicking another
+step moves the selection, so at most one step is selected. No step is selected when a workflow
+opens. Hovering another step previews its
+outgoing wires; the selection's highlight returns when the pointer leaves.
 
 It shows the workflows in the project's `.cloche/*.cloche` files and the ones its installed
 modules export; built-in workflows are not listed. Contents are read from the working tree.

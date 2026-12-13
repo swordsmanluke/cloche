@@ -117,26 +117,75 @@ test('every wire has a text alternative', () => {
     ]);
 });
 
-test('steps are selected by click, Enter and Space; hovering lights outgoing wires', () => {
+const key = (w, name, k) => node(w, name).dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+const selectedSteps = (w) => [...w.document.querySelectorAll('.dag-node[aria-pressed="true"]')].map((n) => n.dataset.step);
+
+test('clicking a step selects it and its edges stay lit after the pointer leaves', () => {
     const w = boot();
-    assert.equal(node(w, 'implement').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(selectedSteps(w), [], 'opens with nothing selected');
+    assert.match(text(w, '#pw-details .pw-empty'), /No step selected/);
     mouse(w, 'click', node(w, 'test'));
     assert.equal(text(w, '#pw-details h2'), 'test');
     assert.equal(text(w, '.pw-results'), 'success -> done');
     assert.equal(text(w, '.pw-step-file'), 'inline command');
-    assert.equal(node(w, 'test').getAttribute('aria-pressed'), 'true');
-    for (const [name, key] of [['implement', 'Enter'], ['test', ' ']]) {
-        node(w, name).dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-        assert.equal(text(w, '#pw-details h2'), name);
-    }
-    mouse(w, 'mouseover', node(w, 'implement'));
-    assert.deepEqual(hot(w), ['implement>abort', 'implement>test']);
+    mouse(w, 'mouseover', node(w, 'test'));
     mouse(w, 'mouseleave', w.document.getElementById('pw-graph'));
-    assert.deepEqual(hot(w), [], 'the selection alone dims nothing');
+    assert.deepEqual(selectedSteps(w), ['test']);
+    assert.deepEqual(hot(w), ['implement>test', 'test>done'], 'incoming and outgoing');
+});
+
+test('clicking the selected step clears the selection; the inspector shows its empty state', () => {
+    const w = boot();
+    mouse(w, 'click', node(w, 'implement'));
+    assert.deepEqual(selectedSteps(w), ['implement']);
+    mouse(w, 'click', node(w, 'implement'));
+    assert.deepEqual(selectedSteps(w), []);
+    assert.deepEqual(hot(w), []);
+    assert.equal(w.document.querySelector('#pw-details h2'), null);
+    assert.match(text(w, '#pw-details .pw-empty'), /No step selected/);
+    assert.equal(text(w, '#pw-source'), '');
+    click(w, '#pw-view-source');
+    click(w, '#pw-view-source');
+    assert.match(text(w, '#pw-details .pw-empty'), /No step selected/);
+});
+
+test('clicking another step moves the selection; at most one is selected', () => {
+    const w = boot();
+    for (const name of ['test', 'implement', 'test']) {
+        mouse(w, 'click', node(w, name));
+        assert.deepEqual(selectedSteps(w), [name]);
+        assert.equal(w.document.querySelectorAll('.pw-selected').length, 1);
+    }
+    assert.deepEqual(hot(w), ['implement>test', 'test>done']);
+});
+
+test('Enter and Space toggle like a click', () => {
+    const w = boot();
+    key(w, 'implement', 'Enter');
+    assert.deepEqual(selectedSteps(w), ['implement']);
+    key(w, 'implement', ' ');
+    assert.deepEqual(selectedSteps(w), []);
+    key(w, 'test', ' ');
+    assert.deepEqual(selectedSteps(w), ['test']);
+    key(w, 'test', ' ');
+    assert.deepEqual(selectedSteps(w), []);
+    key(w, 'implement', 'Enter');
+    assert.deepEqual(selectedSteps(w), ['implement']);
+});
+
+test('hovering another step previews its outgoing wires; the selection returns on leave', () => {
+    const w = boot();
+    mouse(w, 'click', node(w, 'implement'));
+    mouse(w, 'mouseover', node(w, 'test'));
+    assert.deepEqual(hot(w), ['test>done']);
+    assert.deepEqual(selectedSteps(w), ['implement']);
+    mouse(w, 'mouseleave', w.document.getElementById('pw-graph'));
+    assert.deepEqual(hot(w), ['@start>implement', 'implement>abort', 'implement>test']);
 });
 
 test('the source viewer numbers lines, folds long files, and View source toggles the workflow file', () => {
     const w = boot();
+    mouse(w, 'click', node(w, 'implement'));
     const visible = () => [...w.document.querySelectorAll('.pw-code li')].filter((li) => !li.hidden).length;
     assert.equal(visible(), 14);
     assert.equal(text(w, '.pw-more'), '10 more lines');
