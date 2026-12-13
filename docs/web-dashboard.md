@@ -261,6 +261,12 @@ it in, so no reload is needed. Later loads show the latest finished scan, even w
 scan is running. Deleting a container, or all of a project's, rescans before it redraws the
 section.
 
+While a delete is in flight, the button that was clicked shows a spinner and reads
+"Deleting…", is marked `aria-busy`, and every delete button in the section is disabled, so no
+second delete starts while the section is waiting to be redrawn. When the delete succeeds the
+section is redrawn without the container. When it fails, the error is shown in the section,
+the spinner is gone and the buttons are enabled again so the delete can be retried.
+
 ---
 
 ## JSON API

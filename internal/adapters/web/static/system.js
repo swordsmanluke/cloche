@@ -58,6 +58,21 @@
         function enable(on) {
             buttons.forEach(function (b) { b.disabled = !on; });
         }
+        // The clicked button shows the delete is in flight: a spinner, a
+        // "Deleting" label and aria-busy. idle() puts it back after a failure.
+        var shown = { html: button.innerHTML, label: button.getAttribute('aria-label') };
+        var spinner = document.createElement('span');
+        spinner.className = 'sys-spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        button.textContent = 'Deleting\u2026';
+        button.insertBefore(spinner, button.firstChild);
+        button.setAttribute('aria-busy', 'true');
+        if (shown.label) button.setAttribute('aria-label', shown.label.replace(/^Delete\b/, 'Deleting'));
+        function idle() {
+            button.innerHTML = shown.html;
+            button.removeAttribute('aria-busy');
+            if (shown.label) button.setAttribute('aria-label', shown.label);
+        }
         var box = document.getElementById('retained-error');
         box.hidden = true;
         enable(false);
@@ -79,6 +94,7 @@
             box.textContent = err.name === 'Error' ? err.message :
                 'Could not reach the daemon to delete. Check it with `cloche doctor`, then reload.';
             box.hidden = false;
+            idle();
             enable(true);
         });
     });
