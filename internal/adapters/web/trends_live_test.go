@@ -460,3 +460,23 @@ func TestComputeTrends_DailySeries(t *testing.T) {
 		assert.True(t, s[0].NoData)
 	}
 }
+
+func TestComputeWorkflows_HasPrev(t *testing.T) {
+	run := func(wf, id string, daysAgo int) trendRun {
+		return trendRun{Project: "cloche", Workflow: wf, ID: id, Task: id, Attempt: id,
+			Done: day(daysAgo, 10), Passed: true}
+	}
+	got := computeWorkflows([]trendRun{
+		run("fresh", "f1", 1),
+		run("fresh", "f2", 2),
+		run("steady", "s1", 1),
+		run("steady", "s0", 9), // the period before
+	}, trendsNow, 7)
+	require.Len(t, got, 2)
+	byName := map[string]TrendsWorkflow{}
+	for _, w := range got {
+		byName[w.Name] = w
+	}
+	assert.False(t, byName["fresh"].HasPrev, "all runs in the current period")
+	assert.True(t, byName["steady"].HasPrev)
+}

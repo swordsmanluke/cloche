@@ -170,11 +170,11 @@ func (s sampleTrends) sampleHost(days int) *TrendsHost {
 func sampleWorkflows2() []TrendsWorkflow {
 	m := time.Minute
 	return []TrendsWorkflow{
-		{Project: "cloche", Name: "develop", Runs: 52, Tasks: 41, PassRate: 0.78, PassRatePrev: 0.71, Median: 14*m + 2*time.Second, MedianPrev: 11*m + 53*time.Second,
+		{Project: "cloche", Name: "develop", Runs: 52, Tasks: 41, PassRate: 0.78, PassRatePrev: 0.71, HasPrev: true, Median: 14*m + 2*time.Second, MedianPrev: 11*m + 53*time.Second,
 			AttemptsPerPassed: 1.6, AttemptsPerPassedPrev: 1.9, TokensPerPassed: 84000, TokensPerPassedPrev: 97000},
-		{Project: "cloche", Name: "vertical", Runs: 14, Tasks: 12, PassRate: 0.86, PassRatePrev: 0.8, Median: 9*m + 40*time.Second, MedianPrev: 10 * m,
+		{Project: "cloche", Name: "vertical", Runs: 14, Tasks: 12, PassRate: 0.86, PassRatePrev: 0.8, HasPrev: true, Median: 9*m + 40*time.Second, MedianPrev: 10 * m,
 			AttemptsPerPassed: 1.3, AttemptsPerPassedPrev: 1.4, TokensPerPassed: 61000, TokensPerPassedPrev: 64000},
-		{Project: "cloche", Name: "document", Runs: 8, Tasks: 8, PassRate: 1, PassRatePrev: 1, Median: 3*m + 15*time.Second, MedianPrev: 3*m + 15*time.Second,
+		{Project: "cloche", Name: "document", Runs: 8, Tasks: 8, PassRate: 1, PassRatePrev: 1, HasPrev: true, Median: 3*m + 15*time.Second, MedianPrev: 3*m + 15*time.Second,
 			AttemptsPerPassed: 1, AttemptsPerPassedPrev: 1, TokensPerPassed: 18000, TokensPerPassedPrev: 18000},
 	}
 }

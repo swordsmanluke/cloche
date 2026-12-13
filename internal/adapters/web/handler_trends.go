@@ -100,6 +100,7 @@ type TrendsWorkflow struct {
 	Project, Name                            string // Project is the console slug; empty when unknown
 	Runs, Tasks                              int
 	PassRate, PassRatePrev                   float64 // 0..1
+	HasPrev                                  bool    // the previous period had runs; false means PassRatePrev is not a real 0
 	Median, MedianPrev                       time.Duration
 	AttemptsPerPassed, AttemptsPerPassedPrev float64 // 0 when nothing passed
 	TokensPerPassed, TokensPerPassedPrev     int     // 0 when nothing passed
