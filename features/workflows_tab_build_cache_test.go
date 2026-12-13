@@ -183,9 +183,8 @@ func (w *wfCacheWorld) showsSpinner() bool { return strings.Contains(w.body, "Bu
 
 func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 	var w *wfCacheWorld
-	var doc string
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w, doc = &wfCacheWorld{}, ""
+		w = &wfCacheWorld{}
 		return c, nil
 	})
 	ctx.After(func(c context.Context, _ *godog.Scenario, err error) (context.Context, error) {
@@ -261,7 +260,6 @@ func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	}
 	ctx.Step(`^the page shows a spinner with the message "Building workflows\.\.\."$`, spinner)
-	ctx.Step(`^the page shows the "Building workflows\.\.\." spinner$`, spinner)
 	ctx.Step(`^the "Building workflows\.\.\." spinner is gone$`, func() error {
 		if w.showsSpinner() || strings.Contains(w.body, `class="pw-spinner"`) {
 			return errors.New("the page still shows the spinner")
@@ -288,28 +286,6 @@ func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the content of one workflow DSL file is changed$`, func() error {
-		return os.WriteFile(w.file, []byte(wfCacheWorkflow("changed_entry")), 0o644)
-	})
-	ctx.Step(`^the changed workflow shows its new content once built$`, func() error {
-		if err := w.waitBuilt(); err != nil {
-			return err
-		}
-		if err := w.open(); err != nil {
-			return err
-		}
-		if w.showsSpinner() {
-			return errors.New("the page still shows the spinner after the build")
-		}
-		return w.checkShown("changed_entry")
-	})
-	ctx.Step(`^a workflow DSL file is rewritten with identical content$`, func() error {
-		if err := os.WriteFile(w.file, []byte(wfCacheWorkflow("start")), 0o644); err != nil {
-			return err
-		}
-		later := time.Now().Add(time.Hour)
-		return os.Chtimes(w.file, later, later)
-	})
 	ctx.Step(`^the tab names the problem instead of the workflows$`, func() error {
 		for _, want := range []string{"could not be built", "the workflow store is unreadable"} {
 			if !strings.Contains(w.body, want) {
@@ -322,43 +298,6 @@ func initWorkflowsTabBuildCacheScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^the user reads the Workflows section of docs/web\-dashboard\.md$`, func() error {
-		data, err := os.ReadFile(filepath.Join("..", "docs", "web-dashboard.md"))
-		if err != nil {
-			return err
-		}
-		doc = string(data)
-		return nil
-	})
-	section := func() (string, error) {
-		_, rest, ok := strings.Cut(doc, "\n### Workflows\n")
-		if !ok {
-			return "", errors.New("docs/web-dashboard.md has no Workflows section")
-		}
-		body, _, _ := strings.Cut(rest, "\n#")
-		return body, nil
-	}
-	ctx.Step(`^its Workflows section mentions the "Building workflows\.\.\." state$`, func() error {
-		s, err := section()
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(s, "Building workflows...") {
-			return errors.New(`the Workflows section does not mention "Building workflows..."`)
-		}
-		return nil
-	})
-	ctx.Step(`^its Workflows section says the built view is cached by workflow file content$`, func() error {
-		s, err := section()
-		if err != nil {
-			return err
-		}
-		flat := strings.ToLower(strings.Join(strings.Fields(s), " "))
-		if !strings.Contains(flat, "cached") || !strings.Contains(flat, "content") {
-			return errors.New("the Workflows section does not say the built view is cached by file content")
-		}
-		return nil
-	})
 }
 
 // checkShown checks the last page lists the workflow with the given entry step.

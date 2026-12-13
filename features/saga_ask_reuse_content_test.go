@@ -14,10 +14,8 @@ func init() { registerScenarios(initSagaAskReuseContentScenarios) }
 
 func initSagaAskReuseContentScenarios(ctx *godog.ScenarioContext) {
 	w := &docsWorld{}
-	var first map[string]string
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
 		*w = docsWorld{}
-		first = nil
 		if err := w.setup(); err != nil {
 			return c, err
 		}
@@ -50,7 +48,6 @@ func initSagaAskReuseContentScenarios(ctx *godog.ScenarioContext) {
 		if w.rc != nil {
 			return fmt.Errorf("first ask failed: %s", w.out)
 		}
-		first = w.res
 		return os.Remove(filepath.Join(w.dir, "state", "log"))
 	}
 	edit := func(p string) error {
@@ -113,15 +110,6 @@ func initSagaAskReuseContentScenarios(ctx *godog.ScenarioContext) {
 		got, err := os.ReadFile(filepath.Join(w.dir, docsQDoc))
 		if err != nil || !strings.HasPrefix(string(got), "EDITED") {
 			return fmt.Errorf("doc on disk is not the edited one: %q %v", got, err)
-		}
-		return nil
-	})
-	ctx.Step(`^the reusecontent ask returns the first attempt's ids$`, func() error {
-		if w.rc != nil {
-			return fmt.Errorf("ask failed: %s", w.out)
-		}
-		if first["question_ids"] == "" || w.res["question_ids"] != first["question_ids"] {
-			return fmt.Errorf("ids %q, want first attempt's %q", w.res["question_ids"], first["question_ids"])
 		}
 		return nil
 	})

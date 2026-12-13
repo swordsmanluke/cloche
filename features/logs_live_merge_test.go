@@ -172,11 +172,6 @@ func initLogsLiveMergeScenarios(ctx *godog.ScenarioContext) {
 		}
 		return c, nil
 	})
-	fetch := func() error {
-		var err error
-		w.resp, err = w.get("")
-		return err
-	}
 	expectScripts := func(want []string) error {
 		if got := w.resp.scripts(); !reflect.DeepEqual(got, want) {
 			return fmt.Errorf("script lines = %v, want %v", got, want)
@@ -185,181 +180,14 @@ func initLogsLiveMergeScenarios(ctx *godog.ScenarioContext) {
 	}
 
 	// Scenario 1: same-named step in a child run.
-	ctx.Step(`^an attempt whose host run has an archived step "build" with 2 lines$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		if err := w.archiveStep("build", seq("host", 2)...); err != nil {
-			return err
-		}
-		// The host run is still live; its broadcaster history holds the same lines.
-		w.live(lmHost)
-		w.pubStep(lmHost, "build", true, seq("host", 2)...)
-		return nil
-	})
-	ctx.Step(`^a child run of that attempt is live with its own step "build" emitting 3 lines$`, func() error {
-		if err := w.addRun(lmChild, lmHost); err != nil {
-			return err
-		}
-		w.live(lmChild)
-		w.pubStep(lmChild, "build", false, seq("child", 3)...)
-		return nil
-	})
-	ctx.Step(`^the client fetches the attempt logs$`, func() error {
-		if err := fetch(); err != nil {
-			return err
-		}
-		for i := 0; i < 3; i++ {
-			r, err := w.get("")
-			if err != nil {
-				return err
-			}
-			w.repeated = append(w.repeated, r)
-		}
-		return nil
-	})
-	ctx.Step(`^the response contains the host's 2 archived lines and the child's 3 live lines exactly once each$`, func() error {
-		return expectScripts(append(seq("host", 2), seq("child", 3)...))
-	})
-	ctx.Step(`^the lines of each run appear in a stable order across repeated fetches$`, func() error {
-		for i, r := range w.repeated {
-			if !reflect.DeepEqual(r.Lines, w.resp.Lines) {
-				return fmt.Errorf("fetch %d differs from the first fetch", i+2)
-			}
-		}
-		return nil
-	})
 
 	// Scenario 2: refetch with from.
-	ctx.Step(`^an attempt with host and child runs that both have a step "build" and are live$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		if err := w.archiveStep("build", seq("host", 2)...); err != nil {
-			return err
-		}
-		w.live(lmHost)
-		w.pubStep(lmHost, "build", true, seq("host", 2)...)
-		if err := w.addRun(lmChild, lmHost); err != nil {
-			return err
-		}
-		w.live(lmChild)
-		w.pubStep(lmChild, "build", false, seq("child", 3)...)
-		return nil
-	})
-	ctx.Step(`^the client fetches the logs, then refetches with from set to the number of lines it already saw$`, func() error {
-		var err error
-		if w.first, err = w.get(""); err != nil {
-			return err
-		}
-		// The run goes on: the child emits one more line, and the client
-		// asks only for what follows what it saw.
-		w.pub(lmChild, "script", "build", "child-4")
-		w.resp, err = w.get(fmt.Sprintf("from=%d", len(w.first.Lines)))
-		return err
-	})
-	ctx.Step(`^the refetch returns only lines not seen before and no line is missing$`, func() error {
-		if err := expectScripts([]string{"child-4"}); err != nil {
-			return err
-		}
-		all, err := w.get("")
-		if err != nil {
-			return err
-		}
-		joined := append(append([]logstream.LogLine{}, w.first.Lines...), w.resp.Lines...)
-		if !reflect.DeepEqual(joined, all.Lines) {
-			return fmt.Errorf("first fetch + refetch (%d lines) != a full fetch (%d lines)", len(joined), len(all.Lines))
-		}
-		return nil
-	})
 
 	// Scenario 3: trimmed history.
-	ctx.Step(`^the live history for a step is capped and has dropped its oldest lines$`, func() error {
-		w.cap = 4
-		if err := w.setup(); err != nil {
-			return err
-		}
-		w.live(lmHost)
-		w.pubStep(lmHost, "build", false, seq("out", 8)...) // 9 lines published, 4 retained
-		if got := len(w.bc.GetHistory(lmHost)); got != 4 {
-			return fmt.Errorf("history holds %d lines, want 4 (cap not applied)", got)
-		}
-		return nil
-	})
-	ctx.Step(`^the archive holds the full log for that step$`, func() error {
-		// The archive has caught up with the first six output lines only.
-		w.archive = append(w.archive, archLine("status", "step_started: build"))
-		for _, c := range seq("out", 6) {
-			w.archive = append(w.archive, archLine("script", c))
-		}
-		return w.flushArchive()
-	})
-	ctx.Step(`^every archived line appears once and only genuinely newer live lines are appended$`, func() error {
-		return expectScripts(seq("out", 8))
-	})
 
 	// Scenario 4: re-run while live.
-	ctx.Step(`^a step finished and was archived with 2 lines$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		if err := w.archiveStep("build", "out-1", "out-2"); err != nil {
-			return err
-		}
-		w.live(lmHost)
-		w.pubStep(lmHost, "build", true, "out-1", "out-2")
-		return nil
-	})
-	ctx.Step(`^the same step runs again and emits 2 new live lines$`, func() error {
-		w.pubStep(lmHost, "build", false, "out-1", "out-2") // identical text on purpose
-		return nil
-	})
-	ctx.Step(`^the response contains the archived lines followed by the new live lines with none dropped$`, func() error {
-		want := []string{"step_started: build", "out-1", "out-2", "step_completed: build -> success", "step_started: build", "out-1", "out-2"}
-		var got []string
-		for _, l := range w.resp.Lines {
-			got = append(got, l.Content)
-		}
-		if !reflect.DeepEqual(got, want) {
-			return fmt.Errorf("lines = %v, want %v", got, want)
-		}
-		return nil
-	})
 
 	// Scenario 5: empty step name.
-	ctx.Step(`^live lines with an empty step name and a live step "test" with 2 lines$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		w.live(lmHost)
-		w.pub(lmHost, "script", "", "stray-1")
-		w.pub(lmHost, "script", "", "stray-2")
-		w.pubStep(lmHost, "test", false, "t-1", "t-2")
-		return nil
-	})
-	ctx.Step(`^the archive holds 2 lines for step "test"$`, func() error {
-		w.archive = []string{
-			archLine("status", "step_started: test"),
-			archLine("script", "t-1"),
-			archLine("script", "t-2"),
-		}
-		return w.flushArchive()
-	})
-	ctx.Step(`^the empty-name lines do not cause "test" lines to be dropped or duplicated$`, func() error {
-		if err := expectScripts([]string{"t-1", "t-2", "stray-1", "stray-2"}); err != nil {
-			return err
-		}
-		starts := 0
-		for _, l := range w.resp.Lines {
-			if l.Content == "step_started: test" {
-				starts++
-			}
-		}
-		if starts != 1 {
-			return fmt.Errorf("step_started: test appears %d times, want 1", starts)
-		}
-		return nil
-	})
 
 	// Scenarios 6 and 7: from/limit/end on an archived log of 10 lines.
 	ctx.Step(`^an attempt log with 10 lines in total$`, func() error {

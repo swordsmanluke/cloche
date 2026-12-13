@@ -153,17 +153,6 @@ func (s *loopResumeGateCtx) thereAreNResumableRuns(count int) error {
 	return nil
 }
 
-func (s *loopResumeGateCtx) thereAreNoResumableRuns() error {
-	s.resumableRuns = 0
-	if err := s.ensureDaemon(); err != nil {
-		return err
-	}
-	s.fakeServer.mu.Lock()
-	s.fakeServer.parkedCount = 0
-	s.fakeServer.mu.Unlock()
-	return nil
-}
-
 func (s *loopResumeGateCtx) aRunWasInFlightAtShutdown() error {
 	s.inFlightRun = true
 	if err := s.ensureDaemon(); err != nil {
@@ -173,12 +162,6 @@ func (s *loopResumeGateCtx) aRunWasInFlightAtShutdown() error {
 	s.fakeServer.inFlightRuns = 1
 	s.fakeServer.mu.Unlock()
 	return nil
-}
-
-func (s *loopResumeGateCtx) aTaskIsDispatchedToTheLoop() error {
-	// Requires a real orchestration loop — out of scope for the in-process fake.
-	// TODO: L3 integration test covers end-to-end dispatch.
-	return godog.ErrPending
 }
 
 // ─── When steps ──────────────────────────────────────────────────────────────
@@ -275,10 +258,6 @@ func (s *loopResumeGateCtx) theDaemonIsRestarted() error {
 	return nil
 }
 
-func (s *loopResumeGateCtx) theDispatchedRunCompletes() error {
-	return godog.ErrPending
-}
-
 // ─── Then steps ──────────────────────────────────────────────────────────────
 
 func (s *loopResumeGateCtx) theLoopCommandSucceeds() error {
@@ -338,10 +317,6 @@ func (s *loopResumeGateCtx) noRunsAreAutomaticallyResumed() error {
 	return s.theInFlightRunIsNotAutomaticallyResumed()
 }
 
-func (s *loopResumeGateCtx) theDispatchedRunStatusIsSuccessful() error {
-	return godog.ErrPending
-}
-
 // ─── Scenario initializer ────────────────────────────────────────────────────
 
 func init() { registerScenarios(initLoopResumeGateScenarios) }
@@ -358,9 +333,7 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the orchestration loop is running$`, s.theOrchestrationLoopIsRunning)
 	ctx.Step(`^the cloche daemon is running$`, s.theClocheGateDaemonIsRunning)
 	ctx.Step(`^there are (\d+) resumable runs$`, s.thereAreNResumableRuns)
-	ctx.Step(`^there are no resumable runs$`, s.thereAreNoResumableRuns)
 	ctx.Step(`^a run was in-flight when the daemon last shut down$`, s.aRunWasInFlightAtShutdown)
-	ctx.Step(`^a task is dispatched to the loop$`, s.aTaskIsDispatchedToTheLoop)
 
 	// When
 	ctx.Step(`^the operator runs "([^"]*)"$`, s.theOperatorRuns)
@@ -372,7 +345,6 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 		}
 		return s.theDaemonIsRestarted()
 	})
-	ctx.Step(`^the dispatched run completes$`, s.theDispatchedRunCompletes)
 
 	// Then
 	ctx.Step(`^the loop command succeeds$`, s.theLoopCommandSucceeds)
@@ -381,5 +353,4 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the in-flight run is not automatically resumed$`, s.theInFlightRunIsNotAutomaticallyResumed)
 	ctx.Step(`^the in-flight run is automatically resumed$`, s.theInFlightRunIsAutomaticallyResumed)
 	ctx.Step(`^no runs are automatically resumed$`, s.noRunsAreAutomaticallyResumed)
-	ctx.Step(`^the dispatched run status is successful$`, s.theDispatchedRunStatusIsSuccessful)
 }

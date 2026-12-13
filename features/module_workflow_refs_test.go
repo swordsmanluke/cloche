@@ -256,7 +256,6 @@ func initModuleWorkflowRefsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mref user runs "cloche validate"$`, w.validate)
 	ctx.Step(`^the mref validation succeeds$`, w.succeeds)
 	ctx.Step(`^the mref validation fails with: (.+)$`, func(msg string) error { return w.failsWith(strings.TrimSpace(msg)) })
-	ctx.Step(`^the mref validation fails with an error mentioning "([^"]*)"$`, func(a string) error { return w.failsWith(a) })
 	ctx.Step(`^the mref validation fails with an error mentioning "([^"]*)" and "([^"]*)"$`, func(a, b string) error { return w.failsWith(a, b) })
 	ctx.Step(`^the mref step "([^"]*)" is changed to call "([^"]*)"$`, func(step, call string) error {
 		w.step, w.call = step, call

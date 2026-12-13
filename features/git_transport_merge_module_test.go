@@ -228,27 +228,6 @@ func (w *gtmWorld) baseAdvances() error {
 	return nil
 }
 
-func (w *gtmWorld) aProjectWithTwoRepos() error {
-	if err := w.reset(); err != nil {
-		return err
-	}
-	for _, n := range []string{"alpha", "beta"} {
-		if _, err := w.newRepo(n); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *gtmWorld) eachRepoHasRunBranch() error {
-	for _, r := range w.repos {
-		if err := w.addRunCommit(r, "run-"+r.name+".txt", r.name+"\n"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (w *gtmWorld) daemonWorktree(state string) error {
 	if state != "present" {
 		return nil
@@ -582,18 +561,6 @@ func (w *gtmWorld) assertSquashedFiles(r *gtmRepo) error {
 	return nil
 }
 
-func (w *gtmWorld) eachRepoGainsOne() error {
-	if err := w.requireSuccess(); err != nil {
-		return err
-	}
-	for _, r := range w.repos {
-		if err := w.assertSquashed(r); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (w *gtmWorld) noRunWorktreeRemains() error {
 	r := w.single()
 	if _, err := os.Lstat(filepath.Join(r.dir, ".gitworktrees", "cloche", strings.TrimPrefix(r.branch, "cloche/"))); err == nil {
@@ -691,63 +658,6 @@ func (w *gtmWorld) checkoutUnchangedAndRunBranchKept() error {
 
 // ─── cloche init ──────────────────────────────────────────────────────────
 
-func (w *gtmWorld) anEmptyDirectory() error {
-	if err := w.reset(); err != nil {
-		return err
-	}
-	w.initDir = filepath.Join(w.root, "newproj")
-	return os.MkdirAll(w.initDir, 0o755)
-}
-
-func (w *gtmWorld) userRunsClocheInit() error {
-	bin := filepath.Join(w.root, "cloche-bin")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/cloche")
-	build.Dir = gtmRepoRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("building cloche: %v\n%s", err, out)
-	}
-	cmd := exec.Command(bin, "init", "--new", "--no-llm", "--no-commit", "--non-interactive")
-	cmd.Dir = w.initDir
-	cmd.Env = append(os.Environ(), "HOME="+w.root, "XDG_CONFIG_HOME="+filepath.Join(w.root, "xdg"))
-	out, err := cmd.CombinedOutput()
-	w.initOutput = string(out)
-	if err != nil {
-		return fmt.Errorf("cloche init: %v\n%s", err, out)
-	}
-	return nil
-}
-
-func (w *gtmWorld) hostCallsModuleSlots() error {
-	data, err := os.ReadFile(filepath.Join(w.initDir, ".cloche", "host.cloche"))
-	if err != nil {
-		return err
-	}
-	for _, want := range []string{`workflow_name = "merge-result"`, `workflow_name = "discard-result"`, "merge-result   = merge", "discard-result = merge"} {
-		if !strings.Contains(string(data), want) {
-			return fmt.Errorf("host.cloche lacks %q", want)
-		}
-	}
-	return nil
-}
-
-func (w *gtmWorld) moduleVendored() error {
-	for _, f := range []string{"module.toml", "README.md", "merge.cloche", "scripts/merge-result.sh", "scripts/discard-result.sh"} {
-		if _, err := os.Stat(filepath.Join(w.initDir, ".cloche", "modules", "merge", f)); err != nil {
-			return fmt.Errorf("module file %s not vendored: %w", f, err)
-		}
-	}
-	return nil
-}
-
-func (w *gtmWorld) noScaffoldedMergeFiles() error {
-	for _, f := range []string{"scripts/merge.py", "scripts/cleanup.py", "prompts/fix-merge.md"} {
-		if _, err := os.Stat(filepath.Join(w.initDir, ".cloche", f)); err == nil {
-			return fmt.Errorf(".cloche/%s was scaffolded", f)
-		}
-	}
-	return nil
-}
-
 // ─── L2: conflicts, discard, doctor ───────────────────────────────────────
 
 // addConflict makes r's run branch change base.txt one way and its base branch
@@ -766,13 +676,6 @@ func (w *gtmWorld) addConflict(r *gtmRepo) error {
 }
 
 func (w *gtmWorld) aConflictingRunBranch() error { return w.addConflict(w.single()) }
-
-func (w *gtmWorld) oneRepoConflicts() error {
-	if err := w.addConflict(w.repos[0]); err != nil {
-		return err
-	}
-	return w.addRunCommit(w.repos[1], "run-"+w.repos[1].name+".txt", "beta\n")
-}
 
 func (w *gtmWorld) fixMergeFails() error {
 	w.agentFails = true
@@ -827,38 +730,6 @@ func (w *gtmWorld) worktreeRemoved() error {
 	return nil
 }
 
-func (w *gtmWorld) cleanRepoLandedWithoutWorktree() error {
-	if err := w.requireSuccess(); err != nil {
-		return err
-	}
-	clean := w.repos[1]
-	if err := w.assertSquashed(clean); err != nil {
-		return err
-	}
-	logData, _ := os.ReadFile(w.gitLog)
-	for _, line := range strings.Split(string(logData), "\n") {
-		if strings.Contains(line, "worktree add") && strings.Contains(line, clean.dir) {
-			return fmt.Errorf("worktree created for the clean repo: git %s", line)
-		}
-	}
-	return nil
-}
-
-func (w *gtmWorld) conflictingRepoLanded() error {
-	r := w.repos[0]
-	if err := w.assertSquashed(r); err != nil {
-		return err
-	}
-	if len(w.conflictSeen) != 1 || !strings.HasPrefix(w.conflictSeen[0], r.dir) {
-		return fmt.Errorf("expected exactly one conflict worktree, in %s; got %v", r.dir, w.conflictSeen)
-	}
-	got, err := w.git(r.dir, "show", "HEAD:base.txt")
-	if err != nil || got != "base side\nrun side" {
-		return fmt.Errorf("resolution not landed in %s: %q %v", r.dir, got, err)
-	}
-	return w.runBranchGone()
-}
-
 // moduleCreatedConflictWorktree runs only the land step, which stops at the
 // conflict with the worktree in place, as when a run is discarded mid-fix.
 func (w *gtmWorld) moduleCreatedConflictWorktree() error {
@@ -880,51 +751,6 @@ func (w *gtmWorld) moduleCreatedConflictWorktree() error {
 
 func (w *gtmWorld) hostCallsDiscardResult() error { return w.runScript("discard-result.sh") }
 
-func (w *gtmWorld) hostGitVersionIs(v string) error {
-	if err := w.reset(); err != nil {
-		return err
-	}
-	dir := filepath.Join(w.root, "fakegit")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	script := fmt.Sprintf("#!/usr/bin/env bash\nif [ \"$1\" = --version ]; then echo 'git version %s.0'; exit 0; fi\nexec %s \"$@\"\n", v, w.realGit)
-	w.initDir = filepath.Join(w.root, "doctor-proj")
-	if err := os.MkdirAll(w.initDir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)
-}
-
-func (w *gtmWorld) userRunsDoctor() error {
-	bin := filepath.Join(w.root, "cloche-bin")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/cloche")
-	build.Dir = gtmRepoRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		return fmt.Errorf("building cloche: %v\n%s", err, out)
-	}
-	cmd := exec.Command(bin, "doctor", "--timeout", "5s")
-	cmd.Dir = w.initDir // no .cloche: only the host checks run
-	cmd.Env = append(os.Environ(),
-		"PATH="+filepath.Join(w.root, "fakegit")+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"HOME="+w.root, "XDG_CONFIG_HOME="+filepath.Join(w.root, "xdg"))
-	out, _ := cmd.CombinedOutput() // other checks (docker, daemon) may fail too
-	w.doctorOutput = string(out)
-	return nil
-}
-
-func (w *gtmWorld) doctorReportsGitFailure() error {
-	for _, line := range strings.Split(w.doctorOutput, "\n") {
-		if strings.Contains(line, "git version") && strings.Contains(line, "2.38") {
-			if !strings.Contains(line, "FAIL") {
-				return fmt.Errorf("git version check did not fail: %q", line)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("doctor output has no git version check mentioning 2.38:\n%s", w.doctorOutput)
-}
-
 func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	w := &gtmWorld{}
 
@@ -941,17 +767,9 @@ func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the base branch advances while merge-result is running$`, w.baseAdvances)
 	ctx.Step(`^the base branch contains both the new base commit and one squashed commit for the run$`, w.bothBaseAndSquashed)
 	ctx.Step(`^no run changes are lost$`, w.noRunChangesLost)
-	ctx.Step(`^a project with two extracted repos$`, w.aProjectWithTwoRepos)
-	ctx.Step(`^each repo has a run branch with a commit$`, w.eachRepoHasRunBranch)
-	ctx.Step(`^each repo's base branch gains exactly one squashed commit for the run$`, w.eachRepoGainsOne)
 	ctx.Step(`^the base branch gains exactly one squashed commit$`, w.baseGainsOneCommit)
 	ctx.Step(`^a daemon-created run worktree is (present|absent)$`, w.daemonWorktree)
 	ctx.Step(`^no run worktree remains$`, w.noRunWorktreeRemains)
-	ctx.Step(`^an empty directory$`, w.anEmptyDirectory)
-	ctx.Step(`^the user runs "cloche init"$`, w.userRunsClocheInit)
-	ctx.Step(`^the host workflow calls merge-result and discard-result from the merge module$`, w.hostCallsModuleSlots)
-	ctx.Step(`^the merge module is vendored under \.cloche/modules/merge$`, w.moduleVendored)
-	ctx.Step(`^no scaffolded merge\.py, cleanup\.py or fix-merge\.md is created$`, w.noScaffoldedMergeFiles)
 	ctx.Step(`^the container wrote a symlink to a host file where merge-result expects a file$`, w.containerWroteSymlink)
 	ctx.Step(`^merge-result fails$`, w.mergeResultFails)
 	ctx.Step(`^the host file is not published or copied$`, w.hostFileNotPublished)
@@ -968,12 +786,6 @@ func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the base branch gains exactly one squashed commit containing the resolution$`, w.baseGainsOneResolved)
 	ctx.Step(`^the worktree is removed$`, w.worktreeRemoved)
 	ctx.Step(`^the fix-merge step fails to resolve the conflict$`, w.fixMergeFails)
-	ctx.Step(`^one repo's run branch conflicts with its base branch$`, w.oneRepoConflicts)
-	ctx.Step(`^the clean repo lands as one squashed commit without a worktree$`, w.cleanRepoLandedWithoutWorktree)
-	ctx.Step(`^the conflicting repo lands as one squashed commit after fix-merge$`, w.conflictingRepoLanded)
 	ctx.Step(`^the module has created a conflict worktree for it$`, w.moduleCreatedConflictWorktree)
 	ctx.Step(`^the host workflow calls discard-result$`, w.hostCallsDiscardResult)
-	ctx.Step(`^the host git version is (2\.37)$`, w.hostGitVersionIs)
-	ctx.Step(`^the user runs "cloche doctor"$`, w.userRunsDoctor)
-	ctx.Step(`^the doctor reports a git version failure mentioning 2\.38$`, w.doctorReportsGitFailure)
 }

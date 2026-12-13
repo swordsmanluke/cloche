@@ -46,16 +46,6 @@ func (f *orphanRecordingReleaser) ReleaseTask(ctx context.Context, projectDir, t
 	return f.c.srv.ReleaseTask(ctx, dir, taskID)
 }
 
-func (f *orphanRecordingReleaser) countTask(taskID string) int {
-	n := 0
-	for _, c := range f.calls {
-		if strings.HasSuffix(c, "|"+taskID) {
-			n++
-		}
-	}
-	return n
-}
-
 type orphanCtx struct {
 	store          *sqlite.Store
 	srv            *adaptgrpc.ClocheServer
@@ -216,40 +206,18 @@ func initStartupReleaseOrphanedTasksScenarios(ctx *godog.ScenarioContext) {
 
 	// ─── Given ───
 	ctx.Step(`^project "([^"]*)" has a (running|waiting|pending) (auto|manual) run "([^"]*)" claiming task "([^"]*)"$`, c.orphanProjectHasActiveRunWithTask)
-	ctx.Step(`^project "([^"]*)" has a running auto run "([^"]*)" with no task id$`, c.orphanProjectHasAutoRunWithoutTask)
-	ctx.Step(`^project "([^"]*)" has a parked auto run "([^"]*)" claiming task "([^"]*)"$`, c.orphanProjectHasParkedRun)
 	ctx.Step(`^task "([^"]*)" is in_progress in the task tracker$`, c.orphanTaskIsInProgress)
-	ctx.Step(`^the "release-task" phase of project "([^"]*)" fails$`, c.orphanReleasePhaseFails)
-	ctx.Step(`^the orchestration loop for project "([^"]*)" is enabled$`, c.orphanLoopEnabled)
 
 	// ─── When ───
 	ctx.Step(`^cloched starts up after an unclean shutdown$`, c.orphanClochedStartsUp)
-	ctx.Step(`^the orchestration loop runs its next pass$`, c.orphanLoopRunsNextPass)
 
 	// ─── Then ───
-	ctx.Step(`^run "([^"]*)" is failed with reason "([^"]*)"$`, c.orphanRunIsFailedWithReason)
-	ctx.Step(`^run "([^"]*)" is still parked$`, c.orphanRunIsStillParked)
-	ctx.Step(`^the startup log contains "([^"]*)"$`, c.orphanStartupLogContains)
-	ctx.Step(`^the startup log contains a warning mentioning task "([^"]*)"$`, c.orphanStartupLogWarnsAboutTask)
-	ctx.Step(`^task "([^"]*)" is released exactly once$`, c.orphanTaskReleasedOnce)
-	ctx.Step(`^task "([^"]*)" is not released$`, c.orphanTaskNotReleased)
-	ctx.Step(`^no task release is attempted$`, c.orphanNoReleaseAttempted)
 	ctx.Step(`^the "release-task" phase of project "([^"]*)" runs once for task "([^"]*)"$`, c.orphanReleasePhaseRanOnce)
 	ctx.Step(`^task "([^"]*)" is open in the task tracker$`, c.orphanTaskIsOpen)
-	ctx.Step(`^cloched finishes starting up$`, c.orphanClochedFinishesStartup)
-	ctx.Step(`^a new run is dispatched for task "([^"]*)"$`, c.orphanNewRunDispatched)
 }
 
 func (c *orphanCtx) orphanProjectHasActiveRunWithTask(project, state, origin, runID, taskID string) error {
 	return c.addRun(project, state, origin, runID, taskID)
-}
-
-func (c *orphanCtx) orphanProjectHasAutoRunWithoutTask(project, runID string) error {
-	return c.addRun(project, "running", "auto", runID, "")
-}
-
-func (c *orphanCtx) orphanProjectHasParkedRun(project, runID, taskID string) error {
-	return c.addRun(project, "parked", "auto", runID, taskID)
 }
 
 // orphanClochedStartsUp runs cloched's stale-run sweep and task release the
@@ -269,56 +237,6 @@ func (c *orphanCtx) orphanClochedStartsUp() error {
 	return nil
 }
 
-func (c *orphanCtx) orphanRunIsFailedWithReason(runID, reason string) error {
-	r, err := c.store.GetRun(context.Background(), runID)
-	if err != nil {
-		return err
-	}
-	if r.State != domain.RunStateFailed || r.ErrorMessage != reason {
-		return fmt.Errorf("run %s: state %q reason %q, want failed %q", runID, r.State, r.ErrorMessage, reason)
-	}
-	return nil
-}
-
-func (c *orphanCtx) orphanRunIsStillParked(runID string) error {
-	r, err := c.store.GetRun(context.Background(), runID)
-	if err != nil {
-		return err
-	}
-	if r.State != domain.RunStateParked {
-		return fmt.Errorf("run %s: state %q, want parked", runID, r.State)
-	}
-	return nil
-}
-
-func (c *orphanCtx) orphanStartupLogContains(text string) error {
-	if !strings.Contains(c.log.String(), text) {
-		return fmt.Errorf("startup log does not contain %q; log:\n%s", text, c.log.String())
-	}
-	return nil
-}
-
-func (c *orphanCtx) orphanTaskReleasedOnce(taskID string) error {
-	if n := c.releaser.countTask(taskID); n != 1 {
-		return fmt.Errorf("task %s released %d times, want 1 (calls: %v)", taskID, n, c.releaser.calls)
-	}
-	return nil
-}
-
-func (c *orphanCtx) orphanTaskNotReleased(taskID string) error {
-	if n := c.releaser.countTask(taskID); n != 0 {
-		return fmt.Errorf("task %s released %d times, want 0", taskID, n)
-	}
-	return nil
-}
-
-func (c *orphanCtx) orphanNoReleaseAttempted() error {
-	if len(c.releaser.calls) != 0 {
-		return fmt.Errorf("release calls: %v, want none", c.releaser.calls)
-	}
-	return nil
-}
-
 // orphanTaskIsInProgress marks taskID in_progress in the file tracker of the
 // project whose run claims it.
 func (c *orphanCtx) orphanTaskIsInProgress(taskID string) error {
@@ -331,19 +249,6 @@ func (c *orphanCtx) orphanTaskIsInProgress(taskID string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "tracker", taskID), []byte("in_progress\n"), 0o644)
-}
-
-func (c *orphanCtx) orphanReleasePhaseFails(project string) error {
-	if _, ok := c.projects[project]; ok {
-		return fmt.Errorf("project %s was created before its release-task was set to fail", project)
-	}
-	c.failing[project] = true
-	return nil
-}
-
-func (c *orphanCtx) orphanLoopEnabled(project string) error {
-	_, err := c.ensureProject(project)
-	return err
 }
 
 // orphanLoopRunsNextPass runs one pass of a real orchestration loop (Once)
@@ -395,15 +300,6 @@ func (c *orphanCtx) orphanLoopRunsNextPass() error {
 	return nil
 }
 
-func (c *orphanCtx) orphanStartupLogWarnsAboutTask(taskID string) error {
-	for _, line := range strings.Split(c.log.String(), "\n") {
-		if strings.HasPrefix(line, "warning:") && strings.Contains(line, "task "+taskID+" ") {
-			return nil
-		}
-	}
-	return fmt.Errorf("startup log has no warning about task %s; log:\n%s", taskID, c.log.String())
-}
-
 func (c *orphanCtx) orphanReleasePhaseRanOnce(project, taskID string) error {
 	n, err := c.releasePhaseRuns(project, taskID)
 	if err != nil {
@@ -434,15 +330,4 @@ func (c *orphanCtx) orphanTaskIsOpen(taskID string) error {
 // (a failed release did not abort it).
 func (c *orphanCtx) orphanClochedFinishesStartup() error {
 	return c.startErr
-}
-
-func (c *orphanCtx) orphanNewRunDispatched(taskID string) error {
-	c.loopMu.Lock()
-	defer c.loopMu.Unlock()
-	for _, id := range c.loopDispatched {
-		if id == taskID {
-			return nil
-		}
-	}
-	return fmt.Errorf("loop dispatched %v, want %s", c.loopDispatched, taskID)
 }

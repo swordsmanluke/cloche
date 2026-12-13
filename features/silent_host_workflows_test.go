@@ -198,20 +198,6 @@ func (w *silentWorld) pollThroughLoop() error {
 	}
 }
 
-func (w *silentWorld) listTasksRuns() ([]*domain.Run, error) {
-	runs, err := w.store.ListRuns(context.Background(), time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	var out []*domain.Run
-	for _, r := range runs {
-		if r.WorkflowName == "list-tasks" {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
 func (w *silentWorld) unchanged() error {
 	now, err := w.counts()
 	if err != nil {
@@ -245,55 +231,7 @@ func initSilentHostWorkflowsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return w.polls(1, false)
 	})
-	ctx.Step(`^the orchestration loop polls list-tasks and it succeeds (\d+) times$`, func(n int) error {
-		return w.polls(n, false)
-	})
-	ctx.Step(`^the orchestration loop polls list-tasks and it fails$`, func() error {
-		return w.polls(1, true)
-	})
-	ctx.Step(`^a user runs a normal workflow that succeeds$`, func() error {
-		runner := &host.Runner{Store: w.store, Captures: w.store, UserInitiated: true, TaskID: "t1", AttemptID: "a1"}
-		res, err := runner.RunNamed(context.Background(), w.dir, "normal")
-		if err != nil {
-			return err
-		}
-		w.runID = res.RunID
-		return nil
-	})
-	ctx.Step(`^the loop runs claim-task and release-task once each$`, func() error {
-		ctx := context.Background()
-		if err := w.writeWorkflows(); err != nil {
-			return err
-		}
-		// Stand-in for the claim workflow's `clo set` calls.
-		for k, v := range map[string]string{"task_title": "Claimed", "task_body_path": "body.md"} {
-			if err := w.store.SetContextKey(ctx, "t1", "a1", "", k, v); err != nil {
-				return err
-			}
-		}
-		runner := &host.Runner{Store: w.store, Captures: w.store}
-		if _, err := host.RunClaimTask(ctx, runner, w.dir, "t1", "a1"); err != nil {
-			return err
-		}
-		release := &host.Runner{Store: w.store, Captures: w.store, TaskID: "t1"}
-		_, err := release.RunNamedWithID(ctx, w.dir, host.SlotReleaseTask,
-			domain.GenerateRunID(host.SlotReleaseTask, domain.GenerateAttemptID()))
-		return err
-	})
-	ctx.Step(`^each of them is recorded as exactly (\d+) runs?$`, func(want int) error {
-		for _, name := range []string{host.SlotClaimTask, host.SlotReleaseTask} {
-			n, err := w.scalar(`SELECT COUNT(*) FROM runs WHERE workflow_name = ?`, name)
-			if err != nil {
-				return err
-			}
-			if n != want {
-				return fmt.Errorf("%s: %d runs, want %d", name, n, want)
-			}
-		}
-		return nil
-	})
 	ctx.Step(`^no runs, steps, logs, attention items or usage rows were added$`, w.unchanged)
-	ctx.Step(`^the row count of every run-history table is unchanged$`, w.unchanged)
 	ctx.Step(`^the loop dispatches "([^"]*)"$`, func(id string) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -304,119 +242,8 @@ func initSilentHostWorkflowsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return fmt.Errorf("task %q was not dispatched (dispatched: %v)", id, w.started)
 	})
-	ctx.Step(`^the run history shows a failed list-tasks run$`, func() error {
-		runs, err := w.listTasksRuns()
-		if err != nil {
-			return err
-		}
-		if len(runs) != 1 || runs[0].State != domain.RunStateFailed {
-			return fmt.Errorf("want one failed list-tasks run, got %d: %+v", len(runs), runs)
-		}
-		w.runID = runs[0].ID
-		return nil
-	})
-	ctx.Step(`^that run keeps its step logs$`, func() error {
-		n, err := w.scalar(`SELECT COUNT(*) FROM step_executions WHERE run_id = ? AND step_name = 'fetch'`, w.runID)
-		if err != nil || n == 0 {
-			return fmt.Errorf("no fetch step recorded for %s (err %v)", w.runID, err)
-		}
-		return w.fullLogHas("poll-went-wrong")
-	})
-	ctx.Step(`^the run history contains exactly (\d+) list-tasks runs?$`, func(want int) error {
-		runs, err := w.listTasksRuns()
-		if err != nil {
-			return err
-		}
-		if len(runs) != want {
-			return fmt.Errorf("%d list-tasks runs, want %d", len(runs), want)
-		}
-		return nil
-	})
-	ctx.Step(`^the run history shows that run with its steps and logs$`, func() error {
-		run, err := w.store.GetRun(context.Background(), w.runID)
-		if err != nil {
-			return err
-		}
-		if run.State != domain.RunStateSucceeded {
-			return fmt.Errorf("run state %s", run.State)
-		}
-		if n, _ := w.scalar(`SELECT COUNT(*) FROM step_executions WHERE run_id = ?`, w.runID); n == 0 {
-			return fmt.Errorf("no steps recorded")
-		}
-		return w.fullLogHas("building")
-	})
 
 	// L2: one-off cleanup of existing list-tasks history.
-	ctx.Step(`^a run history holding (\d+) successful list-tasks runs and (\d+) runs of other workflows$`, w.fakeSeed)
-	ctx.Step(`^the database file size is recorded$`, func() error {
-		// Fold the WAL in so the main file reflects everything seeded.
-		if _, err := w.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-			return err
-		}
-		fi, err := os.Stat(filepath.Join(w.dir, "cloche.db"))
-		w.sizeBefore = fi.Size()
-		return err
-	})
-	ctx.Step(`^the one-off list-tasks cleanup runs$`, w.cleanup)
-	ctx.Step(`^the one-off list-tasks cleanup runs again$`, w.cleanup)
-	ctx.Step(`^no list-tasks runs remain$`, func() error {
-		n, err := w.scalar(`SELECT COUNT(*) FROM runs WHERE workflow_name = 'list-tasks'`)
-		if err == nil && n != 0 {
-			err = fmt.Errorf("%d list-tasks runs remain", n)
-		}
-		return err
-	})
-	ctx.Step(`^no step, log, attention or usage rows are orphaned$`, func() error {
-		for _, t := range []string{"step_executions", "step_inputs", "log_files", "step_polls"} {
-			n, err := w.scalar(`SELECT COUNT(*) FROM ` + t + ` WHERE run_id NOT IN (SELECT id FROM runs)`)
-			if err != nil {
-				return err
-			}
-			if n != 0 {
-				return fmt.Errorf("%d orphan rows in %s", n, t)
-			}
-		}
-		// Usage is carried on step_executions; attention reads the activity feed.
-		if n, _ := w.scalar(`SELECT COUNT(*) FROM activity_log WHERE workflow = 'list-tasks'`); n != 0 {
-			return fmt.Errorf("%d list-tasks activity rows remain", n)
-		}
-		return nil
-	})
-	ctx.Step(`^the (\d+) runs of other workflows are untouched$`, func(want int) error {
-		n, err := w.scalar(`SELECT COUNT(*) FROM runs WHERE workflow_name = 'develop'`)
-		if err != nil {
-			return err
-		}
-		if n != want {
-			return fmt.Errorf("%d other runs, want %d", n, want)
-		}
-		for _, q := range []string{
-			`SELECT COUNT(*) FROM step_executions WHERE run_id LIKE 'dev-%'`,
-			`SELECT COUNT(*) FROM log_files WHERE run_id LIKE 'dev-%'`,
-			`SELECT COUNT(*) FROM activity_log WHERE workflow = 'develop'`,
-		} {
-			if c, _ := w.scalar(q); c != want {
-				return fmt.Errorf("%s = %d, want %d", q, c, want)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the second run deletes no rows$`, func() error {
-		if w.lastResult.Total() != 0 {
-			return fmt.Errorf("second run deleted %d rows: %v", w.lastResult.Total(), w.lastResult.Deleted)
-		}
-		return nil
-	})
-	ctx.Step(`^the database file is smaller than before$`, func() error {
-		fi, err := os.Stat(filepath.Join(w.dir, "cloche.db"))
-		if err != nil {
-			return err
-		}
-		if fi.Size() >= w.sizeBefore {
-			return fmt.Errorf("db is %d bytes, was %d", fi.Size(), w.sizeBefore)
-		}
-		return nil
-	})
 }
 
 // fullLogHas checks the run's full.log, where log readers look for it.

@@ -122,10 +122,8 @@ func (w *docsWorld) failsWith(want string) error {
 
 func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 	w := &docsWorld{}
-	var readme string
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
 		*w = docsWorld{}
-		readme = ""
 		if err := w.setup(); err != nil {
 			return c, err
 		}
@@ -152,7 +150,6 @@ func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the files they name exist in the project$`, func() error {
 		return w.createFiles(docsBatchDoc, docsQDoc, docsAttach)
 	})
-	ctx.Step(`^a docsq question file with only title, context and questions$`, func() error { return nil })
 	ctx.Step(`^a docsq step calls "([^"]*)"$`, func(call string) error {
 		if call != "ask" && call != "ask-async" {
 			return fmt.Errorf("unknown call %q", call)
@@ -197,32 +194,6 @@ func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 		}
 		if !strings.Contains(w.res["question_ids"], "Q2") {
 			return fmt.Errorf("question_ids = %q, want an id per question", w.res["question_ids"])
-		}
-		return nil
-	})
-	ctx.Step(`^the docsq call succeeds with "([^"]*)"$`, func(key string) error {
-		if err := w.checkRC(); err != nil {
-			return err
-		}
-		if strings.TrimSpace(w.res[key]) == "" {
-			return fmt.Errorf("%s not set: %s", key, w.out)
-		}
-		return nil
-	})
-	ctx.Step(`^the docsq saga stub received no docs and no attachments$`, func() error {
-		b, err := w.batch()
-		if err != nil {
-			return err
-		}
-		if _, ok := b["docs"]; ok {
-			return fmt.Errorf("batch has docs: %v", b)
-		}
-		for _, q := range b["questions"].([]any) {
-			for _, k := range []string{"docs", "attach"} {
-				if _, ok := q.(map[string]any)[k]; ok {
-					return fmt.Errorf("question has %s: %v", k, q)
-				}
-			}
 		}
 		return nil
 	})
@@ -295,40 +266,4 @@ func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 		return w.failsWith("must be a regular file")
 	})
 
-	ctx.Step(`^a person reads the saga module README section "([^"]*)"$`, func(section string) error {
-		b, err := os.ReadFile(filepath.Join(w.mod(), "README.md"))
-		if err != nil {
-			return err
-		}
-		text := string(b)
-		i := strings.Index(text, "\n## "+section+"\n")
-		if i < 0 {
-			return fmt.Errorf("README has no section %q", section)
-		}
-		text = text[i+1:]
-		if j := strings.Index(text[3:], "\n## "); j >= 0 {
-			text = text[:j+3]
-		}
-		readme = text
-		return nil
-	})
-	ctx.Step(`^it lists "([^"]*)" on the batch and on a question and "([^"]*)" on a question$`, func(docs, attach string) error {
-		for _, want := range []string{"`" + docs + "`", "`" + attach + "`", "batch", "question"} {
-			if !strings.Contains(readme, want) {
-				return fmt.Errorf("section lacks %s", want)
-			}
-		}
-		if !strings.Contains(readme, "docs, questions: [{prompt, detail, options, docs, attach}]") {
-			return fmt.Errorf("section's shape does not list docs on the batch and on a question and attach on a question")
-		}
-		return nil
-	})
-	ctx.Step(`^it says they are strings, paths relative to the project, and the files must exist$`, func() error {
-		for _, want := range []string{"strings", "relative to the project", "must exist"} {
-			if !strings.Contains(readme, want) {
-				return fmt.Errorf("section lacks %q", want)
-			}
-		}
-		return nil
-	})
 }

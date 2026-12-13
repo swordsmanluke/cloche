@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -377,109 +376,6 @@ func (w *dluWorld) statusOpenStep() error {
 	return nil
 }
 
-func (w *dluWorld) scrollAndFocus() error {
-	if err := w.send(map[string]any{"cmd": "mark"}); err != nil {
-		return err
-	}
-	if !w.state.FocusedMarked || w.state.ScrollTop != 420 {
-		return fmt.Errorf("could not focus a link and scroll (focused=%v scrollTop=%d)", w.state.FocusedMarked, w.state.ScrollTop)
-	}
-	return nil
-}
-
-func (w *dluWorld) taskMovesToReview() error {
-	w.setStep("t1", "review")
-	return w.wait(pollWait)
-}
-
-func (w *dluWorld) rowShowsReview() error {
-	if r := w.findRunning("t1"); r == nil || r.Step != "review" {
-		return fmt.Errorf("t1's row does not show step review: %+v", w.state.Running)
-	}
-	return nil
-}
-
-func (w *dluWorld) scrollAndFocusUnchanged() error {
-	s := w.state
-	if !s.FocusedMarked || !s.MarkedNodeSame {
-		return fmt.Errorf("the focused link was replaced or lost its focus (focused=%v same node=%v)", s.FocusedMarked, s.MarkedNodeSame)
-	}
-	if s.ScrollTo != 0 || s.ScrollTopWrites != 0 || s.ScrollTop != 420 {
-		return fmt.Errorf("the scroll position changed (scrollTo=%d writes=%d top=%d)", s.ScrollTo, s.ScrollTopWrites, s.ScrollTop)
-	}
-	return w.notReloaded()
-}
-
-func (w *dluWorld) statusOpenRunning() error {
-	if err := w.setup(); err != nil {
-		return err
-	}
-	w.addRunning("t1", "implement", 5*time.Minute)
-	if err := w.openPage("/"); err != nil {
-		return err
-	}
-	if w.findRunning("t1") == nil {
-		return fmt.Errorf("t1 is not in the Running table: %+v", w.state.Running)
-	}
-	return nil
-}
-
-func (w *dluWorld) finishTask(state domain.RunState) error {
-	w.removeRunning("t1")
-	if err := w.finishedRun("t1", state); err != nil {
-		return err
-	}
-	return w.wait(pollWait)
-}
-
-func (w *dluWorld) taskFinishes() error  { return w.finishTask(domain.RunStateSucceeded) }
-func (w *dluWorld) taskCancelled() error { return w.finishTask(domain.RunStateCancelled) }
-
-func (w *dluWorld) notRunning() error {
-	if w.findRunning("t1") != nil {
-		return fmt.Errorf("t1 is still in the Running table: %+v", w.state.Running)
-	}
-	return w.notReloaded()
-}
-
-func (w *dluWorld) inRecentList() error {
-	if !w.inRecent("t1") {
-		return fmt.Errorf("t1 is not in Recent: %+v", w.state.Recent)
-	}
-	return nil
-}
-
-func (w *dluWorld) emptyAttention() error {
-	if err := w.openPage("/"); err != nil {
-		return err
-	}
-	if len(w.state.Attention) != 0 {
-		return fmt.Errorf("Needs attention is not empty: %v", w.state.Attention)
-	}
-	return nil
-}
-
-func (w *dluWorld) taskNeedsAttention() error {
-	if err := w.finishedRun("broken", domain.RunStateFailed); err != nil {
-		return err
-	}
-	w.mu.Lock()
-	w.items = append(w.items, attention.Item{Kind: attention.KindRepeatFailure, ProjectDir: w.dir, TaskID: "broken", RunID: "broken-run",
-		Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-5 * time.Minute),
-		Actions: []string{"release"}, Key: "repeat-failure:broken"})
-	w.mu.Unlock()
-	return w.wait(pollWait)
-}
-
-func (w *dluWorld) attentionLists() error {
-	for _, a := range w.state.Attention {
-		if strings.Contains(a, "Title of broken") {
-			return w.notReloaded()
-		}
-	}
-	return fmt.Errorf("Needs attention does not list the task: %v", w.state.Attention)
-}
-
 func (w *dluWorld) tabOpen() error {
 	if err := w.setup(); err != nil {
 		return err
@@ -645,75 +541,6 @@ func (w *dluWorld) inspectionSetup() error {
 
 func (w *dluWorld) inspect() error { return w.inspectionSetup() }
 
-func (w *dluWorld) reusesExisting() error {
-	web := "internal/adapters/web/"
-	for _, tpl := range []string{"templates/status.html", "templates/project_tasks.html"} {
-		if !strings.Contains(dluScripts[web+tpl], `/static/project-tasks.js`) {
-			return fmt.Errorf("%s does not load static/project-tasks.js", tpl)
-		}
-	}
-	js := dluScripts[web+"static/project-tasks.js"]
-	for _, want := range []string{"tasks-live", "win.location.pathname", "visibilitychange", "live-ticks"} {
-		if !strings.Contains(js, want) {
-			return fmt.Errorf("project-tasks.js does not contain %q", want)
-		}
-	}
-	if !strings.Contains(dluScripts[web+"handler_status_live.go"], "func (h *Handler) liveStatusRuns") {
-		return fmt.Errorf("the Status live data builder is gone")
-	}
-	// The Status page's data still comes from it, not from a new source.
-	out, err := exec.Command("git", "-C", "..", "grep", "-n", "liveStatusRuns", "--", "internal/adapters/web/handler_status.go").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "liveStatusRuns") {
-		return fmt.Errorf("handler_status.go no longer reads liveStatusRuns: %s", out)
-	}
-	return nil
-}
-
-func (w *dluWorld) noThirdMechanism() error {
-	// No stream, socket or interval in the scripts, templates and handlers of the two pages.
-	for _, pat := range []string{`EventSource|WebSocket|text/event-stream|setInterval\(`} {
-		out, err := exec.Command("git", "-C", "..", "grep", "-nE", pat, "--", "internal/adapters/web/static/project-tasks.js", "internal/adapters/web/static/status.js", "internal/adapters/web/static/status-recent.js", "internal/adapters/web/static/status-recent-boot.js", "internal/adapters/web/templates/status.html", "internal/adapters/web/templates/project_tasks.html", "internal/adapters/web/templates/task_sections.html", "internal/adapters/web/handler_status.go", "internal/adapters/web/handler_status_live.go", "internal/adapters/web/handler_project_tasks.go").CombinedOutput()
-		if err == nil {
-			return fmt.Errorf("found a streaming or interval mechanism:\n%s", out)
-		}
-	}
-	// The scripts that poll the page's own HTML: only project-tasks.js.
-	out, err := exec.Command("git", "-C", "..", "grep", "-l", "visibilitychange", "--", "internal/adapters/web/static", "internal/adapters/web/templates").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "internal/adapters/web/static/project-tasks.js" {
-		return fmt.Errorf("visibility handling lives outside project-tasks.js: %s", out)
-	}
-	return nil
-}
-
-func (w *dluWorld) docOpen() error {
-	var err error
-	w.doc, err = w.readTracked("docs/web-dashboard.md")
-	return err
-}
-
-func (w *dluWorld) docLookup() error {
-	i := strings.Index(w.doc, "### Live updates")
-	if i < 0 {
-		return fmt.Errorf("docs/web-dashboard.md has no Live updates section")
-	}
-	sec := w.doc[i+len("### Live updates"):]
-	if j := strings.Index(sec, "\n#"); j >= 0 {
-		sec = sec[:j]
-	}
-	w.doc = sec
-	return nil
-}
-
-func (w *dluWorld) docSays() error {
-	d := strings.ToLower(w.doc)
-	for _, want := range []string{"status page", "tasks tab", "update live", "hidden", "no manual reload"} {
-		if !strings.Contains(d, want) {
-			return fmt.Errorf("the Live updates section does not mention %q", want)
-		}
-	}
-	return nil
-}
-
 func initDashboardLiveUpdatesScenarios(ctx *godog.ScenarioContext) {
 	w := &dluWorld{}
 	reset := func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -728,19 +555,6 @@ func initDashboardLiveUpdatesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a\ task\ starts\ running$`, w.aTaskStarts)
 	ctx.Step(`^the\ Running\ table\ shows\ a\ row\ for\ that\ task$`, w.runningShowsRow)
 	ctx.Step(`^the\ page\ was\ not\ reloaded$`, w.notReloaded)
-	ctx.Step(`^the\ Status\ page\ is\ open\ showing\ a\ running\ task\ on\ step\ "implement"$`, w.statusOpenStep)
-	ctx.Step(`^the\ user\ has\ scrolled\ down\ and\ focused\ a\ link\ in\ another\ row$`, w.scrollAndFocus)
-	ctx.Step(`^the\ task\ moves\ to\ step\ "review"$`, w.taskMovesToReview)
-	ctx.Step(`^the\ task's\ row\ shows\ step\ "review"$`, w.rowShowsReview)
-	ctx.Step(`^the\ scroll\ position\ and\ the\ focused\ element\ are\ unchanged$`, w.scrollAndFocusUnchanged)
-	ctx.Step(`^the\ Status\ page\ is\ open\ showing\ a\ running\ task$`, w.statusOpenRunning)
-	ctx.Step(`^the\ task\ finishes$`, w.taskFinishes)
-	ctx.Step(`^the\ task\ is\ no\ longer\ in\ the\ Running\ table$`, w.notRunning)
-	ctx.Step(`^the\ task\ appears\ in\ the\ Recent\ list$`, w.inRecentList)
-	ctx.Step(`^the\ task\ is\ cancelled$`, w.taskCancelled)
-	ctx.Step(`^the\ Status\ page\ is\ open\ with\ an\ empty\ Needs\ attention\ section$`, w.emptyAttention)
-	ctx.Step(`^a\ task\ fails\ and\ needs\ attention$`, w.taskNeedsAttention)
-	ctx.Step(`^the\ Needs\ attention\ section\ lists\ that\ task$`, w.attentionLists)
 	ctx.Step(`^a\ project's\ Tasks\ tab\ is\ open\ showing\ a\ queued\ task\ and\ a\ running\ task$`, w.tabOpen)
 	ctx.Step(`^the\ queued\ task\ starts\ and\ the\ running\ task\ finishes$`, w.queuedStartsRunningFinishes)
 	ctx.Step(`^the\ queued\ list\ no\ longer\ shows\ the\ started\ task$`, w.queuedGone)
@@ -754,11 +568,4 @@ func initDashboardLiveUpdatesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the\ page\ makes\ no\ further\ polling\ requests\ and\ holds\ no\ open\ stream$`, w.noPollingWhileHidden)
 	ctx.Step(`^the\ browser\ tab\ becomes\ visible\ again$`, w.tabVisible)
 	ctx.Step(`^the\ page\ fetches\ the\ current\ state\ and\ live\ updates\ resume$`, w.fetchesAndResumes)
-	ctx.Step(`^the\ dashboard's\ static\ scripts\ and\ handlers$`, w.inspect)
-	ctx.Step(`^the\ live\ update\ code\ for\ both\ pages\ is\ inspected$`, w.inspectionSetup)
-	ctx.Step(`^the\ Tasks\ tab\ reuses\ the\ existing\ project\-tasks\ polling\ and\ the\ Status\ live\ endpoint$`, w.reusesExisting)
-	ctx.Step(`^no\ third\ update\ mechanism\ is\ added$`, w.noThirdMechanism)
-	ctx.Step(`^docs/web\-dashboard\.md$`, w.docOpen)
-	ctx.Step(`^a\ reader\ looks\ for\ how\ the\ Status\ page\ and\ Tasks\ tab\ refresh$`, w.docLookup)
-	ctx.Step(`^it\ says\ both\ update\ live,\ pause\ while\ the\ tab\ is\ hidden,\ and\ need\ no\ manual\ reload$`, w.docSays)
 }

@@ -45,11 +45,9 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the installing user can sudo$`, installUserCanSudo)
 	ctx.Step(`^sudo is denied at the password prompt$`, installSudoDenied)
 	ctx.Step(`^sudo is not on the PATH$`, installSudoAbsent)
-	ctx.Step(`^enabling the cloched service fails$`, installEnableFails)
 
 	// --- When ---
 	ctx.Step(`^the installing user runs "([^"]*)"$`, installUserRuns)
-	ctx.Step(`^the reader opens docs/INSTALL\.md$`, installReaderOpensDocs)
 
 	// --- Then ---
 	ctx.Step(`^make install exits 0 with the cloche binaries installed$`, installExitsZeroWithBinaries)
@@ -60,7 +58,6 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^"([^"]*)" is byte-for-byte unchanged$`, installUnitUnchanged)
 	ctx.Step(`^the make install output names "([^"]*)" as the boot mechanism$`, installOutputNamesMechanism)
 	ctx.Step(`^the cloched service runs as the installing user, not root$`, installServiceRunsAsUser)
-	ctx.Step(`^the cloched service uses the installing user's HOME and PATH$`, installServiceUsesUserEnv)
 	ctx.Step(`^the make install output says the cloched service is already installed and left untouched$`, installOutputSaysUntouched)
 	ctx.Step(`^the make install output has one line saying the init script step was skipped$`, installOutputSaysSkipped)
 	ctx.Step(`^no cloched service file is written or changed$`, installNoServiceFileWritten)
@@ -68,8 +65,6 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the cloched daemon is running as it was started before this feature$`, installDaemonStartedViaNohup)
 	ctx.Step(`^cloched was stopped and started through the service manager$`, installRestartedViaServiceManager)
 	ctx.Step(`^exactly one cloched process is running afterwards$`, installExactlyOneCloched)
-	ctx.Step(`^it describes registering cloched to start on boot during make install$`, installDocsDescribeStep)
-	ctx.Step(`^it documents the INSTALL_LAUNCHER=1 opt-in$`, installDocsDescribeOptIn)
 }
 
 // installWorld is a sandbox for running the real Makefile `install` recipe and
@@ -318,11 +313,6 @@ func installOutputHas(re string) error {
 	return nil
 }
 
-func installReadDocs() (string, error) {
-	b, err := os.ReadFile("../docs/INSTALL.md")
-	return string(b), err
-}
-
 // --- Given ---
 
 func installSystemdHostNoUnit() error {
@@ -366,10 +356,6 @@ func installSudoAbsent() error {
 	return nil
 }
 
-func installEnableFails() error {
-	return os.WriteFile(installW.p("state", "enable-fails"), nil, 0o644)
-}
-
 // --- When ---
 
 func installUserRuns(cmdline string) error {
@@ -409,11 +395,6 @@ func installUserRuns(cmdline string) error {
 		installW.exitCode = ee.ExitCode()
 	}
 	return nil
-}
-
-func installReaderOpensDocs() error {
-	_, err := installReadDocs()
-	return err
 }
 
 // --- Then ---
@@ -515,22 +496,6 @@ func installServiceRunsAsUser() error {
 	return nil
 }
 
-func installServiceUsesUserEnv() error {
-	svc, err := installRenderedService()
-	if err != nil {
-		return err
-	}
-	home := regexp.MustCompile(`HOME="?` + regexp.QuoteMeta(installW.p("home")) + `"?\n`)
-	if !home.MatchString(svc) {
-		return fmt.Errorf("service does not set HOME=%s:\n%s", installW.p("home"), svc)
-	}
-	path := regexp.MustCompile(`PATH=[^\n]*` + regexp.QuoteMeta(installW.pathEnv))
-	if !path.MatchString(svc) {
-		return fmt.Errorf("service PATH does not include the user's PATH %s:\n%s", installW.pathEnv, svc)
-	}
-	return nil
-}
-
 func installOutputSaysUntouched() error {
 	return installOutputHas(`(?m)^==> cloched service already installed at \S+, leaving untouched$`)
 }
@@ -589,30 +554,6 @@ func installExactlyOneCloched() error {
 	procs := strings.Fields(string(b))
 	if len(procs) != 1 {
 		return fmt.Errorf("want exactly one cloched running, got %q:\n%s", procs, installW.out)
-	}
-	return nil
-}
-
-func installDocsDescribeStep() error {
-	doc, err := installReadDocs()
-	if err != nil {
-		return err
-	}
-	for _, want := range []string{"start on boot", "systemd", "init.d", "/etc/systemd/system/cloched.service", "/etc/init.d/cloched", "sudo"} {
-		if !strings.Contains(doc, want) {
-			return fmt.Errorf("docs/INSTALL.md does not mention %q", want)
-		}
-	}
-	return nil
-}
-
-func installDocsDescribeOptIn() error {
-	doc, err := installReadDocs()
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(doc, "make install INSTALL_LAUNCHER=1") {
-		return fmt.Errorf("docs/INSTALL.md does not document `make install INSTALL_LAUNCHER=1`")
 	}
 	return nil
 }

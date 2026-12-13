@@ -213,7 +213,6 @@ func initRunPageLogsRetriesScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 	ctx.Step(`^a finished attempt where step "test" ran twice in a row, with output from each try$`, func() error { return r.seed(0, "test", "test") })
-	ctx.Step(`^a finished attempt where step "test" ran, then "fix", then "test" again$`, func() error { return r.seed(0, "test", "fix", "test") })
 	ctx.Step(`^a finished attempt whose second try of "test" has no lines in the loaded window$`, func() error {
 		// Both tries of "test" come before 150 lines of "fix": the last 100 lines hold only "fix".
 		return r.seed(150, "test", "test", "fix")
@@ -280,46 +279,6 @@ func initRunPageLogsRetriesScenarios(ctx *godog.ScenarioContext) {
 		for k, i := range same {
 			if has := s.Buttons[i].Current != ""; has != (k == 1) {
 				return fmt.Errorf("button %d of %q has aria-current=%q", k+1, name, s.Buttons[i].Current)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the log well has dividers for "([^"]*)", "([^"]*)" and "([^"]*)" in that order$`, func(a, b, c string) error {
-		s, err := r.state()
-		if err != nil {
-			return err
-		}
-		var got []string
-		for _, d := range s.Dividers {
-			got = append(got, d.Step+"#"+d.Nth)
-		}
-		want := []string{a + "#1", b + "#1", c + "#2"}
-		if strings.Join(got, " ") != strings.Join(want, " ") {
-			return fmt.Errorf("dividers are %v, want %v", got, want)
-		}
-		return nil
-	})
-	ctx.Step(`^the retry viewer sees a message that the try is not in the loaded lines$`, func() error {
-		s, err := r.state()
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(s.Note, "not in the loaded lines") {
-			return fmt.Errorf("no message about the missing try; the page says %q", s.Note)
-		}
-		return nil
-	})
-	ctx.Step(`^the log well does not move$`, func() error {
-		s, err := r.state()
-		if err != nil {
-			return err
-		}
-		if len(s.Scrolled) != 0 {
-			return fmt.Errorf("the log well scrolled: %v", s.Scrolled)
-		}
-		for _, b := range s.Buttons {
-			if b.Current != "" {
-				return fmt.Errorf("sidebar button %s try %s was marked current", b.Name, b.Nth)
 			}
 		}
 		return nil

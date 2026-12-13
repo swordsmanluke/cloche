@@ -10,7 +10,6 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dsl"
 )
 
 func init() { registerScenarios(initSelfReviewContextFileScenarios) }
@@ -97,12 +96,6 @@ func srcContains(what, want string) error {
 	return nil
 }
 
-func srcLoadPrompt() error {
-	b, err := os.ReadFile(filepath.Join(srcRoot(), ".cloche/prompts/vertical-self-review.md"))
-	src.prompt = string(b)
-	return err
-}
-
 func srcAbsentOrUnusable() error {
 	got, err := srcContext()
 	if os.IsNotExist(err) {
@@ -130,62 +123,6 @@ func initSelfReviewContextFileScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^the implement-vertical-layer workflow in \.cloche/vertical\.cloche$`, func() error {
-		data, err := os.ReadFile(filepath.Join(srcRoot(), ".cloche/vertical.cloche"))
-		if err != nil {
-			return err
-		}
-		wfs, err := dsl.ParseAll(string(data))
-		if err != nil {
-			return err
-		}
-		wf, ok := wfs["implement-vertical-layer"]
-		if !ok {
-			return fmt.Errorf("workflow implement-vertical-layer not found")
-		}
-		src.wf = wf
-		return nil
-	})
-	ctx.Step(`^a script step runs between test:success and self-review$`, func() error {
-		var to string
-		for _, w := range src.wf.Wiring {
-			if w.From == "test" && w.Result == "success" {
-				to = w.To
-			}
-		}
-		st := src.wf.Steps[to]
-		if st == nil || st.Type != domain.StepTypeScript {
-			return fmt.Errorf("test:success leads to %q, which is not a script step", to)
-		}
-		if !strings.Contains(st.Config["run"], "self-review-context.sh") {
-			return fmt.Errorf("step %s runs %q, not the context script", to, st.Config["run"])
-		}
-		return nil
-	})
-	ctx.Step(`^that step's result is not fatal: both its success and fail results lead to self-review$`, func() error {
-		var step string
-		for _, w := range src.wf.Wiring {
-			if w.From == "test" && w.Result == "success" {
-				step = w.To
-			}
-		}
-		for _, res := range []string{"success", "fail"} {
-			found := false
-			for _, w := range src.wf.Wiring {
-				if w.From == step && w.Result == res {
-					found = true
-					if w.To != "self-review" {
-						return fmt.Errorf("%s:%s leads to %s, want self-review", step, res, w.To)
-					}
-				}
-			}
-			if !found {
-				return fmt.Errorf("%s:%s is not wired", step, res)
-			}
-		}
-		return nil
-	})
-
 	ctx.Step(`^a repo with a layer branch that has commits on top of its base branch$`, func() error { return srcNewRepo(true) })
 	ctx.Step(`^a repo whose base branch does not exist$`, func() error {
 		if err := srcNewRepo(true); err != nil {
@@ -204,30 +141,6 @@ func initSelfReviewContextFileScenarios(ctx *godog.ScenarioContext) {
 		return srcContains("diff stat", "feature.go")
 	})
 	ctx.Step(`^the context file contains the test command$`, func() error { return srcContains("test command", "go test ./...") })
-
-	ctx.Step(`^the self-review prompt$`, srcLoadPrompt)
-	ctx.Step(`^it tells the agent to read the context file first$`, func() error {
-		i := strings.Index(src.prompt, "self-review-context.md")
-		j := strings.Index(src.prompt, "## What to look for")
-		if i < 0 || j < 0 || i > j {
-			return fmt.Errorf("prompt does not reference self-review-context.md before its review instructions")
-		}
-		return nil
-	})
-	ctx.Step(`^it tells the agent to cd into the repo directory named there$`, func() error {
-		if !strings.Contains(src.prompt, "`cd` into the repo directory named there") {
-			return fmt.Errorf("prompt does not tell the agent to cd into the repo directory")
-		}
-		return nil
-	})
-	ctx.Step(`^it still tells the agent how to find the base branch and diff when the context file is missing or unusable$`, func() error {
-		for _, want := range []string{"missing or unusable", "clo get current_base_branch", "git diff"} {
-			if !strings.Contains(src.prompt, want) {
-				return fmt.Errorf("prompt lacks fallback text %q", want)
-			}
-		}
-		return nil
-	})
 
 	ctx.Step(`^the script exits successfully$`, func() error {
 		if !src.scriptDone {

@@ -40,38 +40,12 @@ func initProjectModulesTableScenarios(ctx *godog.ScenarioContext) {
 	// L1: the table and its workflow chips
 	ctx.Step(`^a modules tab daemon with a project "([^"]*)" that has these modules installed:$`, w.daemon)
 	ctx.Step(`^the visitor opens the modules tab of "([^"]*)"$`, w.open)
-	ctx.Step(`^the modules tab columns are "([^"]*)"$`, w.columnsAre)
-	ctx.Step(`^the modules tab lists each installed module with its name, a description, its workflow chips and its requirements$`, w.listsInstalled)
-	ctx.Step(`^the modules tab count equals the number of rows$`, w.countEqualsRows)
-	ctx.Step(`^the modules tab has no project picker$`, w.page.noPicker)
-	ctx.Step(`^the System page shows no modules table$`, w.systemHasNone)
-	ctx.Step(`^the visitor follows the modules tab chip "([^"]*)" in the "([^"]*)" row$`, w.followChip)
-	ctx.Step(`^the project's Workflows tab is shown with the "([^"]*)" toggle chosen$`, w.toggleChosen)
-	ctx.Step(`^the graph shown from the modules tab is "([^"]*)" from "([^"]*)"$`, w.graphIs)
-	ctx.Step(`^the visitor follows a modules tab link to workflow "([^"]*)" of module "([^"]*)" in "([^"]*)"$`, w.followUnknown)
-	ctx.Step(`^the project's Workflows tab shows the same view as when opened without a link target$`, w.defaultView)
 	ctx.Step(`^at widths 375 and 1440 pixels the modules table scrolls inside its panel and the page does not overflow$`, w.noOverflow)
 	ctx.Step(`^every modules tab Bound pill states "All N bound", "N of M" or "Not bound" in words$`, w.pillsInWords)
 
 	// L2: the project's real modules
-	ctx.Step(`^the modules tab project "([^"]*)" also has a local path module "([^"]*)" described as "([^"]*)" providing "([^"]*)" with no requirements$`, w.addPathModule)
-	ctx.Step(`^the modules tab lists the same modules in the same order as "cloche module list"$`, w.matchesModuleList)
-	ctx.Step(`^each modules tab row shows the description, workflows and requirements its module declares$`, w.rowsMatchManifests)
-	ctx.Step(`^the modules tab row "([^"]*)" shows a dash under Requires$`, w.dashUnderRequires)
-	ctx.Step(`^a modules tab project "([^"]*)" with no modules installed$`, w.emptyProject)
-	ctx.Step(`^the modules tab says there are no modules and suggests "([^"]*)"$`, w.saysNone)
-	ctx.Step(`^the modules tab count is (\d+)$`, w.countIs)
-	ctx.Step(`^the "([^"]*)" module of modules tab project "([^"]*)" has a broken module\.toml$`, w.breakManifest)
-	ctx.Step(`^the modules tab shows why the modules could not be loaded and suggests "([^"]*)"$`, w.saysWhy)
-	ctx.Step(`^the modules tab does not claim there are no modules$`, w.doesNotSayNone)
 
 	// L3: real bind resolution
-	ctx.Step(`^modules tab project "([^"]*)" binds every "([^"]*)" workflow$`, w.bindEvery)
-	ctx.Step(`^modules tab project "([^"]*)" binds "([^"]*)" and "([^"]*)" to "([^"]*)"$`, w.bindTwo)
-	ctx.Step(`^the modules tab Bound pills read:$`, w.pillsRead)
-	ctx.Step(`^the modules tab pill "([^"]*)" is muted$`, w.pillMuted)
-	ctx.Step(`^modules tab project "([^"]*)" binds "([^"]*)" with (.+)$`, w.bindWith)
-	ctx.Step(`^the modules tab Bound pill for "([^"]*)" reads "([^"]*)"$`, w.pillReads)
 }
 
 type pmModule struct {
@@ -187,81 +161,6 @@ func (w *pmWorld) columnsAre(list string) error {
 	return nil
 }
 
-func (w *pmWorld) listsInstalled() error {
-	rows := w.rows()
-	for _, m := range w.installed {
-		i := slices.IndexFunc(rows, func(r pmRow) bool { return r.name == m.name })
-		if i < 0 {
-			return fmt.Errorf("no row for %s", m.name)
-		}
-		if r := rows[i]; r.description == "" || !slices.Equal(r.chips, m.workflows) || r.requires != m.requires {
-			return fmt.Errorf("row %+v, want %+v", r, m)
-		}
-	}
-	return nil
-}
-
-func (w *pmWorld) countEqualsRows() error {
-	_, count, err := w.page.tab("Modules")
-	if err == nil && (count != len(w.rows()) || count == 0) {
-		err = fmt.Errorf("tab counts %d, table has %d rows", count, len(w.rows()))
-	}
-	return err
-}
-
-func (w *pmWorld) systemHasNone() error {
-	code, page, err := w.page.get("/system?idle=1")
-	if err != nil {
-		return err
-	}
-	if code != 200 || strings.Contains(page, "pm-row") || strings.Contains(page, "Provides these workflows") {
-		return fmt.Errorf("System (%d) shows a modules table", code)
-	}
-	return nil
-}
-
-func (w *pmWorld) followChip(workflow, module string) error {
-	for _, r := range w.rows() {
-		if href := r.hrefs[workflow]; r.name == module && href != "" {
-			return w.page.load(href)
-		}
-	}
-	return fmt.Errorf("no chip %s in the %s row", workflow, module)
-}
-
-func (w *pmWorld) toggleChosen(kind string) error {
-	if !strings.HasPrefix(w.page.path, "/"+w.page.project+"/workflows") || w.page.view.ChosenKind != kind {
-		return fmt.Errorf("%s has %q chosen", w.page.path, w.page.view.ChosenKind)
-	}
-	return nil
-}
-
-func (w *pmWorld) graphIs(workflow, module string) error {
-	v := w.page.view
-	if v.ChosenWorkflow != module+"/"+workflow || !strings.Contains(v.FilePath, "modules/"+module+"/"+workflow+".cloche") || len(v.GraphSteps) == 0 {
-		return fmt.Errorf("chosen %q, path %q, steps %v", v.ChosenWorkflow, v.FilePath, v.GraphSteps)
-	}
-	return nil
-}
-
-func (w *pmWorld) followUnknown(workflow, module, project string) error {
-	return w.page.load("/" + project + "/workflows?module=" + module + "&workflow=" + workflow)
-}
-
-func (w *pmWorld) defaultView() error {
-	linked := w.page.view
-	if err := w.page.load("/" + w.page.project + "/workflows"); err != nil {
-		return err
-	}
-	plain := w.page.view
-	if linked.ChosenKind != plain.ChosenKind || linked.ChosenWorkflow != plain.ChosenWorkflow ||
-		linked.FilePath != plain.FilePath || !slices.Equal(linked.GraphSteps, plain.GraphSteps) || len(plain.GraphSteps) == 0 {
-		return fmt.Errorf("linked view %q %q %q, plain view %q %q %q", linked.ChosenKind, linked.ChosenWorkflow, linked.FilePath,
-			plain.ChosenKind, plain.ChosenWorkflow, plain.FilePath)
-	}
-	return nil
-}
-
 func (w *pmWorld) noOverflow() error {
 	if !regexp.MustCompile(`(?s)<section class="panel" aria-label="Modules"[^>]*>\s*<div role="table"`).MatchString(w.page.page) {
 		return fmt.Errorf("the table is not inside a panel")
@@ -294,23 +193,6 @@ func (w *pmWorld) pillsInWords() error {
 		return fmt.Errorf("no pills")
 	}
 	return nil
-}
-
-func (w *pmWorld) addPathModule(project, name, description, workflow string) error {
-	dir := filepath.Join(w.page.d.Root, "local-modules", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for file, content := range map[string]string{
-		"module.toml":        fmt.Sprintf("name = %q\ndescription = %q\nexports = [%q]\n", name, description, workflow),
-		workflow + ".cloche": fmt.Sprintf("workflow %s {\n  host {}\n  step work {\n    run     = \"true\"\n    results = [success]\n  }\n  work:success -> done\n}\n", workflow),
-	} {
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
-			return err
-		}
-	}
-	_, err := module.Add(w.page.d.Dir(project), module.Spec{Path: dir})
-	return err
 }
 
 // matchesModuleList compares the rows with the names the real CLI prints.
@@ -365,18 +247,6 @@ func (w *pmWorld) rowsMatchManifests() error {
 	return nil
 }
 
-func (w *pmWorld) dashUnderRequires(name string) error {
-	for _, r := range w.rows() {
-		if r.name == name {
-			if r.requires != "—" {
-				return fmt.Errorf("%s requires %q", name, r.requires)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("no row for %s", name)
-}
-
 // emptyProject adds a project and removes the tracker module it comes with.
 func (w *pmWorld) emptyProject(project string) error {
 	if err := w.page.d.AddProject(systemtest.Project{Name: project}); err != nil {
@@ -388,41 +258,6 @@ func (w *pmWorld) emptyProject(project string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(cloche, "modules"))
-}
-
-func (w *pmWorld) saysNone(command string) error {
-	if !strings.Contains(w.page.page, "This project has no modules") || !strings.Contains(w.page.page, command) || len(w.rows()) != 0 {
-		return fmt.Errorf("no empty state suggesting %q", command)
-	}
-	return nil
-}
-
-func (w *pmWorld) countIs(want int) error {
-	_, count, err := w.page.tab("Modules")
-	if err == nil && count != want {
-		err = fmt.Errorf("tab counts %d, want %d", count, want)
-	}
-	return err
-}
-
-func (w *pmWorld) breakManifest(name, project string) error {
-	return os.WriteFile(filepath.Join(w.page.d.Dir(project), ".cloche", "modules", name, "module.toml"), []byte("name = \n"), 0o644)
-}
-
-func (w *pmWorld) saysWhy(command string) error {
-	for _, want := range []string{"Modules could not be loaded", "module.toml", command} {
-		if !strings.Contains(w.page.page, want) {
-			return fmt.Errorf("the page does not say %q", want)
-		}
-	}
-	return nil
-}
-
-func (w *pmWorld) doesNotSayNone() error {
-	if strings.Contains(w.page.page, "This project has no modules") {
-		return fmt.Errorf("the page claims there are no modules")
-	}
-	return nil
 }
 
 // writeCloche writes a file of the project's .cloche directory.
@@ -440,24 +275,6 @@ func (w *pmWorld) addBinds(project, binds string) error {
 	return os.WriteFile(path, append(data, binds...), 0o644)
 }
 
-func (w *pmWorld) bindEvery(project, name string) error {
-	for _, m := range w.installed {
-		if m.name != name {
-			continue
-		}
-		var binds strings.Builder
-		for _, wf := range m.workflows {
-			fmt.Fprintf(&binds, "bind %s = %s\n", wf, name)
-		}
-		return w.addBinds(project, binds.String())
-	}
-	return fmt.Errorf("module %s is not installed", name)
-}
-
-func (w *pmWorld) bindTwo(project, first, second, name string) error {
-	return w.addBinds(project, fmt.Sprintf("bind %s = %s\nbind %s = %s\n", first, name, second, name))
-}
-
 // bindWith binds the module in the place the example names.
 func (w *pmWorld) bindWith(project, name, how string) error {
 	const caller = "workflow caller {\n  host {}\n%s  step ask {\n    workflow_name = \"ask\"\n%s  }\n  ask:success -> done\n  ask:fail -> abort\n}\n"
@@ -473,32 +290,4 @@ func (w *pmWorld) bindWith(project, name, how string) error {
 		return w.writeCloche(project, "caller.cloche", fmt.Sprintf(caller, "", bind))
 	}
 	return fmt.Errorf("unknown bind %q", how)
-}
-
-func (w *pmWorld) pillReads(name, pill string) error {
-	for _, r := range w.rows() {
-		if r.name == name {
-			if r.pill != pill {
-				return fmt.Errorf("%s pill reads %q, want %q", name, r.pill, pill)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("no row for %s", name)
-}
-
-func (w *pmWorld) pillsRead(table *godog.Table) error {
-	for _, row := range table.Rows[1:] {
-		if err := w.pillReads(row.Cells[0].Value, row.Cells[1].Value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *pmWorld) pillMuted(pill string) error {
-	if !strings.Contains(w.page.page, `<span class="pill pm-bound p-mute">`+pill+`</span>`) {
-		return fmt.Errorf("no muted pill %q", pill)
-	}
-	return nil
 }

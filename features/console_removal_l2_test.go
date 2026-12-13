@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -198,11 +196,7 @@ func (b *sweptBrowser) texts(selector string) ([]string, error) {
 }
 
 func initConsoleRemovalL2Scenarios(ctx *godog.ScenarioContext, w *sweptWorld) {
-	ctx.Step(`^the swept Tasks tab has no script errors$`, w.noScriptErrors)
 	// The dashboard has one palette, so both schemes get the same check.
-	ctx.Step(`^the operator views every swept dashboard page in the (?:light|dark) colour scheme$`, w.viewEveryPage)
-	ctx.Step(`^every visible element on those swept pages is styled as it was before the sweep$`, w.stylingKept)
-	ctx.Step(`^every address listed in the tracked document "([^"]*)" is served by the swept dashboard$`, w.addressesServed)
 }
 
 // openTab opens the project's Tasks tab, once the dashboard is seeded.
@@ -338,121 +332,7 @@ var (
 	sweptVarDef = regexp.MustCompile(`(--[\w-]+)\s*:`)
 )
 
-func (w *sweptWorld) stylingKept() error {
-	if len(w.pages) == 0 {
-		return fmt.Errorf("no page was viewed")
-	}
-	if len(w.unmatched) > 0 {
-		return fmt.Errorf("removed rules match elements: %v", w.unmatched)
-	}
-	// A removed custom property would restyle whatever still reads it.
-	_, css, _, err := w.send("GET", "/static/style.css", "", "")
-	if err != nil {
-		return err
-	}
-	defined := map[string]bool{}
-	for _, m := range sweptVarDef.FindAllStringSubmatch(css, -1) {
-		defined[m[1]] = true
-	}
-	for _, m := range sweptVarUse.FindAllStringSubmatch(css, -1) {
-		// No page defined the --dag-* colours before the sweep either.
-		if !defined[m[1]] && !strings.HasPrefix(m[1], "--dag-") {
-			return fmt.Errorf("style.css reads %s, which it no longer defines", m[1])
-		}
-	}
-	return nil
-}
-
 var (
 	sweptListedRequest = regexp.MustCompile(`\b(GET|POST|PUT|DELETE)\s+((?:\.\.\.)?/[^\s` + "`" + `)]*)`)
 	sweptListedPage    = regexp.MustCompile("`(/[^`\\s?]*)`")
 )
-
-func (w *sweptWorld) addressesServed(document string) error {
-	files, err := sweptTracked(document)
-	if err != nil {
-		return err
-	}
-	text := strings.Join(strings.Fields(files[document]), " ")
-	listed := map[[2]string]bool{}
-	for _, m := range sweptListedRequest.FindAllStringSubmatch(text, -1) {
-		path := m[2]
-		if rest, ok := strings.CutPrefix(path, ".../"); ok {
-			path = "/api/projects/{name}/" + rest
-		}
-		listed[[2]string{m[1], path}] = true
-	}
-	for _, m := range sweptListedPage.FindAllStringSubmatch(text, -1) {
-		if m[1] == "/acme--trends" { // an example slug, not a project of this dashboard
-			continue
-		}
-		// "[...]" is an optional part: both forms are listed.
-		optional := regexp.MustCompile(`\[(/[^\]]*)\]`)
-		listed[[2]string{"GET", optional.ReplaceAllString(m[1], "")}] = true
-		listed[[2]string{"GET", optional.ReplaceAllString(m[1], "$1")}] = true
-	}
-	if len(listed) < 20 {
-		return fmt.Errorf("found only %d addresses in %s", len(listed), document)
-	}
-
-	values := strings.NewReplacer("{name}", w.project, "{slug}", w.project, "{project}", w.project, "{project-slug}", w.project,
-		"{taskId}", sweptTask, "{task-id}", sweptTask, "{task}", sweptTask, "{repo}", "all", "{run}", sweptRun, "{runId}", sweptRun,
-		"{step}", "main", "{workflow}", "main", "{container}", "no-such-container")
-	ids := func(path string) string {
-		id := sweptRun
-		if strings.HasPrefix(path, "/api/attempts/") {
-			id = "swept-att-1"
-		} else if strings.HasPrefix(path, "/tasks/") {
-			id = sweptTask
-		}
-		return values.Replace(strings.ReplaceAll(path, "{id}", id))
-	}
-	// What an address nothing serves answers, for each method.
-	unserved := map[string]string{}
-	answer := func(method, path string) (int, string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, method, w.server.URL+path, nil)
-		if err != nil {
-			return 0, "", err
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return 0, "", err
-		}
-		defer resp.Body.Close()
-		// A stream stays open: its status is what matters.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return resp.StatusCode, string(body), nil
-	}
-	var missing []string
-	// Reads first: removing the project would take the others' data with it.
-	requests := make([][2]string, 0, len(listed))
-	for r := range listed {
-		requests = append(requests, r)
-	}
-	slices.SortFunc(requests, func(a, b [2]string) int {
-		return strings.Compare(fmt.Sprint(a[0] != "GET", a), fmt.Sprint(b[0] != "GET", b))
-	})
-	for _, r := range requests {
-		method, path := r[0], ids(r[1])
-		if _, ok := unserved[method]; !ok {
-			status, body, err := answer(method, "/api/projects/"+w.project+"/no-such-address")
-			if err != nil {
-				return err
-			}
-			unserved[method] = fmt.Sprint(status, body)
-		}
-		status, body, err := answer(method, path)
-		if err != nil {
-			return fmt.Errorf("%s %s: %w", method, path, err)
-		}
-		if status == http.StatusMethodNotAllowed || fmt.Sprint(status, body) == unserved[method] || strings.Contains(path, "{") {
-			missing = append(missing, fmt.Sprintf("%s %s (%d)", method, r[1], status))
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("%s lists addresses that are not served: %v", document, missing)
-	}
-	return nil
-}

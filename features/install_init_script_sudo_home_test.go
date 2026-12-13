@@ -38,7 +38,6 @@ func initInstallSudoHomeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the generated unit has ExecStart pointing at the custom directory's "([^"]*)"$`, sudoHomeExecStartUnderPrefix)
 	ctx.Step(`^the generated unit mentions no path under "([^"]*)"$`, sudoHomeNoPathUnder)
 	ctx.Step(`^the generated unit PATH starts with (\w+)'s home "([^"]*)"$`, sudoHomePathStartsWith)
-	ctx.Step(`^nothing was written under "([^"]*)" and the real systemctl was not invoked$`, sudoHomeNothingTouched)
 }
 
 // sudoHomeWorld is the sandbox for scripts/install-init-script_sudo_home_test.sh
@@ -146,23 +145,6 @@ func sudoHomePathStartsWith(_ context.Context, _, rel string) error {
 	want := `Environment="PATH=` + sudoHomeW.dir + "/home/alice/" + rel + ":"
 	if got := sudoHomeLine(unit, "Environment=\"PATH="); !strings.HasPrefix(got, want) {
 		return fmt.Errorf("PATH line = %q, want prefix %q", got, want)
-	}
-	return nil
-}
-func sudoHomeNothingTouched(_ context.Context, root string) error {
-	if root != "/etc" {
-		return fmt.Errorf("unsupported root %q", root)
-	}
-	_, err := os.Lstat(sudoHomeRealUnit)
-	if (err == nil) != (sudoHomeW.etcBefore == "true") {
-		return fmt.Errorf("%s changed during the run", sudoHomeRealUnit)
-	}
-	log, err := os.ReadFile(sudoHomeW.dir + "/state/systemctl.log")
-	if err != nil || !strings.Contains(string(log), "systemctl") {
-		return fmt.Errorf("fakeSystemctl was not called; output:\n%s", sudoHomeW.out)
-	}
-	if _, err := os.Stat(sudoHomeW.dir + "/root/etc/systemd/system/cloched.service"); err != nil {
-		return fmt.Errorf("unit not written to the fake root: %w\n%s", err, sudoHomeW.out)
 	}
 	return nil
 }

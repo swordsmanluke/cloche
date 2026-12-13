@@ -89,16 +89,9 @@ func initLogsSSEReplayIndexDedupeScenarios(ctx *godog.ScenarioContext) {
 	})
 	// "sends no new line" and "sends a new line with different content" are
 	// bound in logs_sse_replay_dedupe_test.go, on the same shared world.
-	ctx.Step(`^the stream replays the log from its start twice and sends no new line$`, func() error {
-		if err := replay(); err != nil {
-			return err
-		}
-		return replay()
-	})
 	ctx.Step(`^the stream replays the log from its start and then sends a new line identical to the repeated line$`, func() error { return emit(indexDedupeSame, 1) })
 	ctx.Step(`^the Logs tab shows the repeated line exactly once$`, func() error { return want(indexDedupeSame, 1) })
 	ctx.Step(`^the Logs tab shows the repeated line exactly twice$`, func() error { return want(indexDedupeSame, 2) })
-	ctx.Step(`^the Logs tab shows the different line exactly once$`, func() error { return want(indexDedupeDiff, 1) })
 	ctx.Step(`^the Logs tab shows each other window line exactly once$`, func() error {
 		for i := 51; i < 150; i++ {
 			if err := want(f.text(i), 1); err != nil {

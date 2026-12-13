@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -57,22 +56,10 @@ func initStatusTaskTitleLinksScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.Step(`^the project "([^"]*)" has a running task "([^"]*)" titled "([^"]*)"$`, w.runningTask)
-	ctx.Step(`^the project "([^"]*)" has a finished run for task "([^"]*)" titled "([^"]*)"$`, w.finishedRun)
-	ctx.Step(`^the project "([^"]*)" has a failed task "([^"]*)" titled "([^"]*)" needing attention$`, w.attentionTask)
-	ctx.Step(`^the project "([^"]*)" has a finished run with no task$`, w.finishedNoTask)
-	ctx.Step(`^the user opens the Status page and the "([^"]*)" Tasks tab$`, func(p string) error { w.project = p; return w.open(true) })
 	ctx.Step(`^the user opens the "([^"]*)" Tasks tab$`, func(p string) error { w.project = p; return w.openTasks() })
-	ctx.Step(`^the user reads docs/web-dashboard\.md$`, w.readDocs)
 	ctx.Step(`^the Running row titled "([^"]*)" links to "([^"]*)"$`, func(t, href string) error {
 		return w.wantLink(w.pageForRows(), "running", t, href)
 	})
-	ctx.Step(`^the Recent row titled "([^"]*)" links to "([^"]*)"$`, w.recentLinks)
-	ctx.Step(`^the Needs attention row titled "([^"]*)" links to "([^"]*)"$`, func(t, href string) error {
-		return w.wantLink(w.statusPage, "attention", t, href)
-	})
-	ctx.Step(`^the Recent row for that run has no link to a "([^"]*)" page$`, w.recentNoLink)
-	ctx.Step(`^both pages link "([^"]*)" to the same Task page URL$`, w.samePages)
-	ctx.Step(`^it says Status page task titles link to the Task page$`, w.docsSay)
 }
 
 // activeTitleLinks is the world of the running scenario; "the user opens the Status page" is shared (stripWorld.openStatusPage).
@@ -132,17 +119,6 @@ func (w *titleLinksWorld) finishedRun(project, id, title string) error {
 	r.Project = project
 	w.recent.runs = append(w.recent.runs, r)
 	return w.recent.seed(r)
-}
-
-func (w *titleLinksWorld) attentionTask(project, id, title string) error {
-	if err := w.ensureStore(project); err != nil {
-		return err
-	}
-	dir := "/work/" + project
-	w.daemon.items[dir] = append(w.daemon.items[dir], attention.Item{Kind: attention.KindRepeatFailure, TaskID: id, RunID: id + "-run",
-		ProjectDir: dir, Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-20 * time.Minute),
-		Actions: []string{"release", "run-once"}, Key: "repeat-failure:" + id})
-	return w.saveTask(project, id, title)
 }
 
 // finishedNoTask seeds a finished run that belongs to no task; the API gives
@@ -278,41 +254,4 @@ func (w *titleLinksWorld) recentLinks(title, href string) error {
 		}
 	}
 	return fmt.Errorf("no Recent row %q links to %q (links: %v)", title, href, seen)
-}
-
-func (w *titleLinksWorld) recentNoLink(fragment string) error {
-	if err := w.drive(""); err != nil {
-		return err
-	}
-	rows := w.recent.runRows()
-	if len(rows) != 1 {
-		return fmt.Errorf("want 1 Recent row, got %d", len(rows))
-	}
-	if strings.Contains(rows[0].Href, fragment) {
-		return fmt.Errorf("the run's row links to %q", rows[0].Href)
-	}
-	return nil
-}
-
-func (w *titleLinksWorld) samePages(title string) error {
-	st := linksTitled(w.statusPage, "running", title)
-	tt := linksTitled(w.tasksPage, "running", title)
-	if len(st) != 1 || len(tt) != 1 || st[0] != tt[0] {
-		return fmt.Errorf("Status page links %v, Tasks tab links %v", st, tt)
-	}
-	return nil
-}
-
-func (w *titleLinksWorld) readDocs() error {
-	b, err := os.ReadFile("../docs/web-dashboard.md")
-	docsText = string(b)
-	return err
-}
-
-func (w *titleLinksWorld) docsSay() error {
-	re := regexp.MustCompile(`(?is)status page[^.]*task titles?[^.]*link[^.]*task page`)
-	if !re.MatchString(docsText) {
-		return fmt.Errorf("docs/web-dashboard.md does not say Status page task titles link to the Task page")
-	}
-	return nil
 }

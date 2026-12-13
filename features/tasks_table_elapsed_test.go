@@ -186,38 +186,6 @@ func (w *elapsedWorld) headers() ([]string, error) {
 	return out, nil
 }
 
-func (w *elapsedWorld) noHeader(name string) error {
-	hs, err := w.headers()
-	if err != nil {
-		return err
-	}
-	for _, h := range hs {
-		if h == name {
-			return fmt.Errorf("Running table still has a %q header: %v", name, hs)
-		}
-	}
-	return nil
-}
-
-func (w *elapsedWorld) elapsedAfterInStep(before string) error {
-	hs, err := w.headers()
-	if err != nil {
-		return err
-	}
-	for i, h := range hs {
-		if h == "Elapsed" {
-			if i == 0 || hs[i-1] != "In step" {
-				return fmt.Errorf("Elapsed is not directly after In step: %v", hs)
-			}
-			if before != "" && (i+1 >= len(hs) || hs[i+1] != before) {
-				return fmt.Errorf("Elapsed is not directly before %s: %v", before, hs)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("no Elapsed header: %v", hs)
-}
-
 // cell returns the text of the named column in the first Running row.
 func (w *elapsedWorld) cell(name string) (string, error) {
 	hs, err := w.headers()
@@ -265,15 +233,6 @@ func (w *elapsedWorld) cellIs(name, want string) error {
 	return nil
 }
 
-func (w *elapsedWorld) noBar() error {
-	for _, bad := range []string{`class="segs"`, `class="seg `, "status-progress"} {
-		if strings.Contains(w.page, bad) {
-			return fmt.Errorf("page still has the progress bar (%s)", bad)
-		}
-	}
-	return nil
-}
-
 // trackedWebFiles are the tracked templates, stylesheets, scripts and non-test handlers.
 func trackedWebFiles() (map[string]string, error) {
 	out, err := exec.Command("git", "-C", "..", "ls-files", "internal/adapters/web").Output()
@@ -310,90 +269,7 @@ func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
 		activeTasksTableElapsed = nil
 		return c, nil
 	})
-	ctx.Step(`^a project with a task running its second step of twelve$`, func() error { return w.running(1, 5*time.Minute, time.Minute, 0) })
-	ctx.Step(`^a project with a task running its fifth step of twelve$`, func() error { return w.running(1, 5*time.Minute, time.Minute, 0) })
 	// "the user opens the project Tasks tab" and "the tracked file ..." are shared; see queuedTitlesWorld.open and trackedFile.
 	// "the user opens the Status page" is shared; see stripWorld.openStatusPage.
-	ctx.Step(`^the Running table has no "Progress" header$`, func() error { return w.noHeader("Progress") })
-	ctx.Step(`^the page has no "Progress" column header$`, func() error { return w.noHeader("Progress") })
-	ctx.Step(`^the Running table header "Elapsed" comes directly after "In step" and before "Attempt"$`, func() error { return w.elapsedAfterInStep("Attempt") })
-	ctx.Step(`^the Running table has an "Elapsed" column after "In step"$`, func() error { return w.elapsedAfterInStep("") })
-	ctx.Step(`^a project with a task whose current attempt started 3 minutes and 5 seconds ago$`, func() error {
-		return w.setup()
-	})
-	ctx.Step(`^the task's current step started 20 seconds ago$`, func() error {
-		return w.running(1, 3*time.Minute+5*time.Second, 20*time.Second, 0)
-	})
-	ctx.Step(`^the task's "In step" cell shows about 20 seconds$`, func() error { return w.cellIs("In step", "20s") })
-	ctx.Step(`^the page has no segmented progress bar$`, w.noBar)
-	ctx.Step(`^the page does not show "Step 5 of 12"$`, func() error {
-		if strings.Contains(w.page, "Step 5 of 12") || regexp.MustCompile(`Step \d+ of \d+`).MatchString(w.page) {
-			return fmt.Errorf("page still shows a step count")
-		}
-		return nil
-	})
-	ctx.Step(`^the task's "Current step" cell still names the step in progress$`, func() error { return w.cellIs("Current step", "s2") })
-	ctx.Step(`^a project with a task on its second attempt that began 10 seconds ago$`, func() error { return w.setup() })
-	ctx.Step(`^the task's first attempt began 1 hour ago$`, func() error {
-		return w.running(2, 10*time.Second, 0, time.Hour)
-	})
-	ctx.Step(`^the task's Elapsed cell shows about 10 seconds$`, func() error { return w.cellIs("Elapsed", "10s") })
-	ctx.Step(`^a project with a queued task and nothing running$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		w.occ.occ.Queued = []web.QueuedItem{{TaskID: "t-queued", Reason: "capacity", Since: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)}}
-		return nil
-	})
-	ctx.Step(`^the queued task is listed$`, func() error {
-		if !strings.Contains(w.page, "t-queued") || !strings.Contains(w.page, "Queued 1") {
-			return fmt.Errorf("queued task not listed")
-		}
-		return nil
-	})
-	ctx.Step(`^the page shows no Running table headers$`, func() error {
-		if strings.Contains(w.page, "status-head") {
-			return fmt.Errorf("page has a Running table header row")
-		}
-		return nil
-	})
 
-	var files map[string]string
-	ctx.Step(`^the repository's tracked web adapter files$`, func() (err error) { files, err = trackedWebFiles(); return })
-	ctx.Step(`^no tracked template, stylesheet or handler mentions the progress bar segments$`, func() error {
-		re := regexp.MustCompile(`\.segs?\b|class="seg|seg-(done|failed|current|todo|\{)|status-progress|statusSegment|Segments|StepTodo|StepCurrent`)
-		for f, c := range files {
-			if strings.HasSuffix(f, ".go") && !strings.Contains(f, "handler_") {
-				continue
-			}
-			if m := re.FindString(c); m != "" {
-				return fmt.Errorf("%s still mentions %q", f, m)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the Running table template has no progress text or label fields$`, func() error {
-		for _, f := range []string{"internal/adapters/web/templates/task_sections.html", "internal/adapters/web/handler_status.go"} {
-			if strings.Contains(files[f], "ProgressText") || strings.Contains(files[f], "ProgressLabel") {
-				return fmt.Errorf("%s still has progress text or label fields", f)
-			}
-		}
-		if files["internal/adapters/web/templates/task_sections.html"] == "" {
-			return fmt.Errorf("template not found among tracked files")
-		}
-		return nil
-	})
-
-	ctx.Step(`^it describes the Elapsed column of the Running table$`, func() error {
-		if !regexp.MustCompile(`(?i)elapsed`).MatchString(elapsedDoc) {
-			return fmt.Errorf("docs/web-dashboard.md does not mention Elapsed")
-		}
-		return nil
-	})
-	ctx.Step(`^it no longer describes a Progress column or segmented bar$`, func() error {
-		if m := regexp.MustCompile(`(?i)progress (column|bar)|segmented|progress segments`).FindString(elapsedDoc); m != "" {
-			return fmt.Errorf("docs/web-dashboard.md still mentions %q", m)
-		}
-		return nil
-	})
 }

@@ -82,7 +82,6 @@ func (noopRuntime) Stop(context.Context, string) error { return nil }
 func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 	w := &runPageWorld{}
 	var (
-		pages                []string
 		failStop             bool
 		onPage               int // 1-based attempt the user is on
 		last                 *stopPageState
@@ -91,7 +90,7 @@ func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 	)
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		w.close()
-		pages, failStop, onPage, last, stopCalls, taskConfirm, taskURL = nil, false, 0, nil, 0, "", ""
+		failStop, onPage, last, stopCalls, taskConfirm, taskURL = false, 0, nil, 0, "", ""
 		return c, nil
 	})
 
@@ -137,10 +136,6 @@ func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 	}
 	slug := func() string { return filepath.Base(w.dir) }
 
-	hasStopButton := func(page string) bool {
-		return regexp.MustCompile(`(?s)<div class="task-actions">.*?</div>`).FindString(page) != "" &&
-			regexp.MustCompile(`<button[^>]*data-action="stop"[^>]*>Stop</button>`).MatchString(page)
-	}
 	// drive runs the page in jsdom against the live server.
 	drive := func(n int, answer, click string) (*stopPageState, error) {
 		if _, err := w.get("/"); err != nil && w.server == nil { // starts the server
@@ -215,48 +210,6 @@ func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 	}
 
 	ctx.Step(`^a task whose attempt is running$`, func() error { return seed(domain.RunStateRunning) })
-	ctx.Step(`^a task whose attempt is waiting$`, func() error { return seed(domain.RunStateWaiting) })
-	ctx.Step(`^a task whose attempt has finished$`, func() error { return seed(domain.RunStateSucceeded) })
-	ctx.Step(`^a task whose attempt was cancelled$`, func() error { return seed(domain.RunStateCancelled) })
-	ctx.Step(`^the user opens the Run page of that attempt$`, func() error {
-		if err := w.openAttempt(len(w.runIDs)); err != nil {
-			return err
-		}
-		pages = []string{w.page}
-		return nil
-	})
-	ctx.Step(`^the user opens the Run page of each of those attempts$`, func() error {
-		pages = nil
-		for i := range w.runIDs {
-			if err := w.openAttempt(i + 1); err != nil {
-				return err
-			}
-			pages = append(pages, w.page)
-		}
-		return nil
-	})
-	ctx.Step(`^the page header has a "Stop" button$`, func() error {
-		if len(pages) != 1 {
-			return fmt.Errorf("%d pages open", len(pages))
-		}
-		// The button must sit in the page header's actions, not elsewhere.
-		head := regexp.MustCompile(`(?s)<div class="page-head">.*?</div>\s*</div>`).FindString(pages[0])
-		if !strings.Contains(head, `data-action="stop"`) || !hasStopButton(pages[0]) {
-			return fmt.Errorf("page header has no Stop button:\n%s", head)
-		}
-		return nil
-	})
-	ctx.Step(`^neither page has a "Stop" button$`, func() error {
-		if len(pages) != 2 {
-			return fmt.Errorf("%d pages open, want 2", len(pages))
-		}
-		for i, p := range pages {
-			if strings.Contains(p, `>Stop</button>`) || strings.Contains(p, `data-action="stop"`) {
-				return fmt.Errorf("page %d has a Stop button", i+1)
-			}
-		}
-		return nil
-	})
 
 	ctx.Step(`^the user is on the Run page of that attempt$`, func() error {
 		if err := w.openAttempt(len(w.runIDs)); err != nil {
@@ -360,26 +313,4 @@ func initRunPageStopScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^the tracked docs are searched for the Run page Stop$`, func() error { return nil })
-	ctx.Step(`^web\-dashboard\.md describes the Run page Stop, when it is shown and how it relates to the Task page Stop$`, func() error {
-		out, err := exec.Command("git", "ls-files", "--", "../docs/web-dashboard.md").Output()
-		if err != nil || len(out) == 0 {
-			return fmt.Errorf("docs/web-dashboard.md is not tracked")
-		}
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		if err != nil {
-			return err
-		}
-		sec := regexp.MustCompile(`(?s)### Run page: Stop\n(.*?)(\n### |\n## |$)`).FindStringSubmatch(string(b))
-		if sec == nil {
-			return fmt.Errorf("web-dashboard.md has no \"Run page: Stop\" section")
-		}
-		low := strings.ToLower(sec[1])
-		for _, want := range []string{"running", "waiting", "same endpoint", "task page", "post /api/runs/{id}/stop", "confirm", "banner", "without a reload"} {
-			if !strings.Contains(low, want) {
-				return fmt.Errorf("Run page Stop section lacks %q", want)
-			}
-		}
-		return nil
-	})
 }

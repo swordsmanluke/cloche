@@ -48,57 +48,11 @@ func initListTasksBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		w.teardown()
 		return c, nil
 	})
-	prints := func(field *string, labels ...string) (err error) {
-		line, err = listTasksLine(field, labels...)
-		return err
-	}
-	dispatch := func() error { return w.dispatchLine(line) }
-
-	ctx.Step(`^a list-tasks project with the branch "([^"]*)"$`, func(b string) error {
-		return w.newProject([]string{b})
-	})
-	ctx.Step(`^a list-tasks project with the branches "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return w.newProject([]string{a, b})
-	})
-	ctx.Step(`^list-tasks prints a task with base_branch "([^"]*)" and no base label$`, func(field string) error {
-		return prints(&field)
-	})
-	ctx.Step(`^list-tasks prints a task with base_branch "([^"]*)" and the label "([^"]*)"$`, func(field, label string) error {
-		return prints(&field, label)
-	})
-	ctx.Step(`^list-tasks prints a task with base_branch "([^"]*)" and the labels "([^"]*)" and "([^"]*)"$`, func(field, a, b string) error {
-		return prints(&field, a, b)
-	})
-	ctx.Step(`^a task already dispatched from a line with base_branch "([^"]*)"$`, func(field string) error {
-		if err := prints(&field); err != nil {
-			return err
-		}
-		if err := dispatch(); err != nil {
-			return err
-		}
-		return w.statusPrints("Base:    " + field)
-	})
-	ctx.Step(`^list-tasks prints that task with no base_branch and no base label$`, func() error {
-		return prints(nil)
-	})
-	ctx.Step(`^the loop dispatches the listed task$`, dispatch)
-	ctx.Step(`^the listed task's run starts$`, w.runStarted)
-	ctx.Step(`^cloche status for the listed task prints "([^"]*)"$`, w.statusPrints)
-	ctx.Step(`^the listed task's dispatch fails with an error mentioning "([^"]*)\"$`, func(m string) error {
-		return w.dispatchFailed(m)
-	})
-	ctx.Step(`^the listed task's dispatch fails with an error naming both "([^"]*)" and "([^"]*)\"$`, func(a, b string) error {
-		return w.dispatchFailed(a, b)
-	})
-	ctx.Step(`^no step runs for the listed task$`, w.noStepRan)
+	_ = func() error { return w.dispatchLine(line) }
 
 	ctx.Step(`^a project with the branch "([^"]*)" that lists tasks with the (cloche init scaffold|beads-tasks module)$`, func(b, script string) error {
 		bd.script = script
 		return w.newProject([]string{b})
-	})
-	ctx.Step(`^a project with the branches "([^"]*)" and "([^"]*)" that lists tasks with the (cloche init scaffold|beads-tasks module)$`, func(a, b, script string) error {
-		bd.script = script
-		return w.newProject([]string{a, b})
 	})
 	ctx.Step(`^bd holds a ready task labelled "([^"]*)", a ready task with no base label and a task that is not ready$`, func(label string) error {
 		// The last three are each held back by one readiness rule.
@@ -109,9 +63,6 @@ func initListTasksBaseBranchScenarios(ctx *godog.ScenarioContext) {
 			bdTask("claimed-task", "in_progress", "task", "ready"),
 			bdTask("epic-task", "open", "epic", "ready"),
 		)
-	})
-	ctx.Step(`^bd holds a ready task labelled both "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return bd.hold(bdTask(baseBranchTaskID, "open", "task", "ready", a, b))
 	})
 	ctx.Step(`^the user runs the shipped list-tasks script$`, bd.run)
 	ctx.Step(`^the labelled bd task is listed with base_branch "([^"]*)"$`, func(b string) error {
@@ -145,26 +96,6 @@ func initListTasksBaseBranchScenarios(ctx *godog.ScenarioContext) {
 	dispatchListed := func() error { return w.dispatchLine([]byte(strings.TrimSpace(bd.output))) }
 	ctx.Step(`^the loop dispatches the labelled bd task$`, dispatchListed)
 	ctx.Step(`^cloche status for the labelled bd task prints "([^"]*)"$`, w.statusPrints)
-	ctx.Step(`^the doubly labelled bd task is listed with both labels and no base branch$`, func() error {
-		task, err := bd.listed(baseBranchTaskID)
-		if err != nil {
-			return err
-		}
-		for _, l := range []string{"base:release/1.x", "base:release/2.x"} {
-			if !slices.Contains(task.Labels, l) {
-				return fmt.Errorf("labels %v lack %q", task.Labels, l)
-			}
-		}
-		if strings.Contains(bd.output, `"base_branch"`) {
-			return fmt.Errorf("base_branch was emitted: %s", bd.output)
-		}
-		return nil
-	})
-	ctx.Step(`^the loop dispatches the doubly labelled bd task$`, dispatchListed)
-	ctx.Step(`^the bd task's dispatch fails with an error naming both "([^"]*)" and "([^"]*)\"$`, func(a, b string) error {
-		return w.dispatchFailed(a, b)
-	})
-	ctx.Step(`^no step runs for the bd task$`, w.noStepRan)
 }
 
 const (

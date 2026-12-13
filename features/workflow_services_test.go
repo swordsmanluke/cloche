@@ -47,44 +47,11 @@ func initWorkflowServicesScenarios(ctx *godog.ScenarioContext) {
 
 	// ── L1: parsing, validate, run wiring ────────────────────────────────
 	ctx.Step(`^a services project whose workflow "([^"]*)" declares:$`, svcProjectWorkflowDeclares)
-	ctx.Step(`^a services project whose workflow "([^"]*)" declares a service "([^"]*)" with (.+)$`, svcProjectInvalidService)
 	ctx.Step(`^the services user runs "cloche validate"$`, svcRunValidate)
 	ctx.Step(`^the services validation succeeds$`, svcValidationSucceeds)
 	ctx.Step(`^workflow "([^"]*)" declares service "([^"]*)" with image "([^"]*)" and ready_timeout "([^"]*)"$`, svcWorkflowDeclaresService)
-	ctx.Step(`^the services validation fails with an error naming service "([^"]*)" and mentioning "([^"]*)"$`, svcValidationFailsService)
-	ctx.Step(`^the services validation fails with an error naming workflow "([^"]*)" and mentioning "([^"]*)"$`, svcValidationFailsWorkflow)
-	ctx.Step(`^a services project with a workflow "([^"]*)" declaring service "([^"]*)" and steps "([^"]*)" and "([^"]*)"$`, svcProjectWithServiceAndSteps)
-	ctx.Step(`^the services user runs workflow "([^"]*)"$`, svcRunWorkflow)
-	ctx.Step(`^the services run log mentions service "([^"]*)" exactly once for the attempt$`, svcRunLogMentionsOnce)
-	ctx.Step(`^the service "([^"]*)" line comes before step "([^"]*)" starts$`, svcLineBeforeStep)
-	ctx.Step(`^a services project with a workflow "([^"]*)" that declares no services$`, svcProjectNoServices)
-	ctx.Step(`^the run succeeds with no service lines in the services run log$`, svcRunSucceedsNoServiceLines)
-	ctx.Step(`^no cloche-<attempt> network is created for the run$`, svcNoNetworkCreated)
 
 	// ── L2: Docker network, start, readiness, teardown ───────────────────
-	ctx.Step(`^a services project with Docker available and a workflow "([^"]*)" declaring:$`, svcDockerWorkflowDeclares)
-	ctx.Step(`^service "([^"]*)" is started on network "([^"]*)" with network alias "([^"]*)" and label "([^"]*)"$`, svcStartedOnNetwork)
-	ctx.Step(`^service "([^"]*)" is ready before the agent container starts$`, svcReadyBeforeAgent)
-	ctx.Step(`^the agent container joins network "([^"]*)"$`, svcAgentJoinsNetwork)
-	ctx.Step(`^service "([^"]*)" publishes no host ports and mounts no project files, auth files or volumes$`, svcIsolated)
-	ctx.Step(`^step "([^"]*)" succeeds$`, svcStepSucceeds)
-	ctx.Step(`^a services project with Docker available and a workflow "([^"]*)" declaring service "([^"]*)"$`, svcDockerWorkflowWithService)
-	ctx.Step(`^the services user runs workflow "([^"]*)" and it succeeds$`, svcRunWorkflowSucceeds)
-	ctx.Step(`^no service container of the attempt remains$`, svcNoServiceContainers)
-	ctx.Step(`^network "([^"]*)" no longer exists$`, svcNetworkGone)
-	ctx.Step(`^step "([^"]*)" of workflow "([^"]*)" fails$`, svcStepFails)
-	ctx.Step(`^the run fails$`, svcRunFails)
-	ctx.Step(`^network "([^"]*)" still exists while the stopped agent container is kept$`, svcNetworkStillExists)
-	ctx.Step(`^the attempt's last agent container is removed$`, svcRemoveLastAgentContainer)
-	ctx.Step(`^a services project with Docker available and a workflow "([^"]*)" declaring service "([^"]*)" whose ready command never succeeds$`, svcDockerNeverReady)
-	ctx.Step(`^service "([^"]*)" has ready_timeout "([^"]*)"$`, svcHasReadyTimeout)
-	ctx.Step(`^the first step fails within the ready_timeout of service "([^"]*)"$`, svcFirstStepFailsWithinTimeout)
-	ctx.Step(`^the services run log contains the last 50 lines of service "([^"]*)" docker logs$`, svcRunLogHasLogTail)
-	ctx.Step(`^a services project with Docker available and a workflow "([^"]*)" declaring service "([^"]*)" whose container exits on start$`, svcDockerExitsOnStart)
-	ctx.Step(`^the first step fails naming service "([^"]*)"$`, svcFirstStepFailsNaming)
-	ctx.Step(`^the services user runs workflow "([^"]*)" with --keep-container$`, svcRunWorkflowKeep)
-	ctx.Step(`^service "([^"]*)" is still running after the attempt ends$`, svcStillRunning)
-	ctx.Step(`^service "([^"]*)" carries labels "([^"]*)" and "([^"]*)"$`, svcCarriesLabels)
 }
 
 // ── L1 ──────────────────────────────────────────────────────────────────
@@ -430,20 +397,6 @@ func svcValidationFailsWith(wants ...string) error {
 	return fmt.Errorf("no validate error line contains all of %q:\n%s", wants, svc.stderr)
 }
 
-func svcValidationFailsService(service, mention string) error {
-	return svcValidationFailsWith(fmt.Sprintf("service %q", service), mention)
-}
-
-func svcValidationFailsWorkflow(workflow, mention string) error {
-	return svcValidationFailsWith(fmt.Sprintf("workflow %q", workflow), mention)
-}
-
-func svcProjectWithServiceAndSteps(workflow, service, step1, step2 string) error {
-	return svc.writeWorkflow(workflow, svcStepsWorkflow(workflow, service, step1, step2))
-}
-
-func svcRunWorkflow(workflow string) error { return svcRun(workflow, false) }
-
 // svcRun runs workflow through the real DaemonExecutor, engine and pool,
 // with the fake docker on PATH. keep is --keep-container.
 func svcRun(workflow string, keep bool) error {
@@ -498,54 +451,6 @@ func svcServiceLines(log, service string) []string {
 	return out
 }
 
-func svcRunLogMentionsOnce(service string) error {
-	if svc.runErr != nil {
-		return fmt.Errorf("run failed: %w", svc.runErr)
-	}
-	lines := svcServiceLines(svc.runLog(), service)
-	if len(lines) != 1 {
-		return fmt.Errorf("run log has %d lines about service %q, want 1:\n%s", len(lines), service, svc.runLog())
-	}
-	if svc.rt.n < 1 {
-		return fmt.Errorf("no container was started")
-	}
-	for _, cfg := range svc.rt.cfgs {
-		if cfg.Network != "cloche-"+svcAttemptID || len(cfg.Services) != 1 || cfg.Services[0].Name != service {
-			return fmt.Errorf("container config has network %q and services %+v, want cloche-%s and [%s]", cfg.Network, cfg.Services, svcAttemptID, service)
-		}
-	}
-	return nil
-}
-
-func svcLineBeforeStep(service, step string) error {
-	svc.rt.mu.Lock()
-	logAt, ran := svc.rt.logAtRun[step]
-	svc.rt.mu.Unlock()
-	if !ran {
-		return fmt.Errorf("step %q never ran", step)
-	}
-	if len(svcServiceLines(logAt, service)) == 0 {
-		return fmt.Errorf("run log had no line about service %q when step %q started:\n%s", service, step, logAt)
-	}
-	return nil
-}
-
-func svcProjectNoServices(workflow string) error {
-	return svc.writeWorkflow(workflow, svcStepsWorkflow(workflow, "", "build", "test"))
-}
-
-func svcRunSucceedsNoServiceLines() error {
-	if svc.runErr != nil {
-		return fmt.Errorf("run failed: %w", svc.runErr)
-	}
-	for _, line := range strings.Split(svc.runLog(), "\n") {
-		if strings.Contains(line, "] service ") {
-			return fmt.Errorf("run log has a service line: %s", line)
-		}
-	}
-	return nil
-}
-
 // svcNoNetworkCreated checks the containers were asked for no attempt
 // network and no services, and docker was never asked to create a network.
 func svcNoNetworkCreated() error {
@@ -580,16 +485,6 @@ func svcExpand(s string) string { return strings.ReplaceAll(s, "<attempt>", svcA
 
 // svcDBContainer is the fake docker name of service db's container.
 func svcContainer(service string) string { return "cloche-" + svcAttemptID + "-" + service }
-
-func svcServiceContainers() []fakedocker.Container {
-	var out []fakedocker.Container
-	for _, c := range svc.fake.Containers() {
-		if c.Labels["cloche.attempt"] == svcAttemptID && c.Labels["cloche.service"] != "" {
-			out = append(out, c)
-		}
-	}
-	return out
-}
 
 var svcOneLineStep = regexp.MustCompile(`step (\w+) \{ (run = "[^"]*") \}`)
 
@@ -710,145 +605,6 @@ func svcStartedOnNetwork(service, network, alias, label string) error {
 	return fmt.Errorf("service %q was never started with docker run (run error: %v)\n%s", service, svc.runErr, svc.runLog())
 }
 
-func svcReadyBeforeAgent(service string) error {
-	if svc.rt == nil || svc.rt.n == 0 {
-		return fmt.Errorf("no agent container started")
-	}
-	if len(svcServiceLines(svc.rt.logAtStart, service)) == 0 {
-		return fmt.Errorf("run log had no ready line for service %q when the agent started:\n%s", service, svc.rt.logAtStart)
-	}
-	for _, c := range svc.rt.servicesAtStart {
-		if c.Name == svcContainer(service) && c.Running {
-			return nil
-		}
-	}
-	return fmt.Errorf("service %q was not running when the agent container started (%+v)", service, svc.rt.servicesAtStart)
-}
-
-func svcAgentJoinsNetwork(network string) error {
-	network = svcExpand(network)
-	if svc.rt == nil || svc.rt.n == 0 {
-		return fmt.Errorf("no agent container started")
-	}
-	for i, id := range svc.rt.ids {
-		if got := svc.rt.cfgs[i].Network; got != network {
-			return fmt.Errorf("agent container %s was started with network %q, want %q", id, got, network)
-		}
-	}
-	return nil
-}
-
-func svcIsolated(service string) error {
-	calls, err := svc.fake.Calls()
-	if err != nil {
-		return err
-	}
-	ran := false
-	for _, c := range calls {
-		if c[0] != "run" {
-			continue
-		}
-		ran = true
-		for _, a := range c[1:] {
-			switch {
-			case a == "-p", a == "-P", a == "--publish", a == "--publish-all", a == "-v", a == "--volume", a == "--mount", a == "--volumes-from":
-				return fmt.Errorf("docker run for service %q has %s: %v", service, a, c)
-			case strings.HasPrefix(a, "CLOCHE_"), strings.Contains(a, "/.claude"), strings.Contains(a, "/workspace"):
-				return fmt.Errorf("docker run for service %q passes project, auth or KV state %q: %v", service, a, c)
-			}
-		}
-	}
-	if !ran {
-		return fmt.Errorf("docker run was never called")
-	}
-	return nil
-}
-
-func svcStepSucceeds(step string) error {
-	if svc.runErr != nil {
-		return fmt.Errorf("run failed: %w", svc.runErr)
-	}
-	svc.rt.mu.Lock()
-	defer svc.rt.mu.Unlock()
-	if _, ran := svc.rt.logAtRun[step]; !ran {
-		return fmt.Errorf("step %q never ran", step)
-	}
-	return nil
-}
-
-func svcDockerWorkflowWithService(workflow, service string) error {
-	return svcDockerProject(workflow, service)
-}
-
-func svcRunWorkflowSucceeds(workflow string) error {
-	if err := svcRunWorkflow(workflow); err != nil {
-		return err
-	}
-	if svc.runErr != nil {
-		return fmt.Errorf("run failed: %w", svc.runErr)
-	}
-	return nil
-}
-
-func svcNoServiceContainers() error {
-	if left := svcServiceContainers(); len(left) > 0 {
-		return fmt.Errorf("service containers remain: %+v", left)
-	}
-	return nil
-}
-
-func svcNetworkGone(network string) error {
-	if network = svcExpand(network); svc.fake.HasNetwork(network) {
-		return fmt.Errorf("network %q still exists", network)
-	}
-	return nil
-}
-
-func svcStepFails(step, workflow string) error {
-	svc.failStep = step
-	return nil
-}
-
-func svcRunFails() error {
-	if svc.runErr == nil {
-		return fmt.Errorf("expected the run to fail, it succeeded")
-	}
-	return nil
-}
-
-func svcNetworkStillExists(network string) error {
-	network = svcExpand(network)
-	if !svc.fake.HasNetwork(network) {
-		return fmt.Errorf("network %q is gone while the agent container is kept", network)
-	}
-	for _, id := range svc.rt.ids {
-		c, ok := svc.fake.Container(id)
-		if !ok || c.Running {
-			return fmt.Errorf("agent container %s should be kept and stopped (exists %v, %+v)", id, ok, c)
-		}
-	}
-	return nil
-}
-
-func svcRemoveLastAgentContainer() error {
-	for _, id := range svc.rt.ids {
-		if err := (&docker.Runtime{}).Remove(context.Background(), id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func svcDockerNeverReady(workflow, service string) error {
-	if err := svcDockerProject(workflow, service); err != nil {
-		return err
-	}
-	if err := svc.fake.SetExecExit(svcContainer(service), 1); err != nil {
-		return err
-	}
-	return svc.fake.SetLogs(svcContainer(service), svcManyLines())
-}
-
 // svcManyLines is 60 numbered log lines, so a 50-line tail is visible.
 func svcManyLines() string {
 	var b strings.Builder
@@ -856,98 +612,4 @@ func svcManyLines() string {
 		fmt.Fprintf(&b, "postgres log line %d\n", i)
 	}
 	return b.String()
-}
-
-func svcHasReadyTimeout(service, timeout string) error {
-	svc.wfTimeout = timeout
-	return svc.writeWorkflow(svc.wfName, svcWorkflowSrc(svc.wfName, service, timeout, svc.wfSteps...))
-}
-
-func svcFirstStepFailsWithinTimeout(service string) error {
-	if svc.runErr == nil {
-		return fmt.Errorf("expected the first step to fail, the run succeeded")
-	}
-	if svc.rt.n != 0 || len(svc.rt.logAtRun) != 0 {
-		return fmt.Errorf("a container started or a step ran before the service was ready")
-	}
-	timeout, err := time.ParseDuration(svc.wfTimeout)
-	if err != nil {
-		return err
-	}
-	// The 1s poll interval leaves room above ready_timeout.
-	if svc.elapsed < timeout || svc.elapsed > timeout+2*time.Second {
-		return fmt.Errorf("step failed after %s, want about %s", svc.elapsed, timeout)
-	}
-	if !strings.Contains(svc.runLog(), "service "+service+": not ready within") {
-		return fmt.Errorf("run log does not say service %q was not ready:\n%s", service, svc.runLog())
-	}
-	return nil
-}
-
-func svcRunLogHasLogTail(service string) error {
-	log := svc.runLog()
-	prefix := "service " + service + " | postgres log line "
-	n := strings.Count(log, prefix)
-	if n != 50 {
-		return fmt.Errorf("run log has %d log-tail lines for service %q, want 50:\n%s", n, service, log)
-	}
-	if !strings.Contains(log, prefix+"60") || !strings.Contains(log, prefix+"11\n") || strings.Contains(log, prefix+"10\n") {
-		return fmt.Errorf("run log tail is not lines 11-60:\n%s", log)
-	}
-	return nil
-}
-
-func svcDockerExitsOnStart(workflow, service string) error {
-	if err := svcDockerProject(workflow, service); err != nil {
-		return err
-	}
-	if err := svc.fake.ExitOnStart(svcContainer(service)); err != nil {
-		return err
-	}
-	return svc.fake.SetLogs(svcContainer(service), svcManyLines())
-}
-
-func svcFirstStepFailsNaming(service string) error {
-	if svc.runErr == nil {
-		return fmt.Errorf("expected the first step to fail, the run succeeded")
-	}
-	if !strings.Contains(svc.runLog(), "service "+service+": exited") {
-		return fmt.Errorf("run log does not say service %q failed:\n%s", service, svc.runLog())
-	}
-	if svc.rt.n != 0 {
-		return fmt.Errorf("an agent container started although service %q failed", service)
-	}
-	return nil
-}
-
-func svcRunWorkflowKeep(workflow string) error {
-	if err := svcRun(workflow, true); err != nil {
-		return err
-	}
-	if svc.runErr != nil {
-		return fmt.Errorf("run failed: %w", svc.runErr)
-	}
-	return nil
-}
-
-func svcStillRunning(service string) error {
-	c, ok := svc.fake.Container(svcContainer(service))
-	if !ok || !c.Running {
-		return fmt.Errorf("service %q is not running after the attempt (exists %v)", service, ok)
-	}
-	return nil
-}
-
-func svcCarriesLabels(service, label1, label2 string) error {
-	c, ok := svc.fake.Container(svcContainer(service))
-	if !ok {
-		return fmt.Errorf("service %q is gone", service)
-	}
-	for _, l := range []string{label1, label2} {
-		k, v, _ := strings.Cut(svcExpand(l), "=")
-		if c.Labels[k] != v {
-			return fmt.Errorf("service %q has labels %v, want %s=%s", service, c.Labels, k, v)
-		}
-	}
-	return nil
 }

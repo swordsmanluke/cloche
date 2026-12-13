@@ -882,24 +882,4 @@ func initRunPageLogsTabScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^the dashboard documentation is read for the logs\-tab feature$`, func() error {
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		l.docText = string(b)
-		return err
-	})
-	ctx.Step(`^it describes the Steps and Logs tabs and the "([^"]*)" URL$`, func(u string) error {
-		for _, want := range []string{"**Steps**", "**Logs**", u, "#step="} {
-			if !strings.Contains(l.docText, want) {
-				return fmt.Errorf("docs/web-dashboard.md does not mention %s", want)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^it describes the "([^"]*)" field of the logs API$`, func(f string) error {
-		i := strings.Index(l.docText, "Logs tab")
-		if i < 0 || !strings.Contains(l.docText[i:], f) {
-			return fmt.Errorf("the Logs tab section does not describe %s", f)
-		}
-		return nil
-	})
 }

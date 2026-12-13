@@ -1,9 +1,7 @@
 package features_test
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,32 +22,18 @@ func init() { registerScenarios(initClochedEnvFileScenarios) }
 
 func initClochedEnvFileScenarios(ctx *godog.ScenarioContext) {
 	// --- Given / When ---
-	ctx.Step(`^the installing user has no cloched env file$`, envFileAbsent)
 	ctx.Step(`^the installing user's cloched env file contains "([^"]*)"$`, envFileContains)
-	ctx.Step(`^the reader opens the install script header$`, envFileReaderOpensHeader)
 
 	// --- Then: generated service ---
 	ctx.Step(`^the generated unit loads the optional env file from the installing user's home$`, envFileUnitLoadsFromUserHome)
 	ctx.Step(`^the generated unit loads the optional env file from alice's home$`, envFileUnitLoadsFromAliceHome)
 	ctx.Step(`^the env file line comes after the unit's PATH line$`, envFileLineAfterPath)
-	ctx.Step(`^the installing user still has no cloched env file$`, envFileStillAbsent)
 	ctx.Step(`^the installing user's cloched env file still contains only "([^"]*)"$`, envFileUnchanged)
 	ctx.Step(`^the init\.d script does not reference the cloched env file$`, envFileNotInInitd)
 
 	// --- Then: script header ---
-	ctx.Step(`^the header says the env file is optional and takes KEY=value lines, not shell$`, envFileHeaderSyntax)
-	ctx.Step(`^the header says the env file overrides the installer's HOME and PATH$`, envFileHeaderOverride)
-	ctx.Step(`^the header says init\.d installs do not read the env file$`, envFileHeaderInitd)
 
 	// --- Then: docs ---
-	ctx.Step(`^it says "([^"]*)" is optional, in the home of the user cloched runs as$`, envFileDocsLocation)
-	ctx.Step(`^it says only systemd installs read the env file, not init\.d installs$`, envFileDocsSystemdOnly)
-	ctx.Step(`^it shows an example env file of KEY=value lines$`, envFileDocsExample)
-	ctx.Step(`^it warns that the env file is not shell, with no export and no variable expansion$`, envFileDocsNotShell)
-	ctx.Step(`^it says env file values override the installer's HOME and PATH$`, envFileDocsOverride)
-	ctx.Step(`^it says to restart cloched after editing the env file$`, envFileDocsRestart)
-	ctx.Step(`^it says make install leaves an existing unit untouched$`, envFileDocsExistingUntouched)
-	ctx.Step(`^it says to add the EnvironmentFile line by hand or reinstall the unit, then daemon-reload$`, envFileDocsUpgrade)
 }
 
 // envFileHeader is the install script header read by the current scenario.
@@ -58,33 +42,11 @@ var envFileHeader string
 // envFilePath is the installing user's env file in the fake host.
 func envFilePath() string { return installW.p("home", ".config", "cloche", "env") }
 
-func envFileAbsent() error {
-	return envFileStillAbsent()
-}
-
 func envFileContains(line string) error {
 	if err := os.MkdirAll(filepath.Dir(envFilePath()), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(envFilePath(), []byte(line+"\n"), 0o600)
-}
-
-func envFileReaderOpensHeader() error {
-	b, err := os.ReadFile("../scripts/install-init-script.sh")
-	if err != nil {
-		return err
-	}
-	// The header is the leading comment block; join it into one line so the
-	// checks do not depend on where the prose wraps.
-	var words []string
-	for _, line := range strings.Split(string(b), "\n") {
-		if !strings.HasPrefix(line, "#") {
-			break
-		}
-		words = append(words, strings.Fields(strings.TrimPrefix(line, "#"))...)
-	}
-	envFileHeader = strings.Join(words, " ")
-	return nil
 }
 
 // envFileUnitLine checks the unit has exactly one EnvironmentFile= line and
@@ -132,13 +94,6 @@ func envFileLineAfterPath() error {
 	return nil
 }
 
-func envFileStillAbsent() error {
-	if _, err := os.Lstat(envFilePath()); !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("want no env file at %s, lstat error: %v", envFilePath(), err)
-	}
-	return nil
-}
-
 func envFileUnchanged(line string) error {
 	b, err := os.ReadFile(envFilePath())
 	if err != nil {
@@ -159,27 +114,6 @@ func envFileNotInInitd() error {
 		return fmt.Errorf("init.d script references the env file:\n%s", script)
 	}
 	return nil
-}
-
-func envFileHeaderHas(wants ...string) error {
-	for _, want := range wants {
-		if !strings.Contains(envFileHeader, want) {
-			return fmt.Errorf("script header does not say %q:\n%s", want, envFileHeader)
-		}
-	}
-	return nil
-}
-
-func envFileHeaderSyntax() error {
-	return envFileHeaderHas("~/.config/cloche/env", "file is optional", "KEY=value lines, not shell")
-}
-
-func envFileHeaderOverride() error {
-	return envFileHeaderHas("OVERRIDE the installer's HOME and PATH")
-}
-
-func envFileHeaderInitd() error {
-	return envFileHeaderHas("init.d script has no equivalent and does not read the file")
 }
 
 // envFileDocsHas checks the env file section of docs/INSTALL.md, so that text
@@ -203,14 +137,6 @@ func envFileDocsHas(wants ...string) error {
 		}
 	}
 	return nil
-}
-
-func envFileDocsLocation(path string) error {
-	return envFileDocsHas("`"+path+"` in the home of the user `cloched` runs as", "The file is optional")
-}
-
-func envFileDocsSystemdOnly() error {
-	return envFileDocsHas("Only systemd installs read it; init.d installs do not")
 }
 
 func envFileDocsExample() error {

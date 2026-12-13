@@ -236,7 +236,6 @@ func initModuleBlocksScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mblk project\.cloche contains "(.*)"$`, w.appendProject)
 	ctx.Step(`^an mblk (host|container) workflow "([^"]*)" calling "([^"]*)"$`, w.caller)
 	ctx.Step(`^the mblk user runs "([^"]*)"$`, w.command)
-	ctx.Step(`^the mblk command succeeds$`, func() error { return w.succeeds() })
 	ctx.Step(`^the mblk command fails saying module "([^"]*)" is not loaded and to add its block to project\.cloche$`, w.notLoaded)
 	ctx.Step(`^an mblk installed module "([^"]*)" with a missing host binary, an unset credential, no README and an export named "([^"]*)"$`, func(name, export string) error {
 		if err := w.install(name, export, "", ""); err != nil {
@@ -267,24 +266,6 @@ func initModuleBlocksScenarios(ctx *godog.ScenarioContext) {
 			}
 		}
 		return nil
-	})
-	ctx.Step(`^an mblk installed module "([^"]*)" exporting "([^"]*)" that binds "([^"]*)" to "([^"]*)"$`, func(name, export, slot, target string) error {
-		if err := w.install(name, export, "", ""); err != nil {
-			return err
-		}
-		return w.write(".cloche/modules/"+name+"/binds.cloche", fmt.Sprintf("bind %s = %s\n", slot, target))
-	})
-	ctx.Step(`^the mblk workflow "([^"]*)" binds "([^"]*)"$`, func(name, bind string) error {
-		w.workflow, w.binds = name, "bind "+bind
-		return w.writeCaller()
-	})
-	ctx.Step(`^the mblk module "([^"]*)" stays ignored$`, func(string) error { return nil })
-	ctx.Step(`^the mblk command fails saying module "([^"]*)" is not loaded$`, w.notLoaded)
-	ctx.Step(`^the mblk file "([^"]*)" contains "(.*)"$`, func(file, text string) error {
-		return w.write(".cloche/"+file, text+"\n")
-	})
-	ctx.Step(`^the mblk command fails with an error mentioning "([^"]*)"$`, func(mention string) error {
-		return w.failsWith(mention)
 	})
 	ctx.Step(`^an mblk installed module "([^"]*)" exporting "([^"]*)" listing the credential "([^"]*)"$`, func(name, export, credential string) error {
 		if err := w.install(name, export, "", ""); err != nil {
@@ -337,7 +318,6 @@ func initModuleBlocksScenarios(ctx *godog.ScenarioContext) {
 		}
 		return err
 	})
-	ctx.Step(`^mblk variable "([^"]*)" is set to "([^"]*)" by the (daemon|enclosing call|module block|root bind|step with)$`, w.setLevel)
 	ctx.Step(`^the mblk project\.cloche binds "([^"]*)" setting "([^"]*)" to "([^"]*)"$`, func(bind, variable, value string) error {
 		if err := w.unsetenv(variable); err != nil {
 			return err

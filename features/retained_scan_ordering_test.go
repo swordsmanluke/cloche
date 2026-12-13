@@ -170,8 +170,6 @@ func (w *rsoWorld) listsTwo(a, b string, opts ...web.HandlerOption) error {
 	return w.h.WaitForRetainedScan(ctx)
 }
 
-func (w *rsoWorld) givenTwo(a, b string) error { return w.listsTwo(a, b) }
-
 func (w *rsoWorld) slowScanRunning(string, string) error {
 	w.slow = w.src.gateNext()
 	w.slowDone = make(chan struct{})
@@ -312,14 +310,6 @@ func (w *rsoWorld) showsScanError() error {
 	return nil
 }
 
-func (w *rsoWorld) nextScanFails(msg string) error {
-	w.src.mu.Lock()
-	w.src.failWith = errors.New(msg)
-	w.src.mu.Unlock()
-	w.h.RescanRetained(context.Background())
-	return nil
-}
-
 func (w *rsoWorld) showsError(msg string) error {
 	s, err := w.section()
 	if err != nil {
@@ -406,8 +396,6 @@ func initRetainedScanOrderingScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the scan timeout passes$`, w.timeoutPasses)
 	ctx.Step(`^the Retained containers section shows a scan error$`, w.showsScanError)
 	ctx.Step(`^the Retained containers section still lists "([^"]*)" and "([^"]*)"$`, w.stillLists)
-	ctx.Step(`^the next retained container scan fails with "([^"]*)"$`, w.nextScanFails)
-	ctx.Step(`^the Retained containers section shows the error "([^"]*)"$`, w.showsError)
 	ctx.Step(`^the daemon is running with the web dashboard and a scan in progress$`, w.daemonRunning)
 	ctx.Step(`^the daemon shuts down$`, w.daemonShutsDown)
 	ctx.Step(`^the web handler has been closed and no scan is left running$`, w.handlerClosed)

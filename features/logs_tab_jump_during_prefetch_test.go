@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
@@ -74,9 +72,6 @@ func initLogsTabJumpDuringPrefetchScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a finished attempt with 450 log lines whose step "([^"]*)" starts at line (\d+) for the jump feature$`, func(step string, at int) error {
 		return p.seedSteps(450, map[string]int{step: at})
 	})
-	ctx.Step(`^a finished attempt with 450 log lines whose step "([^"]*)" starts at line (\d+) and step "([^"]*)" starts at line (\d+) for the jump feature$`, func(s1 string, a1 int, s2 string, a2 int) error {
-		return p.seedSteps(450, map[string]int{s1: a1, s2: a2})
-	})
 	ctx.Step(`^the viewer has the Logs tab open on lines 350 to 449 for the jump feature$`, func() error { return p.open(350, 449) })
 	ctx.Step(`^the page request for the lines before line 350 is held in flight$`, func() error {
 		if err := p.send(map[string]any{"silentScroll": 1000}); err != nil {
@@ -144,38 +139,6 @@ func initLogsTabJumpDuringPrefetchScenarios(ctx *godog.ScenarioContext) {
 		}
 		return fmt.Errorf("no sidebar item %q", name)
 	})
-	ctx.Step(`^no divider for "([^"]*)" sits above line 250$`, func(name string) error {
-		// The wrong divider is the one on the first loaded line (350, or 250
-		// after the prefetch): it must not exist for a step that began at 40.
-		for i, c := range p.snap.Children {
-			if strings.Contains(c.Cls, "log-divider") && strings.HasPrefix(c.Text, name+" ") {
-				for _, n := range p.snap.Children[i+1:] {
-					if n.Index != nil {
-						v, err := strconv.Atoi(*n.Index)
-						if err != nil {
-							return fmt.Errorf("line index %q is not a number: %w", *n.Index, err)
-						}
-						if v >= 250 {
-							return fmt.Errorf("the %q divider sits above line %d", name, v)
-						}
-						break
-					}
-				}
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the divider row for "([^"]*)" sits directly above line 40$`, func(name string) error {
-		for i, c := range p.snap.Children {
-			if strings.Contains(c.Cls, "log-divider") && strings.HasPrefix(c.Text, name+" ") {
-				if i+1 < len(p.snap.Children) && p.snap.Children[i+1].Index != nil && *p.snap.Children[i+1].Index == "40" {
-					return nil
-				}
-				return fmt.Errorf("the %q divider is not directly above line 40", name)
-			}
-		}
-		return fmt.Errorf("no divider row for %q; the well reads %s", name, p.wellText())
-	})
 	ctx.Step(`^an inline row with a "Retry" button is shown$`, func() error {
 		for _, c := range p.snap.Children {
 			for _, b := range c.Buttons {
@@ -185,12 +148,5 @@ func initLogsTabJumpDuringPrefetchScenarios(ctx *godog.ScenarioContext) {
 			}
 		}
 		return fmt.Errorf("no inline row with a Retry button; the well reads %s", p.wellText())
-	})
-	ctx.Step(`^docs/web-dashboard.md says a step jump during a prefetch waits for the page in flight$`, func() error {
-		out, _ := exec.Command("git", "grep", "-c", "-F", "waits for the page in flight", "--", "../docs/web-dashboard.md").Output()
-		if len(out) == 0 {
-			return fmt.Errorf("web-dashboard.md does not say a jump during a prefetch waits for the page in flight")
-		}
-		return nil
 	})
 }

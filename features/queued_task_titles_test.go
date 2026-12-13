@@ -100,13 +100,6 @@ func (w *queuedTitlesWorld) queuedTitled(title string) error {
 	return w.addQueued(fmt.Sprintf("demo-%d", len(w.ids)+1), title)
 }
 
-func (w *queuedTitlesWorld) twoQueued(a, b string) error {
-	if err := w.queuedTitled(a); err != nil {
-		return err
-	}
-	return w.queuedTitled(b)
-}
-
 func (w *queuedTitlesWorld) open() error {
 	if activeTasksTableElapsed != nil { // shared step: the Elapsed feature's world is running
 		return activeTasksTableElapsed.get("/" + activeTasksTableElapsed.slug)
@@ -219,20 +212,6 @@ func (w *queuedTitlesWorld) showsID(id string) error {
 	return nil
 }
 
-func (w *queuedTitlesWorld) eachOwn() error {
-	for _, id := range w.ids {
-		r, err := w.rowFor(id)
-		if err != nil {
-			return err
-		}
-		href, _, text, ok := titleLink(r)
-		if !ok || href != "/"+queuedProject+"/tasks/"+id || html.UnescapeString(text) != w.titles[id] {
-			return fmt.Errorf("row %s: title link %q %q, want %q -> /%s/tasks/%s:\n%s", id, text, href, w.titles[id], queuedProject, id, r)
-		}
-	}
-	return nil
-}
-
 func (w *queuedTitlesWorld) escaped() error {
 	title := w.titles[w.ids[0]]
 	if strings.Contains(w.page, "<b>bold</b>") {
@@ -281,18 +260,6 @@ func (w *queuedTitlesWorld) trackedFile(path string) error {
 	return nil
 }
 
-func (w *queuedTitlesWorld) docSays() error {
-	b, err := os.ReadFile(filepath.Join("..", w.file))
-	if err != nil {
-		return err
-	}
-	text := strings.ToLower(strings.Join(strings.Fields(string(b)), " "))
-	if !strings.Contains(text, "queued rows on the tasks tab show the task title linking to the task page") {
-		return fmt.Errorf("%s does not describe queued titles", w.file)
-	}
-	return nil
-}
-
 func initQueuedTaskTitlesScenarios(ctx *godog.ScenarioContext) {
 	w := &queuedTitlesWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -313,12 +280,8 @@ func initQueuedTaskTitlesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the project has a queued task "([^"]*)" titled "([^"]*)"$`, w.addQueued)
 	ctx.Step(`^the queued title uses the same title style as the running task's title$`, w.sameStyle)
 	ctx.Step(`^the queued row still shows the task id "([^"]*)" beside the title$`, w.showsID)
-	ctx.Step(`^a project with queued tasks titled "([^"]*)" and "([^"]*)"$`, w.twoQueued)
-	ctx.Step(`^each queued row shows its own title linking to its own Task page$`, w.eachOwn)
 	ctx.Step(`^a project with a queued task titled "([^"]*)"$`, w.queuedTitled)
 	ctx.Step(`^the page shows the title as text with no bold markup injected$`, w.escaped)
 	ctx.Step(`^the queued row still has a Cancel button for that task$`, w.cancelButton)
 	ctx.Step(`^the Tasks tab count includes the queued task$`, w.tabCount)
-	ctx.Step(`^the tracked file "([^"]*)"$`, w.trackedFile)
-	ctx.Step(`^it says queued rows on the Tasks tab show the task title linking to the Task page$`, w.docSays)
 }

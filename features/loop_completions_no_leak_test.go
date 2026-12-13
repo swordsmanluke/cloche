@@ -159,69 +159,8 @@ func initLoopCompletionsNoLeakScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a loop configured with a maximum concurrency of (\d+)$`, func(n int) error {
 		return c.configure(n, nil)
 	})
-	ctx.Step(`^a loop configured with a maximum concurrency of (\d+) and a consecutive\-failure limit$`, func(n int) error {
-		return c.configure(n, func(cfg *host.LoopConfig) { cfg.MaxConsecutiveFailures = 1 })
-	})
-	ctx.Step(`^a loop configured with a maximum concurrency of (\d+) and stop on error enabled$`, func(n int) error {
-		return c.configure(n, func(cfg *host.LoopConfig) { cfg.StopOnError = true })
-	})
 	ctx.Step(`^the concurrency is raised to (\d+) at runtime$`, func(n int) error {
 		c.raiseTo = n
-		return nil
-	})
-	ctx.Step(`^(\d+) runs are in flight$`, func(n int) error {
-		// Start with the configured (small) cap and raise it only once the
-		// first run is going: the completions buffer is sized at start, so a
-		// raise before Start would hide a blocking completion send.
-		c.nTasks.Store(int32(n))
-		c.trigger = true
-		c.loop.Start()
-		if !waitFor(10*time.Second, func() bool { return c.started.Load() >= 1 }) {
-			return fmt.Errorf("no run started")
-		}
-		c.applyRaise()
-		// A full loop rescans only on a completion or its next tick: finish
-		// the trigger run so the loop launches up to the raised cap.
-		c.releaseChan("trigger") <- domain.RunStateSucceeded
-		if want := n + 1; !waitFor(10*time.Second, func() bool { return int(c.started.Load()) == want }) {
-			return fmt.Errorf("only %d of %d runs started", c.started.Load()-1, n)
-		}
-		return nil
-	})
-	ctx.Step(`^the loop is stopped and all (\d+) runs finish$`, func(n int) error {
-		c.loop.Stop()
-		for i := 0; i < n; i++ {
-			c.releaseChan(fmt.Sprintf("task-%d", i)) <- domain.RunStateSucceeded
-		}
-		return nil
-	})
-	ctx.Step(`^all (\d+) runs fail and the loop stops$`, func(n int) error {
-		// The first failure trips the limit and stops the loop; the rest fail
-		// after it has gone.
-		c.releaseChan("task-0") <- domain.RunStateFailed
-		if !waitFor(10*time.Second, func() bool { return !c.loop.Running() }) {
-			return fmt.Errorf("loop still running after a failure at the consecutive-failure limit")
-		}
-		for i := 1; i < n; i++ {
-			c.releaseChan(fmt.Sprintf("task-%d", i)) <- domain.RunStateFailed
-		}
-		return nil
-	})
-	ctx.Step(`^one run fails and the others finish$`, func() error {
-		n := int(c.nTasks.Load())
-		c.releaseChan("task-0") <- domain.RunStateFailed
-		if !waitFor(10*time.Second, func() bool { return !c.loop.Running() }) {
-			return fmt.Errorf("loop still running after a failure with stop on error")
-		}
-		for i := 1; i < n; i++ {
-			c.releaseChan(fmt.Sprintf("task-%d", i)) <- domain.RunStateSucceeded
-		}
-		return nil
-	})
-	ctx.Step(`^every run goroutine has exited$`, func() error {
-		if !waitFor(5*time.Second, func() bool { return lcnlRunGoroutines() <= c.baseline }) {
-			return fmt.Errorf("%d run goroutines are still alive after the loop stopped (baseline %d)", lcnlRunGoroutines(), c.baseline)
-		}
 		return nil
 	})
 	ctx.Step(`^the slot history is read$`, func() error {

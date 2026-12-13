@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -255,40 +254,6 @@ func (w *concCtlWorld) newStartsBelowOne() error {
 	return w.d.WaitAttempt("t-4", domain.AttemptResultRunning)
 }
 
-func (w *concCtlWorld) minimumNote() error {
-	if !strings.Contains(w.page, `id="pp-concurrency-note"`) || !strings.Contains(w.page, "Minimum reached") {
-		return fmt.Errorf("page does not say the minimum has been reached")
-	}
-	return nil
-}
-
-func (w *concCtlWorld) configStill3() error {
-	b, err := os.ReadFile(filepath.Join(w.d.Dir(concCtlProject), ".cloche", "config.toml"))
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(b), "concurrency = 3") {
-		return fmt.Errorf("config.toml changed:\n%s", b)
-	}
-	return nil
-}
-
-func concCtlDoc() (string, error) {
-	b, err := os.ReadFile(filepath.Join("..", "docs", "web-dashboard.md"))
-	return string(b), err
-}
-
-func concCtlDocHas(sub string) error {
-	doc, err := concCtlDoc()
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(doc, sub) {
-		return fmt.Errorf("docs/web-dashboard.md does not contain %q", sub)
-	}
-	return nil
-}
-
 func initProjectConcurrencyControlsScenarios(ctx *godog.ScenarioContext) {
 	w := &concCtlWorld{}
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
@@ -304,33 +269,10 @@ func initProjectConcurrencyControlsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the user presses the increase concurrency control$`, func() error { return w.press("increase") })
 	ctx.Step(`^the project page shows the concurrency as 4$`, func() error { return w.shows(4) })
 	ctx.Step("^`cloche status` in the project reports 4 slots$", func() error { return w.reports(4) })
-	ctx.Step(`^the user presses the decrease concurrency control$`, func() error { return w.press("decrease") })
-	ctx.Step(`^the project page shows the concurrency as 2$`, func() error { return w.shows(2) })
 	ctx.Step("^`cloche status` in the project reports 2 slots$", func() error { return w.reports(2) })
 	ctx.Step(`^3 runs are active and a further task is ready$`, w.threeActive)
 	ctx.Step(`^the user lowers the concurrency to 1$`, func() error { return w.lowerTo(1) })
 	ctx.Step(`^all 3 active runs keep running$`, w.keepRunning)
 	ctx.Step(`^no new run starts while 2 or more runs are active$`, w.noNewWhileTwoOrMore)
 	ctx.Step(`^a new run starts once fewer than 1 run is active$`, w.newStartsBelowOne)
-	ctx.Step(`^the project's concurrency is 1$`, func() error { return w.lowerTo(1) })
-	ctx.Step(`^the concurrency stays at 1$`, func() error {
-		// The page the press answered with, not a fresh one: it carries the note.
-		if m := concCtlValue.FindStringSubmatch(w.page); m == nil || m[1] != "1" {
-			return fmt.Errorf("page after the press shows concurrency %v, want 1", m)
-		}
-		return w.reports(1)
-	})
-	ctx.Step(`^the page tells the user the minimum has been reached$`, w.minimumNote)
-	ctx.Step(`^the project's \.cloche/config\.toml still says concurrency = 3$`, w.configStill3)
-	ctx.Step(`^docs/web-dashboard\.md describes the concurrency controls on the project page$`, func() error {
-		for _, s := range []string{"**Concurrency** controls", "decrease", "increase", "never stops active runs"} {
-			if err := concCtlDocHas(s); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^docs/web-dashboard\.md states the change is not written to \.cloche/config\.toml$`, func() error {
-		return concCtlDocHas("**not written to\n`.cloche/config.toml`**")
-	})
 }

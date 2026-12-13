@@ -237,11 +237,6 @@ func (w *migWorld) noGraph(module string) error {
 	return nil
 }
 
-func migDocs() (string, error) {
-	b, err := os.ReadFile("../docs/web-dashboard.md")
-	return string(b), err
-}
-
 func initModulesInlineGraphScenarios(ctx *godog.ScenarioContext) {
 	w := &migWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) { w.reset(); return c, nil })
@@ -249,18 +244,10 @@ func initModulesInlineGraphScenarios(ctx *godog.ScenarioContext) {
 
 	ctx.Step(`^a project whose Modules tab lists the modules "([^"]*)" and "([^"]*)"$`, func(a, b string) error { return w.project(a, b) })
 	ctx.Step(`^a project whose Modules tab lists the module "([^"]*)"$`, func(a string) error { return w.project(a) })
-	ctx.Step(`^a project whose Modules tab lists many modules$`, func() error {
-		var names []string
-		for i := 1; i <= 40; i++ {
-			names = append(names, fmt.Sprintf("module-%02d", i))
-		}
-		return w.project(names...)
-	})
 	ctx.Step(`^the user opens the Modules tab and selects the workflow "([^"]*)" of "([^"]*)"$`, w.pick)
 	ctx.Step(`^the user has selected the workflow "([^"]*)" of "([^"]*)"$`, w.pick)
 	ctx.Step(`^the user selects the workflow "([^"]*)" of "([^"]*)"$`, w.pick)
 	ctx.Step(`^the user selects the workflow "([^"]*)" of "([^"]*)" again$`, w.pick)
-	ctx.Step(`^the user has selected a workflow of the last module$`, func() error { return w.pick("run", "module-40") })
 
 	ctx.Step(`^the page stays on the Modules tab$`, func() error {
 		if w.view.Path != "/cloche/modules" || w.view.Navigated {
@@ -268,14 +255,7 @@ func initModulesInlineGraphScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^no navigation to the Workflows tab happened$`, func() error {
-		if w.view.Navigated || w.view.Path != "/cloche/modules" {
-			return fmt.Errorf("the page is at %s (navigated: %v)", w.view.Path, w.view.Navigated)
-		}
-		return nil
-	})
 	ctx.Step(`^the workflow graph of "([^"]*)" is drawn directly below the "([^"]*)" module$`, w.graphBelow)
-	ctx.Step(`^the graph of "([^"]*)" is drawn below "([^"]*)"$`, w.graphBelow)
 	ctx.Step(`^the "([^"]*)" module has no graph below it$`, w.noGraph)
 	ctx.Step(`^no graph is drawn below "([^"]*)"$`, w.noGraph)
 	ctx.Step(`^exactly one graph is drawn below "([^"]*)"$`, func(module string) error {
@@ -304,45 +284,5 @@ func initModulesInlineGraphScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the workflow chips of the last module are on the same page as its graph$`, func() error {
-		m, err := w.module_("module-40")
-		if err != nil {
-			return err
-		}
-		if m.Chips == 0 || !migHas(m.Pressed, "run") {
-			return fmt.Errorf("the last module has %d chips, selected %v", m.Chips, m.Pressed)
-		}
-		return w.graphBelow("run", "module-40")
-	})
 
-	ctx.Step(`^docs/web-dashboard.md describes the inline graph on the Modules tab$`, func() error {
-		doc, err := migDocs()
-		if err != nil {
-			return err
-		}
-		_, rest, ok := strings.Cut(doc, "\n- **Modules**")
-		if !ok {
-			return fmt.Errorf("docs/web-dashboard.md has no Modules entry")
-		}
-		// The entry runs until the next bullet or blank line.
-		entry, _, _ := strings.Cut(rest, "\n\n")
-		if i := strings.Index(entry, "\n- "); i >= 0 {
-			entry = entry[:i]
-		}
-		l := strings.ToLower(entry)
-		if strings.Contains(l, "graph") && strings.Contains(l, "below") {
-			return nil
-		}
-		return fmt.Errorf("the Modules entry does not describe the graph drawn below the module: %s", entry)
-	})
-	ctx.Step(`^docs/web-dashboard.md no longer says the Modules tab is not built yet$`, func() error {
-		doc, err := migDocs()
-		if err != nil {
-			return err
-		}
-		if strings.Contains(strings.ToLower(doc), "not built yet") {
-			return fmt.Errorf("docs/web-dashboard.md still says something is not built yet")
-		}
-		return nil
-	})
 }

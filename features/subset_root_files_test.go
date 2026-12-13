@@ -173,46 +173,4 @@ func initSubsetRootFilesScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^the root file extraction fails naming "([^"]*)"$`, w.failsNamingOne)
 
-	ctx.Step(`^a reader opens the "([^"]*)" section of USAGE\.md$`, func(name string) error {
-		return w.readSection("USAGE.md", "### `"+name+"`")
-	})
-	ctx.Step(`^it says every root-level tracked file is delivered whatever "([^"]*)" lists$`, func(key string) error {
-		return w.says("every root-level tracked file of that repository", "whatever `"+key+"` lists")
-	})
-	ctx.Step(`^it says directories outside the path set, and their blobs, are left out$`, func() error {
-		return w.says("Directories outside the path set, and their blobs, are left out")
-	})
-	ctx.Step(`^it says an edit to a root file outside the landable set fails the run$`, func() error {
-		return w.says("editing or deleting a root file outside the landable set fails the run")
-	})
-	ctx.Step(`^it says a root file listed in "([^"]*)" lands$`, func(key string) error {
-		return w.says("A root file listed in `" + key + "`")
-	})
-	ctx.Step(`^a reader looks up the trimmed wrapper root in USAGE\.md$`, func() error {
-		return w.readSection("USAGE.md", "### The trimmed wrapper root")
-	})
-	ctx.Step(`^it says the wrapper root gets every root-level tracked file besides "([^"]*)", "([^"]*)", "([^"]*)" and "([^"]*)"$`, func(a, b, c, d string) error {
-		return w.says("every root-level tracked file", "`"+a+"`", "`"+b+"`", "`"+c+"`", "`"+d+"`")
-	})
-	ctx.Step(`^it says the wrapper root's other directories, and their blobs, are left out$`, func() error {
-		return w.says("The root's other directories, and their blobs, are left out")
-	})
-	ctx.Step(`^it says a host-dispatched run silently drops an edit to a root file of an unselected wrapper root$`, func() error {
-		return w.says("**Host-dispatched runs**", "silently dropped")
-	})
-
-	ctx.Step(`^a reader opens "([^"]*)" in the monorepo subset design doc$`, func(name string) error {
-		return w.readSection("plans/2026-11-30-monorepo-subset-design.md", "## "+name)
-	})
-	ctx.Step(`^it says components runs and the trimmed wrapper root receive every root-level tracked file, citing "([^"]*)"$`, func(ruling string) error {
-		return w.says("they are always delivered ("+ruling+")",
-			"A components run gets every root-level tracked file",
-			"The trimmed wrapper root gets every root-level tracked file")
-	})
-	ctx.Step(`^it says an edit to a root file outside a components run's landable set fails the run$`, func() error {
-		return w.says("editing or deleting a root file outside the landable set fails the run")
-	})
-	ctx.Step(`^it says a host-dispatched run silently drops an unselected wrapper root edit, citing "([^"]*)"$`, func(ruling string) error {
-		return w.says("host-dispatched run.** The unselected root is never extracted", "silently dropped", "("+ruling+")")
-	})
 }

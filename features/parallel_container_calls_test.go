@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -126,8 +125,6 @@ func (w *pccWorld) givenFanOut(name string) error {
 	return w.setup([]string{name}, calls)
 }
 
-func (w *pccWorld) givenOne(name string) error { return w.setup([]string{name}, []string{name}) }
-
 // start runs every call at once, as the engine does for a step with several
 // outgoing wires, and waits for them all.
 func (w *pccWorld) start() error {
@@ -191,77 +188,6 @@ func (w *pccWorld) allSucceeded() error {
 		}
 	}
 	return nil
-}
-
-func (w *pccWorld) distinctContainers() error {
-	if err := w.allSucceeded(); err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.workspaces) != 6 {
-		return fmt.Errorf("%d containers started, want 6", len(w.workspaces))
-	}
-	return nil
-}
-
-func (w *pccWorld) distinctRunIDs() error {
-	if err := w.allSucceeded(); err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	seen := map[string]bool{}
-	for _, id := range w.runIDs {
-		seen[id] = true
-	}
-	if len(w.runIDs) != 6 || len(seen) != 6 {
-		return fmt.Errorf("child run ids = %v, want 6 distinct", w.runIDs)
-	}
-	return nil
-}
-
-func (w *pccWorld) noLogError(msg string) error {
-	if strings.Contains(w.logs.String(), msg) {
-		return fmt.Errorf("log contains %q:\n%s", msg, w.logs.String())
-	}
-	return nil
-}
-
-func (w *pccWorld) distinctBranches() error {
-	if err := w.allSucceeded(); err != nil {
-		return err
-	}
-	out, err := pccGit(w.repo, "for-each-ref", "--format=%(refname)", "refs/heads/cloche/")
-	if err != nil {
-		return err
-	}
-	branches := strings.Fields(out)
-	sort.Strings(branches)
-	if len(branches) != 6 {
-		return fmt.Errorf("extract branches = %v, want 6 distinct", branches)
-	}
-	return nil
-}
-
-func (w *pccWorld) usualRunID() error {
-	if err := w.allSucceeded(); err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if want := domain.GenerateRunID("dream", w.attempt); len(w.runIDs) != 1 || w.runIDs[0] != want {
-		return fmt.Errorf("child run ids = %v, want [%s]", w.runIDs, want)
-	}
-	return nil
-}
-
-func (w *pccWorld) givenConcurrentSteps() error {
-	names := make([]string, 8)
-	for i := range names {
-		names[i] = fmt.Sprintf("wf%d", i+1)
-	}
-	return w.setup(names, names)
 }
 
 // poolKeysTracked: each step's pool key must have been registered, or Close
@@ -363,14 +289,4 @@ func initParallelContainerCallsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the host run is started and the six calls run at the same time$`, w.start)
 	ctx.Step(`^the daemon is still running$`, w.daemonRunning)
 	ctx.Step(`^the host run finishes with all six steps succeeded$`, w.allSucceeded)
-	ctx.Step(`^six distinct containers were started, one per call$`, w.distinctContainers)
-	ctx.Step(`^the six child runs have six distinct run ids$`, w.distinctRunIDs)
-	ctx.Step(`^the log has no "([^"]*)" error$`, w.noLogError)
-	ctx.Step(`^six distinct extract branches exist$`, w.distinctBranches)
-	ctx.Step(`^a host workflow with one step calling container workflow "([^"]*)"$`, w.givenOne)
-	ctx.Step(`^the host run is started$`, w.start)
-	ctx.Step(`^the child run id is the usual one without any added suffix$`, w.usualRunID)
-	ctx.Step(`^a daemon executor running several container steps of one run concurrently$`, w.givenConcurrentSteps)
-	ctx.Step(`^the steps register their pool keys at the same time under the race detector$`, w.start)
-	ctx.Step(`^no data race is reported and every pool key is tracked$`, w.poolKeysTracked)
 }

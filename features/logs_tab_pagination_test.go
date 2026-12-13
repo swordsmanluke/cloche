@@ -631,15 +631,6 @@ func initLogsTabPaginationScenarios(ctx *godog.ScenarioContext) {
 		}
 		return fmt.Errorf("no sidebar item %q", name)
 	})
-	ctx.Step(`^no further log request is sent$`, func() error {
-		if err := p.settle(); err != nil {
-			return err
-		}
-		if n := p.newReqs(); len(n) != 0 {
-			return fmt.Errorf("log requests were sent: %v", n)
-		}
-		return nil
-	})
 	toggle := func(label string) func(string) error {
 		return func(string) error {
 			return p.send(map[string]any{"click": map[string]string{"text": label}, "wait": 50})

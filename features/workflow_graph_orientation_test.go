@@ -204,14 +204,6 @@ func (g *goWorld) spine(s *goSnap, wantOrientation string, ids ...string) error 
 	return nil
 }
 
-func spineIDs(n int) []string {
-	ids := []string{"@start"}
-	for i := 1; i <= n; i++ {
-		ids = append(ids, fmt.Sprintf("step-%02d", i))
-	}
-	return append(ids, "done")
-}
-
 func (g *goWorld) noNodeOverlap(s *goSnap) error {
 	for i, a := range s.Nodes {
 		for _, b := range s.Nodes[i+1:] {
@@ -246,44 +238,7 @@ func initWorkflowGraphOrientationScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^the\ Workflows\ tab\ renders\ it\ in\ a\ panel\ wide\ enough\ for\ the\ whole\ drawing$`, func() error { return gow.renderAt(4000) })
-	ctx.Step(`^the\ Workflows\ tab\ renders\ it\ in\ a\ panel\ narrower\ than\ its\ left\-to\-right\ drawing$`, func() error { return gow.renderAt(900) })
 	ctx.Step(`^the\ Workflows\ tab\ renders\ it\ top\ to\ bottom$`, func() error { return gow.renderAt(900) })
-
-	ctx.Step(`^the\ steps\ are\ laid\ out\ left\ to\ right\ along\ the\ happy\-path\ spine$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		return gow.spine(s, "ltr", spineIDs(3)...)
-	})
-	ctx.Step(`^the\ graph\ does\ not\ scroll\ horizontally$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		if s.SvgW > s.Panel {
-			return fmt.Errorf("drawing is %vpx wide in a %vpx panel: it would scroll", s.SvgW, s.Panel)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ steps\ are\ laid\ out\ top\ to\ bottom\ along\ the\ happy\-path\ spine$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		return gow.spine(s, "ttb", spineIDs(12)...)
-	})
-	ctx.Step(`^the\ graph\ is\ no\ wider\ than\ the\ panel$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		if s.SvgW > s.Panel {
-			return fmt.Errorf("drawing is %vpx wide in a %vpx panel", s.SvgW, s.Panel)
-		}
-		return nil
-	})
 
 	ctx.Step(`^every\ edge\ label\ is\ shown\ next\ to\ its\ edge$`, func() error {
 		s, err := gow.last()
@@ -377,45 +332,4 @@ func initWorkflowGraphOrientationScenarios(ctx *godog.ScenarioContext) {
 		return gow.noNodeOverlap(s)
 	})
 
-	ctx.Step(`^a\ workflow\ drawn\ left\ to\ right\ in\ a\ wide\ panel$`, func() error {
-		gow.wf = goChain(12, false).wf
-		if err := gow.renderAt(4000); err != nil {
-			return err
-		}
-		if gow.snaps[0].Orientation != "ltr" {
-			return fmt.Errorf("start state is %q, want ltr", gow.snaps[0].Orientation)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ panel\ is\ resized\ to\ be\ narrower\ than\ the\ drawing$`, func() error { return gow.renderAt(4000, 900) })
-	ctx.Step(`^the\ graph\ is\ redrawn\ top\ to\ bottom$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		return gow.spine(s, "ttb", spineIDs(12)...)
-	})
-	ctx.Step(`^the\ panel\ is\ resized\ back\ to\ a\ wide\ width$`, func() error { return gow.renderAt(4000, 900, 4000) })
-	ctx.Step(`^the\ graph\ is\ redrawn\ left\ to\ right$`, func() error {
-		s, err := gow.last()
-		if err != nil {
-			return err
-		}
-		return gow.spine(s, "ltr", spineIDs(12)...)
-	})
-
-	var doc string
-	ctx.Step(`^a\ person\ reads\ the\ web\ dashboard\ documentation$`, func() error {
-		b, err := os.ReadFile(filepath.Join(removalRepoRoot(), "docs/web-dashboard.md"))
-		doc = strings.Join(strings.Fields(string(b)), " ")
-		return err
-	})
-	ctx.Step(`^it\ explains\ that\ large\ workflows\ are\ drawn\ top\ to\ bottom\ and\ others\ left\ to\ right$`, func() error {
-		for _, want := range []string{"drawn left to right when it fits the panel", "drawn top to bottom instead"} {
-			if !strings.Contains(doc, want) {
-				return fmt.Errorf("docs/web-dashboard.md does not say %q", want)
-			}
-		}
-		return nil
-	})
 }

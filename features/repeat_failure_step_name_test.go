@@ -117,40 +117,6 @@ func initRepeatFailureStepNameScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^a task that failed at step "([^"]*)" in one attempt and at step "([^"]*)" in the next$`, func(a, b string) error {
-		w.attempts = []rfAttempt{{hostStep: a}, {hostStep: b}}
-		return nil
-	})
-	ctx.Step(`^the repeat-failure signal is computed for each attempt$`, func() error {
-		w.signals = nil
-		for _, a := range w.attempts {
-			// Each attempt is evaluated at the moment it fails: it is the
-			// first failure of the task, so the threshold is 1.
-			sigs, err := rfCompute(w.task, []rfAttempt{a}, 1)
-			if err != nil {
-				return err
-			}
-			w.signals = append(w.signals, sigs)
-		}
-		return nil
-	})
-	ctx.Step(`^the two signals have different keys$`, func() error {
-		if len(w.signals) != 2 {
-			return fmt.Errorf("want 2 computations, got %d", len(w.signals))
-		}
-		var keys []string
-		for _, s := range w.signals {
-			if len(s) != 1 {
-				return fmt.Errorf("want one signal per attempt, got %d", len(s))
-			}
-			keys = append(keys, s[0].Key)
-		}
-		if keys[0] == keys[1] {
-			return fmt.Errorf("both signals have key %q", keys[0])
-		}
-		return nil
-	})
-
 	ctx.Step(`^a task whose latest failed attempt has runs without any captures$`, func() error {
 		w.attempts = []rfAttempt{{hasChild: true, noCaptures: true}, {hasChild: true, noCaptures: true}}
 		return nil
@@ -170,12 +136,6 @@ func initRepeatFailureStepNameScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^a task whose runs already carry step executions with a failing step "([^"]*)"$`, func(step string) error {
-		// Persisted step executions are what the store returns as captures too;
-		// the point is that the signal reads a real step with nothing to infer.
-		twice(step)
-		return nil
-	})
 }
 
 func (w *rfWorld) only() (signal.Signal, error) {

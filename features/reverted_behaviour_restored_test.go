@@ -134,58 +134,7 @@ func (w *revertedWorld) callIndex(want func(call []string) bool) (int, error) {
 	return slices.IndexFunc(calls, want), nil
 }
 
-func dockerCall(verb, arg string) func([]string) bool {
-	return func(c []string) bool { return len(c) > 1 && c[0] == verb && slices.Contains(c[1:], arg) }
-}
-
 // ─── Lock-down ───────────────────────────────────────────────────────────
-
-func (w *revertedWorld) projectWithDanglingLink() error {
-	if err := lockdownProjectWithRegularFile(); err != nil {
-		return err
-	}
-	return lockdownProjectDanglingSymlink("data/audio/x.wav")
-}
-
-func (w *revertedWorld) projectWithOutwardLink() error {
-	if err := lockdownProjectWithRegularFile(); err != nil {
-		return err
-	}
-	w.outside = filepath.Join(lockdownW.tmp, "outside.txt")
-	if err := os.WriteFile(w.outside, []byte("not the project's\n"), 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(w.outside, 0o666); err != nil { // past the umask
-		return err
-	}
-	w.outsideLink = filepath.Join(lockdownW.root, "outward")
-	return os.Symlink(w.outside, w.outsideLink)
-}
-
-func (w *revertedWorld) outsideTargetUntouched() error {
-	if err := lockdownSucceeds(); err != nil {
-		return err
-	}
-	fi, err := os.Stat(w.outside)
-	if err != nil {
-		return err
-	}
-	if got := fi.Mode().Perm(); got != 0o666 {
-		return fmt.Errorf("outside target's mode is %o, want 666", got)
-	}
-	// chown is stubbed (the test is not root): ownership is kept when no
-	// chown names the target, and the link is only ever chowned with -h.
-	calls, err := lockdownW.calls("chown")
-	if err != nil {
-		return err
-	}
-	for _, call := range calls {
-		if slices.Contains(call, w.outside) || (slices.Contains(call, w.outsideLink) && !slices.Contains(call, "-h")) {
-			return fmt.Errorf("chown reaches the outside target: %v", call)
-		}
-	}
-	return lockdownChownOnLinkItself("outward")
-}
 
 // ─── Startup sweep ───────────────────────────────────────────────────────
 
@@ -325,122 +274,11 @@ func (w *revertedWorld) startFromImage() error {
 	return nil
 }
 
-func (w *revertedWorld) writeDockerfile(content string) error {
-	p := filepath.Join(w.project, ".cloche", "Dockerfile")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(p, []byte(content), 0o644)
-}
-
-func (w *revertedWorld) startedFromUpToDateImage() error {
-	if err := w.docker(); err != nil {
-		return err
-	}
-	var err error
-	if w.project, err = w.tmp(); err != nil {
-		return err
-	}
-	if err := w.fake.AddImage(rbBase, nil); err != nil {
-		return err
-	}
-	if err := w.writeDockerfile("FROM " + rbBase + "\n"); err != nil {
-		return err
-	}
-	return w.startFromImage()
-}
-
-func (w *revertedWorld) onlyBaseLookup() error {
-	calls, err := w.fake.Calls()
-	if err != nil {
-		return err
-	}
-	var lookups []string
-	for _, c := range calls {
-		if len(c) > 1 && (c[0] == "inspect" || c[0] == "image" || c[0] == "build") &&
-			(slices.Contains(c, rbBase) || slices.Contains(c, rbImage)) {
-			lookups = append(lookups, strings.Join(c, " "))
-		}
-	}
-	if len(lookups) != 1 || !strings.HasSuffix(lookups[0], " "+rbBase) {
-		return fmt.Errorf("image lookups on the second start = %q, want one of the base image", lookups)
-	}
-	return nil
-}
-
-func (w *revertedWorld) rebuiltBeforeStart() error {
-	build, err := w.callIndex(dockerCall("build", rbImage))
-	if err != nil {
-		return err
-	}
-	create, err := w.callIndex(dockerCall("create", "--name"))
-	if err != nil {
-		return err
-	}
-	if build < 0 || create < 0 || build > create {
-		return fmt.Errorf("build at call %d, create at call %d: want a rebuild first", build, create)
-	}
-	return nil
-}
-
 func lockedRunConfig(name string) ports.ContainerConfig {
 	return ports.ContainerConfig{
 		Image: "cloche-agent:latest", RunID: name, WorkflowName: "locked",
 		Locked: &ports.LockedConfig{AllowHosts: []string{"api.anthropic.com"}},
 	}
-}
-
-func (w *revertedWorld) normalAndLockedRun() error {
-	if err := w.docker(); err != nil {
-		return err
-	}
-	// Slow enough that five looks 300ms apart (the old schedule) are spent.
-	return w.fake.NotRunningFor(rbNormal, 6)
-}
-
-func (w *revertedWorld) startBoth() error {
-	rt := &docker.Runtime{}
-	t := time.Now()
-	if _, err := rt.Start(context.Background(), ports.ContainerConfig{Image: "img", RunID: rbNormal, WorkflowName: "develop"}); err != nil {
-		return fmt.Errorf("normal start: %w", err)
-	}
-	w.normalTook = time.Since(t)
-	if err := w.fake.ResetCalls(); err != nil {
-		return err
-	}
-	t = time.Now()
-	if _, err := rt.Start(context.Background(), lockedRunConfig(rbLocked)); err != nil {
-		return fmt.Errorf("locked start: %w", err)
-	}
-	w.lockedTook = time.Since(t)
-	return nil
-}
-
-func (w *revertedWorld) normalConfirmedQuickly() error {
-	if w.normalTook >= rbSettle {
-		return fmt.Errorf("normal start took %s, at least the %s settle window", w.normalTook, rbSettle)
-	}
-	return nil
-}
-
-func (w *revertedWorld) lockedWatchedFully() error {
-	calls, err := w.fake.Calls()
-	if err != nil {
-		return err
-	}
-	released, looks := false, 0
-	for _, c := range calls {
-		if slices.Contains(c, "touch") {
-			released = true
-		}
-		if released && c[0] == "inspect" && slices.Contains(c, rbLocked) {
-			looks++
-		}
-	}
-	if looks < 5 || w.lockedTook < rbSettle {
-		return fmt.Errorf("locked start: %d looks after release in %s, want 5 over %s", looks, w.lockedTook, rbSettle)
-	}
-	return nil
 }
 
 // lockedRunWithProject is a locked run with a committed project, an override
@@ -476,122 +314,6 @@ func (w *revertedWorld) lockedRunWithProject() error {
 	return nil
 }
 
-func (w *revertedWorld) slowEgress() error {
-	if err := w.lockedRunWithProject(); err != nil {
-		return err
-	}
-	// Staging directories land here, where the scenario can see them.
-	staging, err := w.tmp()
-	if err != nil {
-		return err
-	}
-	if err := w.setenv("TMPDIR", staging); err != nil {
-		return err
-	}
-	network, _ := rbEgressNames()
-	w.release, err = w.fake.HoldNetworkCreate(network)
-	if err != nil {
-		return err
-	}
-	// A failed scenario must not leave the fake docker blocked.
-	w.cleanup = append(w.cleanup, func() { _ = w.release() })
-	return nil
-}
-
-func rbEgressNames() (network, sidecar string) {
-	return "cloche-locked-" + rbLocked, "cloche-locked-" + rbLocked + "-egress"
-}
-
-func (w *revertedWorld) failingEgress() error {
-	if err := w.lockedRunWithProject(); err != nil {
-		return err
-	}
-	_, sidecar := rbEgressNames()
-	return w.fake.FailStart(sidecar)
-}
-
-func (w *revertedWorld) startLockedContainer() error {
-	w.started = make(chan error, 1)
-	cfg, done := w.cfg, w.started
-	go func() {
-		_, err := (&docker.Runtime{}).Start(context.Background(), cfg)
-		done <- err
-	}()
-	if w.release != nil {
-		return nil // egress is held; the Then steps release it
-	}
-	w.err = <-done
-	return nil
-}
-
-func (w *revertedWorld) preparationProceeds() error {
-	staged := func(pattern string) bool {
-		m, err := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), pattern))
-		return err == nil && len(m) > 0
-	}
-	for deadline := time.Now().Add(10 * time.Second); !staged("cloche-overrides*/override.txt"); {
-		if time.Now().After(deadline) {
-			return errors.New("overrides were not staged while egress was still being set up")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return nil
-}
-
-func (w *revertedWorld) agentWaitsForEgress() error {
-	created := dockerCall("create", rbLocked)
-	if i, err := w.callIndex(created); err != nil || i >= 0 {
-		return fmt.Errorf("agent container created before egress was in place (call %d, err %v)", i, err)
-	}
-	select {
-	case err := <-w.started:
-		return fmt.Errorf("the start ended while egress was still held: %v", err)
-	default:
-	}
-	if err := w.release(); err != nil {
-		return err
-	}
-	if err := <-w.started; err != nil {
-		return fmt.Errorf("start after egress was released: %w", err)
-	}
-	_, sidecar := rbEgressNames()
-	up, err := w.callIndex(dockerCall("start", sidecar))
-	if err != nil {
-		return err
-	}
-	create, err := w.callIndex(created)
-	if err != nil {
-		return err
-	}
-	if up < 0 || create < up {
-		return fmt.Errorf("sidecar started at call %d, agent created at call %d", up, create)
-	}
-	return nil
-}
-
-func (w *revertedWorld) startFailsAgentNeverRuns() error {
-	if w.err == nil || !strings.Contains(w.err.Error(), "starting egress sidecar") {
-		return fmt.Errorf("start error = %v, want the egress failure", w.err)
-	}
-	for _, verb := range []string{"create", "start"} {
-		if i, err := w.callIndex(dockerCall(verb, rbLocked)); err != nil || i >= 0 {
-			return fmt.Errorf("docker %s of the agent container ran (call %d, err %v)", verb, i, err)
-		}
-	}
-	return nil
-}
-
-func (w *revertedWorld) nothingLeftBehind() error {
-	network, sidecar := rbEgressNames()
-	if _, ok := w.fake.Container(sidecar); ok {
-		return fmt.Errorf("egress sidecar %s was left behind", sidecar)
-	}
-	if w.fake.HasNetwork(network) {
-		return fmt.Errorf("egress network %s was left behind", network)
-	}
-	return nil
-}
-
 func initRevertedBehaviourRestoredScenarios(ctx *godog.ScenarioContext) {
 	w := &revertedWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -604,36 +326,7 @@ func initRevertedBehaviourRestoredScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^a locked project with a dangling symlink in a nested folder$`, w.projectWithDanglingLink)
-	ctx.Step(`^the user starts the locked container on that project$`, lockdownRuns)
-	ctx.Step(`^the locked agent starts$`, func() error { return errors.Join(lockdownSucceeds(), lockdownAgentStarted()) })
-	ctx.Step(`^a locked project with a symlink pointing outside the workspace$`, w.projectWithOutwardLink)
-	ctx.Step(`^the outside target of that symlink keeps its owner and mode$`, w.outsideTargetUntouched)
-
 	ctx.Step(`^a run with support services and a network died with the previous daemon$`, w.orphanedRun)
 	ctx.Step(`^the orphaned run's services and network are removed$`, func() error { return w.servicesPresent("rb-dead", false) })
-	ctx.Step(`^a run with support services and a network is still running$`, w.runningRun)
-	ctx.Step(`^the running run's services and network are still there$`, func() error { return w.servicesPresent("rb-live", true) })
 
-	ctx.Step(`^a run has already started from an up-to-date project image$`, w.startedFromUpToDateImage)
-	ctx.Step(`^another run starts from the same unchanged image$`, w.startFromImage)
-	ctx.Step(`^the second start confirms freshness with only the base image lookup$`, w.onlyBaseLookup)
-	ctx.Step(`^the user then changes the project's Dockerfile$`, func() error {
-		return w.writeDockerfile("FROM " + rbBase + "\nRUN echo changed\n")
-	})
-	ctx.Step(`^another run starts for that project$`, w.startFromImage)
-	ctx.Step(`^the image is rebuilt before the container starts$`, w.rebuiltBeforeStart)
-
-	ctx.Step(`^a normal run and a locked run$`, w.normalAndLockedRun)
-	ctx.Step(`^both containers are started$`, w.startBoth)
-	ctx.Step(`^the normal start is confirmed running without waiting out a settle window$`, w.normalConfirmedQuickly)
-	ctx.Step(`^the locked start is still watched for the full settle window$`, w.lockedWatchedFully)
-
-	ctx.Step(`^a locked run whose egress setup is slow$`, w.slowEgress)
-	ctx.Step(`^the locked container is started$`, w.startLockedContainer)
-	ctx.Step(`^the rest of the start preparation proceeds without waiting for egress$`, w.preparationProceeds)
-	ctx.Step(`^the agent does not start until egress is in place$`, w.agentWaitsForEgress)
-	ctx.Step(`^a locked run whose egress setup fails$`, w.failingEgress)
-	ctx.Step(`^the start fails and the agent never runs$`, w.startFailsAgentNeverRuns)
-	ctx.Step(`^no egress sidecar or network is left behind$`, w.nothingLeftBehind)
 }

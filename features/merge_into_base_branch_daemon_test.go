@@ -141,26 +141,6 @@ func (w *mibWorld) failedAtMerge(args string) error {
 	return baseBranchGit(w.daemon.project, "worktree", "remove", "--force", other)
 }
 
-func (w *mibWorld) resumeAtMerge() error {
-	if err := w.takeSnapshots(); err != nil {
-		return err
-	}
-	attempt := strings.TrimSuffix(w.daemon.runID, "-orchestrate")
-	out, err := w.daemon.cloche("resume", attempt+":orchestrate:merge")
-	if err != nil {
-		return err
-	}
-	_, rest, ok := strings.Cut(out, "Resumed run: ")
-	if !ok {
-		return fmt.Errorf("no resumed run reported:\n%s", out)
-	}
-	runID := strings.TrimSpace(rest)
-	if err := w.daemon.waitForRunEnd(runID); err != nil {
-		return err
-	}
-	return w.recordOutcome(runID)
-}
-
 // noRunBaseBranch reads what a host step saw during the run: the run context
 // itself is deleted when a run succeeds.
 func (w *mibWorld) noRunBaseBranch() error {
@@ -190,10 +170,4 @@ func initMergeIntoBaseBranchDaemonSteps(ctx *godog.ScenarioContext, w *mibWorld)
 
 	ctx.Step(`^a landing project with "([^"]*)" checked out and a branch "([^"]*)"$`, w.landingProject)
 	ctx.Step(`^the user runs a develop-and-merge workflow with "([^"]*)"$`, w.developAndMerge)
-	ctx.Step(`^a develop-and-merge run with "([^"]*)" that failed at its merge step$`, w.failedAtMerge)
-	ctx.Step(`^the user resumes that landing run from the merge step$`, w.resumeAtMerge)
-	ctx.Step(`^the user runs a develop-and-merge workflow without --base$`, func() error {
-		return w.developAndMerge("")
-	})
-	ctx.Step(`^the landing run context has no run_base_branch$`, w.noRunBaseBranch)
 }

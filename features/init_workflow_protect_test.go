@@ -156,30 +156,6 @@ func initInitWorkflowProtectScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^a stub agent that adds "([^"]*)" and rewrites "([^"]*)"$`, func(add, rewrite string) error {
-		body := fmt.Sprintf("mkdir -p $(dirname %s)\necho 'review prompt by agent' > %s\necho 'FROM scratch' > %s\n", add, add, rewrite)
-		return w.setupAgent(body)
-	})
-
-	ctx.Step(`^"([^"]*)" exists with the agent's content$`, func(rel string) error {
-		got, err := w.read(rel)
-		if err != nil {
-			return fmt.Errorf("%s missing: %v\noutput:\n%s", rel, err, w.output)
-		}
-		if strings.TrimSpace(got) != "review prompt by agent" {
-			return fmt.Errorf("%s has unexpected content %q", rel, got)
-		}
-		return nil
-	})
-
-	ctx.Step(`^"([^"]*)" has its original customised content$`, func(rel string) error {
-		got, err := w.read(rel)
-		if err != nil || got != w.custom[rel] {
-			return fmt.Errorf("%s changed: want %q got %q (%v)", rel, w.custom[rel], got, err)
-		}
-		return nil
-	})
-
 	ctx.Step(`^a stub agent that adds a valid workflow and also edits "([^"]*)"$`, func(rel string) error {
 		return w.setupAgent(fmt.Sprintf("cat > .cloche/extra.cloche <<'EOF'\n%sEOF\necho '// edited by agent' >> %s\n", protectValidWorkflow, rel))
 	})
@@ -188,48 +164,6 @@ func initInitWorkflowProtectScenarios(ctx *godog.ScenarioContext) {
 		return w.checkOutsideWarning(rel)
 	})
 
-	ctx.Step(`^a stub agent that edits "([^"]*)", creates "([^"]*)" and writes an invalid workflow$`, func(edit, create string) error {
-		return w.setupAgent(fmt.Sprintf("echo '// edited by agent' >> %s\necho stray > %s\necho 'workflow broken {' > .cloche/broken.cloche\n", edit, create))
-	})
-
-	ctx.Step(`^the command fails$`, func() error {
-		if w.runErr == nil {
-			return fmt.Errorf("init-workflow succeeded; output:\n%s", w.output)
-		}
-		return nil
-	})
-
-	ctx.Step(`^"([^"]*)" has its original content and "([^"]*)" does not exist$`, func(rel, gone string) error {
-		got, err := w.read(rel)
-		if err != nil || got != w.fileOrig[rel] {
-			return fmt.Errorf("%s not reverted: got %q (%v)", rel, got, err)
-		}
-		if _, err := os.Stat(w.path(gone)); err == nil {
-			return fmt.Errorf("%s still exists", gone)
-		}
-		return nil
-	})
-
-	ctx.Step(`^the output warns that "([^"]*)" and "([^"]*)" were changed outside "([^"]*)"$`, func(a, b, _ string) error {
-		if err := w.checkOutsideWarning(a); err != nil {
-			return err
-		}
-		return w.checkOutsideWarning(b)
-	})
-
-	ctx.Step(`^a stub agent that only adds a valid new workflow inside "([^"]*)"$`, func(_ string) error {
-		return w.setupAgent(fmt.Sprintf("cat > .cloche/extra.cloche <<'EOF'\n%sEOF\n", protectValidWorkflow))
-	})
-
-	ctx.Step(`^the output contains no warning about changes outside "([^"]*)"$`, func(_ string) error {
-		if w.runErr != nil {
-			return fmt.Errorf("init-workflow failed unexpectedly: %v\n%s", w.runErr, w.output)
-		}
-		if strings.Contains(w.output, "outside .cloche/") {
-			return fmt.Errorf("unexpected warning:\n%s", w.output)
-		}
-		return nil
-	})
 }
 
 // checkOutsideWarning requires a warning line naming rel as changed outside .cloche/.

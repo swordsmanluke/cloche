@@ -3,7 +3,6 @@ package features_test
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 
@@ -53,18 +52,6 @@ func initAttemptsStatusColumnScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	}
-	noHeading := func(old string) error {
-		got, err := attemptsHeadings(page)
-		if err != nil {
-			return err
-		}
-		for _, h := range got {
-			if h == old {
-				return fmt.Errorf("attempts table still has a %q heading", old)
-			}
-		}
-		return nil
-	}
 	// cell returns the markup of the nth (0-based) cell of the first attempt row.
 	cell := func(rowRe string, n int) (string, error) {
 		m := regexp.MustCompile(`(?s)<div class="row ` + rowRe + `[^"]*" data-attempt="\d+"[^>]*>(.*?)\n\s*</div>`).FindStringSubmatch(page)
@@ -100,7 +87,6 @@ func initAttemptsStatusColumnScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the attempts table headings are Attempt,\ Run,\ Started,\ Status,\ Duration,\ Tokens$`, func() error {
 		return headingsAre("Attempt, Run, Started, Status, Duration, Tokens")
 	})
-	ctx.Step(`^the attempts table has no "Outcome" heading$`, func() error { return noHeading("Outcome") })
 	ctx.Step(`^the Status cell of the attempt shows the same pill and note as the Outcome cell did$`, func() error {
 		c, err := cell("task-att", 3)
 		if err != nil {
@@ -128,7 +114,6 @@ func initAttemptsStatusColumnScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the attempts table headings are Attempt,\ Status,\ First\ error,\ Duration,\ Tokens,\ Prompt\ used$`, func() error {
 		return headingsAre("Attempt, Status, First error, Duration, Tokens, Prompt used")
 	})
-	ctx.Step(`^the attempts table has no "Stopped at" heading$`, func() error { return noHeading("Stopped at") })
 	ctx.Step(`^the Status cell of the attempt shows the same pill and failed step as the Stopped at cell did$`, func() error {
 		c, err := cell("run-att", 1)
 		if err != nil {
@@ -141,38 +126,6 @@ func initAttemptsStatusColumnScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// Docs and tests (tracked files only, via git grep)
-	ctx.Step(`^the tracked docs are searched for the old attempts table headings$`, func() error { return nil })
-	ctx.Step(`^web-dashboard\.md and the web redesign design doc name "Status" for both attempts tables$`, func() error {
-		for _, f := range []string{"../docs/web-dashboard.md", "../docs/design/web-redesign.md"} {
-			for _, old := range []string{"Outcome pill plus note, Duration", "Stopped at (pill", "Stopped at, First error"} {
-				if out, _ := exec.Command("git", "grep", "-n", "-F", old, "--", f).Output(); len(out) > 0 {
-					return fmt.Errorf("%s still names an old attempts table heading:\n%s", f, out)
-				}
-			}
-		}
-		for _, want := range []string{"Attempt, Run, Started, Status, Duration", "Attempt, Status, First error"} {
-			if out, _ := exec.Command("git", "grep", "-c", "-F", want, "--", "../docs/web-dashboard.md").Output(); len(out) == 0 {
-				return fmt.Errorf("web-dashboard.md does not say %q", want)
-			}
-		}
-		for _, want := range []string{"Started, Status pill plus note, Duration", "Status (pill plus step)"} {
-			if out, _ := exec.Command("git", "grep", "-c", "-F", want, "--", "../docs/design/web-redesign.md").Output(); len(out) == 0 {
-				return fmt.Errorf("web-redesign.md does not say %q", want)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^no tracked test asserts the "Outcome" heading of the Task attempts table or the "Stopped at" heading of the Run attempts table$`, func() error {
-		out, _ := exec.Command("git", "grep", "-n", "-F",
-			"-e", `<span>Run</span><span>Started</span><span>Outcome</span>`,
-			"-e", `<span>Stopped at</span><span>First error</span>`,
-			"-e", "Attempt, Stopped at", "-e", "Run, Started, Outcome",
-			"--", "../features/*_test.go", "../features/*.feature", "../internal/*_test.go", ":!../features/attempts_status_column_test.go").Output()
-		if len(out) > 0 {
-			return fmt.Errorf("tracked tests still assert old headings:\n%s", out)
-		}
-		return nil
-	})
 }
 
 // topSpans splits markup into its top-level <span>...</span> elements.

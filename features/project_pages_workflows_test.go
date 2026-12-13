@@ -20,7 +20,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/adapters/web/systemtest"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dsl"
 )
 
 func init() { registerScenarios(initProjectPagesWorkflowsScenarios) }
@@ -55,22 +54,8 @@ func initProjectPagesWorkflowsScenarios(ctx *godog.ScenarioContext) {
 
 	// Tabs
 	ctx.Step(`^the visitor loads the project page URL "([^"]*)"$`, w.load)
-	ctx.Step(`^the project page tabs are "([^"]*)", each with a count$`, w.tabsAre)
-	ctx.Step(`^the project page tab "([^"]*)" is current and counts the tasks it lists$`, w.tabCountsTasks)
-	ctx.Step(`^the project page tab "([^"]*)" is current and its count equals System's Workflows count for "([^"]*)"$`, w.tabCountsWorkflows)
-	ctx.Step(`^the visitor reloads the project page$`, w.reload)
-	ctx.Step(`^the project page tab "([^"]*)" is (?:still )?current$`, w.tabCurrent)
 
 	// Loop and removal
-	ctx.Step(`^the project page loop for "([^"]*)" is Running$`, w.loopRunning)
-	ctx.Step(`^the visitor activates "(Stop loop|Start loop)" in the project page header$`, w.toggleLoop)
-	ctx.Step(`^the project page Loop pill reads "([^"]*)" and the loop button reads "([^"]*)"$`, w.loopReads)
-	ctx.Step(`^the visitor activates "Remove project" on the project page for "([^"]*)"$`, w.remove)
-	ctx.Step(`^a project page confirmation names "([^"]*)"$`, w.confirmationNames)
-	ctx.Step(`^the visitor cancels the project page confirmation$`, w.cancelRemoval)
-	ctx.Step(`^the project "([^"]*)" is still registered$`, w.stillRegistered)
-	ctx.Step(`^the visitor confirms the project page removal$`, w.confirmRemoval)
-	ctx.Step(`^the project "([^"]*)" is no longer registered$`, w.notRegistered)
 
 	// Tasks tab
 	ctx.Step(`^the project page Tasks tab lists the project's tasks with its footer$`, w.listsTasks)
@@ -80,13 +65,6 @@ func initProjectPagesWorkflowsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^pressing "([^"]*)", "([^"]*)" or "([^"]*)" on the project page opens no other view$`, w.keysOpenNothing)
 
 	// Workflows tab
-	ctx.Step(`^the project page workflow toggle offers "([^"]*)"$`, w.toggleOffers)
-	ctx.Step(`^the project page workflow tabs are "([^"]*)"$`, w.workflowTabsAre)
-	ctx.Step(`^the project page shows the path "([^"]*)" followed by "([^"]*)" and a revision$`, w.showsPath)
-	ctx.Step(`^the visitor activates "View source" on the project page$`, w.viewSource)
-	ctx.Step(`^the project page source viewer shows the develop workflow file with line numbers$`, w.showsWorkflowSource)
-	ctx.Step(`^the visitor chooses "([^"]*)" on the project page workflow toggle$`, w.chooseKind)
-	ctx.Step(`^the project page workflow tabs include "([^"]*)"$`, w.workflowTabsInclude)
 	ctx.Step(`^the visitor views the "([^"]*)" workflow graph on the project page$`, w.viewGraph)
 	ctx.Step(`^the project page graph shows the steps "([^"]*)"$`, w.graphShows)
 	ctx.Step(`^prompt steps and script steps are coloured differently, with a legend naming "([^"]*)" and "([^"]*)"$`, w.colours)
@@ -102,21 +80,12 @@ func initProjectPagesWorkflowsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the project page step panel shows "([^"]*)" as a script step with the script it runs$`, w.scriptPanel)
 
 	// L2: real workflow data
-	ctx.Step(`^the "([^"]*)" prompt of "([^"]*)" was changed and committed$`, w.promptCommitted)
-	ctx.Step(`^the project page is not marked "([^"]*)"$`, w.notMarked)
-	ctx.Step(`^the project page graph matches the steps and wires in "([^"]*)"'s develop workflow file$`, w.graphMatchesFile)
-	ctx.Step(`^the project page shows the commit that last changed the develop workflow file$`, w.showsFileCommit)
-	ctx.Step(`^the project page step "([^"]*)" shows the committed prompt text, its new revision and the date of that commit$`, w.showsCommittedPrompt)
-	ctx.Step(`^the project page "([^"]*)" link opens Trends for project "([^"]*)" and workflow "([^"]*)"$`, w.opensTrends)
 	ctx.Step(`^a project page project "([^"]*)" with no \.cloche directory$`, w.bareProject)
 	ctx.Step(`^the project page says no workflows were found and offers a next action$`, w.saysNoWorkflows)
 	ctx.Step(`^the "([^"]*)" workflow file of "([^"]*)" cannot be parsed$`, w.breakWorkflow)
 	ctx.Step(`^the "([^"]*)" prompt file of "([^"]*)" is missing$`, w.removePrompt)
 	ctx.Step(`^the project page says the document workflow file could not be read and offers a next action$`, w.saysUnreadable)
 	ctx.Step(`^the project page step panel says the prompt file is missing and offers a next action$`, w.saysPromptMissing)
-	ctx.Step(`^the "([^"]*)" prompt file of "([^"]*)" is a symlink to a file outside the project$`, w.linkPromptOutside)
-	ctx.Step(`^the project page step panel refuses to show the file$`, w.refusesFile)
-	ctx.Step(`^the outside file's contents appear nowhere on the project page$`, w.outsideNowhere)
 }
 
 // ppDriver loads a served page with its real scripts in jsdom, performs the
@@ -449,59 +418,6 @@ func (w *ppWorld) tab(label string) (current bool, count int, err error) {
 	return false, 0, fmt.Errorf("no %q tab with a count", label)
 }
 
-func (w *ppWorld) tabsAre(list string) error {
-	var got []string
-	for _, m := range ppTabRe.FindAllStringSubmatch(w.page, -1) {
-		got = append(got, m[2])
-	}
-	if strings.Join(got, ", ") != list {
-		return fmt.Errorf("tabs %v, want %s", got, list)
-	}
-	return nil
-}
-
-func (w *ppWorld) tabCurrent(label string) error {
-	current, _, err := w.tab(label)
-	if err == nil && (!current || strings.Count(w.page, ` aria-current="page">`+label+` <span`) != 1) {
-		err = fmt.Errorf("tab %q is not current on %s", label, w.path)
-	}
-	return err
-}
-
-func (w *ppWorld) tabCountsTasks(label string) error {
-	if err := w.tabCurrent(label); err != nil {
-		return err
-	}
-	_, served, err := w.tab(label)
-	if err != nil {
-		return err
-	}
-	// The label counts what is live (Needs attention, Running, queued), not Recent.
-	if n := w.view.LiveRows; served != n || w.view.TaskCount != strconv.Itoa(n) {
-		return fmt.Errorf("tab says %d then %s for %d live tasks", served, w.view.TaskCount, n)
-	}
-	return nil
-}
-
-func (w *ppWorld) tabCountsWorkflows(label, project string) error {
-	if err := w.tabCurrent(label); err != nil {
-		return err
-	}
-	_, count, err := w.tab(label)
-	if err != nil {
-		return err
-	}
-	_, system, err := w.get("/system?idle=1")
-	if err != nil {
-		return err
-	}
-	m := regexp.MustCompile(`(?s)data-slug="` + project + `".*?<span role="cell" class="num">(\d+)</span>`).FindStringSubmatch(system)
-	if m == nil || m[1] != strconv.Itoa(count) {
-		return fmt.Errorf("tab count %d, System says %v", count, m)
-	}
-	return nil
-}
-
 func (w *ppWorld) loopRunning(project string) error {
 	if err := w.d.StartLoop(project); err != nil {
 		return err
@@ -509,69 +425,11 @@ func (w *ppWorld) loopRunning(project string) error {
 	return w.load("/" + project)
 }
 
-func (w *ppWorld) toggleLoop(label string) error {
-	if err := w.load("/" + w.project); err != nil {
-		return err
-	}
-	if w.view.LoopButton != label {
-		return fmt.Errorf("loop button reads %q, want %q", w.view.LoopButton, label)
-	}
-	return w.drive(w.path, []ppAction{{Target: "#pp-loop-button"}})
-}
-
-func (w *ppWorld) loopReads(pill, button string) error {
-	if w.view.LoopPill != pill || w.view.LoopButton != button {
-		return fmt.Errorf("header shows %q and %q", w.view.LoopPill, w.view.LoopButton)
-	}
-	// And the server agrees.
-	if err := w.load(w.path); err != nil {
-		return err
-	}
-	if w.view.LoopPill != pill || w.view.LoopButton != button {
-		return fmt.Errorf("after a reload the header shows %q and %q", w.view.LoopPill, w.view.LoopButton)
-	}
-	return nil
-}
-
 func (w *ppWorld) remove(project string) error {
 	if err := w.load("/" + project); err != nil {
 		return err
 	}
 	return w.do(ppAction{Target: "#pp-remove"})
-}
-
-func (w *ppWorld) confirmationNames(project string) error {
-	if !w.view.DialogOpen || !strings.Contains(w.view.Dialog, "Remove "+project+"?") {
-		return fmt.Errorf("no confirmation naming %s (open %v)", project, w.view.DialogOpen)
-	}
-	return nil
-}
-
-func (w *ppWorld) cancelRemoval() error {
-	if err := w.do(ppAction{Target: "#pp-remove-cancel"}); err != nil {
-		return err
-	}
-	if w.view.DialogOpen || slices.ContainsFunc(w.view.Requests, func(r string) bool { return strings.HasPrefix(r, "DELETE") }) {
-		return fmt.Errorf("cancel left the dialog open %v or sent %v", w.view.DialogOpen, w.view.Requests)
-	}
-	return nil
-}
-
-func (w *ppWorld) confirmRemoval() error { return w.do(ppAction{Target: "#pp-remove-confirm"}) }
-
-func (w *ppWorld) stillRegistered(project string) error {
-	if code, _, err := w.get("/" + project); err != nil || code != http.StatusOK {
-		return fmt.Errorf("GET /%s: %d %v", project, code, err)
-	}
-	return nil
-}
-
-func (w *ppWorld) notRegistered(project string) error {
-	code, _, err := w.get("/" + project)
-	if err == nil && code != http.StatusNotFound {
-		err = fmt.Errorf("GET /%s: %d, want 404 (requests %v)", project, code, w.view.Requests)
-	}
-	return err
 }
 
 func (w *ppWorld) listsTasks() error {
@@ -628,32 +486,6 @@ func (w *ppWorld) keysOpenNothing(a, b, c string) error {
 	return nil
 }
 
-func ppList(got []string, want string) error {
-	if strings.Join(got, ", ") != want {
-		return fmt.Errorf("got %v, want %s", got, want)
-	}
-	return nil
-}
-
-func (w *ppWorld) toggleOffers(list string) error    { return ppList(w.view.Kinds, list) }
-func (w *ppWorld) workflowTabsAre(list string) error { return ppList(w.view.WorkflowTabs, list) }
-
-func (w *ppWorld) workflowTabsInclude(name string) error {
-	if !slices.Contains(w.view.WorkflowTabs, name) {
-		return fmt.Errorf("workflow tabs %v lack %s", w.view.WorkflowTabs, name)
-	}
-	return nil
-}
-
-func (w *ppWorld) showsPath(path, sep string) error {
-	if !regexp.MustCompile(`^` + regexp.QuoteMeta(path+" "+sep) + ` [0-9a-f]{7,}$`).MatchString(w.view.FilePath) {
-		return fmt.Errorf("path line reads %q", w.view.FilePath)
-	}
-	return nil
-}
-
-func (w *ppWorld) viewSource() error { return w.do(ppAction{Target: "#pw-view-source"}) }
-
 func (w *ppWorld) numberedSource() error {
 	if len(w.view.SourceLines) == 0 {
 		return fmt.Errorf("the source viewer is empty")
@@ -664,21 +496,6 @@ func (w *ppWorld) numberedSource() error {
 		}
 	}
 	return nil
-}
-
-func (w *ppWorld) showsWorkflowSource() error {
-	if err := w.numberedSource(); err != nil {
-		return err
-	}
-	if w.view.SourceTitle != ".cloche/develop.cloche" || w.view.SourceLines[0].Text != "workflow develop {" {
-		return fmt.Errorf("viewer shows %q starting %q", w.view.SourceTitle, w.view.SourceLines[0].Text)
-	}
-	return nil
-}
-
-func (w *ppWorld) chooseKind(label string) error {
-	kind := map[string]string{"Container": "container", "Host": "host", "Modules": "module"}[label]
-	return w.do(ppAction{Target: `.pw-toggle [data-kind="` + kind + `"]`})
 }
 
 func (w *ppWorld) viewGraph(workflow string) error {
@@ -811,8 +628,6 @@ func (w *ppWorld) scriptPanel(name string) error {
 
 // ---- L2: real workflow data ----
 
-const ppOutsideSecret = "OUTSIDE-THE-PROJECT-7f3a"
-
 // ppDevelop is the develop workflow of the fixture project.
 const ppDevelop = `workflow develop {
   step implement {
@@ -887,105 +702,6 @@ func (w *ppWorld) commit(when time.Time, path, content string) error {
 	return err
 }
 
-func (w *ppWorld) lastCommit(path string) (string, error) {
-	return w.git(time.Now(), "log", "-1", "--format=%h", "--abbrev=7", "--", path)
-}
-
-var ppPromptDate = time.Now().Add(-48 * time.Hour)
-
-const ppNewPrompt = "# Implement the task\n\nThe committed wording.\n"
-
-func (w *ppWorld) promptCommitted(step, _ string) error {
-	return w.commit(ppPromptDate, ".cloche/prompts/"+step+".md", ppNewPrompt)
-}
-
-func (w *ppWorld) notMarked(mark string) error {
-	if strings.Contains(w.page, mark) {
-		return fmt.Errorf("the page is marked %q", mark)
-	}
-	return nil
-}
-
-func (w *ppWorld) graphMatchesFile(string) error {
-	wfs, err := dsl.ParseAll(ppDevelop)
-	if err != nil {
-		return err
-	}
-	wf := wfs["develop"]
-	var steps, wires []string
-	for name := range wf.Steps {
-		steps = append(steps, name)
-	}
-	for _, wire := range wf.Wiring {
-		if !wire.Implicit {
-			wires = append(wires, fmt.Sprintf("From %s, on %s, go to %s.", wire.From, wire.Result, wire.To))
-		}
-	}
-	var drawn []string
-	for name := range w.view.NodeClasses {
-		drawn = append(drawn, name)
-	}
-	got := slices.Clone(w.view.WireTexts)
-	for _, list := range [][]string{steps, wires, drawn, got} {
-		slices.Sort(list)
-	}
-	if !slices.Equal(steps, drawn) || !slices.Equal(wires, got) {
-		return fmt.Errorf("graph shows %v %v, the file has %v %v", drawn, got, steps, wires)
-	}
-	return nil
-}
-
-func (w *ppWorld) showsFileCommit() error {
-	rev, err := w.lastCommit(".cloche/develop.cloche")
-	if err == nil && w.view.FilePath != ".cloche/develop.cloche @ "+rev {
-		err = fmt.Errorf("path line reads %q, last commit %s", w.view.FilePath, rev)
-	}
-	return err
-}
-
-func (w *ppWorld) showsCommittedPrompt(step string) error {
-	if err := w.clickStep(step); err != nil {
-		return err
-	}
-	path := ".cloche/prompts/" + step + ".md"
-	rev, err := w.lastCommit(path)
-	if err != nil {
-		return err
-	}
-	date := ppPromptDate.Format("Jan 2")
-	if ppPromptDate.Year() != time.Now().Year() {
-		date = ppPromptDate.Format("Jan 2, 2006")
-	}
-	if want := path + " @ " + rev + "last edited " + date; w.view.Step.File != want {
-		return fmt.Errorf("panel file reads %q, want %q", w.view.Step.File, want)
-	}
-	var text strings.Builder
-	for _, l := range w.view.SourceLines {
-		text.WriteString(l.Text + "\n")
-	}
-	if text.String() != ppNewPrompt {
-		return fmt.Errorf("source reads %q", text.String())
-	}
-	return nil
-}
-
-func (w *ppWorld) opensTrends(label, project, workflow string) error {
-	href, ok := strings.CutPrefix(w.view.Step.Link, label+" ")
-	if !ok {
-		return fmt.Errorf("panel links %q", w.view.Step.Link)
-	}
-	code, page, err := w.get(href)
-	if err != nil || code != http.StatusOK {
-		return fmt.Errorf("GET %s: %d %v", href, code, err)
-	}
-	for _, v := range []string{project, workflow} {
-		if !regexp.MustCompile(`value="` + v + `"[^>]*aria-pressed="true"`).MatchString(page) {
-			return fmt.Errorf("Trends at %s does not have %q selected", href, v)
-		}
-	}
-	return nil
-}
-
 func (w *ppWorld) bareProject(name string) error {
 	if err := w.d.AddProject(systemtest.Project{Name: name}); err != nil {
 		return err
@@ -1024,35 +740,6 @@ func (w *ppWorld) saysPromptMissing() error {
 		if !strings.Contains(w.view.SourceProblem, want) {
 			return fmt.Errorf("the panel says %q, without %q", w.view.SourceProblem, want)
 		}
-	}
-	return nil
-}
-
-func (w *ppWorld) linkPromptOutside(step, project string) error {
-	outside := filepath.Join(w.d.Root, "outside.md")
-	if err := os.WriteFile(outside, []byte(ppOutsideSecret+"\n"), 0o644); err != nil {
-		return err
-	}
-	if err := w.removePrompt(step, project); err != nil {
-		return err
-	}
-	return os.Symlink(outside, filepath.Join(w.d.Dir(project), ".cloche", "prompts", step+".md"))
-}
-
-func (w *ppWorld) refusesFile() error {
-	if !strings.Contains(w.view.SourceProblem, "leads outside the project") || len(w.view.SourceLines) != 0 {
-		return fmt.Errorf("the panel says %q and shows %d lines", w.view.SourceProblem, len(w.view.SourceLines))
-	}
-	return nil
-}
-
-func (w *ppWorld) outsideNowhere() error {
-	if strings.Contains(w.page, ppOutsideSecret) {
-		return fmt.Errorf("the page contains the outside file")
-	}
-	code, body, err := w.get("/api/projects/" + w.project + "/workflows/develop/steps/implement/content")
-	if err != nil || strings.Contains(body, ppOutsideSecret) {
-		return fmt.Errorf("the step content API serves the outside file (%d %v)", code, err)
 	}
 	return nil
 }

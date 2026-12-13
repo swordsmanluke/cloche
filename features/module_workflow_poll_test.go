@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -71,12 +70,6 @@ func initModuleWorkflowPollScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mpoll second call has not received the first call's answer$`, mpollTheSecondCallHasNotReceivedTheFirstCallSAnswer)
 	ctx.Step(`^the mpoll answer to the second call arrives$`, mpollTheAnswerToTheSecondCallArrives)
 	ctx.Step(`^the mpoll run's logs show each call's output separately$`, mpollTheRunSLogsShowEachCallSOutputSeparately)
-	ctx.Step(`^an mpoll caller poll step named like the poll step inside "([^"]*)"$`, mpollACallerPollStepNamedLikeThePollStepInside)
-	ctx.Step(`^an mpoll container workflow that runs that step and then calls "([^"]*)"$`, mpollAContainerWorkflowThatRunsThatStepAndThenCalls)
-	ctx.Step(`^the mpoll answer to the caller's own step arrives$`, mpollTheAnswerToTheCallerSOwnStepArrives)
-	ctx.Step(`^the mpoll run's logs show the caller's step and the inner step separately$`, mpollTheRunSLogsShowTheCallerSStepAndTheInnerStepSeparately)
-	ctx.Step(`^an mpoll calling step with no timeout that reaches a 2h poll step through (a "::" module workflow|a bound module workflow|a module workflow that calls another one)$`, mpollACallingStepWithNoTimeoutThatReachesA2hPollStepThrough)
-	ctx.Step(`^the mpoll calling step's time limit is at least 2h$`, mpollTheCallingStepSTimeLimitIsAtLeast2h)
 }
 
 // fakeAskModule writes the fixture module "fakeask", standing in for a real
@@ -644,65 +637,6 @@ func mpollTheRunSLogsShowEachCallSOutputSeparately() error {
 		"develop:second:wait-for-answer", "checking mpoll-answer-second")
 }
 
-const mpollCallerLine = "the caller's own wait"
-
-func mpollACallerPollStepNamedLikeThePollStepInside(string) error {
-	mpoll.callerPoll = "wait-for-answer"
-	// The caller's step runs in its container. The fake agent holds it until
-	// its own answer arrives and keeps its log as cloche-agent does: flat,
-	// and under the call's tree.
-	mpoll.rt.holds = map[string]func(){mpoll.callerPoll: func() {
-		_ = mpollEventually("the caller's answer", func() error {
-			_, err := os.Stat(filepath.Join(mpoll.dir, "mpoll-caller-answer"))
-			return err
-		})
-	}}
-	mpoll.rt.actions[mpoll.callerPoll] = func(ws map[string]string) []string {
-		ws[".cloche/output/wait-for-answer.log"] = mpollCallerLine + "\n"
-		ws[".cloche/output/calls/develop/wait-for-answer.log"] = mpollCallerLine + "\n"
-		return nil
-	}
-	return nil
-}
-
-func mpollAContainerWorkflowThatRunsThatStepAndThenCalls(call string) error {
-	return mpoll.write(map[string]string{".cloche/develop.cloche": fmt.Sprintf(`workflow develop {
-  step %[1]s {
-    poll     = "true"
-    interval = "1s"
-    results  = [success, fail]
-  }
-  step consult {
-    workflow_name = %[2]q
-    timeout       = "5m"
-    results       = [success, fail]
-  }
-  %[1]s:success -> consult
-  %[1]s:fail    -> abort
-  consult:success -> done
-  consult:fail    -> abort
-}
-`, mpoll.callerPoll, call)})
-}
-
-func mpollTheAnswerToTheCallerSOwnStepArrives() error {
-	if err := mpollEventually("the caller's step", func() error {
-		if ran, _ := mpoll.ran(mpoll.callerPoll); !ran {
-			return fmt.Errorf("not started")
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	return mpoll.write(map[string]string{"mpoll-caller-answer": "success"})
-}
-
-func mpollTheRunSLogsShowTheCallerSStepAndTheInnerStepSeparately() error {
-	return mpoll.separateLogs(
-		"develop:wait-for-answer", mpollCallerLine,
-		"develop:consult:wait-for-answer", "checking mpoll-answer")
-}
-
 // slowAsk is a module like fakeask whose poll step declares a 2h timeout, and
 // "relay", a module whose export only calls it.
 func (w *mpollWorld) slowAsk() error {
@@ -733,50 +667,5 @@ func (w *mpollWorld) slowAsk() error {
   forward:fail    -> abort
 }
 `,
-	})
-}
-
-func mpollACallingStepWithNoTimeoutThatReachesA2hPollStepThrough(reference string) error {
-	if err := mpoll.slowAsk(); err != nil {
-		return err
-	}
-	call, project := "slowask::ask", "module slowask { }\n"
-	switch reference {
-	case "a bound module workflow":
-		call, project = "ask", "bind ask = slowask\n"
-	case "a module workflow that calls another one":
-		call, project = "relay::pass", "module slowask { }\nmodule relay { }\n"
-	}
-	mpoll.logs = &mpollLogTail{prev: log.Writer()}
-	log.SetOutput(mpoll.logs)
-	return mpoll.write(map[string]string{
-		".cloche/project.cloche": project,
-		".cloche/develop.cloche": fmt.Sprintf(`workflow develop {
-  step consult {
-    workflow_name = %q
-    results       = [success, fail]
-  }
-  consult:success -> done
-  consult:fail    -> abort
-}
-`, call),
-	})
-}
-
-func mpollTheCallingStepSTimeLimitIsAtLeast2h() error {
-	limit := regexp.MustCompile(`workflow_name step "develop:consult" has a derived time limit of (\S+)`)
-	return mpollEventually("the calling step's time limit", func() error {
-		m := limit.FindStringSubmatch(mpoll.logs.String())
-		if m == nil {
-			return fmt.Errorf("no limit logged")
-		}
-		d, err := time.ParseDuration(m[1])
-		if err != nil {
-			return err
-		}
-		if d < 2*time.Hour {
-			return fmt.Errorf("the limit is %s", d)
-		}
-		return nil
 	})
 }

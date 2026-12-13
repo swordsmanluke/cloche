@@ -3,16 +3,13 @@ package features_test
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/version"
 )
 
 // Live-daemon steps of status_engine_strip.feature (L2). Runs and captures go
@@ -132,39 +129,10 @@ func (w *stripWorld) passedAndFailedToday() error {
 	return nil
 }
 
-func (w *stripWorld) twoProjectsWithRuns() error {
-	w.addProject("cloche", true, 3, 2, 2, 1)
-	w.addProject("weave", true, 2, 1, 1, 0)
-	return nil
-}
-
 // quietDaemon: an idle project (loop stopped) that could run 5 runs at once, and nothing else.
 func (w *stripWorld) quietDaemon() error {
 	w.addProject("idle", false, 5, 0, 0, 0)
 	return nil
-}
-
-func (w *stripWorld) quietStrip() error {
-	for key, want := range map[string]string{
-		"warnings": "No engine warnings",
-		"loops":    "0 of 1 loops running",
-		"slots":    "0 of 5 slots busy",
-		"today":    "0 of 0 runs passed",
-	} {
-		if err := w.widgetLabelSays(key, want); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *stripWorld) noSampleValues() error {
-	for _, bad := range []string{"%!", "NaN", "118.8k", "v3.21.0", "<nil>"} {
-		if strings.Contains(w.page, bad) {
-			return fmt.Errorf("the page contains %q", bad)
-		}
-	}
-	return w.widgetLabelSays("version", "Daemon version "+version.Version())
 }
 
 func (w *stripWorld) widgetText(key string) (string, error) {
@@ -187,15 +155,6 @@ func (w *stripWorld) textReads(key, want string) error {
 	return nil
 }
 
-func (w *stripWorld) loopsAndSlotsRead(loops, slots string) error {
-	if err := w.textReads("loops", loops); err != nil {
-		return err
-	}
-	return w.textReads("slots", slots)
-}
-
-func (w *stripWorld) todayReads(want string) error { return w.textReads("today", want) }
-
 // countsAgreeWithList computes what `cloche list` shows (the stored runs and
 // the loops' state) and compares it with the strip.
 func (w *stripWorld) countsAgreeWithList(_ string) error {
@@ -213,58 +172,4 @@ func (w *stripWorld) countsAgreeWithList(_ string) error {
 		}
 	}
 	return w.textReads("today", fmt.Sprintf("%d/%d", passed, total))
-}
-
-func (w *stripWorld) pickProject(name string) error {
-	w.target = "/?project=" + url.QueryEscape(name)
-	return w.openStatus()
-}
-
-func (w *stripWorld) countsOnlyProject(name string) error {
-	var p *liveProject
-	passed, finished := 0, 0
-	for _, q := range w.live.projects {
-		if q.slug == name {
-			p = q
-			passed, finished = w.live.passed[name], w.live.passed[name]+w.live.failed[name]
-		}
-	}
-	if p == nil {
-		return fmt.Errorf("no project %q", name)
-	}
-	if err := w.textReads("loops", "1/1"); err != nil {
-		return err
-	}
-	if err := w.textReads("slots", fmt.Sprintf("%d/%d", len(p.busy), p.slots)); err != nil {
-		return err
-	}
-	return w.textReads("today", fmt.Sprintf("%d/%d", passed, finished))
-}
-
-func (w *stripWorld) pickGroupBy() error {
-	w.target = "/?project=weave&group=project"
-	return w.openStatus()
-}
-
-func (w *stripWorld) pageGroupedByOption() error {
-	// Narrowed to weave, the Running table has one group heading, for weave only.
-	if !strings.Contains(w.page, `<span class="mono"><a class="proj-link" href="/weave">weave</a></span>`) {
-		return fmt.Errorf("no group heading for weave")
-	}
-	if strings.Contains(w.page, `<span class="mono">cloche</span>`) {
-		return fmt.Errorf("the cloche group is shown although only weave is picked")
-	}
-	return nil
-}
-
-func (w *stripWorld) addressHasPickerValues() error {
-	// The pickers are a GET form: the browser puts each select's name and
-	// value in the address.
-	for _, want := range []string{`<form class="rd-pickers" method="get"`, `<select name="project">`, `<select name="group">`,
-		`<option value="weave" selected>`, `<option value="project" selected>`} {
-		if !strings.Contains(w.page, want) {
-			return fmt.Errorf("the pickers lack %s", want)
-		}
-	}
-	return nil
 }

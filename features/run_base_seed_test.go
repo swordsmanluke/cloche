@@ -386,32 +386,14 @@ func initRunBaseSeedingSteps(ctx *godog.ScenarioContext, w *runBaseWorld) {
 		}
 		return baseBranchGit(w.project, "branch", "-q", "-D", branch)
 	})
-	ctx.Step(`^a host workflow that deletes "([^"]*)" and then starts a container run$`, func(branch string) error {
-		return w.addHostWorkflow("git branch -q -D " + branch)
-	})
 	ctx.Step(`^the user runs a container workflow with "([^"]*)" to completion$`, func(args string) error {
 		return w.runSucceeds("build", args)
-	})
-	ctx.Step(`^the user runs a container workflow without --base to completion$`, func() error {
-		return w.runSucceeds("build", "")
-	})
-	ctx.Step(`^the user runs a host workflow that starts a container run with "([^"]*)" to completion$`, func(args string) error {
-		if err := w.addHostWorkflow(""); err != nil {
-			return err
-		}
-		return w.runSucceeds("orchestrate", args)
-	})
-	ctx.Step(`^the user runs that host workflow with "([^"]*)"$`, func(args string) error {
-		return w.run("orchestrate", args)
 	})
 	ctx.Step(`^the container saw the file from "([^"]*)"$`, func(branch string) error {
 		return w.containerSaw("", branch, true)
 	})
 	ctx.Step(`^the container saw the file from "([^"]*)" in repository "([^"]*)"$`, func(branch, repo string) error {
 		return w.containerSaw(repo, branch, true)
-	})
-	ctx.Step(`^the container did not see the file from "([^"]*)"$`, func(branch string) error {
-		return w.containerSaw("", branch, false)
 	})
 	ctx.Step(`^the parent of the run's result branch is the tip of "([^"]*)"$`, func(ref string) error {
 		return w.resultParentIs("", ref)
@@ -455,20 +437,4 @@ func initRunBaseSeedingSteps(ctx *godog.ScenarioContext, w *runBaseWorld) {
 	// one (CLOCHE-A328); an unselected project root keeps its HEAD.
 	ctx.Step(`^repository "([^"]*)", which "[^"]*" depends on, was seeded from the tip of "([^"]*)"$`, seededFrom)
 	ctx.Step(`^the project root was seeded from its current HEAD$`, func() error { return seededFrom("", "HEAD") })
-	ctx.Step(`^the run-base run fails with an error naming "([^"]*)"$`, func(branch string) error {
-		run, err := w.store.GetRun(context.Background(), w.runID)
-		if err != nil {
-			return err
-		}
-		if run.State != domain.RunStateFailed || !strings.Contains(run.ErrorMessage, fmt.Sprintf("%q", branch)) {
-			return fmt.Errorf("run %s: state %s, error %q", w.runID, run.State, run.ErrorMessage)
-		}
-		return nil
-	})
-	ctx.Step(`^the container workflow never ran$`, func() error {
-		if n := len(w.fake.starts); n != 0 {
-			return fmt.Errorf("%d containers started, want none", n)
-		}
-		return nil
-	})
 }

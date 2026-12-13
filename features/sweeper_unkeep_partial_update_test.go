@@ -76,15 +76,6 @@ func initSweeperUnkeepPartialUpdateScenarios(ctx *godog.ScenarioContext) {
 		unkeep = unkeepWorld{}
 		return c, nil
 	})
-	ctx.Step(`^an unkeep sweeper has a kept container whose run is running$`, func() error { return unkeep.seed("r1", "a1", nil) })
-	ctx.Step(`^the daemon marks the run failed with a new error after the sweeper has read it$`, func() error {
-		r, err := unkeep.get("a1", "r1")
-		if err != nil {
-			return err
-		}
-		r.State, r.ErrorMessage, r.CompletedAt = domain.RunStateFailed, "daemon: step crashed", time.Now()
-		return unkeep.store.UpdateRun(context.Background(), r)
-	})
 	ctx.Step(`^the unkeep sweeper releases the kept flag$`, func() error {
 		return unkeep.sweeper().Unkeep(context.Background(), unkeep.read)
 	})
@@ -95,16 +86,6 @@ func initSweeperUnkeepPartialUpdateScenarios(ctx *godog.ScenarioContext) {
 		}
 		if r.ContainerKept {
 			return fmt.Errorf("run still has its kept flag")
-		}
-		return nil
-	})
-	ctx.Step(`^the unkeep run is still failed with the daemon's error$`, func() error {
-		r, err := unkeep.get("a1", "r1")
-		if err != nil {
-			return err
-		}
-		if r.State != domain.RunStateFailed || r.ErrorMessage != "daemon: step crashed" {
-			return fmt.Errorf("run is %s with error %q, want failed with the daemon's error", r.State, r.ErrorMessage)
 		}
 		return nil
 	})
@@ -126,29 +107,4 @@ func initSweeperUnkeepPartialUpdateScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^an unkeep sweeper has kept containers for two attempts of one task$`, func() error {
-		// Run ids are only unique within an attempt, so both share an id.
-		for _, a := range []string{"a1", "a2"} {
-			if err := unkeep.seed("r1", a, func(r *domain.Run) { r.TaskID = "t1" }); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the unkeep sweeper releases the kept flag of the first attempt$`, func() error {
-		return unkeep.sweeper().Unkeep(context.Background(), unkeep.read[:1])
-	})
-	ctx.Step(`^the first attempt no longer has its kept flag$`, func() error { return unkeepKept("a1", false) })
-	ctx.Step(`^the second attempt still has its kept flag$`, func() error { return unkeepKept("a2", true) })
-}
-
-func unkeepKept(attempt string, want bool) error {
-	r, err := unkeep.get(attempt, "r1")
-	if err != nil {
-		return err
-	}
-	if r.ContainerKept != want {
-		return fmt.Errorf("attempt %s kept flag is %v, want %v", attempt, r.ContainerKept, want)
-	}
-	return nil
 }

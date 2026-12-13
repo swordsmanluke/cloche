@@ -39,39 +39,10 @@ func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^(\d+) runs are running and (\d+) run is queued, one of the running runs on a retry$`, w.sampleData)
-	ctx.Step(`^(\d+) runs are running and (\d+) run is queued$`, w.sampleData)
-	ctx.Step(`^(\d+) runs are running$`, func(n int) error { return w.sampleData(n, 1) })
 	// "the user opens the Status page" and "the user tabs through the Status page"
 	// are shared with status_engine_strip.feature; its binding calls w.open here
 	// when this world is set up (see stripWorld.openStatusPage).
 	activeRunningTable = w
-	ctx.Step(`^the heading reads "([^"]*)"$`, w.headingReads)
-	ctx.Step(`^each running row shows the task title, "([^"]*)", workflow, current step, time in step and tokens$`, w.rowsShowDetails)
-	ctx.Step(`^each running row has a Cancel button$`, w.rowsHaveCancel)
-	ctx.Step(`^a running run on its first attempt$`, func() error { return w.runOnAttempt(1) })
-	ctx.Step(`^a running run on attempt (\d+)$`, func(n int) error { return w.runOnAttempt(n) })
-	ctx.Step(`^its attempt pill reads "([^"]*)"$`, w.attemptPillReads)
-	ctx.Step(`^a run that has waited (\d+) minutes for a slot$`, w.queuedWaited)
-	ctx.Step(`^below the Running table a row shows the pill "([^"]*)"$`, w.queuedPill)
-	ctx.Step(`^the row reads "([^"]*)"$`, w.queuedRowReads)
-	ctx.Step(`^the row has a Cancel button$`, w.queuedRowHasCancel)
-	ctx.Step(`^a running run for task "([^"]*)"$`, w.runForTask)
-	ctx.Step(`^the user presses Cancel on that run$`, w.pressCancel)
-	ctx.Step(`^a confirmation names "([^"]*)"$`, w.confirmationNames)
-	ctx.Step(`^confirming cancels that run and no other$`, w.confirmCancelsOnlyThat)
-	ctx.Step(`^dismissing the confirmation leaves the run running$`, w.dismissLeavesRun)
-	ctx.Step(`^a queued run for task "([^"]*)"$`, w.queuedForTask)
-	ctx.Step(`^the user cancels it and confirms$`, w.cancelQueued)
-	ctx.Step(`^the Status page no longer lists it as queued$`, w.noLongerQueued)
-	ctx.Step(`^no runs are running and none are queued$`, func() error {
-		return w.setup()
-	})
-	ctx.Step(`^an empty state with a next action is shown instead of the table$`, w.emptyState)
-	ctx.Step(`^the user views the Status page at widths from 375px to 1440px$`, w.open)
-	ctx.Step(`^the page itself never scrolls horizontally$`, w.noPageScroll)
-	ctx.Step(`^the Running table scrolls inside its panel when it is too wide$`, w.tableScrollsInPanel)
-	ctx.Step(`^the attempt pills and Cancel buttons each take focus with a visible focus indicator$`, w.focusable)
 }
 
 // statusWorld is one scenario's daemon state: real runs in a real store, a
@@ -256,24 +227,6 @@ func (w *statusWorld) addQueued(taskID string, minutes int) error {
 	return nil
 }
 
-func (w *statusWorld) sampleData(running, queued int) error {
-	for i := 0; i < running; i++ {
-		attempts := 1
-		if i == 1 {
-			attempts = 2 // one run is on a retry
-		}
-		if err := w.addRun(fmt.Sprintf("task-%d", i+1), 6, i%5+1, attempts); err != nil {
-			return err
-		}
-	}
-	for i := 0; i < queued; i++ {
-		if err := w.addQueued(fmt.Sprintf("queued-%d", i+1), 3); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 var (
 	statusHeadingRe = regexp.MustCompile(`<h2 id="running-title"[^>]*>(.*?)</h2>`)
 	statusTagRe     = regexp.MustCompile(`<[^>]*>`)
@@ -299,135 +252,6 @@ func (w *statusWorld) rows() []string {
 	return out
 }
 
-func (w *statusWorld) headingReads(want string) error {
-	if got := w.heading(); got != want {
-		return fmt.Errorf("heading is %q, want %q", got, want)
-	}
-	return nil
-}
-
-func (w *statusWorld) rowsShowDetails(idProject string) error {
-	rows := w.rows()
-	if len(rows) == 0 {
-		return fmt.Errorf("no running rows")
-	}
-	for _, r := range rows {
-		text := statusText(r)
-		for _, re := range []string{`class="status-title"[^>]*>[^<]+`, `class="mono status-sub">[^<]+ · <a class="proj-link" href="/[^"]+">[^<]+</a>`, `<span>[a-z-]+</span>`, `<span class="mono">[a-z-]+</span>`, `<span class="mono">\d+[smh]`, `<span class="num">[\d.]+k?</span>`} {
-			if !regexp.MustCompile(re).MatchString(r) {
-				return fmt.Errorf("row lacks %s: %s", re, text)
-			}
-		}
-	}
-	return nil
-}
-
-func (w *statusWorld) rowsHaveCancel() error {
-	for _, r := range w.rows() {
-		if !strings.Contains(r, `<button type="button" class="btn" data-cancel-target=`) {
-			return fmt.Errorf("a running row has no Cancel button")
-		}
-	}
-	return nil
-}
-
-func (w *statusWorld) runOnAttempt(n int) error {
-	return w.addRun("t-att", 6, 2, n)
-}
-
-func (w *statusWorld) attemptPillReads(label string) error {
-	if !strings.Contains(w.rd.page, `tabindex="0">`+label+`</span>`) {
-		return fmt.Errorf("no attempt pill %q", label)
-	}
-	return nil
-}
-
-func (w *statusWorld) queuedWaited(minutes int) error {
-	return w.addQueued("id", minutes)
-}
-
-func (w *statusWorld) queuedRow() (string, error) {
-	m := statusQueuedRe.FindStringSubmatch(w.rd.page)
-	if m == nil {
-		return "", fmt.Errorf("no queued row")
-	}
-	if strings.Index(w.rd.page, "status-queued") < strings.LastIndex(w.rd.page, `class="row status-row"`) {
-		return "", fmt.Errorf("queued row is above the Running table rows")
-	}
-	return m[1], nil
-}
-
-func (w *statusWorld) queuedPill(pill string) error {
-	r, err := w.queuedRow()
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(r, `>`+pill+`</span>`) {
-		return fmt.Errorf("queued row has no pill %q", pill)
-	}
-	return nil
-}
-
-func (w *statusWorld) queuedRowReads(want string) error {
-	r, err := w.queuedRow()
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(statusText(r), want) {
-		return fmt.Errorf("queued row %q does not read %q", statusText(r), want)
-	}
-	return nil
-}
-
-func (w *statusWorld) queuedRowHasCancel() error {
-	r, err := w.queuedRow()
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(r, `class="btn" data-cancel-target=`) {
-		return fmt.Errorf("queued row has no Cancel button")
-	}
-	return nil
-}
-
-func (w *statusWorld) runForTask(id string) error {
-	if err := w.addRun(id, 6, 2, 1); err != nil {
-		return err
-	}
-	return w.addRun("other-task", 6, 2, 1)
-}
-
-func (w *statusWorld) pressCancel() error { return w.open() }
-
-func (w *statusWorld) confirmationNames(id string) error {
-	if !strings.Contains(w.rd.page, `data-cancel-target="`+id+`"`) {
-		return fmt.Errorf("no Cancel button targets %q", id)
-	}
-	js, err := os.ReadFile("../internal/adapters/web/static/status.js")
-	if err != nil {
-		return err
-	}
-	if !regexp.MustCompile(`window\.confirm\([^)]*target`).Match(js) {
-		return fmt.Errorf("status.js confirmation does not name the target")
-	}
-	return nil
-}
-
-func (w *statusWorld) confirmCancelsOnlyThat() error {
-	// What the page script posts once the user confirms.
-	url := `/api/runs/run-weaver-pd2/stop`
-	if strings.Count(w.rd.page, `data-stop-url="`+url+`"`) != 1 {
-		return fmt.Errorf("Cancel for weaver-pd2 does not stop its own run exactly once")
-	}
-	if err := w.post(url); err != nil {
-		return err
-	}
-	if len(w.stopped) != 1 || w.stopped[0] != "weaver-pd2" {
-		return fmt.Errorf("stopped %v, want only weaver-pd2", w.stopped)
-	}
-	return nil
-}
-
 // post sends what status.js sends when a Cancel is confirmed.
 func (w *statusWorld) post(path string) error {
 	resp, err := http.Post(w.rd.server.URL+path, "application/json", nil)
@@ -439,47 +263,6 @@ func (w *statusWorld) post(path string) error {
 		return fmt.Errorf("POST %s: %s", path, resp.Status)
 	}
 	return nil
-}
-
-func (w *statusWorld) cancelQueued() error {
-	if err := w.open(); err != nil {
-		return err
-	}
-	m := regexp.MustCompile(`data-stop-url="([^"]*)" aria-label="Cancel queued run user-hecd"`).FindStringSubmatch(w.rd.page)
-	if m == nil {
-		return fmt.Errorf("no Cancel button for the queued run")
-	}
-	if err := w.post(m[1]); err != nil {
-		return err
-	}
-	return w.rd.open("/")
-}
-
-func (w *statusWorld) noLongerQueued() error {
-	if strings.Contains(w.rd.page, "user-hecd") || strings.Contains(w.rd.page, "status-queued") {
-		return fmt.Errorf("the queued run is still listed")
-	}
-	if len(w.released) != 1 || w.released[0] != "user-hecd" {
-		return fmt.Errorf("released %v, want only user-hecd", w.released)
-	}
-	return nil
-}
-
-func (w *statusWorld) dismissLeavesRun() error {
-	js, err := os.ReadFile("../internal/adapters/web/static/status.js")
-	if err != nil {
-		return err
-	}
-	src := string(js)
-	c, f := strings.Index(src, "!window.confirm("), strings.Index(src, "fetch(")
-	if c < 0 || f < 0 || c > f || !strings.Contains(src[c:f], "return;") {
-		return fmt.Errorf("status.js does not return before posting when the confirmation is dismissed")
-	}
-	return nil
-}
-
-func (w *statusWorld) queuedForTask(id string) error {
-	return w.addQueued(id, 3)
 }
 
 func (w *statusWorld) emptyState() error {
@@ -504,16 +287,6 @@ func (w *statusWorld) noPageScroll() error {
 		return err
 	}
 	return w.rd.wantDeclared(".rd-header", "flex-wrap", "wrap")
-}
-
-func (w *statusWorld) tableScrollsInPanel() error {
-	if !regexp.MustCompile(`class="panel status-running">\s*<div class="row status-row status-head"`).MatchString(w.rd.page) {
-		return fmt.Errorf("table rows are not inside the panel")
-	}
-	if err := w.rd.wantDeclared(".rd .row", "min-width", "var(--row-min, 640px)"); err != nil {
-		return err
-	}
-	return w.rd.wantDeclared(".rd .status-row", "--row-min", "960px")
 }
 
 func (w *statusWorld) focusable() error {

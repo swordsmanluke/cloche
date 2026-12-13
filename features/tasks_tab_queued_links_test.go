@@ -49,20 +49,6 @@ func initTasksTabQueuedLinksScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^tqlink: the Queued row id "([^"]*)" links to "([^"]*)"$`, func(id, href string) error {
 		return wantRowLink(w().tasksPage, "status-queued", id, href)
 	})
-	ctx.Step(`^tqlink: no Queued row link goes to "([^"]*)"$`, func(href string) error {
-		rows := panelRows(w().tasksPage, "status-queued")
-		if len(rows) == 0 {
-			return fmt.Errorf("no Queued rows on the page")
-		}
-		for _, r := range rows {
-			for _, a := range rowAnchors(r) {
-				if a.href == href {
-					return fmt.Errorf("a Queued row links to %s", href)
-				}
-			}
-		}
-		return nil
-	})
 	ctx.Step(`^tqlink: the Running row titled "([^"]*)" links to "([^"]*)"$`, func(t, href string) error {
 		return wantRowLink(w().tasksPage, "status-row", t, href)
 	})

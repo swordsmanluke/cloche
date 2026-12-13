@@ -45,22 +45,9 @@ func initProjectTaskSectionsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^project "([a-z]+)" has a failed task, a running task and a finished task$`, w.oneOfEach)
 	ctx.Step(`^the user opens "([^"]*)"$`, w.open)
 	ctx.Step(`^the Needs attention, Running and Recent sections list only alpha's tasks$`, w.onlyAlpha)
-	ctx.Step(`^the System project has a task needing attention$`, w.systemAttention)
-	ctx.Step(`^no System rows are shown$`, w.noSystemRows)
-	ctx.Step(`^project "alpha" has a running task "([^"]*)"$`, w.runningTask)
-	ctx.Step(`^the row for "([^"]*)" links to "([^"]*)"$`, w.rowLinks)
-	ctx.Step(`^project "alpha" has a task that failed 3 times$`, w.failedThrice)
-	ctx.Step(`^the Needs attention section shows a "Failed 3 times" row with its actions$`, w.failedThriceRow)
 	ctx.Step(`^project "alpha" has (\d+) running tasks and (\d+) queued task$`, w.runningAndQueued)
 	ctx.Step(`^the Running section lists the 2 running tasks and the queued task$`, w.runningListed)
 	ctx.Step(`^the Tasks tab label shows a live count of (\d+)$`, w.tabCount)
-	ctx.Step(`^project "alpha" has 1 task needing attention and 5 finished tasks$`, w.oneAttentionFiveFinished)
-	ctx.Step(`^project "alpha" has no tasks needing attention$`, func() error { return nil })
-	ctx.Step(`^there is no Needs attention section$`, w.noAttentionSection)
-	ctx.Step(`^project "alpha" has finished tasks, some failed$`, w.finishedSomeFailed)
-	ctx.Step(`^the Recent section lists them with outcome, attempts and duration$`, w.recentListed)
-	ctx.Step(`^projects "alpha" and "beta" have tasks in every section$`, w.everySection)
-	ctx.Step(`^it shows the same sections and rows for all projects, including System, as before$`, w.statusShowsAll)
 }
 
 type taskSectionsWorld struct {
@@ -151,17 +138,7 @@ func (w *taskSectionsWorld) oneOfEach(slug string) error {
 	return w.addFinished(slug, domain.RunStateSucceeded, slug+"-finished")
 }
 
-func (w *taskSectionsWorld) systemAttention() error {
-	w.items[""] = []attention.Item{{Kind: attention.KindBudget, Reason: "daily usage cap exceeded", Since: time.Now().Add(-2 * time.Hour)}}
-	return nil
-}
-
 func (w *taskSectionsWorld) runningTask(id string) error { w.addRunning("alpha", id); return nil }
-
-func (w *taskSectionsWorld) failedThrice() error {
-	w.addAttention("alpha", "alpha-fail", "3 consecutive failed attempts, task still open in tracker")
-	return nil
-}
 
 func (w *taskSectionsWorld) runningAndQueued(running, _ int) error {
 	for i := 1; i <= running; i++ {
@@ -169,33 +146,6 @@ func (w *taskSectionsWorld) runningAndQueued(running, _ int) error {
 	}
 	w.addQueued("alpha", "alpha-queued")
 	return nil
-}
-
-func (w *taskSectionsWorld) oneAttentionFiveFinished() error {
-	w.addAttention("alpha", "alpha-fail", "2 consecutive failed attempts")
-	for i := 0; i < 5; i++ {
-		if err := w.addFinished("alpha", domain.RunStateSucceeded, fmt.Sprintf("alpha-done-%d", i)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *taskSectionsWorld) finishedSomeFailed() error {
-	if err := w.addFinished("alpha", domain.RunStateFailed, "alpha-bad"); err != nil {
-		return err
-	}
-	return w.addFinished("alpha", domain.RunStateSucceeded, "alpha-good")
-}
-
-func (w *taskSectionsWorld) everySection() error {
-	for _, slug := range []string{"alpha", "beta"} {
-		if err := w.oneOfEach(slug); err != nil {
-			return err
-		}
-	}
-	w.addQueued("alpha", "alpha-queued")
-	return w.systemAttention()
 }
 
 func (w *taskSectionsWorld) start() error {
@@ -312,41 +262,6 @@ func (w *taskSectionsWorld) onlyAlpha() error {
 	return nil
 }
 
-func (w *taskSectionsWorld) noSystemRows() error {
-	attn, _, _, err := w.sections()
-	if err != nil && !strings.Contains(err.Error(), "Needs attention") {
-		return err
-	}
-	for _, s := range []string{attn, w.page} {
-		if strings.Contains(s, "Daily usage cap exceeded") || strings.Contains(s, `>System</span>`) {
-			return fmt.Errorf("%s shows a System row", w.path)
-		}
-	}
-	return nil
-}
-
-func (w *taskSectionsWorld) rowLinks(id, href string) error {
-	for _, m := range regexp.MustCompile(`<a [^>]*href="([^"]*)"[^>]*>`).FindAllStringSubmatch(w.page, -1) {
-		if m[1] == href && strings.Contains(w.page, ">"+id+"<") {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s has no link to %s for %s", w.path, href, id)
-}
-
-func (w *taskSectionsWorld) failedThriceRow() error {
-	attn, _, _, err := w.sections()
-	if err != nil {
-		return err
-	}
-	for _, want := range []string{`>Failed 3 times<`, `data-do="Run once"`, `data-do="Release claim"`, `Compare attempts`} {
-		if !strings.Contains(attn, want) {
-			return fmt.Errorf("Needs attention row lacks %q:\n%s", want, attn)
-		}
-	}
-	return nil
-}
-
 func (w *taskSectionsWorld) runningListed() error {
 	run, err := w.section(sectionRunRe, "Running")
 	if err != nil {
@@ -371,58 +286,6 @@ func (w *taskSectionsWorld) tabCount(want int) error {
 	}
 	if got, _ := strconv.Atoi(m[1]); got != want {
 		return fmt.Errorf("Tasks tab count is %d, want %d", got, want)
-	}
-	return nil
-}
-
-func (w *taskSectionsWorld) noAttentionSection() error {
-	if sectionAttnRe.MatchString(w.page) {
-		return fmt.Errorf("%s has a Needs attention section with nothing needing attention", w.path)
-	}
-	return nil
-}
-
-func (w *taskSectionsWorld) recentListed() error {
-	runs, err := w.recentRuns("alpha")
-	if err != nil {
-		return err
-	}
-	failed := 0
-	for _, r := range runs {
-		if r["outcome"] == nil || r["attempts"] == nil || r["durationSec"] == nil {
-			return fmt.Errorf("Recent row lacks outcome, attempts or duration: %v", r)
-		}
-		if r["outcome"] == "failed" {
-			failed++
-		}
-	}
-	if failed != 1 || len(runs) < 2 {
-		return fmt.Errorf("Recent lists %d runs, %d failed; want the failed and passed ones", len(runs), failed)
-	}
-	return nil
-}
-
-func (w *taskSectionsWorld) statusShowsAll() error {
-	attn, run, _, err := w.sections()
-	if err != nil {
-		return err
-	}
-	for _, want := range []string{"alpha-failed", "beta-failed"} {
-		if !strings.Contains(attn, want) {
-			return fmt.Errorf("Status Needs attention lacks %s", want)
-		}
-	}
-	for _, want := range []string{"alpha-running", "beta-running", "alpha-queued"} {
-		if !strings.Contains(run, want) {
-			return fmt.Errorf("Status Running lacks %s", want)
-		}
-	}
-	// Status keeps its project links and its slot heading.
-	if !strings.Contains(run, `<a class="proj-link" href="/beta">beta</a>`) || !strings.Contains(run, "2 of 5 slots") {
-		return fmt.Errorf("Status Running changed:\n%s", run)
-	}
-	if strings.Contains(w.page, "data-recent-project") {
-		return fmt.Errorf("Status Recent is scoped to a project")
 	}
 	return nil
 }

@@ -18,7 +18,6 @@ import (
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/module/sagatest"
 )
 
 // Step definitions for features/saga_ask_workflows.feature (bead
@@ -511,10 +510,6 @@ func (w *sagaflow) wantAnswers(want string) error {
 	return nil
 }
 
-const sagaflowEveryAnswer = `[
- {"id":"Q1","prompt":"Which store?","selected":["Postgres"],"other":"","text":"fine","author":"human"},
- {"id":"Q2","prompt":"Ship when?","selected":["Now"],"other":"","text":"fine","author":"human"}]`
-
 func (w *sagaflow) answersFileName() error {
 	ids := strings.Fields(w.out("question_ids"))
 	if len(ids) == 0 {
@@ -600,90 +595,6 @@ func (w *sagaflow) register(ctx *godog.ScenarioContext) {
  {"id":"Q2","prompt":"Ship when?","selected":[],"other":"after the freeze","text":"","author":"human"}]`)
 	})
 
-	ctx.Step(`^a sagaflow question answered by the judge and also by a person$`, func() error {
-		if err := w.seed(); err != nil {
-			return err
-		}
-		// The judge answers last; Saga records it as "agent".
-		if err := w.answer("Q1", "human", map[string]any{"text": "the person's"}); err != nil {
-			return err
-		}
-		return w.answer("Q1", "agent", map[string]any{"text": "the judge's"})
-	})
-	ctx.Step(`^the sagaflow "read\-answer" workflow is called for that question$`, func() error {
-		return w.call("read-answer", "Q1")
-	})
-	ctx.Step(`^the sagaflow entry holds the person's answer and the author Saga recorded for it$`, func() error {
-		if err := w.succeeds("answers_path"); err != nil {
-			return err
-		}
-		return w.wantAnswers(`[{"id":"Q1","prompt":"Which store?","selected":[],"other":"","text":"the person's","author":"human"}]`)
-	})
-
-	ctx.Step(`^the sagaflow call succeeds with "question_ids" while the questions are still open$`, func() error {
-		if err := w.succeeds("question_ids"); err != nil {
-			return err
-		}
-		w.posted = strings.Fields(w.out("question_ids"))
-		return w.allOpen(2)
-	})
-	ctx.Step(`^the sagaflow "await\-answer" workflow reports both ids in "questions_open"$`, func() error {
-		if err := w.call("await-answer", w.posted...); err != nil {
-			return err
-		}
-		if err := w.succeeds("questions_open"); err != nil {
-			return err
-		}
-		if got := strings.Fields(w.out("questions_open")); strings.Join(got, ",") != strings.Join(w.posted, ",") || len(got) != 2 {
-			return fmt.Errorf("questions_open = %v, want %v", got, w.posted)
-		}
-		return nil
-	})
-	ctx.Step(`^a person answers every sagaflow question$`, w.answerEvery)
-	ctx.Step(`^the sagaflow "await\-answer" workflow reports no open questions$`, func() error {
-		if err := w.call("await-answer", w.posted...); err != nil {
-			return err
-		}
-		if err := w.succeeds(); err != nil {
-			return err
-		}
-		if got := w.out("questions_open"); got != "" {
-			return fmt.Errorf("questions_open = %q", got)
-		}
-		return nil
-	})
-	ctx.Step(`^the sagaflow "read\-answer" workflow writes the same JSON answers file as "ask" to "answers_path"$`, func() error {
-		if err := w.call("read-answer", w.posted...); err != nil {
-			return err
-		}
-		if err := w.succeeds("answers_path"); err != nil {
-			return err
-		}
-		if err := w.answersFileName(); err != nil {
-			return err
-		}
-		return w.wantAnswers(sagaflowEveryAnswer)
-	})
-
-	ctx.Step(`^two sagaflow questions of which only one is answered$`, func() error {
-		if err := w.seed(); err != nil {
-			return err
-		}
-		return w.answer("Q1", "human", map[string]any{"text": "yes"})
-	})
-	ctx.Step(`^the sagaflow "read\-answer" workflow is called for both$`, func() error {
-		return w.call("read-answer", "Q1", "Q2")
-	})
-	ctx.Step(`^the sagaflow call fails and sets no "answers_path"$`, func() error {
-		if err := w.fails(); err != nil {
-			return err
-		}
-		if got := w.out("answers_path"); got != "" {
-			return fmt.Errorf("answers_path = %q", got)
-		}
-		return nil
-	})
-
 	ctx.Step(`^the sagaflow Saga stub is set so that (.+)$`, func(problem string) error {
 		switch problem {
 		case "posting fails":
@@ -705,91 +616,6 @@ func (w *sagaflow) register(ctx *godog.ScenarioContext) {
 		return w.allOpen(want)
 	})
 
-	ctx.Step(`^a sagaflow questions_file that is (.+)$`, func(location string) error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		outside := filepath.Join(w.dir, "outside.json")
-		if err := os.WriteFile(outside, []byte(sagaflowQuestions), 0o644); err != nil {
-			return err
-		}
-		switch location {
-		case "a symlink to a file elsewhere on the host":
-			prep = "ln -s '" + outside + "' \"$dir/questions.json\"\ncloche set questions_file \"$dir/questions.json\"\n"
-		case "outside the run's temp directory":
-			prep = "cloche set questions_file '" + outside + "'\n"
-		case "in a subdirectory of the run's temp directory":
-			prep = "mkdir \"$dir/sub\"\ncp '" + outside + "' \"$dir/sub/questions.json\"\ncloche set questions_file \"$dir/sub/questions.json\"\n"
-		default:
-			return fmt.Errorf("unknown location %q", location)
-		}
-		return nil
-	})
-	ctx.Step(`^nothing was posted to the sagaflow Saga stub$`, func() error {
-		log, err := os.ReadFile(filepath.Join(w.stub, "log"))
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("saga was called: %s", log)
-	})
-
-	ctx.Step(`^a sagaflow symlink to a host file planted at the answers file path$`, func() error {
-		w.hostFile = filepath.Join(w.dir, "host-file")
-		prep += "ln -s '" + w.hostFile + "' \"$dir/answers-Q1.json\"\n"
-		return os.WriteFile(w.hostFile, []byte("untouched"), 0o644)
-	})
-	ctx.Step(`^a sagaflow step calls "ask" and a person answers$`, func() error {
-		if err := w.start("ask", prep); err != nil {
-			return err
-		}
-		if err := w.waiting(); err != nil {
-			return err
-		}
-		return w.answerEvery()
-	})
-	ctx.Step(`^the sagaflow host file is unchanged$`, func() error {
-		if err := w.succeeds("answers_path"); err != nil {
-			return err
-		}
-		b, err := os.ReadFile(w.hostFile)
-		if err != nil || string(b) != "untouched" {
-			return fmt.Errorf("host file = %q (%v)", b, err)
-		}
-		return nil
-	})
-	ctx.Step(`^the sagaflow answers path is a regular file holding the answers$`, func() error {
-		info, err := os.Lstat(filepath.Join(w.dir, w.out("answers_path")))
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("answers path is %s", info.Mode())
-		}
-		return w.wantAnswers(sagaflowEveryAnswer)
-	})
-
-	ctx.Step(`^the sagaflow conformance suite runs the saga module against the stub$`, func() error {
-		out, err := exec.Command("go", "test", "../internal/module/", "-run", "^TestSagaModulePassesQAConformance$", "-count=1", "-v").CombinedOutput()
-		w.suite = string(out)
-		if err != nil {
-			return fmt.Errorf("conformance: %v\n%s", err, out)
-		}
-		return nil
-	})
-	ctx.Step(`^every sagaflow conformance check passes, including a blocking "ask" answered while it waits$`, func() error {
-		for _, c := range sagatest.Checks() {
-			if !strings.Contains(w.suite, "--- PASS: TestSagaModulePassesQAConformance/"+c.Name+" ") {
-				return fmt.Errorf("check %s did not pass:\n%s", c.Name, w.suite)
-			}
-		}
-		if !strings.Contains(w.suite, "/blocking-ask ") {
-			return fmt.Errorf("the suite has no blocking ask check:\n%s", w.suite)
-		}
-		return nil
-	})
 }
 
 // answerWhileWaiting answers every question once the run waits for it. A run
@@ -821,14 +647,6 @@ func (w *sagaflow) askedAndTimedOut() error {
 }
 
 func (w *sagaflow) registerL2(ctx *godog.ScenarioContext) {
-	ctx.Step(`^a sagaflow question file that lists no questions$`, func() error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		w.bad = `printf %s '{"title":"T","questions":[],"backend":{"feature":"cloche/sagaflow"}}' > "$dir/questions.json"` +
-			"\ncloche set questions_file \"$dir/questions.json\"\n"
-		return nil
-	})
 	ctx.Step(`^the sagaflow judge is (left at its default|switched off with SAGA_JUDGE|failing|timing out|hitting its token limit)$`, func(judge string) error {
 		if err := w.setup(); err != nil {
 			return err
@@ -881,85 +699,7 @@ func (w *sagaflow) registerL2(ctx *godog.ScenarioContext) {
 		return w.succeeds("question_ids")
 	})
 
-	ctx.Step(`^a sagaflow task whose first attempt asked a question file and timed out$`, w.askedAndTimedOut)
-	ctx.Step(`^a later sagaflow attempt of that task asks the identical file and a person answers$`, func() error {
-		if err := w.start("ask", askPrep()); err != nil {
-			return err
-		}
-		return w.answerWhileWaiting("ask")
-	})
-	ctx.Step(`^the sagaflow call returns the same "question_ids" as the first attempt$`, func() error {
-		if err := w.succeeds("question_ids", "answers_path"); err != nil {
-			return err
-		}
-		if got := w.out("question_ids"); got != w.first {
-			return fmt.Errorf("question_ids = %q, want %q", got, w.first)
-		}
-		return w.wantAnswers(sagaflowEveryAnswer)
-	})
-	ctx.Step(`^the sagaflow later attempt posted nothing$`, func() error {
-		ids, err := w.postedIDs()
-		if err != nil {
-			return err
-		}
-		if len(ids) != 2 {
-			return fmt.Errorf("saga holds %v, want only the first attempt's two", ids)
-		}
-		return nil
-	})
-
 	// The first ask is answered and its run held open, so it can ask again.
-	ctx.Step(`^a sagaflow task that has already asked a question file$`, func() error {
-		w.task, w.twice = "sagaflow-task", true
-		if err := w.start("ask", askPrep()); err != nil {
-			return err
-		}
-		if err := w.answerWhileWaiting("ask"); err != nil {
-			return err
-		}
-		return sagaflowEventually(func() error {
-			if w.first = w.out("question_ids"); w.first == "" || w.out("answers_path") == "" {
-				return fmt.Errorf("the first ask has not returned")
-			}
-			return nil
-		})
-	})
-	ctx.Step(`^(the same sagaflow attempt asks the identical file again|a later sagaflow attempt asks a reworded file)$`, func(repeat string) error {
-		if strings.HasPrefix(repeat, "the same") {
-			return os.WriteFile(filepath.Join(w.dir, "go"), nil, 0o644)
-		}
-		if err := os.WriteFile(filepath.Join(w.dir, "stop"), nil, 0o644); err != nil {
-			return err
-		}
-		if err := w.succeeds(); err != nil {
-			return err
-		}
-		w.twice = false
-		return w.start("ask", strings.Replace(askPrep(), "Ship when?", "When do we ship?", 1))
-	})
-	ctx.Step(`^the sagaflow call returns new "question_ids"$`, func() error {
-		if err := sagaflowEventually(func() error {
-			ids, err := w.postedIDs()
-			if err == nil && len(ids) != 4 {
-				err = fmt.Errorf("saga holds %v, want four questions", ids)
-			}
-			return err
-		}); err != nil {
-			return err
-		}
-		for _, id := range []string{"Q3", "Q4"} {
-			if err := w.answer(id, "human", map[string]any{"text": "again"}); err != nil {
-				return err
-			}
-		}
-		if err := w.succeeds("question_ids"); err != nil {
-			return err
-		}
-		if got := strings.Join(strings.Fields(w.out("question_ids")), " "); got != "Q3 Q4" {
-			return fmt.Errorf("question_ids = %q (first %q)", got, w.first)
-		}
-		return nil
-	})
 }
 
 func init() { registerScenarios(initSagaAskWorkflowScenarios) }

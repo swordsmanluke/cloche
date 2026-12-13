@@ -48,11 +48,9 @@ func initLockdownSymlinkScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^Docker and the agent image are available$`, lockdownDockerAvailable)
 	ctx.Step(`^a locked project with a regular file, a dangling symlink in a nested data folder and a symlink pointing outside the workspace$`, lockdownRealProject)
 	ctx.Step(`^a locked container is started on the project$`, lockdownStartRealContainer)
-	ctx.Step(`^the container command exits with status (\d+)$`, lockdownContainerExit)
 	ctx.Step(`^the regular file and the dangling symlink are owned by root$`, lockdownRealRootOwned)
 	ctx.Step(`^the agent user cannot write to the regular file$`, lockdownAgentCannotWrite)
 	ctx.Step(`^the agent user cannot replace the dangling symlink$`, lockdownAgentCannotReplaceLink)
-	ctx.Step(`^the outward symlink's target keeps its original owner and mode$`, lockdownOutwardTargetUntouched)
 }
 
 // L1 world: a temp project standing in for /workspace. find and chmod are
@@ -396,13 +394,6 @@ func lockdownStartRealContainer() error {
 	return nil
 }
 
-func lockdownContainerExit(want int) error {
-	if w := realLockdownW; w.code != want {
-		return fmt.Errorf("container exited %d, want %d (97 = lock-down failed); logs:\n%s", w.code, want, w.logs)
-	}
-	return nil
-}
-
 func (w *realLockdownWorld) expect(key, want string) error {
 	if got := w.probe[key]; got != want {
 		return fmt.Errorf("%s = %q, want %q; logs:\n%s", key, got, want, w.logs)
@@ -429,10 +420,6 @@ func lockdownAgentCannotReplaceLink() error {
 		return err
 	}
 	return realLockdownW.expect("link_remove", "denied")
-}
-
-func lockdownOutwardTargetUntouched() error {
-	return realLockdownW.expect("outward_target", realLockdownW.baseline)
 }
 
 // commitForSeed commits the project, symlinks included: a container's

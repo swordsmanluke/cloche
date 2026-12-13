@@ -51,15 +51,6 @@ func initSystemPageRetainedHostScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the page does not scroll sideways, only the retained containers table does$`, w.onlyTableScrolls)
 	ctx.Step(`^the operator chooses "([^"]*)" under retained containers$`, w.chooses)
 	ctx.Step(`^all (\d+) retained containers are listed, largest first$`, w.allListed)
-	ctx.Step(`^these containers are retained:$`, w.theseRetained)
-	ctx.Step(`^the operator asks to delete retained container "([^"]*)"$`, w.askDelete)
-	ctx.Step(`^the delete confirmation names "([^"]*)"$`, w.confirmationNames)
-	ctx.Step(`^the operator dismisses the confirmation$`, w.dismiss)
-	ctx.Step(`^the retained containers are "([^"]*)"$`, w.retainedAre)
-	ctx.Step(`^the operator accepts the confirmation$`, w.accept)
-	ctx.Step(`^after a reload the retained containers are "([^"]*)"$`, w.afterReload)
-	ctx.Step(`^there is a delete-all action for each of "([^"]*)"$`, w.deleteAllFor)
-	ctx.Step(`^the operator asks to delete all retained containers for "([^"]*)"$`, w.askDeleteAll)
 	ctx.Step(`^the host has (\d+) of (\d+) GB of disk used and a disk alert threshold of (\d+) percent$`, w.hostDisk)
 	ctx.Step(`^the disk holds (\d+) GB of Docker images, (\d+) GB of retained containers, (\d+\.\d+) GB of run logs and a (\d+\.\d+) GB cloche\.db$`, w.diskHolds)
 	ctx.Step(`^the host is at (\d+) percent CPU, (\d+\.\d+) of (\d+) GB memory and load averages (\d+\.\d+), (\d+\.\d+) and (\d+\.\d+)$`, w.hostLoad)
@@ -69,31 +60,16 @@ func initSystemPageRetainedHostScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the Host panel breaks disk down as "([^"]*)"$`, w.breakdown)
 	ctx.Step(`^the Host panel shows CPU "([^"]*)", Memory "([^"]*)" and Load average "([^"]*)"$`, w.hostShows)
 	ctx.Step(`^the "([^"]*)" link opens the Host section of Trends$`, w.historyLink)
-	ctx.Step(`^the Host panel disk reads "([^"]*)" with no warning$`, w.diskReadsNoWarning)
-	ctx.Step(`^the disk meter's text alternative does not say it is above the alert threshold$`, w.meterNotAbove)
 	ctx.Step(`^no containers are retained$`, w.noneRetained)
 	ctx.Step(`^the retained containers section says none are retained and offers a next action$`, w.emptyState)
 	ctx.Step(`^there is no delete-all action$`, w.noDeleteAll)
 	ctx.Step(`^the host figures cannot be read$`, w.hostUnreadable)
 	ctx.Step(`^the Host panel reports the problem and offers a next action$`, w.hostError)
 	ctx.Step(`^the Projects and retained containers sections are still shown$`, w.otherSections)
-	ctx.Step(`^the daemon has runs in two projects with these containers:$`, w.daemonRuns)
-	ctx.Step(`^their "([^"]*)" values are "([^"]*)"$`, w.columnValues)
-	ctx.Step(`^the daemon has kept containers "([^"]*)" and "([^"]*)" for "([^"]*)" and "([^"]*)" for "([^"]*)"$`, w.daemonKeptFor)
-	ctx.Step(`^"([^"]*)" also has a parked run with container "([^"]*)"$`, w.parkedRun)
 	ctx.Step(`^the operator deletes retained container "([^"]*)"$`, w.deleteContainer)
-	ctx.Step(`^only container "([^"]*)" has been removed from Docker$`, w.removedFromDocker)
-	ctx.Step(`^the operator deletes all retained containers for "([^"]*)"$`, w.deleteProject)
-	ctx.Step(`^containers "([^"]*)" have been removed from Docker$`, w.removedFromDocker)
-	ctx.Step(`^containers "([^"]*)" still exist$`, w.stillExist)
-	ctx.Step(`^the daemon has a kept container "([^"]*)" that Docker refuses to remove$`, w.refusesRemoval)
-	ctx.Step(`^an error about "([^"]*)" offers a next action$`, w.deleteErrorAbout)
 	ctx.Step(`^the daemon has a kept container "([^"]*)" that was removed outside Cloche$`, w.removedOutside)
 	ctx.Step(`^no delete error is shown$`, w.noDeleteError)
 	ctx.Step(`^after a reload no containers are listed as retained$`, w.afterReloadNone)
-	ctx.Step(`^the daemon has kept containers "([^"]*)" and "([^"]*)", and Docker cannot report the size of "([^"]*)"$`, w.unsizable)
-	ctx.Step(`^the page loads with its Projects and Host sections$`, w.projectsAndHost)
-	ctx.Step(`^the retained containers "([^"]*)" are both listed$`, w.retainedAre)
 }
 
 // systemDriver loads the served System page in jsdom with its real script,
@@ -236,32 +212,6 @@ func (w *retainedWorld) sampleRetained(count, totalGB int) error {
 		return fmt.Errorf("sample is %d containers, %d bytes", len(samples), total)
 	}
 	return w.seed(samples...)
-}
-
-var endStates = map[string]domain.RunState{
-	"failed": domain.RunStateFailed, "cancelled": domain.RunStateCancelled, "parked": domain.RunStateParked,
-	"succeeded, keep-container": domain.RunStateSucceeded, "succeeded, not kept": domain.RunStateSucceeded,
-}
-
-func parseGB(s string) (int64, error) {
-	var gb int64
-	_, err := fmt.Sscanf(s, "%d GB", &gb)
-	return gb * gib, err
-}
-
-func (w *retainedWorld) theseRetained(table *godog.Table) error {
-	for _, row := range table.Rows[1:] {
-		cell := func(i int) string { return row.Cells[i].Value }
-		size, err := parseGB(cell(5))
-		if err != nil {
-			return err
-		}
-		if err := w.seed(systemtest.Sample{Container: cell(0), Project: cell(1), Task: cell(2), Run: cell(3),
-			State: endStates[cell(4)], SizeBytes: size}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (w *retainedWorld) noneRetained() error { w.list = nil; return nil }
@@ -414,19 +364,6 @@ func (w *retainedWorld) ask(selector string) error {
 	return w.drive(selector, "dismiss")
 }
 
-func (w *retainedWorld) askDelete(id string) error { return w.ask(`[data-delete="` + id + `"]`) }
-
-func (w *retainedWorld) askDeleteAll(project string) error {
-	return w.ask(`[data-delete-all="` + project + `"]`)
-}
-
-func (w *retainedWorld) confirmationNames(name string) error {
-	if len(w.click.Confirms) != 1 || !regexp.MustCompile(` `+regexp.QuoteMeta(name)+`\?`).MatchString(w.click.Confirms[0]) {
-		return fmt.Errorf("confirmations %q do not name %q", w.click.Confirms, name)
-	}
-	return nil
-}
-
 func (w *retainedWorld) dismiss() error {
 	if len(w.click.Requests) != 0 {
 		return fmt.Errorf("a dismissed confirmation sent %v", w.click.Requests)
@@ -442,30 +379,6 @@ func (w *retainedWorld) accept() error {
 		return fmt.Errorf("accepting sent %v, want one DELETE", w.click.Requests)
 	}
 	return nil
-}
-
-func (w *retainedWorld) retainedAre(want string) error {
-	return sameIDs(w.listed(false), strings.Split(want, ", "))
-}
-
-func (w *retainedWorld) afterReload(want string) error {
-	if err := w.open(); err != nil {
-		return err
-	}
-	return w.retainedAre(want)
-}
-
-func (w *retainedWorld) deleteAllFor(want string) error {
-	if w.server == nil {
-		if err := w.open(); err != nil {
-			return err
-		}
-	}
-	var got []string
-	for _, m := range regexp.MustCompile(`data-delete-all="([^"]+)"`).FindAllStringSubmatch(w.page, -1) {
-		got = append(got, m[1])
-	}
-	return sameIDs(got, strings.Split(want, ", "))
 }
 
 func (w *retainedWorld) noDeleteAll() error {
@@ -528,23 +441,8 @@ func (w *retainedWorld) diskReadsWithWarning(reading, warning string) error {
 	return w.hostContains(">"+reading+"</span>", `<span class="pill p-warn">`+warning+"</span>")
 }
 
-func (w *retainedWorld) diskReadsNoWarning(reading string) error {
-	if strings.Contains(w.page, "p-warn\">above") {
-		return fmt.Errorf("disk carries a warning")
-	}
-	return w.hostContains(">" + reading + "</span>")
-}
-
 func (w *retainedWorld) meterAlt(alt string) error {
 	return w.hostContains(`role="img" aria-label="` + alt + `"`)
-}
-
-func (w *retainedWorld) meterNotAbove() error {
-	m := regexp.MustCompile(`class="host-meter[^"]*" role="img" aria-label="([^"]+)"`).FindStringSubmatch(w.page)
-	if m == nil || strings.Contains(m[1], "above the alert threshold") {
-		return fmt.Errorf("disk meter text alternative: %v", m)
-	}
-	return nil
 }
 
 func (w *retainedWorld) breakdown(want string) error {
@@ -597,53 +495,6 @@ func (w *retainedWorld) run(container, project string, state domain.RunState, ke
 		State: state, Kept: kept, Ended: time.Now().Add(-time.Hour)})
 }
 
-func (w *retainedWorld) daemonRuns(table *godog.Table) error {
-	for _, row := range table.Rows[1:] {
-		cell := func(i int) string { return row.Cells[i].Value }
-		state, ok := endStates[cell(2)]
-		if !ok {
-			return fmt.Errorf("unknown run end %q", cell(2))
-		}
-		size, err := parseGB(cell(3))
-		if err != nil {
-			return err
-		}
-		// A parked run is flagged kept too, the worst case for leaving it out.
-		if err := w.run(cell(0), cell(1), state, cell(2) != "succeeded, not kept", size); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *retainedWorld) columnValues(column, want string) error {
-	if column != "Kept because" {
-		return fmt.Errorf("unknown column %q", column)
-	}
-	var got []string
-	for _, m := range regexp.MustCompile(`class="mono">[^<]*</span>\s*<span role="cell">([^<]*)</span>`).FindAllStringSubmatch(w.page, -1) {
-		got = append(got, m[1])
-	}
-	return sameIDs(got, strings.Split(want, ", "))
-}
-
-func (w *retainedWorld) daemonKeptFor(a, b, project, c, other string) error {
-	for i, id := range []string{a, b, c} {
-		in := project
-		if id == c {
-			in = other
-		}
-		if err := w.run(id, in, domain.RunStateFailed, true, int64(3-i)*gib); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *retainedWorld) parkedRun(project, container string) error {
-	return w.run(container, project, domain.RunStateParked, true, 9*gib)
-}
-
 // delete sends the request the page's delete buttons send.
 func (w *retainedWorld) delete(path string) error {
 	if w.server == nil {
@@ -666,41 +517,6 @@ func (w *retainedWorld) delete(path string) error {
 
 func (w *retainedWorld) deleteContainer(id string) error {
 	return w.delete("/system/containers/" + id)
-}
-
-func (w *retainedWorld) deleteProject(project string) error {
-	return w.delete("/system/projects/" + project + "/containers")
-}
-
-func (w *retainedWorld) removedFromDocker(want string) error {
-	return sameIDs(w.docker.Removed(), strings.Split(want, ", "))
-}
-
-func (w *retainedWorld) stillExist(want string) error {
-	for _, id := range strings.Split(want, ", ") {
-		if !w.docker.Exists(id) {
-			return fmt.Errorf("container %s is gone", id)
-		}
-	}
-	return nil
-}
-
-func (w *retainedWorld) refusesRemoval(id string) error {
-	w.docker.RemoveErr[id] = errors.New("removing container: device or resource busy")
-	return w.run(id, "cloche", domain.RunStateFailed, true, gib)
-}
-
-func (w *retainedWorld) deleteErrorAbout(id string) error {
-	var body struct{ Error string }
-	if err := json.Unmarshal([]byte(w.reply), &body); err != nil {
-		return fmt.Errorf("reply %q: %w", w.reply, err)
-	}
-	for _, part := range []string{"Could not delete container " + id, "cloche doctor", "try again"} {
-		if !strings.Contains(body.Error, part) {
-			return fmt.Errorf("error %q lacks %q", body.Error, part)
-		}
-	}
-	return nil
 }
 
 func (w *retainedWorld) removedOutside(id string) error {
@@ -730,22 +546,4 @@ func (w *retainedWorld) afterReloadNone() error {
 		return errors.New("the run is still flagged as keeping its container")
 	}
 	return w.emptyState()
-}
-
-func (w *retainedWorld) unsizable(a, b, unsized string) error {
-	w.docker.SizeErr[unsized] = errors.New("inspecting container size: timeout")
-	for _, id := range []string{a, b} {
-		if err := w.run(id, "cloche", domain.RunStateFailed, true, gib); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *retainedWorld) projectsAndHost() error {
-	if !strings.Contains(w.page, `id="sys-projects-h"`) {
-		return errors.New("no Projects section")
-	}
-	_, err := w.section("host")
-	return err
 }

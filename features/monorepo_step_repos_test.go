@@ -272,11 +272,6 @@ func (w *stepReposWorld) declaresRepos(_, list string) error {
 	return w.writeWorkflows()
 }
 
-func (w *stepReposWorld) declaresNoRepos(_ string) error {
-	w.checkRepos = nil
-	return w.writeWorkflows()
-}
-
 // stepDispatched dispatches the step as the parsed host workflow has it.
 func (w *stepReposWorld) stepDispatched(name string) error {
 	exec, err := w.executor()
@@ -319,14 +314,6 @@ func (w *stepReposWorld) treeHoldsTwo(a, b string) error {
 		return err
 	}
 	return holds(c, a, b)
-}
-
-func (w *stepReposWorld) treeHoldsThree(a, b, d string) error {
-	c, err := w.onlyContainer()
-	if err != nil {
-		return err
-	}
-	return holds(c, a, b, d)
 }
 
 func (w *stepReposWorld) envRepos(want string) error {
@@ -543,8 +530,6 @@ func initMonorepoStepReposScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the "([^"]*)" step's tree does not hold "([^"]*)"$`, w.treeLacks)
 	ctx.Step(`^the "([^"]*)" step's tree holds the whole repository$`, w.treeWhole)
 	ctx.Step(`^the "([^"]*)" step has no CLOCHE_SUBSET_PATHS$`, w.noSubsetPaths)
-	ctx.Step(`^the "([^"]*)" step declares no repos$`, w.declaresNoRepos)
-	ctx.Step(`^the check container's tree holds exactly the paths of "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.treeHoldsThree)
 	ctx.Step(`^the user validates the step-repos project$`, w.validate)
 	ctx.Step(`^step-repos validation succeeds$`, w.validationSucceeds)
 	ctx.Step(`^a step-repos project with a host workflow step with repos "([^"]*)"$`, w.hostStepWithRepos)

@@ -76,12 +76,6 @@ func (w *mifWorld) tracker(name, iface string) error {
 	return w.write(".cloche/main.cloche", mrefScriptWorkflow("main", "", "echo ran >> mif-main"))
 }
 
-func (w *mifWorld) bindingWorkflow(bind, calls string) error {
-	steps := gbSplit(calls)
-	w.kind = "host"
-	return w.write(".cloche/dev.cloche", mrefCallingWorkflow("host", "dev", "bind "+bind, steps, steps))
-}
-
 // runLoop runs one pass of an in-process daemon's orchestration loop, until the
 // task's attempt finishes or, when no task is listed, for a short while.
 func (w *mifWorld) runLoop() error {
@@ -188,23 +182,7 @@ func initModuleInterfacesScenarios(ctx *godog.ScenarioContext) {
 
 	// ── L1 ──
 	ctx.Step(`^an mif module "([^"]*)" declaring interface "([^"]*)" and exporting "([^"]*)"$`, w.declare)
-	ctx.Step(`^an mif workflow that binds "([^"]*)" and calls "([^"]*)"$`, w.bindingWorkflow)
 	ctx.Step(`^the mif user runs "([^"]*)"$`, w.cloche)
-	ctx.Step(`^the mif run succeeds with "([^"]*)" served by module "([^"]*)"$`, func(exports, mod string) error {
-		if w.failed {
-			return fmt.Errorf("run failed:\n%s\n%s", w.output(), w.ran.daemonLog)
-		}
-		out, err := w.callerOutput()
-		if err != nil {
-			return err
-		}
-		for _, e := range gbSplit(exports) {
-			if marker := "mref-ran=" + mod + "/" + e; !strings.Contains(out, marker) {
-				return fmt.Errorf("the run log lacks %q:\n%s", marker, out)
-			}
-		}
-		return nil
-	})
 	ctx.Step(`^an mif module "([^"]*)" declaring interface "([^"]*)" with the task phases and one ready task$`, w.tracker)
 	ctx.Step(`^an mif vendored tracker "([^"]*)" with no interface line and one ready task$`, func(name string) error {
 		if err := w.tracker(name, "tasks"); err != nil {
@@ -235,9 +213,6 @@ func initModuleInterfacesScenarios(ctx *godog.ScenarioContext) {
 			return fmt.Errorf("the daemon log lacks %q:\n%s", want, w.loop.log)
 		}
 		return nil
-	})
-	ctx.Step(`^an mif module "([^"]*)" with no interface line and exporting "([^"]*)"$`, func(name, exports string) error {
-		return w.install(name, exports, "", "")
 	})
 	ctx.Step(`^the mif command fails with an error mentioning "([^"]*)"$`, func(mentions string) error {
 		return w.failsWith(strings.Split(mentions, ", ")...)
@@ -312,9 +287,6 @@ func initModuleInterfacesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^an mif qa provider "([^"]*)" that requires a different env in "ask"$`, func(name string) error {
 		return w.provider(name, mifAsk+" env: MIF_OTHER_CHANNEL", "read-answer")
 	})
-	ctx.Step(`^an mif qa provider "([^"]*)" whose "ask" writes only the out "([^"]*)"$`, func(name, key string) error {
-		return w.provider(name, "out: "+key)
-	})
 	ctx.Step(`^the mif command succeeds with a warning mentioning "([^"]*)"$`, func(mentions string) error {
 		if err := w.succeeds(); err != nil {
 			return err
@@ -350,22 +322,6 @@ func initModuleInterfacesScenarios(ctx *godog.ScenarioContext) {
 			return err
 		}
 		if found := w.findings(name); len(found) > 0 {
-			return fmt.Errorf("unexpected findings: %q", found)
-		}
-		return nil
-	})
-	ctx.Step(`^the mif file "([^"]*)" binds "([^"]*)"$`, func(file, bind string) error {
-		if file == module.ProjectFile {
-			return w.appendProject("bind " + bind)
-		}
-		// validate rejects a file without workflows.
-		return w.write(".cloche/"+file, "bind "+bind+"\n"+mrefScriptWorkflow("in-"+strings.TrimSuffix(file, ".cloche"), "", "true"))
-	})
-	ctx.Step(`^the mif command succeeds with no warning that "([^"]*)" lacks anything$`, func(name string) error {
-		if err := w.succeeds(); err != nil {
-			return err
-		}
-		if found := w.findings(fmt.Sprintf("module %q: differs", name)); len(found) > 0 {
 			return fmt.Errorf("unexpected findings: %q", found)
 		}
 		return nil

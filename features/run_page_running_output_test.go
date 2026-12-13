@@ -233,32 +233,4 @@ func initRunPageRunningOutputScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the user has opened the run page of the running attempt$`, o.open)
-	ctx.Step(`^the user reloads the run page$`, o.open)
-	ctx.Step(`^the step prints "([^"]*)"$`, func(line string) error {
-		o.stream(o.run, "test", line)
-		return nil
-	})
-	ctx.Step(`^a running attempt whose step "([^"]*)" is in progress and has printed nothing$`, func(step string) error {
-		return o.inProgress(step, "")
-	})
-	ctx.Step(`^the step detail Output says there is no output yet$`, func() error { return o.outputShows("No output yet") })
-	ctx.Step(`^a finished attempt whose step "([^"]*)" failed with output "([^"]*)"$`, o.finished)
-	ctx.Step(`^the user opens the run page of the finished attempt$`, o.open)
-	ctx.Step(`^the maintainer reads docs/web\-dashboard\.md$`, func() error {
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		if err != nil {
-			return err
-		}
-		o.detail = string(b)
-		return nil
-	})
-	ctx.Step(`^it says that a running attempt shows completed steps' output in full and the step in progress as far as it has got$`, func() error {
-		doc := strings.Join(strings.Fields(o.detail), " ")
-		const want = "A running attempt shows completed steps' output in full and the step in progress as far as it has got"
-		if !strings.Contains(doc, want) {
-			return fmt.Errorf("docs/web-dashboard.md does not say %q", want)
-		}
-		return nil
-	})
 }

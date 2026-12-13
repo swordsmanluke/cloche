@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -65,36 +64,16 @@ func initTaskLogsLinkScenarios(ctx *godog.ScenarioContext) {
 
 	ctx.Step(`^project "([^"]*)" has task "([^"]*)" titled "([^"]*)" running as attempt "([^"]*)"$`, w.runningAs)
 	ctx.Step(`^project "([^"]*)" has task "([^"]*)" titled "([^"]*)" needing attention after attempt "([^"]*)"$`, w.needingAttention)
-	ctx.Step(`^project "([^"]*)" has task "([^"]*)" titled "([^"]*)" finished as attempt "([^"]*)"$`, w.finishedAs)
 	ctx.Step(`^project "([^"]*)" has a running, a needs-attention and a recent task, each with an attempt$`, w.oneOfEach)
-	ctx.Step(`^project "([^"]*)" has task "([^"]*)" titled "([^"]*)" with attempts "([^"]*)" then "([^"]*)"$`, w.twoAttempts)
 	ctx.Step(`^project "([^"]*)" has task "([^"]*)" titled "([^"]*)" with no attempt$`, w.noAttempt)
 	ctx.Step(`^the user opens the Status page for the Logs link check$`, w.openStatus)
 	ctx.Step(`^the user opens the "([^"]*)" Tasks tab for the Logs link check$`, w.openTasksTab)
 	ctx.Step(`^the user opens the Task page "([^"]*)"$`, w.openTaskPage)
-	ctx.Step(`^the user opens the Status page and the Task page "([^"]*)" for the Logs link check$`, func(p string) error {
-		if err := w.openStatus(); err != nil {
-			return err
-		}
-		return w.openTaskPage(p)
-	})
-	ctx.Step(`^the user reads docs/web-dashboard\.md for the Logs link$`, func() error {
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		w.docs = string(b)
-		return err
-	})
 	ctx.Step(`^the Running row "([^"]*)" has a Logs link to "([^"]*)"$`, func(t, href string) error {
 		return w.wantOne("Running", w.runningLinks(w.statusPage, t), t, href)
 	})
 	ctx.Step(`^the Needs attention row "([^"]*)" has a Logs link to "([^"]*)"$`, func(t, href string) error {
 		return w.wantOne("Needs attention", w.attentionLinks(w.statusPage, t), t, href)
-	})
-	ctx.Step(`^the Recent row "([^"]*)" has a Logs link to "([^"]*)"$`, func(t, href string) error {
-		got, err := w.recentLinks(t)
-		if err != nil {
-			return err
-		}
-		return w.wantOne("Recent", got, t, href)
 	})
 	ctx.Step(`^the Needs attention, Running and Recent rows each have a Logs link to their task's latest attempt$`, w.tabRowsLinked)
 	ctx.Step(`^the Task page header has a Logs link to "([^"]*)"$`, func(href string) error {
@@ -103,7 +82,6 @@ func initTaskLogsLinkScenarios(ctx *godog.ScenarioContext) {
 		}
 		return fmt.Errorf("no Task page was opened")
 	})
-	ctx.Step(`^every Logs link for "([^"]*)" points at "([^"]*)" and none at "([^"]*)"$`, w.latestOnly)
 	ctx.Step(`^the page has no Logs link$`, func() error {
 		for path, p := range w.taskPages {
 			if n := len(allLogsLinks(p)); n != 0 {
@@ -112,7 +90,6 @@ func initTaskLogsLinkScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^it says task rows and the Task page header have a Logs link to the latest attempt's Run page$`, w.docsSay)
 }
 
 // ---- Given ----
@@ -410,21 +387,4 @@ func (w *logsLinkWorld) latestOnly(title, latest, earlier string) error {
 		}
 	}
 	return nil
-}
-
-func (w *logsLinkWorld) docsSay() error {
-	for _, line := range strings.Split(w.docs, "\n") {
-		if !strings.Contains(line, "**Logs**") {
-			continue
-		}
-		l := strings.ToLower(line)
-		ok := true
-		for _, want := range []string{"task row", "task page header", "latest attempt", "run page"} {
-			ok = ok && strings.Contains(l, want)
-		}
-		if ok {
-			return nil
-		}
-	}
-	return fmt.Errorf("docs/web-dashboard.md has no passage saying task rows and the Task page header have a Logs link to the latest attempt's Run page")
 }

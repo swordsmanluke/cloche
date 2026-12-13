@@ -407,31 +407,10 @@ func initTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		}
 		return w.store.SaveTask(context.Background(), &domain.Task{ID: baseBranchTaskID, Title: title})
 	})
-	ctx.Step(`^a base-branch task whose record holds the base branch "([^"]*)"$`, func(branch string) error {
-		if err := w.start(); err != nil {
-			return err
-		}
-		return w.store.SaveTask(context.Background(), &domain.Task{ID: baseBranchTaskID, BaseBranch: branch})
-	})
 	ctx.Step(`^the user runs cloche status for the base-branch task$`, w.status)
 	ctx.Step(`^the task status prints the line "([^"]*)"$`, w.printsLine)
 	ctx.Step(`^the task status still shows the title "([^"]*)"$`, func(title string) error {
 		return w.printsLine("Title:   " + title)
-	})
-	ctx.Step(`^a base-branch project with the local branch "([^"]*)"$`, func(b string) error {
-		return w.newProject([]string{b})
-	})
-	ctx.Step(`^a base-branch project with the local branches "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return w.newProject([]string{a, b})
-	})
-	ctx.Step(`^a base-branch project with the local branches "([^"]*)" and "([^"]*)" and no "([^"]*)" branch$`, func(a, b, absent string) error {
-		if err := w.newProject([]string{a, b}); err != nil {
-			return err
-		}
-		if baseBranchGit(w.project, "rev-parse", "--verify", "--quiet", "refs/heads/"+absent) == nil {
-			return fmt.Errorf("branch %s exists", absent)
-		}
-		return nil
 	})
 	ctx.Step(`^a base-branch project where "([^"]*)" exists only as "([^"]*)"$`, func(_, remote string) error {
 		if err := w.newProject(nil); err != nil {
@@ -449,10 +428,6 @@ func initTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		w.labels = []string{label}
 		return nil
 	})
-	ctx.Step(`^a tracker task labelled "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		w.labels = []string{a, b}
-		return nil
-	})
 	ctx.Step(`^a tracker task labelled "([^"]*)" selecting repositories "([^"]*)" and "([^"]*)"$`, func(label, a, b string) error {
 		w.labels, w.repos = []string{label}, []string{a, b}
 		return nil
@@ -461,34 +436,9 @@ func initTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		w.labels, w.repos = []string{label}, []string{repo}
 		return nil
 	})
-	ctx.Step(`^a tracker task labelled "([^"]*)" that has been dispatched once$`, func(label string) error {
-		w.labels = []string{label}
-		return w.dispatch()
-	})
-	ctx.Step(`^the task\'s base label is changed to "([^"]*)"$`, func(label string) error {
-		w.labels = []string{label}
-		return nil
-	})
-	ctx.Step(`^the task\'s base label is removed$`, func() error {
-		w.labels = nil
-		return nil
-	})
 	ctx.Step(`^the task loop dispatches the labelled task$`, w.dispatch)
-	ctx.Step(`^the daemon is restarted over the same task database$`, w.restart)
-	ctx.Step(`^the user starts another run for the labelled task with cloche run$`, func() error {
-		if _, err := w.cloche("run", "main", "--issue", baseBranchTaskID); err != nil {
-			return err
-		}
-		return w.waitForRunToEnd(2)
-	})
 	ctx.Step(`^a run is started for the labelled task$`, w.runStarted)
 	ctx.Step(`^cloche status for the task prints the base line "([^"]*)"$`, w.statusPrints)
-	ctx.Step(`^the dispatch fails with an error naming "([^"]*)" and the project directory$`, func(branch string) error {
-		return w.dispatchFailed(branch, "project directory "+w.project)
-	})
-	ctx.Step(`^the dispatch fails with an error mentioning "([^"]*)"$`, func(offender string) error {
-		return w.dispatchFailed(offender)
-	})
 	ctx.Step(`^the dispatch fails with an error naming "([^"]*)" and repository "([^"]*)"$`, func(branch, repo string) error {
 		return w.dispatchFailed(branch, fmt.Sprintf("repository %q", repo))
 	})

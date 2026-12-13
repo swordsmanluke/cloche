@@ -49,12 +49,6 @@ type startView struct {
 	} `json:"phases"`
 }
 
-func (c *startTimingsCtx) givenRun(starts ...domain.StartTimings) error {
-	c.runID = "main-st01-develop"
-	c.starts = starts
-	return nil
-}
-
 // sampleStart is a recorded start with every phase of its kind.
 func sampleStart(locked bool) domain.StartTimings {
 	ms := time.Millisecond
@@ -165,35 +159,6 @@ func (c *startTimingsCtx) durations() error {
 	return nil
 }
 
-func (c *startTimingsCtx) noEgress() error {
-	for _, n := range c.names(0) {
-		if n == "egress" {
-			return fmt.Errorf("normal start has an egress phase")
-		}
-	}
-	return nil
-}
-
-func (c *startTimingsCtx) egressPosition() error {
-	n := c.names(0)
-	for i, name := range n {
-		if name == "egress" {
-			if i == 0 || n[i-1] != "freshness" || i+1 >= len(n) || n[i+1] != "create" {
-				return fmt.Errorf("egress misplaced in %v", n)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("no egress phase in %v", n)
-}
-
-func (c *startTimingsCtx) noSection() error {
-	if len(c.section) != 0 || strings.Contains(c.body, "container_starts") {
-		return fmt.Errorf("unexpected start-up section: %s", c.body)
-	}
-	return nil
-}
-
 func (c *startTimingsCtx) succeeds() error {
 	if c.status != http.StatusOK {
 		return fmt.Errorf("status %d", c.status)
@@ -214,29 +179,7 @@ func initContainerStartTimingsScenarios(ctx *godog.ScenarioContext) {
 		c.restoreEnv()
 		return ctx, nil
 	})
-	ctx.Step(`^a finished run whose container started normally$`, func() error {
-		return c.givenRun(sampleStart(false))
-	})
 	ctx.Step(`^the user views the run's metrics$`, c.viewMetrics)
-	ctx.Step(`^a \"container start\-up\" section lists one start$`, func() error { return c.lists(1) })
-	ctx.Step(`^the start is labelled as a normal start$`, func() error { return c.label("normal") })
-	ctx.Step(`^the phases appear in order: snapshot, freshness, create, copy, overrides/auth, start, running check, AgentReady$`, func() error {
-		return c.order("snapshot, freshness, create, copy, overrides/auth, start, running check, AgentReady")
-	})
-	ctx.Step(`^every phase shows a duration$`, c.durations)
-	ctx.Step(`^the start\-up section has no \"egress\" phase$`, c.noEgress)
-	ctx.Step(`^a finished run whose container started in locked mode$`, func() error {
-		return c.givenRun(sampleStart(true))
-	})
-	ctx.Step(`^the start is labelled as a locked start$`, func() error { return c.label("locked") })
-	ctx.Step(`^the \"egress\" phase appears after \"freshness\" and before \"create\"$`, c.egressPosition)
-	ctx.Step(`^a finished run that started two containers$`, func() error {
-		return c.givenRun(sampleStart(false), sampleStart(true))
-	})
-	ctx.Step(`^the \"container start\-up\" section lists two separate starts$`, func() error { return c.lists(2) })
-	ctx.Step(`^a finished run recorded before start\-up timings existed$`, func() error { return c.givenRun() })
-	ctx.Step(`^no \"container start\-up\" section is shown$`, c.noSection)
-	ctx.Step(`^the metrics view succeeds without error$`, c.succeeds)
 	ctx.Step(`^the run finishes and the user later views its metrics$`, c.viewMetrics)
 	ctx.Step(`^the start completes$`, c.completeStart)
 	ctx.Step(`^a run whose container is started through the Docker start path$`, func() error {
@@ -295,10 +238,6 @@ func initContainerStartTimingsScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^a run whose container is started with timing recording enabled$`, func() error {
-		return c.givenRealStart(false)
-	})
-	ctx.Step(`^the copied files, mounts and locked settle window are identical to a start without timing$`, c.sameDockerCommands)
 }
 
 // realStart is one container start through ContainerPool, Runtime and the

@@ -54,14 +54,6 @@ func initRepeatFailureStepScenarios(ctx *godog.ScenarioContext) {
 		*c = repeatFailCtx{}
 		return cx, nil
 	})
-	ctx.Step(`^a top-level run whose child run failed at step "([^"]*)"$`, func(s string) error { c.nested(1, s); return nil })
-	ctx.Step(`^a top-level run whose grandchild run failed at step "([^"]*)"$`, func(s string) error { c.nested(2, s); return nil })
-	ctx.Step(`^a top-level run whose great-grandchild run failed at step "([^"]*)"$`, func(s string) error { c.nested(3, s); return nil })
-	ctx.Step(`^a top-level run with no failed descendant runs$`, func() error {
-		c.failedRun("top", "")
-		c.failedRun("child", "top")
-		return nil
-	})
 	ctx.Step(`^a top-level run with a succeeded child run and a grandchild run failed at step "([^"]*)"$`, func(s string) error {
 		c.failedRun("top", "")
 		ok := c.failedRun("child", "top", stepExec("build", "success"))
@@ -79,16 +71,4 @@ func initRepeatFailureStepScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	}
-	ctx.Step(`^the signal reports the failing step as unknown$`, func() error {
-		if c.streak.FailedStep != "" {
-			return fmt.Errorf("failing step = %q, want empty (unknown)", c.streak.FailedStep)
-		}
-		return nil
-	})
-	ctx.Step(`^the signal is still produced$`, func() error {
-		if c.streak.Count < 1 || c.streak.LatestRunID != "top" {
-			return fmt.Errorf("no failure streak: %+v", c.streak)
-		}
-		return nil
-	})
 }

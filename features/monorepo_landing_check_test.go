@@ -192,8 +192,6 @@ func (w *landingWorld) twoSelected(a, b string) error {
 	return w.addRun(b)
 }
 
-func (w *landingWorld) noPathSet() error { return w.addRun() }
-
 // edit makes r's agent write rel.
 func (r *landingRun) edit(rel string) {
 	r.agent = append(r.agent, func(ws string) error { return writeIn(ws, rel, "agent "+rel+"\n") })
@@ -206,21 +204,6 @@ func componentFile(dir string) string { return dir + "/" + filepath.Base(dir) + 
 func (w *landingWorld) editsUnderBoth(a, b string) error {
 	w.runs[0].edit(componentFile(a))
 	w.runs[0].edit(componentFile(b))
-	return nil
-}
-
-func (w *landingWorld) editsUnder(dir string) error {
-	w.runs[0].edit(componentFile(dir))
-	return nil
-}
-
-func (w *landingWorld) editsFile(rel string) error {
-	w.runs[0].edit(rel)
-	return nil
-}
-
-func (w *landingWorld) newTopLevelDir(dir string) error {
-	w.runs[0].edit(dir + "/notes.txt")
 	return nil
 }
 
@@ -264,13 +247,6 @@ func (w *landingWorld) changesOutside() error {
 		_, err := w.git(ws, "commit", "-q", "-m", "drop old ledger code")
 		return err
 	})
-	return nil
-}
-
-func (w *landingWorld) editsAnywhere() error {
-	for _, f := range []string{"README.md", "services/ledger/ledger.go", "scratch/notes.txt"} {
-		w.runs[0].edit(f)
-	}
 	return nil
 }
 
@@ -326,8 +302,6 @@ func (w *landingWorld) branchChangesExactly(want ...string) error {
 
 func (w *landingWorld) changesBothOnly() error { return w.branchChangesExactly(w.runs[0].edited...) }
 
-func (w *landingWorld) changesOnly(rel string) error { return w.branchChangesExactly(rel) }
-
 // failsNaming checks the failed step, the typed error and the step log the user
 // reads.
 func (w *landingWorld) failsNaming(paths ...string) error {
@@ -352,17 +326,6 @@ func (w *landingWorld) failsNaming(paths ...string) error {
 }
 
 func (w *landingWorld) failsNamingOne(path string) error { return w.failsNaming(path) }
-
-func (w *landingWorld) failsNamingEvery() error { return w.failsNaming(w.outside...) }
-
-func (w *landingWorld) doesNotNameInSet() error {
-	for _, p := range w.runs[0].edited {
-		if strings.Contains(w.runs[0].extractErr.Error(), p) {
-			return fmt.Errorf("error names the in-set edit %s: %v", p, w.runs[0].extractErr)
-		}
-	}
-	return nil
-}
 
 // containerKept ends the run as the daemon does and checks the container, with
 // the agent's work, is still there.
@@ -389,13 +352,6 @@ func (w *landingWorld) nothingPublished() error {
 		return fmt.Errorf("result branch moved to %s", tip)
 	}
 	return nil
-}
-
-func (w *landingWorld) everyEditLands() error {
-	if err := w.succeeds(); err != nil {
-		return err
-	}
-	return w.branchChangesExactly(w.runs[0].edited...)
 }
 
 // extractAndFinalizeBoth lands each run on main with the merge module's script.
@@ -535,21 +491,6 @@ func initMonorepoLandingCheckScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the subset run is extracted$`, w.extractFirst)
 	ctx.Step(`^extraction succeeds$`, w.succeeds)
 	ctx.Step(`^the result branch changes both files and nothing else$`, w.changesBothOnly)
-	ctx.Step(`^the agent edits "([^"]*)"$`, w.editsFile)
-	ctx.Step(`^the result branch changes "([^"]*)" and nothing else$`, w.changesOnly)
-	ctx.Step(`^the agent creates a file under a new top\-level directory "([^"]*)"$`, w.newTopLevelDir)
-	ctx.Step(`^extraction fails with an error naming "([^"]*)"$`, w.failsNamingOne)
-	ctx.Step(`^the run's container is kept$`, w.containerKept)
-	ctx.Step(`^nothing is published on the result branch$`, w.nothingPublished)
-	ctx.Step(`^the agent materializes "([^"]*)" with git sparse\-checkout add and edits a file in it$`, w.materializes)
-	ctx.Step(`^the agent edits a file under "([^"]*)"$`, w.editsUnder)
-	ctx.Step(`^the agent also adds, modifies and deletes files outside the landable set$`, w.changesOutside)
-	ctx.Step(`^extraction fails with an error naming every added, modified and deleted outside path$`, w.failsNamingEvery)
-	ctx.Step(`^the error does not name the in\-set edit$`, w.doesNotNameInSet)
-	ctx.Step(`^a run on a repository with no path set$`, w.noPathSet)
-	ctx.Step(`^the agent edits files anywhere in the repository$`, w.editsAnywhere)
-	ctx.Step(`^the run is extracted$`, w.extractFirst)
-	ctx.Step(`^extraction succeeds and every edit lands$`, w.everyEditLands)
 	ctx.Step(`^a subset run selected for "([^"]*)" and another selected for "([^"]*)"$`, w.twoSelected)
 	ctx.Step(`^each agent edits a file in its own component$`, w.eachEditsOwn)
 	ctx.Step(`^both runs are extracted and finalized one after the other$`, w.extractAndFinalizeBoth)

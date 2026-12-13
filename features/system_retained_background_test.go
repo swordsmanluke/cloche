@@ -268,32 +268,6 @@ func (w *bgWorld) noOwnScan() error {
 
 var h2 = regexp.MustCompile(`(?m)^## `)
 
-func (w *bgWorld) readDocs() error {
-	b, err := os.ReadFile("../docs/web-dashboard.md")
-	if err != nil {
-		return err
-	}
-	doc := string(b)
-	i := strings.Index(doc, "\n## System page")
-	if i < 0 {
-		return fmt.Errorf("docs/web-dashboard.md has no System page section")
-	}
-	rest := doc[i+1:]
-	if loc := h2.FindAllStringIndex(rest, 2); len(loc) == 2 {
-		rest = rest[:loc[1][0]]
-	}
-	w.docs = rest
-	return nil
-}
-
-func (w *bgWorld) docsSay() error {
-	d := strings.Join(strings.Fields(w.docs), " ")
-	if !strings.Contains(strings.ToLower(d), "in the background") || !strings.Contains(d, `"Loading..."`) && !strings.Contains(d, "`Loading...`") && !strings.Contains(d, "**Loading...**") {
-		return fmt.Errorf("the System page section does not describe background loading with a Loading... spinner:\n%s", w.docs)
-	}
-	return nil
-}
-
 // bgLoadStep is this world's "loads the System page" step.
 var bgLoadStep func() error
 
@@ -322,6 +296,4 @@ func initSystemRetainedBackgroundScenarios(ctx *godog.ScenarioContext) {
 	// "the user loads the System page" is registered once, by
 	// initRetainedScanOrderingScenarios, which delegates here.
 	bgLoadStep = w.load
-	ctx.Step(`^the user reads the System page section of docs/web-dashboard\.md$`, w.readDocs)
-	ctx.Step(`^it says retained containers load in the background with a "Loading\.\.\." spinner$`, w.docsSay)
 }

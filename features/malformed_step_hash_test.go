@@ -60,24 +60,4 @@ func initMalformedStepHashScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the logs tab shows the "([^"]*)" error$`, func(msg string) error {
 		return l.panelText(msg)
 	})
-	ctx.Step(`^the log well is not scrolled to any step divider$`, func() error {
-		s, err := l.state()
-		if err != nil {
-			return err
-		}
-		if len(s.Scrolled) != 0 {
-			return fmt.Errorf("the log well scrolled to %q", s.Scrolled)
-		}
-		return nil
-	})
-	ctx.Step(`^the log well is scrolled to the "([^"]*)" step divider for the malformed-hash feature$`, func(step string) error {
-		s, err := l.state()
-		if err != nil {
-			return err
-		}
-		if len(s.Scrolled) == 0 || !strings.HasPrefix(s.Scrolled[len(s.Scrolled)-1], step+" · started") {
-			return fmt.Errorf("the log well scrolled to %q, want the %s divider", s.Scrolled, step)
-		}
-		return nil
-	})
 }

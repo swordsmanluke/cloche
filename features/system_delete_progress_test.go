@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -250,22 +249,6 @@ func (w *deleteWorld) enabledAgain() error {
 	return nil
 }
 
-func (w *deleteWorld) noRequest() error {
-	for _, r := range w.out.Requests {
-		if strings.HasPrefix(r, "DELETE ") {
-			return fmt.Errorf("a declined confirmation sent %v", w.out.Requests)
-		}
-	}
-	return nil
-}
-
-func (w *deleteWorld) declinedNoSpinner() error {
-	if w.out.Inflight.Spinners != 0 || w.out.After.Spinners != 0 {
-		return errors.New("a spinner is shown though the delete was declined")
-	}
-	return nil
-}
-
 func initSystemDeleteProgressScenarios(ctx *godog.ScenarioContext) {
 	w := &deleteWorld{}
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -283,7 +266,6 @@ func initSystemDeleteProgressScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the user confirms deleting (?:that|the first) container and the delete has not finished$`, w.clickAndHold)
 	ctx.Step(`^the user confirms deleting that container and the delete succeeds$`, w.clickSucceeds)
 	ctx.Step(`^the user confirms deleting that container and the delete fails with "([^"]*)"$`, w.clickFails)
-	ctx.Step(`^the user declines the delete confirmation$`, w.decline)
 	ctx.Step(`^the row shows a spinner and the Delete button says it is deleting$`, w.spinnerAndLabel)
 	ctx.Step(`^the Delete button of that row is disabled$`, w.disabled)
 	ctx.Step(`^the button is marked busy for assistive technology$`, w.busy)
@@ -293,29 +275,5 @@ func initSystemDeleteProgressScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the page shows the error "([^"]*)"$`, w.showsError)
 	ctx.Step(`^the Delete button of that row is enabled again$`, w.enabledAgain)
 	ctx.Step(`^the container is still listed$`, w.stillListed)
-	ctx.Step(`^no delete request is sent$`, w.noRequest)
-	ctx.Step(`^the row shows no spinner$`, w.declinedNoSpinner)
 
-	var doc string
-	ctx.Step(`^the dashboard documentation docs/web-dashboard.md$`, func() error {
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		doc = string(b)
-		return err
-	})
-	ctx.Step(`^the System page section is read$`, func() error {
-		m := regexp.MustCompile(`(?s)\n## System page\n(.*?)\n---`).FindStringSubmatch(doc)
-		if m == nil {
-			return errors.New("no System page section")
-		}
-		doc = m[1]
-		return nil
-	})
-	ctx.Step(`^it describes the busy state, the disabled control and the error shown on failure$`, func() error {
-		for _, want := range []string{"spinner", "Deleting", "aria-busy", "disabled", "error is shown", "enabled again"} {
-			if !strings.Contains(doc, want) {
-				return fmt.Errorf("System page section does not mention %q", want)
-			}
-		}
-		return nil
-	})
 }

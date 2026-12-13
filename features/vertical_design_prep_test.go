@@ -7,12 +7,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/dsl"
 )
 
 // verticalDesignPrepCtx holds per-scenario state for vertical design-prep BDD scenarios.
@@ -57,87 +55,11 @@ func verticalClocheDir() string {
 
 // ─── L1: DSL topology steps ──────────────────────────────────────────────────
 
-func (s *verticalDesignPrepCtx) theVerticalWorkflowDSL() error {
-	path := filepath.Join(verticalClocheDir(), "vertical.cloche")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("reading vertical.cloche at %s: %w", path, err)
-	}
-	s.verticalDSLContent = string(data)
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) theVerticalDSLIsParsed() error {
-	workflows, err := dsl.ParseAll(s.verticalDSLContent)
-	s.parsedWorkflows = workflows
-	s.verticalDSLParseErr = err
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) noVerticalDSLParseError() error {
-	if s.verticalDSLParseErr != nil {
-		return fmt.Errorf("unexpected DSL parse error: %w", s.verticalDSLParseErr)
-	}
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) verticalWorkflowContainsStep(stepName string) error {
-	wf, ok := s.parsedWorkflows["vertical"]
-	if !ok {
-		return fmt.Errorf("workflow %q not found in vertical.cloche", "main")
-	}
-	if _, exists := wf.Steps[stepName]; !exists {
-		return fmt.Errorf("step %q not found in the main vertical workflow", stepName)
-	}
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) verticalWorkflowWireGoesTo(fromStep, onResult, toStep string) error {
-	wf, ok := s.parsedWorkflows["vertical"]
-	if !ok {
-		return fmt.Errorf("workflow %q not found in vertical.cloche", "main")
-	}
-	for _, w := range wf.Wiring {
-		if w.From == fromStep && w.Result == onResult {
-			if w.To != toStep {
-				return fmt.Errorf("wire from %q on %q goes to %q, want %q", fromStep, onResult, w.To, toStep)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("no wire from %q on %q found in the main vertical workflow", fromStep, onResult)
-}
-
-func (s *verticalDesignPrepCtx) addressDesignFeedbackHasMaxAttempts(stepName string, maxAttempts int) error {
-	wf, ok := s.parsedWorkflows["vertical"]
-	if !ok {
-		return fmt.Errorf("workflow %q not found in vertical.cloche", "main")
-	}
-	step, exists := wf.Steps[stepName]
-	if !exists {
-		return fmt.Errorf("step %q not found in the main vertical workflow", stepName)
-	}
-	got, ok := step.Config["max_attempts"]
-	if !ok {
-		return fmt.Errorf("step %q has no max_attempts configured", stepName)
-	}
-	if got != strconv.Itoa(maxAttempts) {
-		return fmt.Errorf("step %q max_attempts = %s, want %d", stepName, got, maxAttempts)
-	}
-	return nil
-}
-
 // ─── L2: Skip-check classifier steps ─────────────────────────────────────────
 
 func (s *verticalDesignPrepCtx) aDesignCheckTicketDescriptionReferencing(docPath string) error {
 	s.designDocPath = docPath
 	s.ticketDescription = "This feature ships Phase 0.5. See " + docPath + " for the design."
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) aDesignCheckTicketDescriptionWithNoDocsPlanReference() error {
-	s.ticketDescription = "Simple feature with no design doc reference."
-	s.designDocPath = ""
 	return nil
 }
 
@@ -196,13 +118,6 @@ func (s *verticalDesignPrepCtx) theDesignNeededClassifierRuns() error {
 		}
 	}
 	s.classifierResult = "needs-design"
-	return nil
-}
-
-func (s *verticalDesignPrepCtx) theClassifierResultIs(result string) error {
-	if s.classifierResult != result {
-		return fmt.Errorf("classifier returned %q, want %q", s.classifierResult, result)
-	}
 	return nil
 }
 
@@ -312,20 +227,8 @@ func initVerticalDesignPrepScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// L1: DSL topology
-	ctx.Step(`^the vertical workflow DSL$`, s.theVerticalWorkflowDSL)
-	ctx.Step(`^the vertical DSL is parsed$`, s.theVerticalDSLIsParsed)
-	ctx.Step(`^no vertical DSL parse error is returned$`, s.noVerticalDSLParseError)
-	ctx.Step(`^the vertical workflow contains step "([^"]*)"$`, s.verticalWorkflowContainsStep)
-	ctx.Step(`^in the vertical workflow the wire from "([^"]*)" on "([^"]*)" goes to "([^"]*)"$`, s.verticalWorkflowWireGoesTo)
-	ctx.Step(`^step "([^"]*)" in the vertical workflow has max_attempts of (\d+)$`, s.addressDesignFeedbackHasMaxAttempts)
 
 	// L2: Skip-check classifier
-	ctx.Step(`^a design-check ticket description referencing "([^"]*)"$`, s.aDesignCheckTicketDescriptionReferencing)
-	ctx.Step(`^a design-check ticket description with no docs/plans reference$`, s.aDesignCheckTicketDescriptionWithNoDocsPlanReference)
-	ctx.Step(`^that design doc file exists and contains "([^"]*)"$`, s.thatDesignDocFileExistsAndContainsApproved)
-	ctx.Step(`^that design doc file exists but does not contain "([^"]*)"$`, s.thatDesignDocFileExistsButDoesNotContain)
-	ctx.Step(`^the design-needed classifier runs$`, s.theDesignNeededClassifierRuns)
-	ctx.Step(`^the classifier result is "([^"]*)"$`, s.theClassifierResultIs)
 
 	// L2: Script behaviors
 	ctx.Step(`^a vertical feature named "([^"]*)"$`, s.aVerticalFeatureNamed)

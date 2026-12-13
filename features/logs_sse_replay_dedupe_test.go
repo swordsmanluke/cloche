@@ -95,22 +95,5 @@ func initLogsSSEReplayDedupeScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the stream replays the log from its start and sends no new line$`, func() error {
 		return replay()
 	})
-	ctx.Step(`^the stream replays the log from its start and then sends a new line with different content$`, func() error { return emit(dedupeDiff) })
 	ctx.Step(`^the Logs tab shows that identical line three times$`, func() error { return want(dedupeSame, 3) })
-	ctx.Step(`^the Logs tab shows that identical line twice$`, func() error { return want(dedupeSame, 2) })
-	ctx.Step(`^the Logs tab shows the window's lines only once each$`, func() error {
-		for i := 52; i < 150; i++ {
-			if err := want(f.text(i), 1); err != nil {
-				return err
-			}
-		}
-		if len(f.snap.Children) > 0 {
-			idx, _ := f.lineIndexes()
-			if len(idx) != 100 {
-				return fmt.Errorf("the Logs tab shows %d lines, want 100", len(idx))
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the Logs tab shows the different line once$`, func() error { return want(dedupeDiff, 1) })
 }

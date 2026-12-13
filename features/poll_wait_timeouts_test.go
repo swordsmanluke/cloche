@@ -35,21 +35,8 @@ func initPollWaitTimeoutScenarios(ctx *godog.ScenarioContext) {
 		}
 		return c, nil
 	})
-	ctx.Step(`^a pwait host workflow whose calling step has a short limit$`, pwaitAHostWorkflowWithAShortLimit)
-	ctx.Step(`^the pwait called workflow waits at a poll step$`, pwaitTheCalledWorkflowWaits)
 	ctx.Step(`^the pwait answer arrives after the short limit has passed$`, pwaitTheAnswerArrivesLate)
 	ctx.Step(`^the pwait run succeeds$`, pwaitTheRunSucceeds)
-	ctx.Step(`^the pwait caller continued on the poll step's result$`, pwaitTheCallerContinuedOnTheResult)
-	ctx.Step(`^the pwait called workflow waits at a poll step and runs scripts that overrun the limit (only after the wait|only when time before and after is added)$`, pwaitTheCalledWorkflowWaitsAndOverruns)
-	ctx.Step(`^the pwait calling step reports "timeout"$`, pwaitTheCallingStepReportsTimeout)
-	ctx.Step(`^the pwait called workflow waits at a poll step while a parallel script overruns the limit$`, pwaitTheCalledWorkflowWaitsBesideAScript)
-	ctx.Step(`^no pwait answer arrives$`, pwaitNoAnswerArrives)
-	ctx.Step(`^the pwait called workflow waits at a poll step with its own timeout longer than that limit$`, pwaitTheCalledWorkflowWaitsWithItsOwnTimeout)
-	ctx.Step(`^the pwait poll step reports "timeout" after its own timeout$`, pwaitThePollStepReportsItsOwnTimeout)
-	ctx.Step(`^the pwait calling step does not report "timeout"$`, pwaitTheCallingStepDoesNotReportTimeout)
-	ctx.Step(`^the pwait run is stopped during the wait$`, pwaitTheRunIsStoppedDuringTheWait)
-	ctx.Step(`^the pwait run is reported as "cancelled"$`, pwaitTheRunIsReportedAsCancelled)
-	ctx.Step(`^the pwait poll step is not checked again$`, pwaitThePollStepIsNotCheckedAgain)
 	ctx.Step(`^a pwait chain of (one|two) calls, each with a short limit, started (by a host workflow|directly by cloche run)$`, pwaitAChainWithShortLimits)
 	ctx.Step(`^the pwait innermost workflow waits at a poll step$`, pwaitTheInnermostWorkflowWaits)
 	ctx.Step(`^no pwait calling step reports "timeout"$`, pwaitNoCallingStepReportsTimeout)
@@ -91,30 +78,6 @@ func pwaitNewWorld() error {
 	return nil
 }
 
-func pwaitAHostWorkflowWithAShortLimit() error {
-	if err := pwaitNewWorld(); err != nil {
-		return err
-	}
-	return pwait.write(map[string]string{".cloche/main.cloche": fmt.Sprintf(`workflow main {
-  host { }
-  step consult {
-    workflow_name = "waiter"
-    timeout       = %q
-    results       = [success, fail]
-  }
-  step after {
-    run     = "touch $CLOCHE_PROJECT_DIR/pwait-continued"
-    results = [success, fail]
-  }
-  consult:success -> after
-  consult:fail    -> abort
-  consult:timeout -> abort
-  after:success   -> done
-  after:fail      -> abort
-}
-`, pwaitLimit)})
-}
-
 // pwaitWaiter writes "waiter": its poll step "wait" answers "approved" once the
 // file pwait-answer exists. before and after are script time around it; beside
 // is a script running in parallel with it.
@@ -145,24 +108,6 @@ func pwaitWaiter(before, after, beside, pollTimeout time.Duration) error {
 	return pwait.write(map[string]string{
 		".cloche/waiter.cloche": "workflow waiter {\n  host { }\n" + steps.String() + wires.String() + "}\n",
 	})
-}
-
-func pwaitTheCalledWorkflowWaits() error { return pwaitWaiter(0, 0, 0, 0) }
-
-func pwaitTheCalledWorkflowWaitsAndOverruns(when string) error {
-	if when == "only after the wait" {
-		return pwaitWaiter(0, 2*pwaitLimit, 0, 0)
-	}
-	return pwaitWaiter(pwaitWork, pwaitWork, 0, 0)
-}
-
-func pwaitTheCalledWorkflowWaitsBesideAScript() error {
-	return pwaitWaiter(0, 0, 2*pwaitLimit, 0)
-}
-
-func pwaitTheCalledWorkflowWaitsWithItsOwnTimeout() error {
-	pwait.pollTimeout = pwaitLimit + 2*time.Second
-	return pwaitWaiter(0, 0, 0, pwait.pollTimeout)
 }
 
 func pwaitStart() error {
@@ -213,8 +158,6 @@ func pwaitTheAnswerArrivesLate() error {
 	return pwait.write(map[string]string{"pwait-answer": ""})
 }
 
-func pwaitNoAnswerArrives() error { return pwaitStart() }
-
 func pwaitTheRunSucceeds() error {
 	return pwait.runIs(pwait.runID, domain.RunStateSucceeded)
 }
@@ -254,75 +197,6 @@ func pwaitStepReports(id, want string) error {
 		err = fmt.Errorf("step %s reported %q, want %q", id, got, want)
 	}
 	return err
-}
-
-var pwaitPollID = domain.QualifiedStepName([]string{"consult"}, "wait")
-
-func pwaitTheCallerContinuedOnTheResult() error {
-	if err := pwaitStepReports(pwaitPollID, "approved"); err != nil {
-		return err
-	}
-	if err := pwaitStepReports("consult", "success"); err != nil {
-		return err
-	}
-	_, err := os.Stat(filepath.Join(pwait.dir, "pwait-continued"))
-	return err
-}
-
-func pwaitTheCallingStepReportsTimeout() error {
-	return pwaitStepReports("consult", "timeout")
-}
-
-func pwaitThePollStepReportsItsOwnTimeout() error {
-	got, took, err := pwaitStep(pwaitPollID)
-	if err != nil {
-		return err
-	}
-	// Capture times may be stored to the second.
-	if got != "timeout" || took < pwait.pollTimeout-time.Second {
-		return fmt.Errorf("the poll step reported %q after %s, want \"timeout\" after %s", got, took, pwait.pollTimeout)
-	}
-	return nil
-}
-
-func pwaitTheCallingStepDoesNotReportTimeout() error {
-	return pwaitStepReports("consult", "fail")
-}
-
-func pwaitTheRunIsStoppedDuringTheWait() error {
-	if err := pwaitWaitPastTheLimit(); err != nil {
-		return err
-	}
-	run, err := pwait.store.GetRun(context.Background(), pwait.runID)
-	if err != nil {
-		return err
-	}
-	_, err = pwait.srv.StopRun(context.Background(), &pb.StopRunRequest{TaskId: run.TaskID})
-	return err
-}
-
-func pwaitTheRunIsReportedAsCancelled() error {
-	return pwait.runIs(pwait.runID, domain.RunStateCancelled)
-}
-
-func pwaitThePollStepIsNotCheckedAgain() error {
-	checks := func() int64 {
-		info, err := os.Stat(filepath.Join(pwait.dir, "pwait-checks"))
-		if err != nil {
-			return 0
-		}
-		return info.Size()
-	}
-	// The poll step ending shows the stop reached it, not just the run record.
-	if _, _, err := pwaitStep(pwaitPollID); err != nil {
-		return err
-	}
-	before := checks()
-	time.Sleep(time.Second) // five poll intervals
-	if after := checks(); before == 0 || after != before {
-		return fmt.Errorf("poll checks went from %d to %d bytes after the stop", before, after)
-	}
-	return nil
 }
 
 func pwaitAChainWithShortLimits(levels, how string) error {

@@ -179,11 +179,6 @@ func (w *stepReposWorld) developModified(_, changed, added, deleted string) erro
 	return nil
 }
 
-func (w *stepReposWorld) noEarlierSubWorkflow(string) error {
-	w.seeding.noDevelop = true
-	return nil
-}
-
 func (w *stepReposWorld) checkFixes(path string) error {
 	w.seeding.checkFile = path
 	if err := w.runHost(agentTurn{result: "success", act: writes(path)}); err != nil {
@@ -239,28 +234,6 @@ func (w *stepReposWorld) baseBranchHoldsBoth(string) error {
 		return err
 	}
 	return w.holdsFiles(w.repo, "main", w.checkChange())
-}
-
-func (w *stepReposWorld) startedFromBase() error {
-	start, err := w.checkStart()
-	if err != nil {
-		return err
-	}
-	if start.heads["."] != w.base {
-		return fmt.Errorf("check started at %s, base is %s", start.heads["."], w.base)
-	}
-	return nil
-}
-
-func (w *stepReposWorld) fixOnBase(key string) error {
-	dir, rev, err := w.published(key)
-	if err != nil {
-		return err
-	}
-	if parent, err := w.git(dir, "rev-parse", rev+"^"); err != nil || parent != w.base {
-		return fmt.Errorf("%s sits on %q (%v), want the base %s", key, parent, err, w.base)
-	}
-	return w.holdsFiles(dir, rev, w.checkChange())
 }
 
 func (w *stepReposWorld) keepsDevelops(key, _ string) error {
@@ -347,20 +320,6 @@ func (w *stepReposWorld) separateRepos(a, b string) error {
 	return writeIn(w.repo, ".cloche/config.toml", config)
 }
 
-func (w *stepReposWorld) developPublishedBoth(_, a, b string) error {
-	w.seeding.develop = func(ws string) error {
-		if err := writes(a + "/develop.txt")(ws); err != nil {
-			return err
-		}
-		return writes(b + "/develop.txt")(ws)
-	}
-	return nil
-}
-
-func (w *stepReposWorld) checkFixesRepo(name string) error {
-	return w.checkFixes(name + "/check.txt")
-}
-
 // repoHolds checks files named relative to the project at rev in a nested repo.
 func (w *stepReposWorld) repoHolds(name, rev string, paths ...string) error {
 	files := map[string]string{}
@@ -368,29 +327,6 @@ func (w *stepReposWorld) repoHolds(name, rev string, paths ...string) error {
 		files[strings.TrimPrefix(p, name+"/")] = "agent " + p + "\n"
 	}
 	return w.holdsFiles(filepath.Join(w.repo, name), rev, files)
-}
-
-func (w *stepReposWorld) repoHoldsDevelopAndFix(key string) error {
-	_, rev, err := w.published(key)
-	if err != nil {
-		return err
-	}
-	_, name, _ := strings.Cut(key, ":")
-	return w.repoHolds(name, rev, name+"/develop.txt", w.seeding.checkFile)
-}
-
-func (w *stepReposWorld) bothReposLanded(string) error {
-	fixed, _, _ := strings.Cut(w.seeding.checkFile, "/")
-	for _, name := range w.dirs() {
-		paths := []string{name + "/develop.txt"}
-		if name == fixed {
-			paths = append(paths, w.seeding.checkFile)
-		}
-		if err := w.repoHolds(name, "main", paths...); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (w *stepReposWorld) stoppedCheck() error {
@@ -456,9 +392,6 @@ func initStepReposSeedingSteps(ctx *godog.ScenarioContext, w *stepReposWorld) {
 	ctx.Step(`^the check container started from the tip that "([^"]*)" published$`, w.startedFromDevelop)
 	ctx.Step(`^"([^"]*)" holds both the develop change and the check fix$`, w.holdsBoth)
 	ctx.Step(`^after "([^"]*)" the base branch holds both the develop change and the check fix$`, w.baseBranchHoldsBoth)
-	ctx.Step(`^no container sub-workflow has run before "([^"]*)"$`, w.noEarlierSubWorkflow)
-	ctx.Step(`^the check container started from the run's base commit$`, w.startedFromBase)
-	ctx.Step(`^"([^"]*)" holds the check fix on top of the base commit$`, w.fixOnBase)
 	ctx.Step(`^"([^"]*)" modified "([^"]*)", added "([^"]*)" and deleted "([^"]*)"$`, w.developModified)
 	ctx.Step(`^"([^"]*)" keeps all of develop's changes under "([^"]*)"$`, w.keepsDevelops)
 	ctx.Step(`^"([^"]*)" holds the check fix$`, w.holdsFix)
@@ -466,11 +399,6 @@ func initStepReposSeedingSteps(ctx *godog.ScenarioContext, w *stepReposWorld) {
 	ctx.Step(`^the check agent also edits "([^"]*)" outside its set$`, w.editsOutside)
 	ctx.Step(`^the "([^"]*)" step ends in "([^"]*)"$`, w.stepEndsIn)
 	ctx.Step(`^"([^"]*)" still points at the tip that "([^"]*)" published$`, w.stillAtDevelop)
-	ctx.Step(`^a project with separate repositories "([^"]*)" and "([^"]*)"$`, w.separateRepos)
-	ctx.Step(`^"([^"]*)" published changes to both "([^"]*)" and "([^"]*)"$`, w.developPublishedBoth)
-	ctx.Step(`^the check agent fixes a file in "([^"]*)" and succeeds$`, w.checkFixesRepo)
-	ctx.Step(`^"([^"]*)" holds the develop change and the check fix$`, w.repoHoldsDevelopAndFix)
-	ctx.Step(`^after "([^"]*)" both repositories have their changes on the base branch$`, w.bothReposLanded)
 	ctx.Step(`^the check run stopped before extraction$`, w.stoppedCheck)
 	ctx.Step(`^since then "([^"]*)" has moved and "([^"]*)" has gained the path "([^"]*)" in config$`, w.movedAndReconfigured)
 	ctx.Step(`^the user resumes the check run$`, w.resumesCheck)

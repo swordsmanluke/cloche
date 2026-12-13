@@ -136,21 +136,12 @@ func initRepositoryScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the DSL parser processes the file$`, s.theDSLParserProcessesTheFile)
 	ctx.Step(`^no parse error is returned$`, s.noParsedError)
 	ctx.Step(`^step "([^"]*)" in workflow "([^"]*)" has repository "([^"]*)"$`, s.stepHasRepository)
-	ctx.Step(`^workflow "([^"]*)" warns that its repos field is ignored$`, s.workflowRepoFieldIgnored)
 
 	// Config.toml parsing
-	ctx.Step(`^a config\.toml containing:$`, s.aConfigTOMLContaining)
-	ctx.Step(`^a config\.toml containing no repository entries$`, s.aConfigTOMLContainingNoRepos)
-	ctx.Step(`^the config is parsed$`, s.theConfigIsParsed)
-	ctx.Step(`^the config contains a repository named "([^"]*)" with path "([^"]*)"$`, s.configContainsRepoWithPath)
-	ctx.Step(`^the single-entry config has an implicit default repository named "([^"]*)"$`, s.singleEntryImplicitDefault)
-	ctx.Step(`^the config contains a repository named "([^"]*)"$`, s.configContainsRepoByName)
-	ctx.Step(`^the config contains (\d+) repositor(?:y|ies)$`, s.configContainsRepoCount)
 
 	// CLI project display (L2)
 	ctx.Step(`^the project's config\.toml declares:$`, s.theProjectConfigTOMLDeclares)
 	ctx.Step(`^the project's config\.toml has no repository entries$`, s.theProjectConfigTOMLHasNoRepos)
-	ctx.Step(`^the project's config\.toml has a repository entry named "([^"]*)" with path "([^"]*)"$`, s.theProjectConfigTOMLHasRepo)
 	ctx.Step(`^the user runs "([^"]*)"$`, s.theUserRunsCommand)
 	ctx.Step(`^the command succeeds$`, s.theCommandSucceeds)
 	ctx.Step(`^the output contains "([^"]*)"$`, s.theOutputContains)
@@ -159,7 +150,6 @@ func initRepositoryScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the output contains migration instructions for adding repository configuration$`, s.outputContainsMigrationInstructions)
 
 	// Backward compatibility (L2)
-	ctx.Step(`^the project has no stored repositories$`, s.theProjectHasNoStoredRepos)
 
 	// Auto-seeding (L3)
 	ctx.Step(`^a project database that has been freshly migrated with no repository rows$`, s.freshMigration)
@@ -203,14 +193,6 @@ func (s *repositoryCtx) theProjectConfigTOMLHasNoRepos() error {
 		return fmt.Errorf("daemon not started; call 'the daemon is running' first")
 	}
 	return os.WriteFile(filepath.Join(s.projectDir, ".cloche", "config.toml"), []byte(""), 0644)
-}
-
-func (s *repositoryCtx) theProjectConfigTOMLHasRepo(name, repoPath string) error {
-	if s.projectDir == "" {
-		return fmt.Errorf("daemon not started; call 'the daemon is running' first")
-	}
-	content := fmt.Sprintf("[[repositories]]\nname = %q\npath = %q\n", name, repoPath)
-	return os.WriteFile(filepath.Join(s.projectDir, ".cloche", "config.toml"), []byte(content), 0644)
 }
 
 func (s *repositoryCtx) theUserRunsCommand(cmd string) error {
@@ -268,11 +250,6 @@ func (s *repositoryCtx) theOutputNotContains(text string) error {
 	if strings.Contains(s.commandOutput, text) {
 		return fmt.Errorf("output unexpectedly contains %q\nfull output:\n%s", text, s.commandOutput)
 	}
-	return nil
-}
-
-func (s *repositoryCtx) theProjectHasNoStoredRepos() error {
-	// No-op for L2: there is no repository store. Repositories come solely from config.toml.
 	return nil
 }
 
@@ -344,68 +321,7 @@ func (s *repositoryCtx) stepHasRepository(stepName, workflowName, repoName strin
 	return nil
 }
 
-func (s *repositoryCtx) workflowRepoFieldIgnored(workflowName string) error {
-	wf, ok := s.parsedWorkflows[workflowName]
-	if !ok {
-		return fmt.Errorf("workflow %q not found", workflowName)
-	}
-	warnings := wf.DeprecationWarnings()
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "`repos` is no longer supported") {
-		return fmt.Errorf("workflow %q: expected a repos deprecation warning, got %v", workflowName, warnings)
-	}
-	return nil
-}
-
 // ─── Config.toml implementations (L1) ────────────────────────────────────────
-
-func (s *repositoryCtx) aConfigTOMLContaining(content *godog.DocString) error {
-	s.configContent = content.Content
-	return nil
-}
-
-func (s *repositoryCtx) aConfigTOMLContainingNoRepos() error {
-	s.configContent = ""
-	return nil
-}
-
-func (s *repositoryCtx) theConfigIsParsed() error {
-	tmpDir, err := os.MkdirTemp("", "cloche-config-test-*")
-	if err != nil {
-		return fmt.Errorf("creating temp dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	clocheDir := filepath.Join(tmpDir, ".cloche")
-	if err := os.MkdirAll(clocheDir, 0755); err != nil {
-		return fmt.Errorf("creating .cloche dir: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(clocheDir, "config.toml"), []byte(s.configContent), 0644); err != nil {
-		return fmt.Errorf("writing config.toml: %w", err)
-	}
-
-	cfg, err := config.Load(tmpDir)
-	s.parsedConfig = cfg
-	s.configParseErr = err
-	return nil
-}
-
-func (s *repositoryCtx) configContainsRepoByName(name string) error {
-	for _, r := range s.parsedConfig.Repositories {
-		if r.Name == name {
-			return nil
-		}
-	}
-	return fmt.Errorf("no repository named %q in config", name)
-}
-
-func (s *repositoryCtx) configContainsRepoWithPath(name, path string) error {
-	for _, r := range s.parsedConfig.Repositories {
-		if r.Name == name && r.Path == path {
-			return nil
-		}
-	}
-	return fmt.Errorf("no repository named %q with path %q in config", name, path)
-}
 
 // singleEntryImplicitDefault verifies that a single-entry config resolves an implicit default.
 // With exactly one [[repositories]] entry there is no need for a "default" field — the sole
@@ -416,13 +332,6 @@ func (s *repositoryCtx) singleEntryImplicitDefault(name string) error {
 	}
 	if s.parsedConfig.Repositories[0].Name != name {
 		return fmt.Errorf("implicit default repository: expected %q, got %q", name, s.parsedConfig.Repositories[0].Name)
-	}
-	return nil
-}
-
-func (s *repositoryCtx) configContainsRepoCount(count int) error {
-	if len(s.parsedConfig.Repositories) != count {
-		return fmt.Errorf("expected %d repositories, got %d", count, len(s.parsedConfig.Repositories))
 	}
 	return nil
 }

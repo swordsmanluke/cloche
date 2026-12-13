@@ -224,34 +224,6 @@ func writes(rel string) func(string) error {
 	return func(ws string) error { return writeIn(ws, rel, "agent "+rel+"\n") }
 }
 
-func (w *landingWorld) editsThenAdds(dir, newDir string) error {
-	edit := writes(componentFile(dir))
-	w.daemon.turns = []agentTurn{
-		{result: "success", act: func(ws string) error {
-			// The config changes under the running attempt: only the set
-			// recorded on it still holds the dependency.
-			if err := writeIn(w.repo, ".cloche/config.toml", landingConfig("go.mod", false)); err != nil {
-				return err
-			}
-			return edit(ws)
-		}},
-		{result: "success", act: writes(newDir + "/notes.txt")},
-	}
-	w.daemon.landed = []string{componentFile(dir)}
-	return w.clocheRun("run", "orchestrate", "--repos", w.daemon.component)
-}
-
-func (w *landingWorld) firstLands() error {
-	got, err := w.resultFiles()
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(got, w.daemon.landed) {
-		return fmt.Errorf("result branch changes %v, want %v", got, w.daemon.landed)
-	}
-	return nil
-}
-
 // refused checks that the run failed because step's result changed path.
 func (w *landingWorld) refused(step, path string) error {
 	run, err := w.run()
@@ -270,8 +242,6 @@ func (w *landingWorld) refused(step, path string) error {
 	}
 	return nil
 }
-
-func (w *landingWorld) secondFails(path string) error { return w.refused("second", path) }
 
 // stoppedBeforeExtraction runs the component until its agent dies, reporting a
 // result the workflow does not wire, so nothing is extracted.
@@ -365,10 +335,6 @@ func (w *landingWorld) noTab(name string) error {
 }
 
 func initLandingDaemonSteps(ctx *godog.ScenarioContext, w *landingWorld) {
-	ctx.Step(`^a run started with the repos selection "([^"]*)"$`, w.startedWith)
-	ctx.Step(`^the agent edits a file under "([^"]*)" and then a second run of the attempt adds a file under a new top\-level directory "([^"]*)"$`, w.editsThenAdds)
-	ctx.Step(`^the first run's extraction lands the edit$`, w.firstLands)
-	ctx.Step(`^the second run's extraction fails naming "([^"]*)"$`, w.secondFails)
 	ctx.Step(`^a subset run selected for "([^"]*)" that stopped before extraction$`, w.stoppedBeforeExtraction)
 	ctx.Step(`^the run is resumed$`, w.resumed)
 	ctx.Step(`^the rebuilt container holds exactly the same paths as the original$`, w.samePaths)

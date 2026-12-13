@@ -284,21 +284,6 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 
 	// ---- L1: shutdown command surface ----
 
-	ctx.Step(`^the daemon is running with active host runs "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		if err := d.startRun(a, true); err != nil {
-			return err
-		}
-		return d.startRun(b, true)
-	})
-	ctx.Step(`^the daemon is running with active host runs "([^"]*)"$`, func(id string) error {
-		return d.startRun(id, true)
-	})
-	ctx.Step(`^the daemon has an active container run "([^"]*)"$`, func(id string) error {
-		return d.startRun(id, false)
-	})
-	ctx.Step(`^the daemon is running with no active runs$`, func() error {
-		return d.start()
-	})
 	ctx.Step(`^the user runs "(cloche shutdown(?: --force)?)"$`, func(cmd string) error {
 		if d.proc != nil {
 			if cmd != "cloche shutdown --force" {
@@ -307,55 +292,6 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 			return d.procShutdown()
 		}
 		return d.cli(strings.Fields(cmd)[1:]...)
-	})
-	ctx.Step(`^the shutdown command succeeds$`, func() error {
-		if d.exitCode != 0 {
-			return fmt.Errorf("cloche shutdown exited %d\nstdout: %s\nstderr: %s", d.exitCode, d.stdout, d.stderr)
-		}
-		select {
-		case <-d.shutdown:
-			return nil
-		case <-time.After(2 * time.Second):
-			return errors.New("the daemon's shutdown func was not called")
-		}
-	})
-	ctx.Step(`^the shutdown command is refused$`, func() error {
-		if d.exitCode == 0 {
-			return fmt.Errorf("cloche shutdown succeeded; want refusal\nstdout: %s", d.stdout)
-		}
-		if !strings.Contains(d.stderr, "cannot shutdown") {
-			return fmt.Errorf("stderr does not explain the refusal: %q", d.stderr)
-		}
-		select {
-		case <-d.shutdown:
-			return errors.New("a refused shutdown still called the daemon's shutdown func")
-		default:
-			return nil
-		}
-	})
-	ctx.Step(`^the shutdown output says it cancelled (\d+) runs, naming "([^"]*)" and "([^"]*)"$`, func(n int, a, b string) error {
-		want := fmt.Sprintf("cancelled %d run(s): ", n)
-		var line string
-		for _, l := range strings.Split(d.stdout, "\n") {
-			if strings.HasPrefix(l, want) {
-				line = l
-			}
-		}
-		if line == "" {
-			return fmt.Errorf("stdout has no %q line:\n%s", want, d.stdout)
-		}
-		for _, name := range []string{a, b} {
-			if !strings.Contains(line, d.runIDs[name]) {
-				return fmt.Errorf("%q does not name run %s (%s)", line, name, d.runIDs[name])
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the shutdown output does not mention cancelled runs$`, func() error {
-		if strings.Contains(strings.ToLower(d.stdout), "cancelled") {
-			return fmt.Errorf("stdout mentions cancelled runs:\n%s", d.stdout)
-		}
-		return nil
 	})
 	ctx.Step(`^host runs "([^"]*)" and "([^"]*)" are cancelled$`, func(a, b string) error {
 		if d.proc != nil {
@@ -371,38 +307,6 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 		}
 		return d.cancelled(b)
 	})
-	ctx.Step(`^the refusal names the active run "([^"]*)"$`, func(id string) error {
-		runID, ok := d.runIDs[id]
-		if !ok {
-			return fmt.Errorf("no run named %q in this scenario", id)
-		}
-		if !strings.Contains(d.stderr, runID) {
-			return fmt.Errorf("refusal does not name run %s (%s): %q", id, runID, d.stderr)
-		}
-		return nil
-	})
-	ctx.Step(`^host run "([^"]*)" is still running$`, func(id string) error {
-		// Give a wrongly cancelled run time to record its end.
-		time.Sleep(200 * time.Millisecond)
-		s, err := d.runState(id)
-		if err != nil {
-			return err
-		}
-		if s != domain.RunStateRunning {
-			return fmt.Errorf("host run %s is %s, want running", id, s)
-		}
-		return nil
-	})
-	ctx.Step(`^the user asks for help on "cloche shutdown"$`, func() error {
-		return d.cli("shutdown", "--help")
-	})
-	ctx.Step(`^the help says --force cancels active host and container runs$`, func() error {
-		help := strings.Join(strings.Fields(d.stdout+d.stderr), " ")
-		if !strings.Contains(help, "--force") || !strings.Contains(help, "cancels active host and container runs") {
-			return fmt.Errorf("help does not say --force cancels active host and container runs:\n%s", d.stdout+d.stderr)
-		}
-		return nil
-	})
 
 	// ---- L2: bounded daemon shutdown ----
 
@@ -413,12 +317,6 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 			}
 		}
 		return nil
-	})
-	ctx.Step(`^the daemon process is running a host run "([^"]*)" whose current step is long-running and has a next step$`, func(id string) error {
-		return d.procHostRun(id, busyStep(id, "next")+nextStep(id, ""))
-	})
-	ctx.Step(`^the daemon process is running a host run "([^"]*)" whose next step runs "cloche get temp_file_dir"$`, func(id string) error {
-		return d.procHostRun(id, busyStep(id, "next")+nextStep(id, "; cloche get temp_file_dir"))
 	})
 	ctx.Step(`^the daemon process is running a host run "([^"]*)" whose step ignores cancellation$`, func(id string) error {
 		// Killing the step's shell leaves the background sleep holding the
@@ -466,72 +364,17 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 		_, err := d.proc.waitPidFile("loop.busy.pid")
 		return err
 	})
-	ctx.Step(`^the user runs "cloche shutdown --force" while the current step of "([^"]*)" is running$`, func(id string) error {
-		if d.proc == nil {
-			return errors.New("no daemon process")
-		}
-		pid, err := d.proc.readPid(id + ".busy.pid")
-		if err != nil {
-			return err
-		}
-		if !pidAlive(pid) {
-			return fmt.Errorf("the current step of %s (pid %d) is not running", id, pid)
-		}
-		return d.procShutdown()
-	})
 	ctx.Step(`^the daemon process receives SIGTERM$`, func() error {
 		if d.proc == nil {
 			return errors.New("no daemon process")
 		}
 		return d.proc.sigterm()
 	})
-	ctx.Step(`^the daemon process has exited$`, func() error {
-		return d.proc.waitExit()
-	})
 	ctx.Step(`^the daemon process exits within the shutdown bound$`, func() error {
 		return d.proc.waitExit()
 	})
 	ctx.Step(`^the daemon process did not need SIGKILL$`, func() error {
 		return d.proc.exitedCleanly()
-	})
-	ctx.Step(`^the current step of "([^"]*)" is cancelled$`, func(id string) error {
-		return d.proc.waitPidGone(id+".busy.pid", 10*time.Second)
-	})
-	ctx.Step(`^the next step of "([^"]*)" is never started$`, func(id string) error {
-		// Wait for the daemon to exit: a next step started late would have
-		// run by then.
-		if err := d.proc.waitExit(); err != nil {
-			return err
-		}
-		if _, err := os.Stat(d.proc.marker(id + ".next.started")); err == nil {
-			return fmt.Errorf("the next step of %s started after shutdown; log:\n%s", id, d.proc.log.String())
-		}
-		return nil
-	})
-	ctx.Step(`^host run "([^"]*)" ends as cancelled or failed$`, func(id string) error {
-		return d.procRunEnded(id)
-	})
-	ctx.Step(`^the daemon log has no "connection refused" errors from host steps$`, func() error {
-		if err := d.proc.waitExit(); err != nil {
-			return err
-		}
-		if strings.Contains(strings.ToLower(d.proc.log.String()), "connection refused") {
-			return fmt.Errorf("daemon log has connection refused errors:\n%s", d.proc.log.String())
-		}
-		// Host step output goes to the run's log files, not the daemon log.
-		return filepath.Walk(filepath.Join(d.proc.dir, ".cloche", "logs"), func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() {
-				return err
-			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if strings.Contains(strings.ToLower(string(b)), "connection refused") {
-				return fmt.Errorf("host step log %s has connection refused errors:\n%s", path, b)
-			}
-			return nil
-		})
 	})
 	ctx.Step(`^the orchestration loop starts no new runs$`, func() error {
 		if err := d.proc.waitExit(); err != nil {

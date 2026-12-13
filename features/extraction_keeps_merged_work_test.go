@@ -281,24 +281,6 @@ func initExtractionKeepsMergedWorkScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^main contains both the run's changes and the other work$`, w.mainContainsEverything)
 	ctx.Step(`^the result commit's parent is the commit the container was seeded with$`, w.parentIsSeededCommit)
 
-	ctx.Step(`^an attempt whose container was seeded from main and has finished one run$`, func() error {
-		if err := w.newRun(""); err != nil {
-			return err
-		}
-		return w.runBuild("run-one.txt")
-	})
-	ctx.Step(`^other work is merged to main before the next run reuses that container$`, w.otherWorkMerged)
-	ctx.Step(`^the next run's result is extracted and merged into main$`, func() error {
-		if err := w.extractAndMerge("run-two.txt"); err != nil {
-			return err
-		}
-		if n := len(w.workspaces); n != 1 {
-			return fmt.Errorf("%d containers started, want the first one reused", n)
-		}
-		return nil
-	})
-	ctx.Step(`^main contains the changes of both runs and the other work$`, w.mainContainsEverything)
-
 	ctx.Step(`^a finished run whose container's seeded commit cannot be established$`, func() error { return w.newRun("cloche-park-img") })
 	ctx.Step(`^the run's result is extracted$`, func() error { return w.runBuild("run-one.txt") })
 	ctx.Step(`^the extraction fails with an error naming the seeded commit problem$`, w.failsNamingTheSeed)

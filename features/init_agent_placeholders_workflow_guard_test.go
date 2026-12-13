@@ -76,14 +76,4 @@ func initAgentPlaceholdersWorkflowGuardScenarios(ctx *godog.ScenarioContext) {
 		}
 		return nil
 	})
-	ctx.Step(`^the guard project Dockerfile no longer contains "TODO\(cloche-init\)"$`, func() error {
-		got, err := p.read(".cloche/Dockerfile")
-		if err != nil {
-			return err
-		}
-		if strings.Contains(got, placeholderMarker) {
-			return fmt.Errorf("Dockerfile still has %s:\n%s\noutput:\n%s", placeholderMarker, got, p.output)
-		}
-		return nil
-	})
 }

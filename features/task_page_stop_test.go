@@ -225,27 +225,6 @@ func (w *stopWorld) post(url string) error {
 	return nil
 }
 
-func (w *stopWorld) pressStop(task string) error {
-	url, err := w.taskPageStopURL(task)
-	if err != nil {
-		return err
-	}
-	return w.post(url)
-}
-
-func (w *stopWorld) pressTableCancel(task string) error {
-	page, err := w.get("/")
-	if err != nil {
-		return err
-	}
-	re := regexp.MustCompile(`data-cancel-target="` + regexp.QuoteMeta(task) + `"[^>]*data-stop-url="([^"]*)"`)
-	m := re.FindStringSubmatch(page)
-	if m == nil {
-		return fmt.Errorf("Tasks table has no Cancel button for %s", task)
-	}
-	return w.post(m[1])
-}
-
 func (w *stopWorld) attemptResult(id string) (domain.AttemptResult, error) {
 	a, err := w.store.GetAttempt(context.Background(), id)
 	if err != nil {
@@ -265,119 +244,8 @@ func initTaskPageStopScenarios(ctx *godog.ScenarioContext) {
 		w.close()
 		return c, nil
 	})
-	var stopErr error
 	var tasks []string
 
-	ctx.Step(`^task "([^"]*)" has a running attempt "([^"]*)"$`, func(task, attempt string) error {
-		stopErr = nil
-		_, err := w.addRun(task, attempt)
-		return err
-	})
-	ctx.Step(`^the user opens the Task page for "([^"]*)" and presses Stop$`, func(task string) error {
-		stopErr = w.pressStop(task)
-		return nil
-	})
-	ctx.Step(`^no error is shown on the page$`, func() error {
-		// The page shows an error when the Stop request fails (task-page.js).
-		return stopErr
-	})
-	ctx.Step(`^attempt "([^"]*)" is cancelled$`, func(id string) error {
-		res, err := w.attemptResult(id)
-		if err != nil {
-			return err
-		}
-		if res != domain.AttemptResultCancelled {
-			return fmt.Errorf("attempt %s is %s, want cancelled", id, res)
-		}
-		return nil
-	})
-	ctx.Step(`^the attempt's container is stopped$`, func() error {
-		for _, r := range w.runs {
-			if !r.stopped {
-				return fmt.Errorf("container %s was not stopped", r.container)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^attempt "([^"]*)" still has the final status cancelled once the container has stopped$`, func(id string) error {
-		time.Sleep(100 * time.Millisecond)
-		res, err := w.attemptResult(id)
-		if err != nil {
-			return err
-		}
-		if res != domain.AttemptResultCancelled {
-			return fmt.Errorf("attempt %s ended as %s, want cancelled", id, res)
-		}
-		return nil
-	})
-	ctx.Step(`^two tasks each have a running attempt$`, func() error {
-		tasks = []string{"task-a", "task-b"}
-		for i, t := range tasks {
-			if _, err := w.addRun(t, fmt.Sprintf("att%d", i)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the user presses Stop on the Task page of one and Cancel in the Tasks table for the other$`, func() error {
-		if err := w.pressStop(tasks[0]); err != nil {
-			return err
-		}
-		return w.pressTableCancel(tasks[1])
-	})
-	ctx.Step(`^both attempts end up cancelled$`, func() error {
-		for i := range tasks {
-			res, err := w.attemptResult(fmt.Sprintf("att%d", i))
-			if err != nil {
-				return err
-			}
-			if res != domain.AttemptResultCancelled {
-				return fmt.Errorf("attempt att%d is %s", i, res)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^both tasks show the same status$`, func() error {
-		var pills []string
-		for _, t := range tasks {
-			page, err := w.get("/" + w.slug + "/tasks/" + t)
-			if err != nil {
-				return err
-			}
-			m := regexp.MustCompile(`<div class="task-banner" role="status"><span class="pill [^"]*">([^<]*)</span>`).FindStringSubmatch(page)
-			if m == nil {
-				return fmt.Errorf("no status banner on Task page of %s", t)
-			}
-			pills = append(pills, m[1])
-		}
-		if pills[0] != pills[1] {
-			return fmt.Errorf("task statuses differ: %q vs %q", pills[0], pills[1])
-		}
-		return nil
-	})
-	ctx.Step(`^the Task page of a task with a running attempt is rendered$`, func() error {
-		_, err := w.addRun("task-a", "att0")
-		tasks = []string{"task-a"}
-		return err
-	})
-	ctx.Step(`^its Stop button targets the same stop endpoint as the Tasks table Cancel button for that attempt$`, func() error {
-		pageURL, err := w.taskPageStopURL(tasks[0])
-		if err != nil {
-			return err
-		}
-		status, err := w.get("/")
-		if err != nil {
-			return err
-		}
-		m := regexp.MustCompile(`data-cancel-target="task-a"[^>]*data-stop-url="([^"]*)"`).FindStringSubmatch(status)
-		if m == nil {
-			return errors.New("Tasks table has no Cancel button for task-a")
-		}
-		if m[1] != pageURL {
-			return fmt.Errorf("Stop targets %q, Cancel targets %q", pageURL, m[1])
-		}
-		return nil
-	})
 	ctx.Step(`^a run with an attempt is running in a container$`, func() error {
 		_, err := w.addRun("task-a", "att0")
 		tasks = []string{"task-a"}
@@ -444,19 +312,6 @@ func initTaskPageStopScenarios(ctx *godog.ScenarioContext) {
 		}
 		if run.State != domain.RunStateCancelled || res != domain.AttemptResultCancelled {
 			return fmt.Errorf("run %s, attempt %s", run.State, res)
-		}
-		return nil
-	})
-	ctx.Step(`^docs/web-dashboard\.md describes the Task page Stop button and what it does$`, func() error {
-		b, err := os.ReadFile("../docs/web-dashboard.md")
-		if err != nil {
-			return err
-		}
-		doc := string(b)
-		for _, want := range []string{"**Stop**", "/api/runs/{id}/stop", "cancelled"} {
-			if !strings.Contains(doc, want) {
-				return fmt.Errorf("docs/web-dashboard.md does not mention %s", want)
-			}
 		}
 		return nil
 	})

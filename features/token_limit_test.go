@@ -169,44 +169,6 @@ func (s *tokenLimitCtx) parseSingleStepWorkflow(dslContent string) error {
 	return nil
 }
 
-func (s *tokenLimitCtx) engineWithStepHavingTokenLimit(stepName string, limit int) error {
-	return s.parseSingleStepWorkflow(fmt.Sprintf(`workflow test {
-  step %s {
-    run = "echo test"
-    results = [success]
-    token-limit = %d
-  }
-  %s:success -> done
-}`, stepName, limit, stepName))
-}
-
-func (s *tokenLimitCtx) engineWithTwoStepWorkflowTokenLimit(limit int) error {
-	return s.parseSingleStepWorkflow(fmt.Sprintf(`workflow test {
-  token-limit = %d
-  step step1 {
-    run = "echo step1"
-    results = [success]
-  }
-  step step2 {
-    run = "echo step2"
-    results = [success]
-  }
-  step1:success -> step2
-  step2:success -> done
-}`, limit))
-}
-
-func (s *tokenLimitCtx) engineWithWorkflowTokenLimit(limit int) error {
-	return s.parseSingleStepWorkflow(fmt.Sprintf(`workflow test {
-  token-limit = %d
-  step work {
-    run = "echo work"
-    results = [success]
-  }
-  work:success -> done
-}`, limit))
-}
-
 // makeExecutor builds a counting executor that returns controlled token usage.
 // usagePerStep maps step names to specific usage; defaultUsage applies to all others.
 func (s *tokenLimitCtx) makeExecutor(usagePerStep map[string]*domain.TokenUsage, defaultUsage *domain.TokenUsage) engine.StepExecutor {
@@ -232,110 +194,6 @@ func (s *tokenLimitCtx) runEngine(exec engine.StepExecutor) error {
 	return err
 }
 
-func (s *tokenLimitCtx) stepCompletesWithOutputTokens(stepName string, outputTokens int) error {
-	exec := s.makeExecutor(
-		map[string]*domain.TokenUsage{stepName: {OutputTokens: int64(outputTokens)}},
-		&domain.TokenUsage{},
-	)
-	return s.runEngine(exec)
-}
-
-func (s *tokenLimitCtx) stepCompletesWithOutputAndInputTokens(stepName string, outputTokens, inputTokens int) error {
-	exec := s.makeExecutor(
-		map[string]*domain.TokenUsage{stepName: {OutputTokens: int64(outputTokens), InputTokens: int64(inputTokens)}},
-		&domain.TokenUsage{},
-	)
-	return s.runEngine(exec)
-}
-
-func (s *tokenLimitCtx) eachStepCompletesWithOutputTokens(outputTokens int) error {
-	exec := s.makeExecutor(nil, &domain.TokenUsage{OutputTokens: int64(outputTokens)})
-	return s.runEngine(exec)
-}
-
-func (s *tokenLimitCtx) engineExecutesTheWorkflow() error {
-	exec := s.makeExecutor(nil, &domain.TokenUsage{})
-	return s.runEngine(exec)
-}
-
-// stepResult returns the recorded result for a step from the run's step executions.
-func (s *tokenLimitCtx) lastStepResult(stepName string) (string, error) {
-	if s.run == nil {
-		return "", errors.New("engine has not been run yet")
-	}
-	for i := len(s.run.StepExecutions) - 1; i >= 0; i-- {
-		if s.run.StepExecutions[i].StepName == stepName {
-			return s.run.StepExecutions[i].Result, nil
-		}
-	}
-	return "", fmt.Errorf("step %q not found in run executions", stepName)
-}
-
-func (s *tokenLimitCtx) engineStepResultIs(stepName, result string) error {
-	got, err := s.lastStepResult(stepName)
-	if err != nil {
-		return err
-	}
-	if got != result {
-		return fmt.Errorf("step %q result = %q, want %q", stepName, got, result)
-	}
-	return nil
-}
-
-func (s *tokenLimitCtx) engineStepResultIsNot(stepName, result string) error {
-	got, err := s.lastStepResult(stepName)
-	if err != nil {
-		return err
-	}
-	if got == result {
-		return fmt.Errorf("step %q result = %q, expected it not to be", stepName, result)
-	}
-	return nil
-}
-
-func (s *tokenLimitCtx) engineRunIsMarkedFailed() error {
-	if s.run == nil || s.run.State != domain.RunStateFailed {
-		state := domain.RunState("(nil)")
-		if s.run != nil {
-			state = s.run.State
-		}
-		return fmt.Errorf("expected run state %q, got %q", domain.RunStateFailed, state)
-	}
-	return nil
-}
-
-func (s *tokenLimitCtx) engineRunIsAbortedAfterFirstStep() error {
-	// Verify the run ended as failed due to the workflow token-limit accumulator.
-	return s.engineRunIsMarkedFailed()
-}
-
-func (s *tokenLimitCtx) engineRunIsNotAborted() error {
-	if s.run != nil && s.run.State == domain.RunStateFailed {
-		return fmt.Errorf("expected run not to be aborted, got state %q", s.run.State)
-	}
-	return nil
-}
-
-func (s *tokenLimitCtx) executorIsNeverCalledForStep(stepName string) error {
-	s.mu.Lock()
-	count := s.executorCallsByStep[stepName]
-	s.mu.Unlock()
-	if count != 0 {
-		return fmt.Errorf("executor was called %d time(s) for step %q, expected 0", count, stepName)
-	}
-	return nil
-}
-
-func (s *tokenLimitCtx) noExecutorIsCalled() error {
-	s.mu.Lock()
-	count := s.executorCallCount
-	s.mu.Unlock()
-	if count != 0 {
-		return fmt.Errorf("executor was called %d time(s), expected 0", count)
-	}
-	return nil
-}
-
 // ─── Step registration ────────────────────────────────────────────────────────
 
 func init() { registerScenarios(initTokenLimitScenarios) }
@@ -359,18 +217,4 @@ func initTokenLimitScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the token-limit error mentions "([^"]*)"$`, s.theTokenLimitErrorMentions)
 
 	// L2: Engine enforcement
-	ctx.Step(`^an engine with a single-step workflow where step "([^"]*)" has token-limit (-?\d+)$`, s.engineWithStepHavingTokenLimit)
-	ctx.Step(`^an engine with a two-step workflow where the workflow has token-limit (\d+)$`, s.engineWithTwoStepWorkflowTokenLimit)
-	ctx.Step(`^an engine with a single-step workflow where the workflow has token-limit (-?\d+)$`, s.engineWithWorkflowTokenLimit)
-	ctx.Step(`^step "([^"]*)" completes reporting (\d+) output tokens$`, s.stepCompletesWithOutputTokens)
-	ctx.Step(`^step "([^"]*)" completes reporting (\d+) output tokens and (\d+) input tokens$`, s.stepCompletesWithOutputAndInputTokens)
-	ctx.Step(`^each step completes reporting (\d+) output tokens$`, s.eachStepCompletesWithOutputTokens)
-	ctx.Step(`^the engine executes the workflow$`, s.engineExecutesTheWorkflow)
-	ctx.Step(`^the engine step result for "([^"]*)" is "([^"]*)"$`, s.engineStepResultIs)
-	ctx.Step(`^the engine step result for "([^"]*)" is not "([^"]*)"$`, s.engineStepResultIsNot)
-	ctx.Step(`^the engine run is marked failed$`, s.engineRunIsMarkedFailed)
-	ctx.Step(`^the engine run is aborted after the first step$`, s.engineRunIsAbortedAfterFirstStep)
-	ctx.Step(`^the engine run is not aborted$`, s.engineRunIsNotAborted)
-	ctx.Step(`^the executor is never called for step "([^"]*)"$`, s.executorIsNeverCalledForStep)
-	ctx.Step(`^no executor is called$`, s.noExecutorIsCalled)
 }

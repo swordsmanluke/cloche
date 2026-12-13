@@ -37,40 +37,12 @@ func initTaskPageScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 	ctx.Step(`^the task page for task "([^"]*)" in project "([^"]*)" is open$`, w.open)
-	ctx.Step(`^the breadcrumb reads "([^"]*)"$`, w.breadcrumbReads)
-	ctx.Step(`^the page shows the task title$`, w.showsTitle)
-	ctx.Step(`^the page shows the actions "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.showsActions)
-	ctx.Step(`^the page shows the sections "([^"]*)", "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.showsSections)
-	ctx.Step(`^the facts row shows task id, project, tracker state with a link, workflow, first picked up and totals$`, w.factsRow)
-	ctx.Step(`^the banner shows the "([^"]*)" pill$`, w.bannerPill)
-	ctx.Step(`^each attempt row links to its Run page$`, w.attemptsLinkToRuns)
-	ctx.Step(`^a "([^"]*)" link is shown$`, w.showsControl)
-	ctx.Step(`^Related tasks are grouped under "([^"]*)", "([^"]*)" and "([^"]*)"$`, w.relatedGroups)
-	ctx.Step(`^each related task shows its id, title and a state pill$`, w.relatedComplete)
-	ctx.Step(`^History lists events newest first with timestamps$`, w.historyNewestFirst)
-	ctx.Step(`^failure events are shown in the failure colour$`, w.failuresBad)
 	ctx.Step(`^the viewport is 375 pixels wide$`, func() error { w.narrow = true; return nil })
 	// "the page does not scroll horizontally" is shared; its binding in trends_page_test.go
 	// calls w.noHorizontalScroll when this world holds the page.
 	ctx.Step(`^every action is at least 44 pixels tall$`, w.actionsTall)
 
 	// L2: real data, seeded into the store and a fake tracker.
-	ctx.Step(`^task "([^"]*)" failed 3 times at "([^"]*)" and cloche still holds the claim$`, w.givenRepeatFailure)
-	ctx.Step(`^the banner says it failed 3 times at "([^"]*)" and cloche still holds the claim$`, w.bannerSaysRepeatFailure)
-	ctx.Step(`^task "([^"]*)" is (currently running|queued behind others|closed after a pass)$`, w.givenState)
-	ctx.Step(`^task "([^"]*)" has (\d+) attempts$`, w.givenAttempts)
-	ctx.Step(`^the Attempts table has (\d+) rows each showing outcome, duration and tokens$`, w.attemptRowsComplete)
-	ctx.Step(`^task "([^"]*)" has a parent, blocks another task and has sibling tasks$`, w.givenRelations)
-	ctx.Step(`^task "([^"]*)" has a failed attempt in its history$`, w.givenFailedAttempt)
-	ctx.Step(`^task "([^"]*)" has no related tasks and no history events$`, w.givenBare)
-	ctx.Step(`^Related tasks and History each show an empty-state message$`, w.emptyStates)
-	ctx.Step(`^the page still renders every other section$`, w.otherSectionsRender)
-	ctx.Step(`^task "([^"]*)" is held by cloche$`, w.givenHeld)
-	ctx.Step(`^the operator chooses "([^"]*)" and confirms$`, w.chooseAndConfirm)
-	ctx.Step(`^the claim is released and the page shows the updated state$`, w.claimReleased)
-	ctx.Step(`^the operator opens the task page$`, w.operatorOpens)
-	ctx.Step(`^the operator opens the task page for task "([^"]*)"$`, w.operatorOpensUnknown)
-	ctx.Step(`^the response is a 404 page that links back to Status$`, w.notFoundPage)
 }
 
 // activeTaskPage is the world of the scenario set up by initTaskPageScenarios.
@@ -237,100 +209,11 @@ func failed(n int) []domain.RunState {
 	return s
 }
 
-func (w *taskPageWorld) givenRepeatFailure(task, step string) error {
-	return w.given(task, taskSpec{states: failed(3), failStep: step, claimed: true})
-}
-
-func (w *taskPageWorld) givenState(task, state string) error {
-	switch state {
-	case "currently running":
-		return w.given(task, taskSpec{states: []domain.RunState{domain.RunStateRunning}, claimed: true})
-	case "queued behind others":
-		return w.given(task, taskSpec{})
-	}
-	return w.given(task, taskSpec{states: []domain.RunState{domain.RunStateSucceeded}, closed: true})
-}
-
-func (w *taskPageWorld) givenAttempts(task string, n int) error {
-	return w.given(task, taskSpec{states: failed(n), claimed: true})
-}
-func (w *taskPageWorld) givenRelations(task string) error {
-	return w.given(task, taskSpec{relations: true})
-}
-func (w *taskPageWorld) givenFailedAttempt(task string) error {
-	return w.given(task, taskSpec{states: failed(1), claimed: true})
-}
-func (w *taskPageWorld) givenBare(task string) error { return w.given(task, taskSpec{}) }
-func (w *taskPageWorld) givenHeld(task string) error {
-	return w.given(task, taskSpec{states: failed(1), claimed: true})
-}
-
 func (w *taskPageWorld) operatorOpens() error {
 	if err := w.seed(); err != nil {
 		return err
 	}
 	return w.expectOK(w.load(w.task))
-}
-
-func (w *taskPageWorld) operatorOpensUnknown(task string) error {
-	w.project = "cloche"
-	w.spec = taskSpec{noEntry: true}
-	w.task = "some-other-task"
-	if err := w.seed(); err != nil {
-		return err
-	}
-	return w.load(task)
-}
-
-func (w *taskPageWorld) notFoundPage() error {
-	if w.status != http.StatusNotFound {
-		return fmt.Errorf("status %d, want 404", w.status)
-	}
-	if !strings.Contains(w.rd.page, "Task not found") || !regexp.MustCompile(`<a class="lnk" href="/">Back to Status</a>`).MatchString(w.rd.page) {
-		return fmt.Errorf("404 page does not say so or has no link back to Status")
-	}
-	return nil
-}
-
-func (w *taskPageWorld) bannerSaysRepeatFailure(step string) error {
-	b := w.all(`(?s)<div class="task-banner" role="status">(.*?)</div>`)
-	if len(b) != 1 {
-		return fmt.Errorf("no banner")
-	}
-	text := taskText(b[0])
-	for _, want := range []string{"Failed 3 times", step, "still holds the claim"} {
-		if !strings.Contains(text, want) {
-			return fmt.Errorf("banner %q lacks %q", text, want)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) attemptRowsComplete(n int) error {
-	rows := w.all(`(?s)<div class="row task-att" data-attempt="\d+">(.*?)</div>`)
-	if len(rows) != n {
-		return fmt.Errorf("%d attempt rows, want %d", len(rows), n)
-	}
-	re := regexp.MustCompile(`(?s)<span class="pill p-[a-z]+">[^<]+</span>.*<span class="mono">[^<]+</span>\s*<span class="num">[^<]+</span>`)
-	for i, r := range rows {
-		if !re.MatchString(r) {
-			return fmt.Errorf("attempt row %d lacks outcome, duration or tokens: %s", i+1, r)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) emptyStates() error {
-	for _, want := range []string{"No related tasks.", "No history yet."} {
-		if !strings.Contains(w.rd.page, want) {
-			return fmt.Errorf("page has no empty-state message %q", want)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) otherSectionsRender() error {
-	return w.showsSections("Description", "Attempts", "Related tasks", "History")
 }
 
 // chooseAndConfirm does what the page's button does once the operator confirms:
@@ -353,19 +236,6 @@ func (w *taskPageWorld) chooseAndConfirm(label string) error {
 	return nil
 }
 
-func (w *taskPageWorld) claimReleased() error {
-	if len(w.tp.released) != 1 || w.tp.released[0] != w.task {
-		return fmt.Errorf("daemon released %v, want [%s]", w.tp.released, w.task)
-	}
-	if err := w.expectOK(w.load(w.task)); err != nil {
-		return err
-	}
-	if !strings.Contains(w.rd.page, "Cloche does not hold a claim on this task.") {
-		return fmt.Errorf("page does not show the claim as released")
-	}
-	return nil
-}
-
 var (
 	taskTagRe = regexp.MustCompile(`<[^>]*>`)
 	taskWSRe  = regexp.MustCompile(`\s+`)
@@ -383,161 +253,6 @@ func (w *taskPageWorld) all(re string) []string {
 		out = append(out, m[1])
 	}
 	return out
-}
-
-func (w *taskPageWorld) breadcrumbReads(want string) error {
-	crumbs := w.all(`(?s)<nav class="crumbs"[^>]*>(.*?)</nav>`)
-	if len(crumbs) != 1 {
-		return fmt.Errorf("want one breadcrumb, found %d", len(crumbs))
-	}
-	if got := taskText(crumbs[0]); got != want {
-		return fmt.Errorf("breadcrumb reads %q, want %q", got, want)
-	}
-	return nil
-}
-
-func (w *taskPageWorld) showsTitle() error {
-	h1 := w.all(`(?s)<h1[^>]*>(.*?)</h1>`)
-	if len(h1) != 1 || taskText(h1[0]) == "" {
-		return fmt.Errorf("no task title (h1): %v", h1)
-	}
-	return nil
-}
-
-func (w *taskPageWorld) showsActions(a, b, c string) error {
-	buttons := w.all(`(?s)<div class="task-actions">(.*?)</div>`)
-	if len(buttons) != 1 {
-		return fmt.Errorf("no actions block")
-	}
-	for _, label := range []string{a, b, c} {
-		if !strings.Contains(buttons[0], ">"+label+"</button>") {
-			return fmt.Errorf("no %q action", label)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) showsSections(a, b, c, d string) error {
-	labels := []string{a, b, c, d}
-	have := w.all(`(?s)<h2 id="[^"]*" class="sec-title">(.*?)</h2>`)
-	for _, label := range labels {
-		found := false
-		for _, h := range have {
-			if strings.HasPrefix(taskText(h), label) {
-				found = true
-			}
-		}
-		if !found {
-			return fmt.Errorf("no %q section; have %q", label, have)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) factsRow() error {
-	facts := w.all(`(?s)<dl class="task-facts">(.*?)</dl>`)
-	if len(facts) != 1 {
-		return fmt.Errorf("no facts row")
-	}
-	for _, label := range []string{"Task ID", "Project", "Tracker", "Workflow", "First picked up", "Total so far"} {
-		if !strings.Contains(facts[0], "<dt>"+label+"</dt>") {
-			return fmt.Errorf("facts row has no %q", label)
-		}
-	}
-	if !regexp.MustCompile(`<dt>Tracker</dt><dd>[^<]*<a class="lnk" href="[^"]+">`).MatchString(facts[0]) {
-		return fmt.Errorf("tracker fact has no link")
-	}
-	return nil
-}
-
-func (w *taskPageWorld) bannerPill(label string) error {
-	if !regexp.MustCompile(`<div class="task-banner"[^>]*><span class="pill [^"]*">` + regexp.QuoteMeta(label) + `</span>`).MatchString(w.rd.page) {
-		return fmt.Errorf("no %q pill in the banner", label)
-	}
-	return nil
-}
-
-func (w *taskPageWorld) attemptsLinkToRuns() error {
-	rows := w.all(`(?s)<div class="row task-att" data-attempt="\d+">(.*?)</div>`)
-	if len(rows) == 0 {
-		return fmt.Errorf("no attempt rows")
-	}
-	want := regexp.MustCompile(`href="/` + regexp.QuoteMeta(w.project) + `/tasks/` + regexp.QuoteMeta(w.task) + `/runs/[^"/]+"`)
-	for i, r := range rows {
-		if !want.MatchString(r) {
-			return fmt.Errorf("attempt row %d does not link to its Run page: %s", i+1, r)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) showsControl(label string) error {
-	if !regexp.MustCompile(`>` + regexp.QuoteMeta(label) + `</(a|button)>`).MatchString(w.rd.page) {
-		return fmt.Errorf("no %q control", label)
-	}
-	return nil
-}
-
-func (w *taskPageWorld) relatedGroups(a, b, c string) error {
-	got := w.all(`<div class="task-rel-group"[^>]*>([^<]*)</div>`)
-	if strings.Join(got, "|") != strings.Join([]string{a, b, c}, "|") {
-		return fmt.Errorf("related groups are %q, want %q, %q, %q", got, a, b, c)
-	}
-	return nil
-}
-
-func (w *taskPageWorld) relatedComplete() error {
-	rows := w.all(`(?s)<div class="row task-rel">(.*?)</div>`)
-	if len(rows) == 0 {
-		return fmt.Errorf("no related tasks")
-	}
-	re := regexp.MustCompile(`(?s)<span class="mono">[^<]+</span> <span>[^<]+</span></a>\s*<span class="pill p-[a-z]+">[^<]+</span>`)
-	for i, r := range rows {
-		if !re.MatchString(r) {
-			return fmt.Errorf("related task %d lacks an id, title or state pill: %s", i+1, r)
-		}
-	}
-	return nil
-}
-
-func (w *taskPageWorld) historyEvents() ([]string, error) {
-	items := w.all(`(?s)<li[^>]*><span class="mono">([^<]*)</span>`)
-	if len(items) == 0 {
-		return nil, fmt.Errorf("no history events")
-	}
-	return items, nil
-}
-
-func (w *taskPageWorld) historyNewestFirst() error {
-	times, err := w.historyEvents()
-	if err != nil {
-		return err
-	}
-	var prev time.Time
-	for i, s := range times {
-		t, err := time.Parse("Jan 2, 15:04", s)
-		if err != nil {
-			return fmt.Errorf("history event %d has no timestamp: %q", i+1, s)
-		}
-		if i > 0 && t.After(prev) {
-			return fmt.Errorf("history is not newest first: %q after %q", s, times[i-1])
-		}
-		prev = t
-	}
-	return nil
-}
-
-func (w *taskPageWorld) failuresBad() error {
-	bad := w.all(`(?s)<li class="bad" data-kind="failure">(.*?)</li>`)
-	if len(bad) == 0 {
-		return fmt.Errorf("no failure events marked")
-	}
-	for _, b := range bad {
-		if !strings.Contains(strings.ToLower(taskText(b)), "fail") {
-			return fmt.Errorf("event marked as a failure does not say so: %s", b)
-		}
-	}
-	return w.rd.wantDeclared(".rd .task-history li.bad", "color", "var(--bad)")
 }
 
 // noHorizontalScroll checks the markup and stylesheet that keep the page from

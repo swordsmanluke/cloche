@@ -69,12 +69,6 @@ func initSagaRelativeBinScenarios(ctx *godog.ScenarioContext) {
 		}
 		return os.WriteFile(p, []byte(relStub), 0o755)
 	})
-	ctx.Step(`^a relsaga stub on PATH as "([^"]*)", with the project directory distinct from the start directory$`, func(name string) error {
-		if err := newStart(); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(w.dir, "bin", name), []byte(relStub), 0o755)
-	})
 	ctx.Step(`^a relsaga question file with title, context and questions only$`, func() error {
 		var err error
 		qfile, err = w.writeQuestions("cloche/relbin")

@@ -605,16 +605,6 @@ func simgStepsRanInContainer(steps, image string) error {
 	return nil
 }
 
-func simgNoSyncHappened() error {
-	events, _, _ := simg.snapshot()
-	for _, e := range events {
-		if e.step == "" {
-			return fmt.Errorf("unexpected workspace sync %s -> %s", e.from, e.to)
-		}
-	}
-	return nil
-}
-
 // syncedBefore returns, for each sync, the sync and the step dispatched next.
 func (w *simgWorld) syncedBefore() map[string]simgEvent {
 	events, _, _ := w.snapshot()
@@ -807,7 +797,6 @@ func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 	// ── L1: per-image containers, sync hook, sessions, resume ───────────
 	ctx.Step(`^the simg attempt started exactly (\d+) containers?$`, simgAttemptStartedContainers)
 	ctx.Step(`^simg steps "([^"]*)" ran in the "([^"]*)" container$`, simgStepsRanInContainer)
-	ctx.Step(`^no simg workspace sync happened$`, simgNoSyncHappened)
 	ctx.Step(`^two simg workflows with container id "([^"]*)" on image "([^"]*)"$`, simgTwoWorkflowsSharingContainer)
 	ctx.Step(`^the simg user runs both workflows in one attempt$`, simgRunsBothWorkflows)
 	ctx.Step(`^simg workspace syncs happened exactly before steps "([^"]*)"$`, simgSyncsBeforeSteps)
@@ -820,21 +809,9 @@ func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no extra simg container was started for image "([^"]*)"$`, simgNoExtraContainer)
 
 	// ── L2: real sync, owner-based extraction, failure, cleanup ─────────
-	ctx.Step(`^a simg workflow where step "([^"]*)" on "([^"]*)" creates "([^"]*)" and deletes "([^"]*)"$`, simgWorkflowCreatesAndDeletes)
-	ctx.Step(`^simg step "([^"]*)" on "([^"]*)" lists the workspace$`, simgStepListsWorkspace)
-	ctx.Step(`^simg step "([^"]*)" on "([^"]*)" reads "([^"]*)" written by step "([^"]*)"$`, simgStepReadsFile)
-	ctx.Step(`^simg step "([^"]*)" saw "([^"]*)" and did not see "([^"]*)"$`, simgStepSawNotSaw)
-	ctx.Step(`^simg step "([^"]*)" saw "([^"]*)"$`, simgStepSaw)
 	ctx.Step(`^a simg workflow whose last step "([^"]*)" runs on "([^"]*)" and writes "([^"]*)"$`, simgLastStepWrites)
 	ctx.Step(`^the simg extracted branch contains "([^"]*)"$`, simgBranchContains)
 	ctx.Step(`^the simg extracted branch matches the "([^"]*)" container's workspace$`, simgBranchMatchesOwner)
-	ctx.Step(`^a simg workflow with step "([^"]*)" on "([^"]*)" followed by step "([^"]*)" on "([^"]*)"$`, simgTwoStepWorkflow)
-	ctx.Step(`^the simg runtime fails "([^"]*)" during the sync before step "([^"]*)"$`, simgRuntimeFails)
-	ctx.Step(`^the simg user runs the workflow$`, simgRunsWorkflow)
-	ctx.Step(`^simg step "([^"]*)" fails with an error mentioning the workspace sync$`, simgStepFailsSync)
-	ctx.Step(`^the simg "([^"]*)" container's workspace is unchanged$`, simgOwnerWorkspaceUnchanged)
-	ctx.Step(`^the simg "([^"]*)" container is still the workspace owner$`, simgStillOwner)
-	ctx.Step(`^no simg container for the attempt remains$`, simgNoContainerRemains)
 
 	// ── L3: real Docker ─────────────────────────────────────────────────
 	ctx.Step(`^simg docker containers running images "([^"]*)" and "([^"]*)" for one container id$`, simgDockerContainers)
@@ -863,82 +840,6 @@ func (w *simgWorld) addStep(name, image string, act simgAction) error {
 // start-up copy includes.
 func (w *simgWorld) writeProjectFile(name, body string) error {
 	return os.WriteFile(filepath.Join(w.root, name), []byte(body), 0o644)
-}
-
-func simgWorkflowCreatesAndDeletes(step, image, created, deleted string) error {
-	if err := simg.writeProjectFile(deleted, "project file\n"); err != nil {
-		return err
-	}
-	return simg.addStep(step, image, func(ws map[string]string) []string {
-		ws[created] = "created by " + step
-		delete(ws, deleted)
-		return nil
-	})
-}
-
-func simgStepListsWorkspace(step, image string) error {
-	return simg.addStep(step, image, func(ws map[string]string) []string {
-		var names []string
-		for p := range ws {
-			names = append(names, p)
-		}
-		ws[step+".txt"] = "written by " + step // read by a later step
-		return names
-	})
-}
-
-func simgStepReadsFile(step, image, file, writer string) error {
-	if file != writer+".txt" {
-		return fmt.Errorf("step %q writes %s.txt, not %s", writer, writer, file)
-	}
-	return simg.addStep(step, image, func(ws map[string]string) []string {
-		if body, ok := ws[file]; ok && body == "written by "+writer {
-			return []string{file}
-		}
-		return nil
-	})
-}
-
-func (w *simgWorld) stepSaw(step, file string) (bool, error) {
-	w.rt.mu.Lock()
-	defer w.rt.mu.Unlock()
-	seen, ok := w.rt.seen[step]
-	if !ok {
-		return false, fmt.Errorf("step %q never ran its action", step)
-	}
-	for _, p := range seen {
-		if p == file {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func simgStepSawNotSaw(step, seen, unseen string) error {
-	if err := simgStepSaw(step, seen); err != nil {
-		return err
-	}
-	saw, err := simg.stepSaw(step, unseen)
-	if err != nil {
-		return err
-	}
-	if saw {
-		return fmt.Errorf("step %q still saw %q, deleted by an earlier step", step, unseen)
-	}
-	return nil
-}
-
-func simgStepSaw(step, file string) error {
-	saw, err := simg.stepSaw(step, file)
-	if err != nil {
-		return err
-	}
-	if !saw {
-		simg.rt.mu.Lock()
-		defer simg.rt.mu.Unlock()
-		return fmt.Errorf("step %q did not see %q (saw %v)", step, file, simg.rt.seen[step])
-	}
-	return nil
 }
 
 // simgLastStepWrites builds a git project and a host workflow "main" that
@@ -1047,85 +948,4 @@ func (w *simgWorld) containerFor(image string) (string, error) {
 		return "", fmt.Errorf("%d %s containers started (%v), want 1", len(found), image, found)
 	}
 	return found[0], nil
-}
-
-func simgTwoStepWorkflow(first, firstImage, second, secondImage string) error {
-	if err := simg.addStep(first, firstImage, func(ws map[string]string) []string {
-		ws[first+".txt"] = "written by " + first
-		return nil
-	}); err != nil {
-		return err
-	}
-	return simg.addStep(second, secondImage, nil)
-}
-
-func simgRuntimeFails(operation, step string) error {
-	if operation != "CopyTarFrom" && operation != "CopyTarTo" {
-		return fmt.Errorf("unknown runtime operation %q", operation)
-	}
-	// The scenario's only sync is the one before step: the workflow
-	// switches images there and nowhere else.
-	simg.rt.mu.Lock()
-	simg.rt.failOp = operation
-	simg.rt.mu.Unlock()
-	return nil
-}
-
-func simgRunsWorkflow() error {
-	simg.runErr = simg.runAll()
-	return nil
-}
-
-func simgStepFailsSync(step string) error {
-	if simg.runErr == nil {
-		return fmt.Errorf("the workflow succeeded; want step %q to fail", step)
-	}
-	msg := simg.runErr.Error()
-	if !strings.Contains(msg, fmt.Sprintf("step %q", step)) || !strings.Contains(msg, "workspace sync") {
-		return fmt.Errorf("error %q does not name step %q and the workspace sync", msg, step)
-	}
-	if _, ran := simg.stepEvent(step); ran {
-		return fmt.Errorf("step %q was dispatched despite the failed sync", step)
-	}
-	return nil
-}
-
-func simgOwnerWorkspaceUnchanged(image string) error {
-	id, err := simg.containerFor(image)
-	if err != nil {
-		return err
-	}
-	simg.rt.mu.Lock()
-	defer simg.rt.mu.Unlock()
-	want, got := simg.rt.afterStep[id], simg.rt.files[id]
-	if want == nil {
-		return fmt.Errorf("no step ran in the %s container", image)
-	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		return fmt.Errorf("the %s container's workspace changed: %v, was %v after its last step", image, got, want)
-	}
-	return nil
-}
-
-func simgStillOwner(image string) error {
-	owner := simg.exec.WorkspaceOwner(domain.DefaultContainerID)
-	if !strings.HasSuffix(owner, ":"+image) {
-		return fmt.Errorf("workspace owner is %q, want the %s container's pool key", owner, image)
-	}
-	return nil
-}
-
-func simgNoContainerRemains() error {
-	_, _, order := simg.snapshot()
-	if len(order) == 0 {
-		return fmt.Errorf("no container started")
-	}
-	simg.rt.mu.Lock()
-	defer simg.rt.mu.Unlock()
-	for _, id := range order {
-		if _, running := simg.rt.stops[id]; running || !simg.rt.removed[id] {
-			return fmt.Errorf("container %s (%s) was not stopped and removed", id, simg.rt.images[id])
-		}
-	}
-	return nil
 }

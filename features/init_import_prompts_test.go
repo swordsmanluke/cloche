@@ -446,35 +446,6 @@ func initImportPromptsScenarios(ctx *godog.ScenarioContext) {
 		// shows the 10 minute limit.
 		return w.outputHas("\r[", "/ 10:00 building workflow")
 	})
-	ctx.Step(`^a project directory with a git repository containing no agent prompts, skills or commands$`, func() error {
-		return w.projectWith()
-	})
-	ctx.Step(`^a stub agent named "claude" is on PATH$`, func() error { return w.onPath("claude", "true") })
-	ctx.Step(`^the user runs "cloche init \-\-new" in a terminal$`, func() error {
-		return w.runCloche([]string{"init", "--new", "--no-llm"}, true)
-	})
-	ctx.Step(`^init does not offer to build a workflow$`, func() error {
-		if err := w.outputLacks("Build the initial workflow", "Which agent"); err != nil {
-			return err
-		}
-		if w.calls("claude") != "" {
-			return fmt.Errorf("stub agent was invoked: %s", w.calls("claude"))
-		}
-		return nil
-	})
-	ctx.Step(`^the standard scaffold is written and committed$`, func() error {
-		if err := w.scaffoldWritten(); err != nil {
-			return err
-		}
-		if !w.clochePathsTracked() {
-			return fmt.Errorf("scaffold is not committed; output:\n%s", w.output)
-		}
-		log, _ := w.git(w.proj, "log", "--format=%s")
-		if !strings.Contains(log, "Add cloche scaffold") {
-			return fmt.Errorf("no scaffold commit in log:\n%s", log)
-		}
-		return nil
-	})
 	ctx.Step(`^a project directory with a git repository containing "\.claude/commands/review\.md"$`, func() error {
 		return w.projectWith(".claude/commands/review.md")
 	})
@@ -508,72 +479,6 @@ func initImportPromptsScenarios(ctx *godog.ScenarioContext) {
 			}
 		}
 		return nil
-	})
-	ctx.Step(`^the home directory contains "\.claude/skills/secret\-skill/SKILL\.md"$`, func() error {
-		w.homeFiles[".claude/skills/secret-skill/SKILL.md"] = "SECRET-HOME-CONTENT\n"
-		return w.writeProject(w.proj)
-	})
-	ctx.Step(`^a stub agent named "claude" is on PATH that records its prompt$`, func() error {
-		return w.onPath("claude", fmt.Sprintf(stubFollowsPrompt, w.stubDir, "claude"))
-	})
-	ctx.Step(`^the user runs "cloche init \-\-new" in a terminal, picks "claude" and declines the home directory permission$`, func() error {
-		w.answer("Which agent should build the workflow?", "claude")
-		w.answer("Also look in your home directory", "n")
-		return w.runCloche([]string{"init", "--new", "--no-llm"}, true)
-	})
-	ctx.Step(`^the stub agent prompt does not mention the home directory paths$`, func() error {
-		p := w.prompt("claude")
-		if p == "" {
-			return fmt.Errorf("stub agent never received a prompt; output:\n%s", w.output)
-		}
-		for _, s := range []string{"~/", w.home, "secret-skill"} {
-			if strings.Contains(p, s) {
-				return fmt.Errorf("prompt mentions home path %q:\n%s", s, p)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^nothing from the home directory is copied into "\.cloche/prompts/"$`, func() error {
-		out, _ := exec.Command("grep", "-r", "-l", "-e", "SECRET-HOME-CONTENT", "-e", "my-home-content", filepath.Join(w.proj, ".cloche")).CombinedOutput()
-		if strings.TrimSpace(string(out)) != "" {
-			return fmt.Errorf("home content was copied:\n%s", out)
-		}
-		if w.exists(".cloche/prompts/claude_skills/secret-skill") {
-			return fmt.Errorf("home skill was copied")
-		}
-		return nil
-	})
-	ctx.Step(`^the home directory contains "\.claude/skills/my\-skill/SKILL\.md"$`, func() error {
-		w.homeFiles[".claude/skills/my-skill/SKILL.md"] = "my-home-content\n"
-		return w.writeProject(w.proj)
-	})
-	ctx.Step(`^the user runs "cloche init \-\-new \-\-include\-home\-directory" in a terminal and picks "claude"$`, func() error {
-		w.answer("Which agent should build the workflow?", "claude")
-		return w.runCloche([]string{"init", "--new", "--no-llm", "--include-home-directory"}, true)
-	})
-	ctx.Step(`^the stub agent prompt lists "~/\.claude/skills" and "~/\.claude/commands"$`, func() error {
-		if err := w.outputLacks("Also look in your home directory"); err != nil {
-			return fmt.Errorf("flag should skip the home question: %w", err)
-		}
-		return w.promptListsHome()
-	})
-	ctx.Step(`^when the user runs "cloche init \-\-new" in a terminal and grants the separate home directory permission, the prompt also lists them$`, func() error {
-		os.Remove(filepath.Join(w.stubDir, "claude.prompt"))
-		if err := w.writeProject(w.proj); err != nil {
-			return err
-		}
-		for _, r := range w.rules {
-			r.fired = false
-		}
-		w.answer("Which agent should build the workflow?", "claude")
-		w.answer("Also look in your home directory", "y")
-		if err := w.runCloche([]string{"init", "--new", "--no-llm"}, true); err != nil {
-			return err
-		}
-		if err := w.outputHas("Also look in your home directory"); err != nil {
-			return err
-		}
-		return w.promptListsHome()
 	})
 	ctx.Step(`^a project directory with a git repository containing "\.claude/commands/review\.md" and "\.claude/skills/lint/SKILL\.md"$`, func() error {
 		return w.projectWith(".claude/commands/review.md", ".claude/skills/lint/SKILL.md")
@@ -731,67 +636,11 @@ echo AGENT-CLOBBER >> .cloche/prompts/implement.md`)
 		}
 		return nil
 	})
-	ctx.Step(`^an initialized project containing "\.claude/commands/review\.md"$`, func() error {
-		if err := w.projectWith(".claude/commands/review.md"); err != nil {
-			return err
-		}
-		if err := w.runCloche([]string{"init", "--new", "--non-interactive", "--no-llm", "--no-commit"}, false); err != nil {
-			return err
-		}
-		if w.exitErr != nil || !w.exists(".cloche/develop.cloche") {
-			return fmt.Errorf("could not initialize project: %v\n%s", w.exitErr, w.output)
-		}
-		// init-workflow never overwrites an existing .cloche/ file, so the
-		// workflow it is asked to generate must not exist yet.
-		if err := os.Remove(filepath.Join(w.proj, ".cloche/develop.cloche")); err != nil {
-			return err
-		}
-		return nil
-	})
-	ctx.Step(`^a stub agent that copies the review command and writes a valid workflow using it$`, func() error {
-		p, err := w.stub(w.tmp, "agent-stub", stubValidWorkflow)
-		w.stubAgent, w.stubName = p, "agent-stub"
-		return err
-	})
-	ctx.Step(`^the user runs "cloche init\-workflow \-\-agent" with the stub agent command$`, func() error {
-		return w.runCloche([]string{"init-workflow", "--agent", w.stubAgent, "--non-interactive"}, false)
-	})
-	ctx.Step(`^the generated files are left uncommitted$`, func() error {
-		if w.exitErr != nil {
-			return fmt.Errorf("init-workflow failed: %v\n%s", w.exitErr, w.output)
-		}
-		if w.clochePathsTracked() || w.commitCount() != 1 {
-			return fmt.Errorf("init-workflow committed files")
-		}
-		return nil
-	})
-	ctx.Step(`^running "cloche init \-\-agent\-command true" is rejected as an unknown flag$`, func() error {
-		if err := w.runCloche([]string{"init", "--agent-command", "true"}, false); err != nil {
-			return err
-		}
-		if w.exitErr == nil {
-			return fmt.Errorf("init accepted --agent-command")
-		}
-		return w.outputHas("unknown flag", "--agent-command")
-	})
 }
 
 func (w *importWorld) timeoutEnv() []string {
 	if w.clockCut {
 		return []string{"CLOCHE_INIT_AGENT_TIMEOUT=3s"}
-	}
-	return nil
-}
-
-func (w *importWorld) promptListsHome() error {
-	p := w.prompt("claude")
-	if p == "" {
-		return fmt.Errorf("stub agent never received a prompt; output:\n%s", w.output)
-	}
-	for _, s := range []string{"~/.claude/skills", "~/.claude/commands"} {
-		if !strings.Contains(p, s) {
-			return fmt.Errorf("prompt does not list %q:\n%s", s, p)
-		}
 	}
 	return nil
 }

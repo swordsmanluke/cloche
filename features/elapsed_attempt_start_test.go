@@ -51,17 +51,9 @@ func (w *elapsedWorld) startRun(attemptID string, runAgo time.Duration) error {
 
 func initElapsedAttemptStartScenarios(ctx *godog.ScenarioContext) {
 	var attemptID string
-	var runPending bool // a Given has set up the project; a later Given gives the run's start
 	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		attemptID, runPending = "", false
+		attemptID = ""
 		return c, nil
-	})
-	ctx.Step(`^a project with a task whose attempt started 10 minutes ago and whose run started 1 minute ago$`, func() (err error) {
-		w := activeTasksTableElapsed
-		if attemptID, err = w.seedAttempts(10 * time.Minute); err != nil {
-			return err
-		}
-		return w.startRun(attemptID, time.Minute)
 	})
 	ctx.Step(`^a project with a task with an older attempt from 1 hour ago and a current attempt from 10 minutes ago$`, func() (err error) {
 		attemptID, err = activeTasksTableElapsed.seedAttempts(time.Hour, 10*time.Minute)
@@ -69,26 +61,6 @@ func initElapsedAttemptStartScenarios(ctx *godog.ScenarioContext) {
 	})
 	ctx.Step(`^the running run belongs to the current attempt and started 1 minute ago$`, func() error {
 		return activeTasksTableElapsed.startRun(attemptID, time.Minute)
-	})
-	ctx.Step(`^a project with a running run whose attempt matches no attempt of the task$`, func() (err error) {
-		if _, err = activeTasksTableElapsed.seedAttempts(30 * time.Minute); err != nil {
-			return err
-		}
-		attemptID, runPending = "no-such-attempt", true
-		return nil
-	})
-	ctx.Step(`^the run started 4 minutes ago$`, func() error {
-		if !runPending {
-			return fmt.Errorf("no project is waiting for a run")
-		}
-		return activeTasksTableElapsed.startRun(attemptID, 4*time.Minute)
-	})
-	ctx.Step(`^a project with a task whose attempt and run both started 3 minutes ago$`, func() (err error) {
-		w := activeTasksTableElapsed
-		if attemptID, err = w.seedAttempts(3 * time.Minute); err != nil {
-			return err
-		}
-		return w.startRun(attemptID, 3*time.Minute)
 	})
 	ctx.Step(`^the task's Elapsed cell shows about (\d+) minutes$`, func(n int) error {
 		return activeTasksTableElapsed.cellIs("Elapsed", fmt.Sprintf("%dm", n))

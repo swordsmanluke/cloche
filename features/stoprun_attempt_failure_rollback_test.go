@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/cucumber/godog"
@@ -50,17 +47,6 @@ func (r *rollbackRuntime) Stop(_ context.Context, id string) error {
 	r.stopped = append(r.stopped, id)
 	r.mu.Unlock()
 	return nil
-}
-
-func (r *rollbackRuntime) wasStopped(id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, s := range r.stopped {
-		if s == id {
-			return true
-		}
-	}
-	return false
 }
 
 type rollbackWorld struct {
@@ -164,41 +150,6 @@ func (w *rollbackWorld) cancelled(id string) error {
 	return nil
 }
 
-func (w *rollbackWorld) errNames(ids ...string) error {
-	if w.err == nil {
-		return fmt.Errorf("stop reported no error")
-	}
-	for _, id := range ids {
-		if !strings.Contains(w.err.Error(), id) {
-			return fmt.Errorf("stop error does not name %s: %v", id, w.err)
-		}
-	}
-	return nil
-}
-
-func (w *rollbackWorld) readDoc() error {
-	data, err := os.ReadFile(filepath.Join(gtmRepoRoot(), "docs", "USAGE.md"))
-	if err != nil {
-		return err
-	}
-	_, body, ok := strings.Cut(string(data), "\n### `cloche stop`\n")
-	if !ok {
-		return fmt.Errorf("USAGE.md has no cloche stop section")
-	}
-	body, _, _ = strings.Cut(body, "\n### ")
-	w.doc = strings.Join(strings.Fields(body), " ")
-	return nil
-}
-
-func (w *rollbackWorld) docSays(phrases ...string) error {
-	for _, p := range phrases {
-		if !strings.Contains(w.doc, p) {
-			return fmt.Errorf("stop section does not say %q:\n%s", p, w.doc)
-		}
-	}
-	return nil
-}
-
 func initStopRunAttemptFailureRollbackScenarios(ctx *godog.ScenarioContext) {
 	w := &rollbackWorld{}
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
@@ -209,7 +160,6 @@ func initStopRunAttemptFailureRollbackScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^a\ task\ run\ with\ a\ live\ container\ whose\ store\ fails\ the\ attempt\ write$`, func() error { return w.setup(1, []int{0}, false) })
 	ctx.Step(`^the\ user\ stops\ the\ task$`, w.stop)
 	ctx.Step(`^the\ stop\ reports\ an\ error$`, func() error {
 		if w.err == nil {
@@ -218,35 +168,7 @@ func initStopRunAttemptFailureRollbackScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^the\ run\ is\ still\ in\ an\ active\ state$`, func() error { return w.active(w.runs[0]) })
-	ctx.Step(`^the\ container\ of\ the\ run\ has\ not\ been\ stopped$`, func() error {
-		if w.rt.wasStopped("container-" + w.runs[0]) {
-			return fmt.Errorf("container was stopped: %v", w.rt.stopped)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ user\ stopped\ the\ task\ once\ and\ it\ failed$`, func() error {
-		if err := w.stop(); err != nil {
-			return err
-		}
-		if w.err == nil {
-			return fmt.Errorf("first stop unexpectedly succeeded")
-		}
-		return nil
-	})
 	ctx.Step(`^the\ store\ is\ healthy\ again\ and\ the\ user\ stops\ the\ task\ a\ second\ time$`, w.heal)
-	ctx.Step(`^the\ stop\ succeeds\ rather\ than\ reporting\ no\ active\ runs$`, func() error {
-		if w.err != nil {
-			return fmt.Errorf("second stop failed: %w", w.err)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ container\ of\ the\ run\ is\ stopped$`, func() error {
-		if !w.rt.wasStopped("container-" + w.runs[0]) {
-			return fmt.Errorf("container was not stopped")
-		}
-		return nil
-	})
-	ctx.Step(`^the\ run\ and\ its\ attempt\ are\ marked\ cancelled$`, func() error { return w.cancelled(w.runs[0]) })
 	ctx.Step(`^a\ task\ host\ run\ with\ a\ cancel\ function\ whose\ store\ fails\ the\ attempt\ write$`, func() error { return w.setup(1, []int{0}, true) })
 	ctx.Step(`^the\ host\ run\ cancel\ function\ has\ been\ called$`, func() error {
 		if w.err != nil {
@@ -256,39 +178,5 @@ func initStopRunAttemptFailureRollbackScenarios(ctx *godog.ScenarioContext) {
 			return fmt.Errorf("host cancel called %d times, want 1", w.hostCalls)
 		}
 		return nil
-	})
-	ctx.Step(`^a\ task\ with\ three\ active\ runs\ where\ the\ store\ fails\ the\ attempt\ write\ for\ the\ second\ run\ only$`, func() error { return w.setup(3, []int{1}, false) })
-	ctx.Step(`^the\ first\ and\ third\ runs\ are\ cancelled\ and\ their\ containers\ stopped$`, func() error {
-		for _, i := range []int{0, 2} {
-			if err := w.cancelled(w.runs[i]); err != nil {
-				return err
-			}
-			if !w.rt.wasStopped("container-" + w.runs[i]) {
-				return fmt.Errorf("container of %s not stopped", w.runs[i])
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the\ second\ run\ is\ still\ in\ an\ active\ state$`, func() error { return w.active(w.runs[1]) })
-	ctx.Step(`^the\ stop\ reports\ an\ error\ naming\ the\ second\ run$`, func() error {
-		if err := w.errNames(w.runs[1]); err != nil {
-			return err
-		}
-		for _, i := range []int{0, 2} {
-			if strings.Contains(w.err.Error(), w.runs[i]) {
-				return fmt.Errorf("error names healthy run %s: %v", w.runs[i], w.err)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^a\ task\ with\ three\ active\ runs\ where\ the\ store\ fails\ the\ attempt\ write\ for\ every\ run$`, func() error { return w.setup(3, []int{0, 1, 2}, false) })
-	ctx.Step(`^the\ stop\ error\ names\ all\ three\ runs$`, func() error { return w.errNames(w.runs...) })
-	ctx.Step(`^all\ three\ runs\ are\ still\ in\ an\ active\ state$`, func() error { return w.active(w.runs...) })
-	ctx.Step(`^the\ user\ reads\ the\ stop\ section\ of\ the\ usage\ guide$`, w.readDoc)
-	ctx.Step(`^it\ says\ a\ failed\ stop\ leaves\ the\ run\ active\ so\ the\ stop\ can\ be\ retried$`, func() error {
-		return w.docSays("restored to its previous active state so the stop can be retried")
-	})
-	ctx.Step(`^it\ says\ the\ remaining\ runs\ of\ the\ task\ are\ still\ stopped\ and\ errors\ are\ reported\ at\ the\ end$`, func() error {
-		return w.docSays("remaining runs of the task are still stopped", "reported together at the end")
 	})
 }

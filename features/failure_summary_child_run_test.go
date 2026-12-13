@@ -57,12 +57,6 @@ func initFailureSummaryChildRunScenarios(ctx *godog.ScenarioContext) {
 		setChild(step, "")
 		return nil
 	})
-	ctx.Step(`^a task whose latest attempt failed in its host run at step "([^"]*)" with output ending in "([^"]*)"$`, func(step, last string) error {
-		out, lines := lcOutput(3, last)
-		w.lines = lines
-		w.attempts = []lcAttempt{{step: step, output: out}}
-		return nil
-	})
 	ctx.Step(`^the user runs "([^"]*)" for the child-run task$`, func(line string) error {
 		if line != "cloche failure-summary" {
 			return fmt.Errorf("unsupported command %q", line)

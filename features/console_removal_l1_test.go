@@ -111,15 +111,8 @@ func initConsoleRemovalL1Scenarios(ctx *godog.ScenarioContext, w *sweptWorld) {
 	ctx.Step(`^these requests are made to the swept dashboard:$`, w.request)
 	ctx.Step(`^every swept dashboard request is answered as not found or not allowed, with no data$`, w.allRefused)
 	ctx.Step(`^the swept dashboard's retained container still exists$`, w.containerStillExists)
-	ctx.Step(`^a swept dashboard with retained containers "([^"]*)" and "([^"]*)"$`, w.withContainers)
-	ctx.Step(`^the operator deletes "([^"]*)" from the swept System page$`, w.deleteFromSystem)
-	ctx.Step(`^a client deletes the container of the run that kept "([^"]*)" by its run address$`, w.deleteByRun)
-	ctx.Step(`^the swept dashboard has removed containers "([^"]*)"$`, w.removed)
-	ctx.Step(`^the swept System page lists no retained containers$`, w.noneListed)
 	ctx.Step(`^these old addresses on the swept dashboard still redirect to a page that loads:$`, w.redirects)
 	ctx.Step(`^the swept dashboard still accepts these machine requests:$`, w.machineRequests)
-	ctx.Step(`^these tracked documents mention no address of the dropped views:$`, sweptDocumentsClean)
-	ctx.Step(`^no tracked document says the dropped views' addresses remain$`, sweptNoDocumentSaysTheyRemain)
 }
 
 // start serves a daemon with one project, wired as cmd/cloched wires it.
@@ -199,16 +192,6 @@ func (w *sweptWorld) withHistory(project string) error {
 		return err
 	}
 	return w.keep("cl-kept")
-}
-
-func (w *sweptWorld) withContainers(first, second string) error {
-	if err := w.start("cloche"); err != nil {
-		return err
-	}
-	if err := w.keep(first); err != nil {
-		return err
-	}
-	return w.keep(second)
 }
 
 // sweptSaveRequirement leaves a requirement file from the removed Intent
@@ -446,43 +429,11 @@ func (w *sweptWorld) containerStillExists() error {
 	return nil
 }
 
-func (w *sweptWorld) deleteFromSystem(container string) error {
-	w.h.RescanRetained(context.Background()) // the page shows the latest background scan
-	var click systemClick
-	if err := w.node(systemDriver, &click, w.server.URL, `[data-delete="`+container+`"]`, "accept"); err != nil {
-		return err
-	}
-	if click.Error != "" || len(click.Requests) != 1 {
-		return fmt.Errorf("delete from System: requests %v, error %q", click.Requests, click.Error)
-	}
-	return nil
-}
-
-func (w *sweptWorld) deleteByRun(container string) error {
-	status, body, _, err := w.send("DELETE", "/api/runs/"+w.kept[container]+"/container", "", "")
-	if err == nil && status != http.StatusOK {
-		err = fmt.Errorf("delete by run: %d %s", status, body)
-	}
-	return err
-}
-
 func (w *sweptWorld) removed(list string) error {
 	want := strings.Split(list, ", ")
 	slices.Sort(want)
 	if got := w.docker.Removed(); !slices.Equal(got, want) {
 		return fmt.Errorf("removed %v, want %v", got, want)
-	}
-	return nil
-}
-
-func (w *sweptWorld) noneListed() error {
-	w.h.RescanRetained(context.Background())
-	status, body, _, err := w.send("GET", "/system", "", "")
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK || !strings.Contains(body, `id="retained"`) || strings.Contains(body, "data-container=") {
-		return fmt.Errorf("System (%d) still lists retained containers", status)
 	}
 	return nil
 }

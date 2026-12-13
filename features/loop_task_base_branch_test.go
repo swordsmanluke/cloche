@@ -181,29 +181,11 @@ func (w *loopBaseWorld) hasNoKey(key string) error {
 	return nil
 }
 
-func (w *loopBaseWorld) dispatchFailureNames(branch string) error {
-	run, err := w.mib.daemon.store.GetRun(context.Background(), w.mib.daemon.runID)
-	if err != nil {
-		return err
-	}
-	if run.State != domain.RunStateFailed || !strings.Contains(run.ErrorMessage, branch) {
-		return fmt.Errorf("run %s: state %s, error %q", run.ID, run.State, run.ErrorMessage)
-	}
-	return nil
-}
-
 func (w *loopBaseWorld) absent(file string) error {
 	if _, err := os.Stat(filepath.Join(w.project(), ".cloche", file)); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s exists (%v)", file, err)
 	}
 	return nil
-}
-
-func (w *loopBaseWorld) noStepRuns() error {
-	if n := len(w.mib.daemon.fake.starts); n != 0 {
-		return fmt.Errorf("%d containers started, want none", n)
-	}
-	return w.absent("seen-keys")
 }
 
 // failedAtMerge makes the merge refuse its target (another worktree has it),
@@ -290,23 +272,11 @@ func initLoopTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a loop-base project with "([^"]*)" checked out$`, func(head string) error {
 		return w.setup(head, "spare")
 	})
-	ctx.Step(`^a loop-base project with "([^"]*)" checked out and a branch "([^"]*)"$`, w.setup)
 	ctx.Step(`^the loop-base branch "([^"]*)" holds work that "([^"]*)" does not have$`, func(branch, _ string) error {
 		return w.addBranch(branch)
 	})
-	ctx.Step(`^the loop-base branches "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		if err := w.addBranch(a); err != nil {
-			return err
-		}
-		return w.addBranch(b)
-	})
-	ctx.Step(`^another task's unlanded branch "([^"]*)" holds work that "([^"]*)" does not have$`, func(branch, _ string) error {
-		return w.addBranch(branch)
-	})
 	ctx.Step(`^a ready loop-base task whose (base_branch field|base: label) names "([^"]*)"$`, w.readyTask)
-	ctx.Step(`^a ready loop-base task with no base branch$`, func() error { return w.readyTask("", "") })
 	ctx.Step(`^the task loop runs the loop-base task through develop and merge$`, w.developAndMerge)
-	ctx.Step(`^the task loop tries to dispatch the loop-base task$`, w.dispatch)
 	ctx.Step(`^the loop-base container saw the work from "([^"]*)"$`, w.containerSaw)
 	ctx.Step(`^the loop-base branch "([^"]*)" gains exactly one commit with the run's changes$`, func(branch string) error {
 		return w.mib.branchGainsOne(branch)
@@ -314,37 +284,8 @@ func initLoopTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the loop-base branch "([^"]*)" is unchanged$`, func(branch string) error {
 		return w.mib.branchNotMoved(branch)
 	})
-	ctx.Step(`^the loop-base run context has no "([^"]*)"$`, w.hasNoKey)
-	ctx.Step(`^the loop-base run context has "([^"]*)" set to "([^"]*)"$`, func(key, want string) error {
-		got, err := w.seenKey(key)
-		if err == nil && got != want {
-			err = fmt.Errorf("%s = %q, want %q", key, got, want)
-		}
-		return err
-	})
-	ctx.Step(`^a failed loop-base dispatch is recorded naming "([^"]*)"$`, w.dispatchFailureNames)
-	ctx.Step(`^the loop-base task is not claimed$`, func() error { return w.absent("claimed.log") })
-	ctx.Step(`^no loop-base workflow step runs$`, w.noStepRuns)
-	ctx.Step(`^a loop-dispatched run based on "([^"]*)" that failed at its merge step$`, w.failedAtMerge)
-	ctx.Step(`^the loop-base task's base branch has since been changed to "([^"]*)"$`, w.baseChanged)
-	ctx.Step(`^the user resumes the loop-base run from the merge step$`, w.resume)
 
 	// ─── L2 ───
-	ctx.Step(`^the task loop runs the loop-base task through a vertical-style workflow$`, w.runVertical)
-	ctx.Step(`^the test-plan, layer and docs branches contain the work from "([^"]*)"$`, w.verticalBranchesContain)
-	ctx.Step(`^the finalized changes are on "([^"]*)"$`, w.finalizedOn)
-	ctx.Step(`^the user runs a key-reading workflow with "--base ([^"]*)"$`, w.runKeyReadingWithBase)
-	ctx.Step(`^a workflow whose steps set "([^"]*)" to "([^"]*)" and later to "([^"]*)"$`, w.workflowSetsKey)
-	ctx.Step(`^"([^"]*)" was set by hand to "([^"]*)" before the first step$`, w.setByHand)
-	ctx.Step(`^the task loop runs the loop-base task through that workflow$`, w.runToSuccess)
-	ctx.Step(`^the task loop runs the loop-base task through a key-reading workflow$`, w.runKeyReading)
-	ctx.Step(`^the first step reads "([^"]*)" from "([^"]*)"$`, func(value, key string) error {
-		return w.stepReads("s1", key, value)
-	})
-	ctx.Step(`^the step after the (first|second) change reads "([^"]*)" from "([^"]*)"$`, func(change, value, key string) error {
-		return w.stepReads(map[string]string{"first": "s2", "second": "s3"}[change], key, value)
-	})
-	ctx.Step(`^every step reads "([^"]*)" from "([^"]*)"$`, w.everyStepReads)
 }
 
 // loopBaseVerticalScript does what the vertical scripts do with the base keys:
@@ -417,57 +358,6 @@ func (w *loopBaseWorld) useWorkflow(name, script string, args ...string) error {
 	return w.mib.daemon.addWorkflow(name, hostChain(name, commands...))
 }
 
-func (w *loopBaseWorld) runToSuccess() error {
-	if err := w.developAndMerge(); err != nil {
-		return err
-	}
-	return w.mib.runErr
-}
-
-func (w *loopBaseWorld) runVertical() error {
-	if err := w.useWorkflow("main", loopBaseVerticalScript, "plan", "layer", "docs", "land"); err != nil {
-		return err
-	}
-	return w.runToSuccess()
-}
-
-func (w *loopBaseWorld) verticalBranchesContain(base string) error {
-	for _, branch := range []string{"vertical/test-plan", "vertical/layer", "vertical/docs"} {
-		if err := baseBranchGit(w.project(), "cat-file", "-e", branch+":"+runBaseFile(base)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *loopBaseWorld) finalizedOn(base string) error {
-	for _, file := range []string{"test-plan.txt", "layer.txt", "docs.txt"} {
-		if err := baseBranchGit(w.project(), "cat-file", "-e", base+":"+file); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (w *loopBaseWorld) runKeyReadingWithBase(base string) error {
-	if err := w.useWorkflow("keys", loopBaseReadScript, "s1"); err != nil {
-		return err
-	}
-	return w.mib.daemon.runSucceeds("keys", "--base "+base)
-}
-
-func (w *loopBaseWorld) runKeyReading() error {
-	if err := w.useWorkflow("main", loopBaseReadScript, "s1"); err != nil {
-		return err
-	}
-	return w.runToSuccess()
-}
-
-func (w *loopBaseWorld) workflowSetsKey(key, first, second string) error {
-	return w.useWorkflow("main", loopBaseReadScript,
-		fmt.Sprintf("s1 %s '%s'", key, first), fmt.Sprintf("s2 %s '%s'", key, second), "s3")
-}
-
 // setByHand is `CLOCHE_TASK_ID=<task> cloche set <key> <value>`, run before
 // the task is dispatched.
 func (w *loopBaseWorld) setByHand(key, value string) error {
@@ -500,31 +390,4 @@ func (w *loopBaseWorld) reads(key string) (map[string]string, error) {
 		}
 	}
 	return values, nil
-}
-
-func (w *loopBaseWorld) stepReads(step, key, want string) error {
-	values, err := w.reads(key)
-	if err != nil {
-		return err
-	}
-	if got, ok := values[step]; !ok || got != want {
-		return fmt.Errorf("step %s read %s = %q (recorded %v), want %q", step, key, got, ok, want)
-	}
-	return nil
-}
-
-func (w *loopBaseWorld) everyStepReads(want, key string) error {
-	values, err := w.reads(key)
-	if err != nil {
-		return err
-	}
-	if len(values) != 3 {
-		return fmt.Errorf("%d steps read %s, want 3: %v", len(values), key, values)
-	}
-	for step := range values {
-		if err := w.stepReads(step, key, want); err != nil {
-			return err
-		}
-	}
-	return nil
 }

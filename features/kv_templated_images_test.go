@@ -1,13 +1,10 @@
 package features_test
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -62,45 +59,23 @@ func initKVTemplatedImagesScenarios(ctx *godog.ScenarioContext) {
 
 	// ── Project and run setup ────────────────────────────────────────────
 	ctx.Step(`^a templated-image project with Docker available and image "([^"]*)" declared$`, kvimgProjectWithImage)
-	ctx.Step(`^a templated-image project with Docker available and images "([^"]*)" and "([^"]*)" declared$`, kvimgProjectWithImages)
-	ctx.Step(`^a templated-image project with Docker available and only a \.cloche/Dockerfile$`, kvimgDefaultOnlyProject)
-	ctx.Step(`^a host workflow whose step runs "([^"]*)"$`, kvimgHostWorkflowRuns)
-	ctx.Step(`^a templated-image workflow "([^"]*)" with container image "([^"]*)"$`, kvimgWorkflowWithImage)
 	ctx.Step(`^a templated-image workflow "([^"]*)" with container image "([^"]*)" that stopped partway$`, kvimgWorkflowStoppedPartway)
 	ctx.Step(`^a templated-image workflow "([^"]*)" whose step "([^"]*)" has container image "([^"]*)"$`, kvimgWorkflowStepImage)
 	ctx.Step(`^the run's KV key "([^"]*)" is set to "([^"]*)"$`, kvimgKeySet)
-	ctx.Step(`^the run's KV key "([^"]*)" is not set$`, kvimgKeyUnset)
 
 	// ── Actions ──────────────────────────────────────────────────────────
-	ctx.Step(`^the templated-image user runs the host workflow and then "([^"]*)" in the same run$`, kvimgRunHostThenWorkflow)
 	ctx.Step(`^the templated-image user runs workflow "([^"]*)"$`, kvimgRunWorkflow)
-	ctx.Step(`^the templated-image user runs "([^"]*)" in a run whose KV key "([^"]*)" is "([^"]*)"$`, kvimgRunWithKV)
 	ctx.Step(`^the templated-image user resumes the run$`, kvimgResume)
 
 	// ── Run outcomes ─────────────────────────────────────────────────────
-	ctx.Step(`^workflow "([^"]*)" runs in the image built for "([^"]*)"$`, kvimgWorkflowRunsInBuilt)
-	ctx.Step(`^no templated-image step failed$`, kvimgNoStepFailed)
-	ctx.Step(`^"([^"]*)" is pulled for the templated image$`, kvimgPulled)
-	ctx.Step(`^workflow "([^"]*)" runs in templated image "([^"]*)"$`, kvimgWorkflowRunsInRef)
 	ctx.Step(`^step "([^"]*)" runs in the image built for "([^"]*)"$`, kvimgStepRunsInBuilt)
 	ctx.Step(`^the other steps of "([^"]*)" run in the workflow's default image$`, kvimgOtherStepsDefault)
-	ctx.Step(`^the first templated-image run used the image built for "([^"]*)"$`, kvimgFirstRunUsed)
-	ctx.Step(`^the second templated-image run used the image built for "([^"]*)"$`, kvimgSecondRunUsed)
 	ctx.Step(`^the resumed steps run in the pre-started "([^"]*)" container$`, kvimgResumedInPrestarted)
 	ctx.Step(`^no second container is created for "([^"]*)"$`, kvimgNoSecondContainer)
 
 	// ── Validate ─────────────────────────────────────────────────────────
-	ctx.Step(`^a templated-image project whose workflow "([^"]*)" has container image "([^"]*)"$`, kvimgValidateWorkflowImage)
-	ctx.Step(`^a templated-image project whose workflow "([^"]*)" step "([^"]*)" has container image "([^"]*)"$`, kvimgValidateStepImage)
-	ctx.Step(`^the templated-image user runs "cloche validate"$`, kvimgRunValidate)
-	ctx.Step(`^the templated-image validation succeeds$`, kvimgValidationSucceeds)
-	ctx.Step(`^the templated-image validate output has no image-name warning$`, kvimgNoImageWarning)
 
 	// ── Unset-key failures ───────────────────────────────────────────────
-	ctx.Step(`^the templated-image step fails with message:$`, kvimgStepFailsWith)
-	ctx.Step(`^step "([^"]*)" fails with message:$`, kvimgNamedStepFailsWith)
-	ctx.Step(`^no container was created for the templated-image run$`, kvimgNoContainerForRun)
-	ctx.Step(`^no container was created for step "([^"]*)"$`, kvimgNoContainerForStep)
 }
 
 // kvimgTaskID is the task every scenario run belongs to; KV is scoped by
@@ -275,14 +250,6 @@ func kvimgProjectWithImage(name string) error {
 	return kvimg.declareImages(name)
 }
 
-func kvimgProjectWithImages(a, b string) error {
-	return kvimg.declareImages(a, b)
-}
-
-func kvimgDefaultOnlyProject() error {
-	return kvimg.project()
-}
-
 // kvimgHostWorkflowRuns records the host step's command; the host workflow
 // is written when the user runs it, naming the container workflow to call.
 func kvimgHostWorkflowRuns(cmd string) error {
@@ -291,10 +258,6 @@ func kvimgHostWorkflowRuns(cmd string) error {
 	}
 	kvimg.hostCmd = cmd
 	return nil
-}
-
-func kvimgWorkflowWithImage(wf, image string) error {
-	return kvimg.writeWorkflow(wf, kvimgWorkflowSrc(wf, image, "build"))
 }
 
 // kvimgWorkflowStoppedPartway records a budget-parked container
@@ -332,20 +295,6 @@ func kvimgKeySet(key, value string) error {
 		return err
 	}
 	return kvimg.setKV(key, value)
-}
-
-func kvimgKeyUnset(key string) error {
-	if err := kvimg.project(); err != nil {
-		return err
-	}
-	v, ok, err := host.NewKVReader(kvimg.store, kvimgTaskID, kvimg.attemptID, kvimg.hostRunID).Get(context.Background(), key)
-	if err != nil {
-		return err
-	}
-	if ok {
-		return fmt.Errorf("KV key %q is set to %q", key, v)
-	}
-	return nil
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────
@@ -557,34 +506,6 @@ func kvimgCheckBuilt(image string) error {
 	return nil
 }
 
-func kvimgWorkflowRunsInBuilt(wf, image string) error {
-	if err := kvimgStepRanIn("build", simgTag(image)); err != nil {
-		return fmt.Errorf("workflow %s: %w", wf, err)
-	}
-	return kvimgCheckBuilt(image)
-}
-
-func kvimgNoStepFailed() error {
-	if kvimg.runErr != nil {
-		return fmt.Errorf("a step failed: %w", kvimg.runErr)
-	}
-	return nil
-}
-
-func kvimgPulled(ref string) error {
-	if !kvimgEnsured(ref, false) {
-		return fmt.Errorf("%q was not pulled; ensured %v", ref, kvimg.rt.ensured)
-	}
-	return nil
-}
-
-func kvimgWorkflowRunsInRef(wf, ref string) error {
-	if err := kvimgStepRanIn("build", ref); err != nil {
-		return fmt.Errorf("workflow %s: %w", wf, err)
-	}
-	return nil
-}
-
 func kvimgStepRunsInBuilt(step, image string) error {
 	if err := kvimgStepRanIn(step, simgTag(image)); err != nil {
 		return err
@@ -626,19 +547,6 @@ func containsString(list []string, s string) bool {
 	return false
 }
 
-func kvimgRunUsed(i int, image string) error {
-	if len(kvimg.runImages) <= i {
-		return fmt.Errorf("only %d runs recorded", len(kvimg.runImages))
-	}
-	if got := kvimg.runImages[i]; got != simgTag(image) {
-		return fmt.Errorf("run %d used image %s, want %s", i+1, got, simgTag(image))
-	}
-	return kvimgCheckBuilt(image)
-}
-
-func kvimgFirstRunUsed(image string) error  { return kvimgRunUsed(0, image) }
-func kvimgSecondRunUsed(image string) error { return kvimgRunUsed(1, image) }
-
 // kvimgResumedInPrestarted checks the resume pre-started one container on
 // the resolved image, and the resumed step ran in it (the executor's pool
 // key matched the pre-start's).
@@ -677,105 +585,7 @@ func kvimgNoSecondContainer(wf string) error {
 
 // ── Validate ────────────────────────────────────────────────────────────
 
-func kvimgValidateWorkflowImage(wf, image string) error {
-	return kvimg.writeWorkflow(wf, kvimgWorkflowSrc(wf, image, "build"))
-}
-
-func kvimgValidateStepImage(wf, step, image string) error {
-	return kvimg.writeWorkflow(wf, kvimgWorkflowSrc(wf, "", step+"="+image))
-}
-
-func kvimgRunValidate() error {
-	bin, err := questionsBinary()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(bin, "validate", "--project", kvimg.root)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
-	kvimg.stdout, kvimg.stderr, kvimg.exitCode = stdout.String(), stderr.String(), 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return fmt.Errorf("run cloche validate: %w", err)
-		}
-		kvimg.exitCode = exitErr.ExitCode()
-	}
-	return nil
-}
-
-func kvimgValidationSucceeds() error {
-	if kvimg.exitCode != 0 || !strings.Contains(kvimg.stdout, "All configuration valid.") {
-		return fmt.Errorf("expected validate to succeed, exit %d:\n%s%s", kvimg.exitCode, kvimg.stdout, kvimg.stderr)
-	}
-	return nil
-}
-
-func kvimgNoImageWarning() error {
-	out := kvimg.stdout + kvimg.stderr
-	for _, bad := range []string{"container image", "not a declared image", "{{ $"} {
-		if strings.Contains(out, bad) {
-			return fmt.Errorf("validate output mentions %q:\n%s", bad, out)
-		}
-	}
-	return nil
-}
-
 // ── Unset-key failures ──────────────────────────────────────────────────
-
-func kvimgStepFailsWith(msg *godog.DocString) error {
-	if kvimg.runErr == nil {
-		return fmt.Errorf("workflow %s succeeded; want a step to fail", kvimg.wf)
-	}
-	if want := strings.TrimSpace(msg.Content); !strings.Contains(kvimg.runErr.Error(), want) {
-		return fmt.Errorf("error %q does not contain %q", kvimg.runErr, want)
-	}
-	return nil
-}
-
-func kvimgNamedStepFailsWith(step string, msg *godog.DocString) error {
-	if err := kvimgStepFailsWith(msg); err != nil {
-		return err
-	}
-	if !strings.Contains(kvimg.runErr.Error(), fmt.Sprintf("step %q", step)) {
-		return fmt.Errorf("error %q does not name step %q", kvimg.runErr, step)
-	}
-	// The steps before it ran: the key is read when the step starts.
-	if _, ran := kvimgDispatched("prepare"); !ran {
-		return fmt.Errorf("step \"prepare\" did not run before %q failed", step)
-	}
-	return nil
-}
-
-func kvimgNoContainerForRun() error {
-	kvimg.rt.mu.Lock()
-	defer kvimg.rt.mu.Unlock()
-	if len(kvimg.rt.order) > 0 {
-		return fmt.Errorf("containers were created: %v", kvimg.rt.order)
-	}
-	return nil
-}
-
-func kvimgNoContainerForStep(step string) error {
-	if c, ran := kvimgDispatched(step); ran {
-		return fmt.Errorf("step %q was dispatched to container %s", step, c)
-	}
-	// Every container started ran some other step: none was created for
-	// step's unresolved image.
-	kvimg.rt.mu.Lock()
-	defer kvimg.rt.mu.Unlock()
-	used := map[string]bool{}
-	for _, e := range kvimg.rt.events {
-		used[e.container] = true
-	}
-	for _, id := range kvimg.rt.order {
-		if !used[id] {
-			return fmt.Errorf("container %s (image %s) was created but ran no step", id, kvimg.rt.images[id])
-		}
-	}
-	return nil
-}
 
 // kvimgDispatched reports whether step was dispatched, and to which
 // container.

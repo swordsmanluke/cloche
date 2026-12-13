@@ -322,28 +322,12 @@ func (w *monorepoWorld) containerMono() string {
 	return filepath.Join(w.fake.ws, "repos", w.repoName)
 }
 
-func (w *monorepoWorld) containerGit(args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", w.containerMono(), "-c", "safe.directory=*"}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s in the container: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
 // treeHolds checks each path exists in the container's checkout of the monorepo.
 func (w *monorepoWorld) treeHolds(paths ...string) error {
 	for _, p := range paths {
 		if _, err := os.Stat(filepath.Join(w.containerMono(), p)); err != nil {
 			return fmt.Errorf("container working tree lacks %s: %v", p, err)
 		}
-	}
-	return nil
-}
-
-func (w *monorepoWorld) treeAbsent(p string) error {
-	if _, err := os.Stat(filepath.Join(w.containerMono(), p)); err == nil {
-		return fmt.Errorf("container working tree holds %s", p)
 	}
 	return nil
 }
@@ -428,21 +412,6 @@ func initMonorepoComponentsScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.Step(`^a\ task\ with\ repos\ "([^"]*)"\ starts\ a\ container$`, func(r string) error { return w.startsContainer(r) })
-	ctx.Step(`^a\ task\ with\ repos\ "([^"]*)"\ and\ "([^"]*)"\ starts\ a\ container$`, func(a, b string) error {
-		return w.startsContainer(a, b)
-	})
-	ctx.Step(`^no\ path\ set\ is\ recorded\ on\ the\ attempt$`, func() error {
-		attempts, err := w.attempts()
-		if err != nil {
-			return err
-		}
-		for _, a := range attempts {
-			if len(a.PathSet) != 0 {
-				return fmt.Errorf("attempt %s records the path set %v, want none", a.ID, a.PathSet)
-			}
-		}
-		return nil
-	})
 
 	ctx.Step(`^a\ task\ with\ repos\ "([^"]*)"\ has\ an\ attempt$`, func(r string) error {
 		if err := w.runWithRepos("gate", r); err != nil {
@@ -488,16 +457,6 @@ func initMonorepoComponentsScenarios(ctx *godog.ScenarioContext) {
 		// The orchestrate host workflow dispatches the container workflow.
 		return w.runWithRepos("orchestrate", r)
 	})
-	ctx.Step(`^the\ run\ fails\ naming\ "([^"]*)"\ as\ unknown$`, func(name string) error {
-		if w.runErr == nil {
-			return fmt.Errorf("cloche run succeeded:\n%s", w.runOut)
-		}
-		msg := w.runErr.Error()
-		if !strings.Contains(msg, fmt.Sprintf("unknown repo %q", name)) {
-			return fmt.Errorf("error does not name %q as unknown: %v", name, msg)
-		}
-		return nil
-	})
 	ctx.Step(`^no\ container\ was\ started$`, func() error {
 		if n := len(w.fake.starts); n != 0 {
 			return fmt.Errorf("%d containers started, want none", n)
@@ -525,95 +484,7 @@ func initMonorepoComponentsScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 
-	ctx.Step(`^a\ config\ with\ (.*)$`, func(defect string) error { return w.defect(defect) })
-	ctx.Step(`^the\ user\ runs\ "([^"]*)"\ on\ the\ monorepo\ project$`, func(cmd string) error {
-		if cmd != "cloche validate" {
-			return fmt.Errorf("unsupported command %q", cmd)
-		}
-		return w.validate()
-	})
-	ctx.Step(`^validation\ fails\ with\ an\ error\ mentioning\ "([^"]*)"$`, func(text string) error {
-		if w.valErr == nil {
-			return fmt.Errorf("cloche validate succeeded:\n%s", w.valOut)
-		}
-		if !strings.Contains(w.valOut, text) {
-			return fmt.Errorf("validate output does not mention %q:\n%s", text, w.valOut)
-		}
-		return nil
-	})
-	ctx.Step(`^a\ \[\[repositories\]\]\ entry\ whose\ path\ is\ a\ plain\ subdirectory\ of\ another\ git\ repository$`, func() error {
-		// services/billing is a plain directory of the monorepo, not a checkout.
-		w.extra += "[[repositories]]\nname = \"billing-dir\"\npath = \"./repos/mono/services/billing\"\n\n"
-		return nil
-	})
-	ctx.Step(`^validation\ fails\ with\ an\ error\ that\ points\ at\ "([^"]*)"$`, func(text string) error {
-		if w.valErr == nil {
-			return fmt.Errorf("cloche validate succeeded:\n%s", w.valOut)
-		}
-		if !strings.Contains(w.valOut, text) {
-			return fmt.Errorf("validate output does not point at %q:\n%s", text, w.valOut)
-		}
-		return nil
-	})
-	ctx.Step(`^it\ does\ not\ mention\ "([^"]*)"$`, func(text string) error {
-		if strings.Contains(w.valOut, text) {
-			return fmt.Errorf("validate output mentions %q:\n%s", text, w.valOut)
-		}
-		return nil
-	})
-
 	// L2: what the container holds and is told.
-	ctx.Step(`^the\ container\ working\ tree\ holds\ "([^"]*)",\ "([^"]*)"\ and\ "([^"]*)"$`, func(a, b, c string) error {
-		return w.treeHolds(a, b, c)
-	})
-	ctx.Step(`^the\ container\ working\ tree\ holds\ "([^"]*)"$`, func(a string) error { return w.treeHolds(a) })
-	ctx.Step(`^the\ container\ working\ tree\ does\ not\ hold\ "([^"]*)"$`, func(p string) error { return w.treeAbsent(p) })
-	ctx.Step(`^"([^"]*)"\ is\ absent\ from\ the\ container\ working\ tree$`, func(p string) error { return w.treeAbsent(p) })
-	ctx.Step(`^"git\ status"\ in\ the\ container\ is\ clean$`, func() error {
-		out, err := w.containerGit("status", "--porcelain")
-		if err != nil {
-			return err
-		}
-		if out != "" {
-			return fmt.Errorf("git status is not clean:\n%s", out)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ container\ HEAD\ is\ the\ host's\ base\ commit$`, func() error {
-		got, err := w.containerGit("rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		want, err := simgGit(w.monoDir(), "rev-parse", "HEAD")
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(want) != got {
-			return fmt.Errorf("container HEAD = %s, host base = %s", got, want)
-		}
-		return nil
-	})
-	ctx.Step(`^"git\ ls-files"\ in\ the\ container\ lists\ "([^"]*)"$`, func(p string) error {
-		out, err := w.containerGit("ls-files")
-		if err != nil {
-			return err
-		}
-		if !strings.Contains("\n"+out+"\n", "\n"+p+"/") {
-			return fmt.Errorf("git ls-files does not list %s:\n%s", p, out)
-		}
-		return nil
-	})
-	ctx.Step(`^the\ blobs\ under\ "([^"]*)"\ are\ absent\ from\ the\ container\ object\ store$`, func(p string) error {
-		out, err := simgGit(w.monoDir(), "rev-parse", "HEAD:"+p+"/file.txt")
-		if err != nil {
-			return err
-		}
-		oid := strings.TrimSpace(out)
-		if _, err := w.containerGit("cat-file", "-e", oid); err == nil {
-			return fmt.Errorf("blob %s of %s is in the container object store", oid, p)
-		}
-		return nil
-	})
 	ctx.Step(`^CLOCHE_REPOS\ lists\ "([^"]*)"$`, func(want string) error {
 		got, err := w.startEnv("CLOCHE_REPOS")
 		if err != nil {
