@@ -309,16 +309,53 @@ test('shape carries node-rect and type classes; one data-node per step', () => {
     assert.equal((svg.match(/data-node="/g) || []).length, 4 + 2);
 });
 
+// Distance from point p to the nearest segment of a closed polygon.
+const polyDist = (pts, [px, py]) => Math.min(...pts.map((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+}));
+// ltr: p and x in adjacent columns of lane 0. ttb: p and y in adjacent lanes of one column.
+const pairedWf = (ttb) => ({
+    name: 'w', entry_step: 'p',
+    steps: [{ name: 'p', type: 'poll' }, { name: ttb ? 'y' : 'x', type: 'agent' }],
+    wires: ttb
+        ? [{ from: 'p', result: 'ok', to: 'done' }, { from: 'p', result: 'bad', to: 'y' }, { from: 'y', result: 'ok', to: 'p' }]
+        : [{ from: 'p', result: 'ok', to: 'x' }, { from: 'x', result: 'bad', to: 'p' }]
+});
+
 for (const ttb of [false, true]) {
     test('edges meet front outlines and every shape fits the svg (ttb=' + ttb + ')', () => {
-        const r = Dag.svg(Dag.layout(shapeWf), { orientation: ttb ? 'ttb' : 'ltr' });
-        assert.equal(r.orientation, ttb ? 'ttb' : 'ltr');
+        const orientation = ttb ? 'ttb' : 'ltr';
         const num = (s, k) => Number(s.match(new RegExp(' ' + k + '="([^"]*)"'))[1]);
-        const box = {};
-        for (const n of ['a', 's', 'p', 'c']) {
-            const front = shapesOf(nodeMarkup(r.svg, n)).pop();
-            if (front.startsWith('<rect')) box[n] = [num(front, 'x'), num(front, 'y'), num(front, 'x') + num(front, 'width'), num(front, 'y') + num(front, 'height')];
-        }
+        const onSide = (b, [px, py]) => ((near(px, b[0]) || near(px, b[2])) && py >= b[1] - 0.5 && py <= b[3] + 0.5) ||
+            ((near(py, b[1]) || near(py, b[3])) && px >= b[0] - 0.5 && px <= b[2] + 0.5);
+        const near = (v, t) => Math.abs(v - t) < 0.5;
+        // Endpoints of every edge touching a front shape must lie on its outline.
+        const checkEdges = (r, names) => {
+            const outline = {};
+            for (const n of names) {
+                const front = shapesOf(nodeMarkup(r.svg, n)).pop();
+                if (front.startsWith('<rect')) {
+                    const b = [num(front, 'x'), num(front, 'y'), num(front, 'x') + num(front, 'width'), num(front, 'y') + num(front, 'height')];
+                    outline[n] = (p) => onSide(b, p);
+                } else {
+                    const poly = front.match(/points="([^"]*)"/)[1].split(' ').map((q) => q.split(',').map(Number));
+                    outline[n] = (p) => polyDist(poly, p) < 0.5;
+                }
+            }
+            const seen = Object.fromEntries(names.map((n) => [n, 0]));
+            for (const m of r.svg.matchAll(/<path class="dag-edge" data-from="([^"]*)" data-to="([^"]*)"[^>]* d="([^"]*)"/g)) {
+                const pts = m[3].split(/[ML]/).filter(Boolean).map((p) => p.trim().split(' ').map(Number));
+                if (outline[m[1]]) { assert.ok(outline[m[1]](pts[0]), 'start of ' + m[1] + '->' + m[2] + ' ' + pts[0]); seen[m[1]]++; }
+                if (outline[m[2]]) { assert.ok(outline[m[2]](pts[pts.length - 1]), 'end of ' + m[1] + '->' + m[2] + ' ' + pts[pts.length - 1]); seen[m[2]]++; }
+            }
+            return seen;
+        };
+
+        const r = Dag.svg(Dag.layout(shapeWf), { orientation });
+        assert.equal(r.orientation, orientation);
         for (const sh of r.svg.match(/<(rect|polygon)[^>]*\/>/g)) {
             if (sh.startsWith('<rect')) {
                 assert.ok(num(sh, 'x') >= 0 && num(sh, 'y') >= 0);
@@ -330,16 +367,21 @@ for (const ttb of [false, true]) {
                 }
             }
         }
-        // Edge endpoints on a rect front card (agent, workflow) lie on its box sides.
-        const near = (v, t) => Math.abs(v - t) < 0.5;
-        const onSide = (b, [px, py]) => ((near(px, b[0]) || near(px, b[2])) && py >= b[1] - 0.5 && py <= b[3] + 0.5) ||
-            ((near(py, b[1]) || near(py, b[3])) && px >= b[0] - 0.5 && px <= b[2] + 0.5);
-        let checked = 0;
-        for (const m of r.svg.matchAll(/<path class="dag-edge" data-from="([^"]*)" data-to="([^"]*)"[^>]* d="([^"]*)"/g)) {
-            const pts = m[3].split(/[ML]/).filter(Boolean).map((p) => p.trim().split(' ').map(Number));
-            if (box[m[1]]) { assert.ok(onSide(box[m[1]], pts[0]), 'start of ' + m[1] + '->' + m[2]); checked++; }
-            if (box[m[2]]) { assert.ok(onSide(box[m[2]], pts[pts.length - 1]), 'end of ' + m[1] + '->' + m[2]); checked++; }
+        const seen = checkEdges(r, ['a', 's', 'p', 'c']);
+        for (const n of ['a', 's', 'p', 'c']) assert.ok(seen[n] > 0, n + ' endpoints checked');
+
+        // Paired edges on a poll step attach on the hexagon's pointed (screen
+        // left/right) sides: adjacent columns in ltr, adjacent lanes in ttb.
+        const L = Dag.layout(pairedWf(ttb)), o = ttb ? 'y' : 'x';
+        if (ttb) {
+            assert.equal(L.nodes.p.col, L.nodes.y.col);
+            assert.equal(Math.abs(L.nodes.p.lane - L.nodes.y.lane), 1);
+        } else {
+            assert.equal(L.nodes.p.lane, L.nodes.x.lane);
+            assert.equal(Math.abs(L.nodes.p.col - L.nodes.x.col), 1);
         }
-        assert.ok(checked > 0);
+        const pr = Dag.svg(L, { orientation });
+        const ps = checkEdges(pr, ['p', o]);
+        assert.ok(ps.p >= 2 && ps[o] === 2, 'both directions of the pair checked');
     });
 }
