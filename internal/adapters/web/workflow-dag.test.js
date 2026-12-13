@@ -210,3 +210,47 @@ for (const w of real.filter((x) => x.steps.length > 1)) {
         }
     });
 }
+
+// Pill tones: classes from the renderer, colours from the stylesheet text.
+const fs = require('node:fs');
+const css = fs.readFileSync(require('node:path').join(__dirname, 'static/style.css'), 'utf8');
+const pillClass = (svg, name) => (svg.match(new RegExp('<g class="([^"]*dag-pill-' + name + '[^"]*)"')) || [])[1];
+const rule = (sel) => {
+    const m = css.match(new RegExp('^' + sel.replace(/[.\-]/g, '\\$&') + '\\s*\\{([^}]*)\\}', 'm'));
+    return m && m[1];
+};
+const token = (n) => css.match(new RegExp('--' + n + ':\\s*(#[0-9a-fA-F]{6})'))[1];
+const lum = (hex) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test('start and done pills are tone ok; abort is tone bad; styled with the ok/bad tokens', () => {
+    const svg = draw(wf);
+    assert.match(pillClass(svg, 'task'), /\bdag-pill-ok\b/);
+    assert.match(pillClass(svg, 'done'), /\bdag-pill-ok\b/);
+    assert.match(pillClass(svg, 'abort'), /\bdag-pill-bad\b/);
+    const ok = rule('.rd .pw-graph .dag-pill-ok .dag-node-rect');
+    const bad = rule('.rd .pw-graph .dag-pill-bad .dag-node-rect');
+    assert.match(ok, /fill:\s*var\(--ok-bg\)/); assert.match(ok, /stroke:\s*var\(--ok\)/);
+    assert.match(bad, /fill:\s*var\(--bad-bg\)/); assert.match(bad, /stroke:\s*var\(--bad\)/);
+});
+
+test('other terminal pills keep the neutral colour', () => {
+    const svg = draw({ name: 'w', entry_step: 'a', steps: [{ name: 'a', type: 'script' }],
+        wires: [{ from: 'a', result: 'success', to: 'done' }, { from: 'a', result: 'fail', to: 'halt' }] });
+    const cls = pillClass(svg, 'halt');
+    assert.ok(cls, 'halt pill is drawn');
+    assert.doesNotMatch(cls, /dag-pill-(ok|bad)/);
+    assert.match(rule('.rd .pw-graph .dag-pill .dag-node-rect'), /fill:\s*#263040;\s*stroke:\s*#8b95a5/);
+});
+
+test('pill text is readable against the tone fills', () => {
+    const text = css.match(/^\.dag-node-text\s*\{[^}]*fill:\s*var\(--tx\)/m);
+    assert.ok(text, 'pill text uses --tx');
+    assert.equal(/\.dag-pill[^{]*\.dag-node-text\s*\{/.test(css), false, 'no pill-specific text rule');
+    const tx = token('tx');
+    for (const t of ['ok-bg', 'bad-bg']) assert.ok(contrast(tx, token(t)) >= 4.5, t);
+});

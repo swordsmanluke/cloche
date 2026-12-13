@@ -844,6 +844,8 @@ h2 {
 .rd .pw-graph .dag-type-agent { fill: #2d2757; stroke: #8e7cf0; }
 .rd .pw-graph .dag-type-script { fill: #123b30; stroke: #2fd0a0; }
 .rd .pw-graph .dag-pill .dag-node-rect { fill: #263040; stroke: #8b95a5; }
+.rd .pw-graph .dag-pill-ok .dag-node-rect { fill: var(--ok-bg); stroke: var(--ok); }
+.rd .pw-graph .dag-pill-bad .dag-node-rect { fill: var(--bad-bg); stroke: var(--bad); }
 .rd .pw-graph .pw-selected .dag-node-rect { stroke: var(--ac); stroke-width: 2.5px; }
 .rd .pw-graph .dag-node:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
 .rd .pw-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 16px; color: var(--mu); font-size: 12px; border-top: 1px solid var(--ln); }
