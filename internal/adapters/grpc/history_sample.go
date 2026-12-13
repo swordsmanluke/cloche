@@ -45,10 +45,15 @@ func (s *ClocheServer) EngineSample(ctx context.Context) []domain.ProjectSample 
 	s.slotWaitsMu.Unlock()
 
 	var out []domain.ProjectSample
+	kept := map[string]slotWaits{} // waits of loops whose count failed, kept for the next sample
 	for dir, loop := range loops {
 		busy, queued, polls, err := loop.SlotCounts(ctx)
 		if err != nil {
 			log.Printf("history: counting slots of %s: %v", dir, err)
+			if w, ok := waits[dir]; ok {
+				kept[dir] = w
+				delete(waits, dir)
+			}
 			continue
 		}
 		w := waits[dir]
@@ -63,6 +68,27 @@ func (s *ClocheServer) EngineSample(ctx context.Context) []domain.ProjectSample 
 	for dir, w := range waits {
 		out = append(out, domain.ProjectSample{ProjectDir: dir, SlotLimit: w.limit, Waits: w.waits})
 	}
+	s.keepSlotWaits(kept)
 	sort.Slice(out, func(i, j int) bool { return out[i].ProjectDir < out[j].ProjectDir })
 	return out
+}
+
+// keepSlotWaits puts waits back to be handed over by the next EngineSample,
+// ahead of any recorded since.
+func (s *ClocheServer) keepSlotWaits(kept map[string]slotWaits) {
+	if len(kept) == 0 {
+		return
+	}
+	s.slotWaitsMu.Lock()
+	defer s.slotWaitsMu.Unlock()
+	if s.slotWaits == nil {
+		s.slotWaits = make(map[string]slotWaits)
+	}
+	for dir, k := range kept {
+		if n, ok := s.slotWaits[dir]; ok {
+			k.limit = n.limit
+			k.waits = append(k.waits, n.waits...)
+		}
+		s.slotWaits[dir] = k
+	}
 }
