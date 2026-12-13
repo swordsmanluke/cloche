@@ -747,6 +747,10 @@ h2 {
 .rd .sys-error { margin: 0; padding: 12px 16px; color: var(--bad-fg); border-color: var(--bad); overflow-wrap: anywhere; }
 .rd .sys-error[hidden] { display: none; }
 .rd .sys-empty p { margin: 0; }
+.rd .sys-loading { display: flex; align-items: center; gap: 8px; color: var(--tx2); }
+.rd .sys-spinner { width: 14px; height: 14px; border: 2px solid var(--ln); border-top-color: var(--tx2); border-radius: 50%; animation: sys-spin 0.8s linear infinite; }
+@keyframes sys-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rd .sys-spinner { animation: none; } }
 .rd .sys-foot { margin: 0; padding: 4px 12px; border-top: 1px solid var(--ln); }
 .rd .sys-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .rd .sys-actions { display: flex; flex-wrap: wrap; gap: 8px; }

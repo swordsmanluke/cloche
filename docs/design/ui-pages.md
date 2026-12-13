@@ -125,7 +125,7 @@ the redrawn section (`?more=1` keeps it open), or `{"error": ..., "section": ...
 failed "Delete all" still redraws. With nothing retained the section says why containers are kept
 and links to Status.
 
-The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is read per request:
+The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is scanned in the background (`retained_scanner.go`: at start, then every 30s; the page renders the latest result and shows a "Loading..." spinner until the first scan finishes, then polls `GET /system/retained`). Each scan applies these rules:
 
 | Rule | Detail |
 |------|--------|

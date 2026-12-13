@@ -94,6 +94,7 @@ type retainedView struct {
 	ShowIdle bool // carried through the "Show N more" form
 	Error    string
 	Unsized  bool // some sizes could not be read
+	Loading  bool // no scan has finished yet
 }
 
 // shortContainerID names a container as `docker ps` does: a full 64-character
@@ -153,15 +154,6 @@ func newRetainedView(list []RetainedContainer, showMore bool, now time.Time) ret
 	}
 	sort.Slice(v.Projects, func(i, j int) bool { return v.Projects[i].Name < v.Projects[j].Name })
 	return v
-}
-
-func (h *Handler) retainedSection(ctx context.Context, showMore bool) retainedView {
-	list, err := h.retained.RetainedContainers(ctx)
-	if err != nil {
-		log.Printf("web: system page: listing retained containers: %v", err)
-		return retainedView{Error: err.Error()}
-	}
-	return newRetainedView(list, showMore, time.Now())
 }
 
 // hostView is the Host panel.
@@ -238,6 +230,17 @@ func (h *Handler) handleSystemDeleteContainer(w http.ResponseWriter, r *http.Req
 	h.systemDelete(w, r, "container "+shortContainerID(id), h.retained.DeleteRetainedContainer(r.Context(), id))
 }
 
+// handleSystemRetained serves the Retained containers section as of the latest
+// background scan, for the page to swap in once the scan has finished. It
+// never scans.
+func (h *Handler) handleSystemRetained(w http.ResponseWriter, r *http.Request) {
+	view := h.retainedSection(r.URL.Query().Get("more") == "1")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.pages["system"].ExecuteTemplate(w, "retained", view); err != nil {
+		log.Printf("web: system page: %v", err)
+	}
+}
+
 // handleSystemDeleteProjectContainers deletes a project's retained containers.
 func (h *Handler) handleSystemDeleteProjectContainers(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
@@ -249,7 +252,8 @@ func (h *Handler) handleSystemDeleteProjectContainers(w http.ResponseWriter, r *
 // {"error": ..., "section": ...}, since a failed "Delete all" may have removed
 // some containers.
 func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target string, err error) {
-	view := h.retainedSection(r.Context(), r.URL.Query().Get("more") == "1")
+	h.scanner.Refresh(r.Context()) // a delete changed what is retained
+	view := h.retainedSection(r.URL.Query().Get("more") == "1")
 	var section bytes.Buffer
 	if terr := h.pages["system"].ExecuteTemplate(&section, "retained", view); terr != nil {
 		log.Printf("web: system page: %v", terr)

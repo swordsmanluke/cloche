@@ -34,6 +34,20 @@
         });
     });
 
+    // While the background scan has not reported, the section shows a spinner;
+    // poll until it has, then swap the section in.
+    (function pollRetained() {
+        if (!document.getElementById('retained-loading')) return;
+        setTimeout(function () {
+            fetch('/system/retained').then(function (res) { return res.text(); }).then(function (html) {
+                var cur = document.getElementById('retained');
+                if (!cur || !document.getElementById('retained-loading')) return;
+                cur.outerHTML = html;
+                pollRetained();
+            }).catch(function () { pollRetained(); });
+        }, 1000);
+    })();
+
     document.addEventListener('click', function (e) {
         var button = e.target.closest('[data-delete], [data-delete-all]');
         if (!button || !window.confirm(button.getAttribute('data-confirm'))) return;

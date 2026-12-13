@@ -232,6 +232,19 @@ that have runs, and shows all workflows for one that has none.
 
 Retained containers are managed on the System page.
 
+## System page
+
+`/system` lists Projects, Retained containers and Host. Scanning Docker for retained
+containers is slow, so retained containers load in the background and the page does not scan while rendering. A runner scans
+when the daemon starts and every 30 seconds after, and keeps the latest result; the page
+renders from that result at once.
+
+Until the first scan has finished, the Retained containers section shows a "Loading..."
+spinner. The page then fetches the section from `GET /system/retained` every second and swaps
+it in, so no reload is needed. Later loads show the latest finished scan, even while a new
+scan is running. Deleting a container, or all of a project's, rescans before it redraws the
+section.
+
 ---
 
 ## JSON API

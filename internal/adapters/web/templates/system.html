@@ -72,7 +72,7 @@
 {{define "retained"}}
 <section class="panel" id="retained" aria-labelledby="retained-h">
     <div class="sys-head sys-bar">
-        <h2 id="retained-h" tabindex="-1">Retained containers{{if not .Error}} <span class="mono sys-figure">{{.Count}}{{if .Count}} · {{.Total}}{{end}}</span>{{end}}</h2>
+        <h2 id="retained-h" tabindex="-1">Retained containers{{if not (or .Error .Loading)}} <span class="mono sys-figure">{{.Count}}{{if .Count}} · {{.Total}}{{end}}</span>{{end}}</h2>
         {{if .Projects}}
         <div class="sys-actions">
             {{range .Projects}}<button type="button" class="btn" data-delete-all="{{.Name}}" data-url="/system/projects/{{.Name}}/containers" data-confirm="{{.Confirm}}">Delete all for {{.Name}}…</button>{{end}}
@@ -80,7 +80,11 @@
         {{end}}
     </div>
     <p class="sys-error sys-inline-error" id="retained-error" role="alert" hidden></p>
-    {{if .Error}}
+    {{if .Loading}}
+    <div class="sys-head sys-empty sys-loading" role="status" id="retained-loading">
+        <span class="sys-spinner" aria-hidden="true"></span><p>Loading...</p>
+    </div>
+    {{else if .Error}}
     <div class="sys-head sys-empty" role="alert">
         <p>Could not read the retained containers: {{.Error}}</p>
         <p class="sys-hint">Check the daemon with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>

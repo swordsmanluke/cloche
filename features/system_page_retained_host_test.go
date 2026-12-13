@@ -203,6 +203,7 @@ func (w *retainedWorld) open() error {
 		if err != nil {
 			return err
 		}
+		h.RescanRetained(context.Background()) // the page reads the latest background scan
 		w.server = httptest.NewServer(h)
 	}
 	var err error

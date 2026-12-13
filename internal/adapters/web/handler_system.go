@@ -51,7 +51,7 @@ func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status in
 		}
 		rows = append(rows, v)
 	}
-	retained := h.retainedSection(r.Context(), r.FormValue("more") == "1")
+	retained := h.retainedSection(r.FormValue("more") == "1")
 	retained.ShowIdle = r.FormValue("idle") == "1"
 	data := map[string]any{
 		"Title":     "System",

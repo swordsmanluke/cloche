@@ -71,6 +71,7 @@ type sweptWorld struct {
 	d       *systemtest.Daemon
 	docker  *systemtest.Docker
 	server  *httptest.Server
+	h       *web.Handler
 	tokens  *signal.TokenStore
 	slots   []string
 	project string
@@ -153,6 +154,7 @@ func (w *sweptWorld) start(project string) error {
 	if err != nil {
 		return err
 	}
+	w.h = h
 	w.server = httptest.NewServer(h)
 	return nil
 }
@@ -412,6 +414,7 @@ func (w *sweptWorld) containerStillExists() error {
 }
 
 func (w *sweptWorld) deleteFromSystem(container string) error {
+	w.h.RescanRetained(context.Background()) // the page shows the latest background scan
 	var click systemClick
 	if err := w.node(systemDriver, &click, w.server.URL, `[data-delete="`+container+`"]`, "accept"); err != nil {
 		return err
@@ -440,6 +443,7 @@ func (w *sweptWorld) removed(list string) error {
 }
 
 func (w *sweptWorld) noneListed() error {
+	w.h.RescanRetained(context.Background())
 	status, body, _, err := w.send("GET", "/system", "", "")
 	if err != nil {
 		return err

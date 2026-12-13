@@ -270,6 +270,7 @@ type Handler struct {
 	engineCfg         EngineStatusConfig
 	hostProbe         HostProbe
 	retained          RetainedContainerSource // System page; see WithRetainedContainerSource
+	scanner           *retainedScanner        // background scan of retained; see retained_scanner.go
 	hostResources     HostResourcesSource     // System page Host panel
 	pages             map[string]*template.Template
 	mux               *http.ServeMux
@@ -319,6 +320,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	if h.retained == nil {
 		h.retained = storeRetainedContainers{h: h}
 	}
+	h.scanner = startRetainedScanner(h.retained, retainedScanInterval)
 	if h.hostResources == nil {
 		// TODO(wrapped_cloche-gta): real host readings.
 		h.hostResources = NewFakeHostResources(sampleHostResources(), nil)
@@ -335,6 +337,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /{$}", h.handleStatus)
 	h.route("GET /trends", h.handleTrends)
 	h.route("GET /system", h.handleSystem)
+	h.route("GET /system/retained", h.handleSystemRetained)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
 	h.route("DELETE /system/containers/{container}", h.handleSystemDeleteContainer)
 	h.route("DELETE /system/projects/{slug}/containers", h.handleSystemDeleteProjectContainers)

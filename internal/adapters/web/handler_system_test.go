@@ -164,6 +164,7 @@ func retainedHandler(t *testing.T, d *systemtest.Daemon, docker *systemtest.Dock
 	t.Helper()
 	h, err := web.NewHandler(d.Store, d.Store, web.WithContainerManager(docker))
 	require.NoError(t, err)
+	h.RescanRetained(context.Background())
 	return h
 }
 
@@ -269,6 +270,7 @@ func TestSystemRetainedContainers_Failures(t *testing.T) {
 	d := systemDaemon(t)
 	h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(brokenContainers{}))
 	require.NoError(t, err)
+	h.RescanRetained(context.Background())
 
 	body := serve(h, "GET", "/system").Body.String()
 	assert.Contains(t, body, "Could not read the retained containers: docker is down")
