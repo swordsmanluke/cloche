@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
 
@@ -42,6 +43,11 @@ type projectHead struct {
 	Tab     string // the current tab
 	Tabs    []projectTab
 	Error   string // a failed loop toggle
+	// Concurrency is the slot count the loop uses now (what starting it would
+	// use while stopped); Note is the answer to a concurrency control press
+	// that changed nothing.
+	Concurrency int
+	Note        string
 }
 
 type projectPage struct {
@@ -137,6 +143,7 @@ func (h *Handler) projectHead(dir, slug, tab string, taskCount int) projectHead 
 	}
 	head.Dir = homeRelative(dir)
 	head.Running = h.loopStatusFn != nil && h.loopStatusFn(dir)
+	head.Concurrency = h.projectConcurrency(dir)
 
 	base := "/" + url.PathEscape(slug)
 	head.Tabs = []projectTab{
@@ -154,10 +161,15 @@ func (h *Handler) projectHead(dir, slug, tab string, taskCount int) projectHead 
 // renderProjectPage renders one tab of a resolved project.
 // repo narrows the Tasks tab to one repository.
 func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, status int, dir, slug, tab, repo, loopError string) {
+	h.renderProjectPageWith(w, r, status, dir, slug, tab, repo, loopError, "")
+}
+
+func (h *Handler) renderProjectPageWith(w http.ResponseWriter, r *http.Request, status int, dir, slug, tab, repo, loopError, note string) {
 	tasks, taskCount := h.projectTasksFor(r.Context(), dir, slug, repo)
 	tasks.RepoTabs = repoTabs(dir, slug, repo)
 	head := h.projectHead(dir, slug, tab, taskCount)
 	head.Error = loopError
+	head.Note = note
 	title := head.Name
 	if dir != "" {
 		title = filepath.Base(dir)
@@ -185,6 +197,12 @@ func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, stat
 	}
 }
 
+// renderProjectPageNote renders the Tasks tab with a message from a
+// concurrency control press.
+func (h *Handler) renderProjectPageNote(w http.ResponseWriter, r *http.Request, status int, dir, slug, errMsg, note string) {
+	h.renderProjectPageWith(w, r, status, dir, slug, projectTabTasks, "", errMsg, note)
+}
+
 // handleProjectTab serves /{project}/workflows and /{project}/modules.
 func (h *Handler) handleProjectTab(w http.ResponseWriter, r *http.Request, tab string) {
 	dir, slug, ok := h.resolveProjectDir(w, r)
@@ -205,4 +223,68 @@ func (h *Handler) handleWorkflowBuildStatus(w http.ResponseWriter, r *http.Reque
 	if err := json.NewEncoder(w).Encode(map[string]string{"state": h.workflowBuildStatus(dir)}); err != nil {
 		log.Printf("web: writing workflow build status: %v", err)
 	}
+}
+
+// minConcurrency is the fewest slots a loop can have.
+const minConcurrency = 1
+
+// projectConcurrency is the slot count of the project's running loop, which
+// honours runtime changes and `cloche loop --max`; while the loop is stopped,
+// the one starting it would use (.cloche/config.toml).
+func (h *Handler) projectConcurrency(dir string) int {
+	if h.occupancyProvider != nil {
+		if occ, ok := h.occupancyProvider.LoopOccupancySnapshot(dir); ok && occ.MaxConcurrency > 0 {
+			return occ.MaxConcurrency
+		}
+	}
+	n := 0
+	if cfg, err := config.Load(dir); err != nil {
+		log.Printf("web: project page: loading config of %s: %v", dir, err)
+	} else {
+		n = cfg.Orchestration.Concurrency
+	}
+	return max(n, minConcurrency)
+}
+
+// handleProjectConcurrency raises or lowers (field action=increase|decrease)
+// the concurrency of the project's running loop by one. The change is applied
+// in the daemon at once and is not written to .cloche/config.toml. Active runs
+// are never stopped. A plain form post is redirected back to the project page.
+func (h *Handler) handleProjectConcurrency(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	if action != "increase" && action != "decrease" {
+		http.Error(w, "action must be increase or decrease", http.StatusBadRequest)
+		return
+	}
+	slug := r.PathValue("slug")
+	dir, canonical, ok := h.findProjectDir(r.Context(), slug)
+	if !ok || dir == "" {
+		http.Error(w, "unknown project "+slug, http.StatusNotFound)
+		return
+	}
+	render := func(status int, errMsg, note string) {
+		h.renderProjectPageNote(w, r, status, dir, canonical, errMsg, note)
+	}
+	if h.setConcurrencyFn == nil {
+		render(http.StatusNotImplemented, "Changing concurrency is not available here. Run `cloche loop --max N` in "+dir+".", "")
+		return
+	}
+	if h.loopStatusFn == nil || !h.loopStatusFn(dir) {
+		render(http.StatusConflict, "The loop is stopped, so there is nothing to change. Start the loop first; it then uses the concurrency in .cloche/config.toml.", "")
+		return
+	}
+	cur := h.projectConcurrency(dir)
+	next := cur + 1
+	if action == "decrease" {
+		next = cur - 1
+	}
+	if next < minConcurrency {
+		render(http.StatusOK, "", fmt.Sprintf("Minimum reached: concurrency stays at %d.", minConcurrency))
+		return
+	}
+	if err := h.setConcurrencyFn(r.Context(), dir, next); err != nil {
+		render(http.StatusInternalServerError, fmt.Sprintf("Could not change the concurrency of %s: %v. Reload the page and try again.", slug, err), "")
+		return
+	}
+	http.Redirect(w, r, "/"+url.PathEscape(canonical), http.StatusSeeOther)
 }

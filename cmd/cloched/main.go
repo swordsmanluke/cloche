@@ -238,6 +238,7 @@ func main() {
 			}),
 			web.WithLoopStatusFunc(srv.LoopRunning),
 			web.WithStopLoopFunc(srv.StopLoop),
+			web.WithConcurrencyFunc(srv.SetLoopConcurrency),
 			web.WithDaemonInfo(web.DaemonInfo{StartedAt: daemonStarted, Addr: httpAddr}),
 			web.WithPurgeProjectFunc(func(ctx context.Context, projectDir string) (int64, error) {
 				resp, err := srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: projectDir})

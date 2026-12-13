@@ -4547,6 +4547,21 @@ func (s *ClocheServer) LoopRunning(projectDir string) bool {
 	return ok && loop != nil && loop.Running()
 }
 
+// SetLoopConcurrency changes the concurrency of a project's running loop. It
+// takes effect at once, never stops active runs and is not persisted to
+// .cloche/config.toml (like `cloche loop --max`).
+func (s *ClocheServer) SetLoopConcurrency(ctx context.Context, projectDir string, n int) error {
+	if n < 1 {
+		return fmt.Errorf("concurrency must be at least 1")
+	}
+	loop, ok := s.loopForProject(normalizeProjectDir(projectDir))
+	if !ok {
+		return fmt.Errorf("no orchestration loop is running for %s", projectDir)
+	}
+	loop.SetMaxConcurrent(n)
+	return nil
+}
+
 // StopLoop stops the orchestration loop for a project. It is a no-op if no
 // loop is registered for the project.
 func (s *ClocheServer) StopLoop(ctx context.Context, projectDir string) error {

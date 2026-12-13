@@ -103,6 +103,12 @@ func WithLoopStatusFunc(fn func(projectDir string) bool) HandlerOption {
 	return func(h *Handler) { h.loopStatusFn = fn }
 }
 
+// WithConcurrencyFunc sets the function that changes a running loop's
+// concurrency (the project page's +/- controls). The change is runtime-only.
+func WithConcurrencyFunc(fn func(ctx context.Context, projectDir string, n int) error) HandlerOption {
+	return func(h *Handler) { h.setConcurrencyFn = fn }
+}
+
 // WithStopLoopFunc sets the function used to stop the orchestration loop for a project.
 func WithStopLoopFunc(fn func(ctx context.Context, projectDir string) error) HandlerOption {
 	return func(h *Handler) { h.stopLoopFn = fn }
@@ -259,6 +265,7 @@ type Handler struct {
 	loopStatusFn        func(projectDir string) bool
 	tasksBudget         time.Duration // how long a Tasks tab waits for live data; see WithTasksLoadBudget
 	stopLoopFn          func(ctx context.Context, projectDir string) error
+	setConcurrencyFn    func(ctx context.Context, projectDir string, n int) error
 	purgeProjectFn      func(ctx context.Context, projectDir string) (int64, error)
 	stopRunFn           func(ctx context.Context, taskID string) error
 	signalTokens        *signal.TokenStore      // per-project bearer tokens for POST .../signals; see WithSignalIntake
@@ -342,6 +349,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
+	h.route("POST /system/projects/{slug}/concurrency", h.handleProjectConcurrency)
 	h.route("DELETE /system/containers/{container}", h.handleSystemDeleteContainer)
 	h.route("DELETE /system/projects/{slug}/containers", h.handleSystemDeleteProjectContainers)
 	h.route("GET /projects/{name}/runs", h.handleLegacyProjectRedirect)

@@ -128,37 +128,38 @@ type Occupancy struct {
 // which calls PollCoordinator.DrivePolls to trigger due poll invocations and
 // deliver decisions to waiting executor goroutines.
 type Loop struct {
-	config              LoopConfig
-	listTasks           ListTasksFunc
-	mainFn              MainFunc
-	claimFn             ClaimFunc // optional; claim-task phase run before main
-	store               ports.RunStore
-	taskStore           ports.TaskStore                 // optional; ensures Task records exist when set
-	activityLog         *activitylog.Logger             // optional; records attempt lifecycle events
-	assigner            TaskAssigner                    // optional; feeds listTasks in NewLoop-created loops
-	pollCoord           *PollCoordinator                // optional; drives poll step polling on each tick
-	pollStore           ports.PollStore                 // optional; persists poll step poll state
-	onAttemptComplete   func(projectDir string)         // optional; notified whenever an attempt reaches a terminal state
-	onAttemptFailed     func(projectDir, taskID string) // optional; notified when a task's attempt fails
-	taskLabels          sync.Map                        // task id -> []string labels seen at assignment
-	taskBaseFields      sync.Map                        // task id -> string base_branch field seen at assignment
-	launchGate          func() bool                     // optional; true holds back new launches (budget cap)
-	gateLogged          atomic.Bool
-	emergencyOverflow   atomic.Bool // urgent tasks launch even while the launch gate holds
-	stopCh              chan struct{}
-	mu                  sync.Mutex
-	running             bool
-	failureMu           sync.Mutex
-	consecutiveFailures int // number of consecutive failed runs
-	dedupMu             sync.Mutex
-	dedup               map[string]time.Time // task ID -> last assignment time
-	tasksMu             sync.RWMutex
-	lastTasks           []Task                    // most recently fetched tasks
-	taskRuns            map[string]TaskAssignment // task ID -> assignment info
-	queuedSince         map[string]time.Time      // task ID -> time first observed open+unassigned; guarded by dedupMu
-	slotWaiting         map[string]time.Time      // pickable task ID -> first seen waiting (see slot_history.go); guarded by dedupMu
-	pickedSince         time.Time                 // when the last picked task started waiting; loop goroutine only
-	onSlotWait          func(limit int, wait time.Duration)
+	config                LoopConfig
+	listTasks             ListTasksFunc
+	mainFn                MainFunc
+	claimFn               ClaimFunc // optional; claim-task phase run before main
+	store                 ports.RunStore
+	taskStore             ports.TaskStore                 // optional; ensures Task records exist when set
+	activityLog           *activitylog.Logger             // optional; records attempt lifecycle events
+	assigner              TaskAssigner                    // optional; feeds listTasks in NewLoop-created loops
+	pollCoord             *PollCoordinator                // optional; drives poll step polling on each tick
+	pollStore             ports.PollStore                 // optional; persists poll step poll state
+	onAttemptComplete     func(projectDir string)         // optional; notified whenever an attempt reaches a terminal state
+	onAttemptFailed       func(projectDir, taskID string) // optional; notified when a task's attempt fails
+	taskLabels            sync.Map                        // task id -> []string labels seen at assignment
+	taskBaseFields        sync.Map                        // task id -> string base_branch field seen at assignment
+	launchGate            func() bool                     // optional; true holds back new launches (budget cap)
+	gateLogged            atomic.Bool
+	emergencyOverflow     atomic.Bool  // urgent tasks launch even while the launch gate holds
+	maxConcurrentOverride atomic.Int32 // runtime cap from SetMaxConcurrent; 0 = LoopConfig.MaxConcurrent
+	stopCh                chan struct{}
+	mu                    sync.Mutex
+	running               bool
+	failureMu             sync.Mutex
+	consecutiveFailures   int // number of consecutive failed runs
+	dedupMu               sync.Mutex
+	dedup                 map[string]time.Time // task ID -> last assignment time
+	tasksMu               sync.RWMutex
+	lastTasks             []Task                    // most recently fetched tasks
+	taskRuns              map[string]TaskAssignment // task ID -> assignment info
+	queuedSince           map[string]time.Time      // task ID -> time first observed open+unassigned; guarded by dedupMu
+	slotWaiting           map[string]time.Time      // pickable task ID -> first seen waiting (see slot_history.go); guarded by dedupMu
+	pickedSince           time.Time                 // when the last picked task started waiting; loop goroutine only
+	onSlotWait            func(limit int, wait time.Duration)
 }
 
 // NewLoop creates an orchestration loop using a single run function. Internally
@@ -422,7 +423,7 @@ func (l *Loop) runPhased() {
 		// Fill up to max concurrent slots.
 		launched := 0
 		gated := false
-		for slotLaunchMode(inFlight, l.config.MaxConcurrent, l.config.Emergency) != launchNone {
+		for slotLaunchMode(inFlight, l.MaxConcurrent(), l.config.Emergency) != launchNone {
 			select {
 			case <-l.stopCh:
 				return
@@ -431,7 +432,7 @@ func (l *Loop) runPhased() {
 
 			// Runs that finished polling and are just waiting to resume take
 			// priority over brand-new task launches.
-			if inFlight < l.config.MaxConcurrent && l.pollCoord != nil {
+			if inFlight < l.MaxConcurrent() && l.pollCoord != nil {
 				// Only this loop grants its resumes, so the oldest pending
 				// one is the one granted.
 				pending := l.pollCoord.PendingResumes(l.config.ProjectDir)
@@ -450,8 +451,8 @@ func (l *Loop) runPhased() {
 			// The store count can exceed inFlight (e.g. resumed runs), so the
 			// mode is the stricter of the two.
 			active := l.countActiveHostRuns()
-			mode := slotLaunchMode(inFlight, l.config.MaxConcurrent, l.config.Emergency)
-			if m := slotLaunchMode(active, l.config.MaxConcurrent, l.config.Emergency); m < mode {
+			mode := slotLaunchMode(inFlight, l.MaxConcurrent(), l.config.Emergency)
+			if m := slotLaunchMode(active, l.MaxConcurrent(), l.config.Emergency); m < mode {
 				mode = m
 			}
 			if mode == launchNone {
@@ -732,9 +733,23 @@ func (l *Loop) GetTaskSnapshot() []TaskStateEntry {
 	return entries
 }
 
-// MaxConcurrent returns the loop's configured concurrency cap.
+// MaxConcurrent returns the loop's current concurrency cap: the runtime value
+// set by SetMaxConcurrent, else the configured one.
 func (l *Loop) MaxConcurrent() int {
+	if n := l.maxConcurrentOverride.Load(); n > 0 {
+		return int(n)
+	}
 	return l.config.MaxConcurrent
+}
+
+// SetMaxConcurrent changes the concurrency cap of the running loop. It never
+// stops active runs: when n is below the number in flight the loop simply
+// starts nothing new until fewer than n are active. Values below 1 are ignored.
+func (l *Loop) SetMaxConcurrent(n int) {
+	if n < 1 {
+		return
+	}
+	l.maxConcurrentOverride.Store(int32(n))
 }
 
 // Slots returns the concurrency slots currently occupied by in-flight host
@@ -831,7 +846,7 @@ func (l *Loop) Polls(ctx context.Context) []PollEntry {
 // slots, queued work, and asynchronously-driven polls.
 func (l *Loop) Occupancy(ctx context.Context) Occupancy {
 	return Occupancy{
-		MaxConcurrency: l.config.MaxConcurrent,
+		MaxConcurrency: l.MaxConcurrent(),
 		Slots:          l.Slots(ctx),
 		Queued:         l.QueuedTasks(ctx),
 		Polls:          l.Polls(ctx),

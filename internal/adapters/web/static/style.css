@@ -798,6 +798,11 @@ h2 {
 .rd .pp-dir { margin: 2px 0 0; color: var(--mu); font-size: 12px; overflow-wrap: anywhere; }
 .rd .pp-error { margin: 8px 0 0; color: var(--bad-fg); overflow-wrap: anywhere; }
 .rd .pp-error[hidden] { display: none; }
+.rd .pp-conc { display: inline-flex; align-items: center; gap: 6px; }
+.rd .pp-conc form { margin: 0; }
+.rd .pp-conc-label { color: var(--mu); font-size: 12px; }
+.rd .pp-conc-btn { min-width: 32px; }
+.rd .pp-note { margin: 8px 0 0; color: var(--tx2); }
 .rd .pp-tabs { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 8px; }
 .rd .pp-tabs a {
     display: inline-flex; align-items: center; gap: 6px; min-height: 44px;

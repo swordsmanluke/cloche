@@ -70,10 +70,23 @@ daemon shuts down. While down, the dashboard's status is visible via `cloche sta
 Each project has its own pages under `/{project}`, reached from the System page's Projects
 table, a project name on Status, or a breadcrumb. They share the site header and a project
 header: breadcrumb **System / project**, the name, a **Loop** pill with **Stop loop** /
-**Start loop**, the project directory, and **Remove project** (which asks for confirmation,
+**Start loop**, the **Concurrency** controls, the project directory, and **Remove project** (which asks for confirmation,
 then deletes the daemon's records of the project; files are untouched, and the daemon
-refuses while the loop or a run is active). Three tabs follow, each with a count and its own
-URL:
+refuses while the loop or a run is active).
+
+The **Concurrency** controls show the number of slots the orchestration loop may use, with
+a **−** (decrease) and a **+** (increase) button that change it by one
+(`POST /system/projects/{slug}/concurrency`, field `action=increase|decrease`). The change
+applies in the running daemon at once, and `cloche status` reports it afterwards. It is
+runtime-only, like `cloche loop --max`: the new value is **not written to
+`.cloche/config.toml`**, so the next loop start uses the configured value again. Lowering
+it never stops active runs: the loop starts no new ones until fewer runs are active than
+the new limit. The minimum is 1; pressing **−** at 1 changes nothing and the page says the
+minimum has been reached. With the loop stopped there is nothing to change and the
+controls answer that the loop must be started first (the number shown is then the
+configured one).
+
+Three tabs follow, each with a count and its own URL:
 
 - **Tasks** (`/{project}`) — the Status page's Needs attention, Running and Recent
   sections for this project only, built from the same templates (`task_sections.html`).

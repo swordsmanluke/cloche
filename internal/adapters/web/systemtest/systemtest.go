@@ -62,6 +62,7 @@ func New(info web.DaemonInfo) (*Daemon, error) {
 		}),
 		web.WithLoopStatusFunc(srv.LoopRunning),
 		web.WithStopLoopFunc(srv.StopLoop),
+		web.WithConcurrencyFunc(srv.SetLoopConcurrency),
 		web.WithPurgeProjectFunc(func(ctx context.Context, dir string) (int64, error) {
 			resp, err := srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: dir})
 			if err != nil {
@@ -100,7 +101,7 @@ func (d *Daemon) AddProject(p Project) error {
 		tasks.Write(append(line, '\n'))
 	}
 	var wfs strings.Builder
-	wfs.WriteString(hostWorkflow("main", "while [ ! -f .cloche/release ]; do sleep 0.05; done"))
+	wfs.WriteString(hostWorkflow("main", "while [ ! -f .cloche/release ]; do f=$(ls .cloche/tokens 2>/dev/null | head -n 1); if [ -n \"$f\" ] && rm .cloche/tokens/\"$f\" 2>/dev/null; then break; fi; sleep 0.05; done"))
 	for i := 1; i < p.Workflows; i++ {
 		wfs.WriteString(hostWorkflow(fmt.Sprintf("extra-%d", i), "true"))
 	}
@@ -157,6 +158,29 @@ func (d *Daemon) StartLoop(project string) error {
 // Release lets the project's main runs finish.
 func (d *Daemon) Release(project string) error {
 	return os.WriteFile(filepath.Join(d.Dir(project), ".cloche", "release"), nil, 0o644)
+}
+
+// ReleaseOne lets exactly one waiting main run of the project finish.
+func (d *Daemon) ReleaseOne(project string) error {
+	dir := filepath.Join(d.Dir(project), ".cloche", "tokens")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	d.seq++
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("t%d", d.seq)), nil, 0o644)
+}
+
+// SetTasks replaces the open tasks the project's tracker lists.
+func (d *Daemon) SetTasks(project string, ids ...string) error {
+	var b strings.Builder
+	for _, id := range ids {
+		line, err := json.Marshal(map[string]string{"id": id, "status": "open", "title": id})
+		if err != nil {
+			return err
+		}
+		b.Write(append(line, '\n'))
+	}
+	return os.WriteFile(filepath.Join(d.Dir(project), ".cloche", "tasks.jsonl"), []byte(b.String()), 0o644)
 }
 
 // Attempted reports whether the loop has picked up the task.

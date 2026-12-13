@@ -17,11 +17,24 @@
                 <input type="hidden" name="tab" value="{{.Tab}}">
                 <button type="submit" class="btn" id="pp-loop-button">{{if .Running}}Stop loop{{else}}Start loop{{end}}</button>
             </form>
+            <div class="pp-conc" id="pp-concurrency" role="group" aria-label="Concurrency">
+                <span class="pp-conc-label">Concurrency</span>
+                <form method="post" action="/system/projects/{{.Slug}}/concurrency">
+                    <input type="hidden" name="action" value="decrease">
+                    <button type="submit" class="btn pp-conc-btn" id="pp-concurrency-decrease" aria-label="Decrease concurrency" title="Decrease concurrency">&minus;</button>
+                </form>
+                <b class="mono pp-conc-value" id="pp-concurrency-value" aria-live="polite">{{.Concurrency}}</b>
+                <form method="post" action="/system/projects/{{.Slug}}/concurrency">
+                    <input type="hidden" name="action" value="increase">
+                    <button type="submit" class="btn pp-conc-btn" id="pp-concurrency-increase" aria-label="Increase concurrency" title="Increase concurrency">+</button>
+                </form>
+            </div>
             <button type="button" class="btn pp-remove" id="pp-remove" aria-haspopup="dialog">Remove project</button>
             {{end}}
         </div>
         {{if .Dir}}<p class="mono pp-dir">{{.Dir}}</p>{{else}}<p class="pp-dir">Runs that belong to no project.</p>{{end}}
         <p class="pp-error" id="pp-error" role="alert"{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+        {{if .Note}}<p class="pp-note" id="pp-concurrency-note" role="status">{{.Note}}</p>{{end}}
         {{if .Tabs}}
         <nav class="pp-tabs" aria-label="Project">
             {{range .Tabs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}} <span class="pp-count" id="pp-count-{{.Key}}">{{.Count}}</span></a>{{end}}

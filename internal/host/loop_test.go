@@ -1891,3 +1891,18 @@ func TestPickTaskFromPhase_UrgentFirstAndUrgentOnly(t *testing.T) {
 	_, _, _, ok = l.pickTaskFromPhase(true)
 	assert.False(t, ok)
 }
+
+func TestLoop_SetMaxConcurrent(t *testing.T) {
+	l := NewPhaseLoop(LoopConfig{ProjectDir: "/p", MaxConcurrent: 3}, nil, nil, nil)
+	if l.MaxConcurrent() != 3 {
+		t.Fatalf("configured cap = %d, want 3", l.MaxConcurrent())
+	}
+	l.SetMaxConcurrent(5)
+	if l.MaxConcurrent() != 5 {
+		t.Fatalf("cap after raise = %d, want 5", l.MaxConcurrent())
+	}
+	l.SetMaxConcurrent(0) // below the minimum: ignored
+	if l.MaxConcurrent() != 5 {
+		t.Fatalf("cap after invalid set = %d, want 5", l.MaxConcurrent())
+	}
+}
