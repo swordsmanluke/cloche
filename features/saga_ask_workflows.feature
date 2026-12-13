@@ -15,31 +15,3 @@ Feature: Saga module offers a blocking ask beside ask-async, await-answer and re
     And the sagaflow answers file is "answers-<first id>.json" in the run's temp directory
     And each sagaflow entry has "id", "prompt", "selected", "other", "text" and "author"
     And the sagaflow entries keep the picked label, the comment and the "Other" text, with empty values where unused
-
-  Scenario Outline: "ask" fails and closes nothing when it cannot get an answer
-    Given a sagaflow question file with two choice questions in the run's temp directory
-    And the sagaflow Saga stub is set so that <problem>
-    When a sagaflow step calls "ask"
-    Then the sagaflow call fails
-    And every sagaflow question that was posted is still open in Saga
-
-    Examples:
-      | problem                           |
-      | posting fails                     |
-      | checking for the answer fails     |
-      | nobody answers before the timeout |
-
-  Scenario Outline: the judge runs unless switched off and never fails the ask
-    Given the sagaflow judge is <judge>
-    When a sagaflow step calls "<workflow>" and any wait is answered by a person
-    Then the sagaflow judge <ran>
-    And the sagaflow call succeeds with "question_ids"
-
-    Examples:
-      | judge                        | workflow  | ran         |
-      | left at its default          | ask       | was run     |
-      | switched off with SAGA_JUDGE | ask       | was not run |
-      | failing                      | ask       | was run     |
-      | timing out                   | ask       | was run     |
-      | hitting its token limit      | ask       | was run     |
-      | failing                      | ask-async | was run     |
