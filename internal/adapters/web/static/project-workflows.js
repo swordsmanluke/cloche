@@ -1,5 +1,6 @@
 // The project page's Workflows tab: kind toggle, workflow tabs, the graph
-// (laid out by workflow-dag.js, always left to right: the panel scrolls), the
+// (laid out by workflow-dag.js: left to right when it fits the panel, top to
+// bottom when it would need sideways scrolling), the
 // selected step's panel and the source viewer. Data is embedded in the page
 // (project_workflows.go).
 (function () {
@@ -18,6 +19,7 @@
     var wf = null;
     var selected = null; // step name
     var hovered = null;
+    var orientation = null; // 'ltr' or 'ttb', as last drawn
 
     var tabs = document.getElementById('pw-tabs');
     var graph = document.getElementById('pw-graph');
@@ -102,6 +104,13 @@
         if (w.source) showSource(w.file, w.source);
     }
 
+    // The drawing's orientation: left to right unless that is wider than the
+    // panel (an unmeasured panel keeps left to right).
+    function orientationFor(L) {
+        var avail = graph.clientWidth;
+        return avail > 0 && WorkflowDag.svg(L, { orientation: 'ltr' }).w > avail ? 'ttb' : 'ltr';
+    }
+
     function renderGraph() {
         graph.textContent = '';
         wireList.textContent = '';
@@ -110,8 +119,12 @@
             graph.removeAttribute('aria-label');
             return;
         }
-        graph.setAttribute('aria-label', 'Steps of ' + wf.name + '. Scrolls sideways.');
-        graph.innerHTML = WorkflowDag.svg(WorkflowDag.layout(wf)).svg;
+        var L = WorkflowDag.layout(wf);
+        var drawing = WorkflowDag.svg(L, { orientation: orientationFor(L) });
+        orientation = drawing.orientation;
+        graph.setAttribute('data-orientation', orientation);
+        graph.setAttribute('aria-label', 'Steps of ' + wf.name + (orientation === 'ttb' ? '. Top to bottom.' : '. Scrolls sideways.'));
+        graph.innerHTML = drawing.svg;
 
         var start = graph.querySelector('[data-node="@start"] text');
         if (start) start.textContent = 'start';
@@ -279,6 +292,17 @@
         markSelected();
     });
     graph.addEventListener('mouseleave', function () { hovered = null; markSelected(); });
+
+    // The panel's width decides the orientation, so decide again when it changes.
+    function redrawIfOrientationChanged() {
+        if (!wf || wf.problem) return;
+        var L = WorkflowDag.layout(wf);
+        if (orientationFor(L) === orientation) return;
+        renderGraph();
+        if (selected) markSelected();
+    }
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(redrawIfOrientationChanged).observe(graph);
+    else window.addEventListener('resize', redrawIfOrientationChanged);
 
     // A link from the Modules tab names a module's workflow
     // (?module=&workflow=). Without one, or when the project has no such

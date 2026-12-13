@@ -1,7 +1,7 @@
 // Workflow graph layout + SVG rendering for the project page's Workflows tab.
 // Pure (no DOM): layout(wf) places steps on a "happy path" spine with
 // off-path steps (fix loops, abort) in lanes beside it; svg(layout) draws it
-// left to right (a wide drawing scrolls inside its panel). Loaded as a global
+// left to right, or top to bottom when asked (large workflows). Loaded as a global
 // (WorkflowDag) in the browser and as a CommonJS module under Node for tests.
 (function (root, factory) {
     'use strict';
@@ -172,8 +172,11 @@
 
     var STEP_H = 54, PILL_W = 84, PILL_H = 34, PAD = 24;
 
-    // svg draws a layout; returns { svg, w, h } (pixel size of the drawing).
-    function svg(L) {
+    // svg draws a layout; returns { svg, w, h, orientation } (pixel size of the
+    // drawing). opts.orientation is 'ltr' (default) or 'ttb': the flow then runs
+    // down the page, with off-path lanes side by side to the right of the spine.
+    function svg(L, opts) {
+        var ttb = !!opts && opts.orientation === 'ttb';
         var maxName = 0;
         L.order.forEach(function (id) {
             var n = L.nodes[id];
@@ -189,10 +192,22 @@
             if (label(e).length > labelLen) labelLen = label(e).length;
         });
         var gap = Math.min(170, Math.max(72, labelLen * 6.6 + 24));
+        if (ttb) {
+            // Flow runs down: labels sit beside the edges, so only height is needed
+            // between rows; lanes sit side by side and need room for labels.
+            var allLen = 0;
+            L.edges.forEach(function (e) { if (label(e).length > allLen) allLen = label(e).length; });
+            gap = 72;
+            var laneGap = Math.min(220, Math.max(72, allLen * 6.6 + 24));
+        }
 
         // Abstract axes: m runs along the flow (x), c across it (y).
-        var mPitch = stepW + gap;
-        var cPitch = STEP_H + 64;
+        var mPitch = ttb ? STEP_H + gap : stepW + gap;
+        var cPitch = ttb ? stepW + laneGap : STEP_H + 64;
+        var mHalf = ttb ? STEP_H / 2 : stepW / 2, cHalf = ttb ? stepW / 2 : STEP_H / 2;
+        // Abstract (m, c) to page (x, y).
+        function px(m, c) { return ttb ? c : m; }
+        function py(m, c) { return ttb ? m : c; }
 
         var info = {};
         L.order.forEach(function (id) {
@@ -200,11 +215,13 @@
             var w = n.pill ? PILL_W : stepW, h = n.pill ? PILL_H : STEP_H;
             info[id] = {
                 n: n, w: w, h: h,
-                m: PAD + n.col * mPitch + stepW / 2,
-                c: PAD + n.lane * cPitch + STEP_H / 2,
-                hm: w / 2,
-                hc: h / 2
+                m: PAD + n.col * mPitch + mHalf,
+                c: PAD + n.lane * cPitch + cHalf,
+                hm: ttb ? h / 2 : w / 2,
+                hc: ttb ? w / 2 : h / 2
             };
+            info[id].x = px(info[id].m, info[id].c);
+            info[id].y = py(info[id].m, info[id].c);
         });
 
         var maxX = 0, maxY = 0;
@@ -235,7 +252,7 @@
         }
         var obstacles = L.order.map(function (id) {
             var i = info[id];
-            return [i.m - i.w / 2 - 2, i.c - i.h / 2 - 2, i.m + i.w / 2 + 2, i.c + i.h / 2 + 2];
+            return [i.x - i.w / 2 - 2, i.y - i.h / 2 - 2, i.x + i.w / 2 + 2, i.y + i.h / 2 + 2];
         });
         var detours = 0, out = '';
         L.edges.forEach(function (e) {
@@ -271,6 +288,7 @@
             } else {
                 pts = [[a.m + (dc > 0 ? a.hm : -a.hm), a.c], [b.m, a.c], [b.m, b.c + b.hc]];
             }
+            pts = pts.map(function (p) { return [px(p[0], p[1]), py(p[0], p[1])]; });
             pts.forEach(function (p) { grow(p[0], p[1]); });
             out += '<path class="dag-edge" data-from="' + esc(domId(e.from)) + '" data-to="' + esc(domId(e.to)) + '" marker-end="url(#dag-arrow)" d="' +
                 pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + '"/>';
@@ -316,24 +334,24 @@
 
         L.order.forEach(function (id) {
             var i = info[id];
-            var x = i.m - i.w / 2, y = i.c - i.h / 2;
+            var x = i.x - i.w / 2, y = i.y - i.h / 2;
             grow(x + i.w, y + i.h);
             if (i.n.pill) {
                 out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
-                    '<text class="dag-node-text" text-anchor="middle" x="' + i.m + '" y="' + (i.c + 4) + '">' + esc(i.n.pill) + '</text></g>';
+                    '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 4) + '">' + esc(i.n.pill) + '</text></g>';
             } else {
                 var s = i.n.step;
                 out += '<g class="dag-node" data-node="' + esc(s.name) + '" data-workflow="' + esc(L.wfName) + '" data-step="' + esc(s.name) + '">' +
                     '<rect class="dag-node-rect dag-type-' + esc(s.type) + '" rx="8" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
-                    '<text class="dag-node-text" text-anchor="middle" x="' + i.m + '" y="' + (i.c - 3) + '">' + esc(s.name) + '</text>' +
-                    '<text class="dag-node-sub" text-anchor="middle" x="' + i.m + '" y="' + (i.c + 14) + '">' + esc(s.type) + '</text></g>';
+                    '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y - 3) + '">' + esc(s.name) + '</text>' +
+                    '<text class="dag-node-sub" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 14) + '">' + esc(s.type) + '</text></g>';
             }
         });
 
         var w = maxX + PAD, h = maxY + PAD;
-        var head = '<svg class="dag-svg" width="' + w + '" height="' + h + '"><defs>' +
+        var head = '<svg class="dag-svg" data-orientation="' + (ttb ? 'ttb' : 'ltr') + '" width="' + w + '" height="' + h + '"><defs>' +
             '<marker id="dag-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon class="dag-arrow" fill="context-stroke" points="0 0, 8 3, 0 6"/></marker></defs>';
-        return { svg: head + out + '</svg>', w: w, h: h };
+        return { svg: head + out + '</svg>', w: w, h: h, orientation: ttb ? 'ttb' : 'ltr' };
     }
 
     // highlight marks the edges leaving each named step (and the nodes they

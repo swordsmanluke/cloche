@@ -271,8 +271,10 @@ nothing.
 ### Workflows
 
 The Workflows tab has a **Container / Host / Modules** toggle, a tab per workflow, the
-`.cloche` file's path and revision, and **View source**. The graph scrolls sideways inside
-its panel; prompt and script steps are coloured differently and wires are labelled with
+`.cloche` file's path and revision, and **View source**. The graph is drawn left to right when it
+fits the panel; a large workflow, whose left-to-right drawing would need sideways scrolling, is drawn
+top to bottom instead (happy path down the left, fix loops and abort in lanes beside it), and the
+choice is made again when the panel is resized. Prompt and script steps are coloured differently and wires are labelled with
 their result names. Select a step (click, or Tab to it and press Enter or Space) to see its
 results, timeout, prompt or script with line numbers, and a link to Trends. The selected step and
 its incoming and outgoing wires stay highlighted until you deselect it: clicking a step selects it,

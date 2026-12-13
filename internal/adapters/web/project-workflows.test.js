@@ -231,3 +231,21 @@ test('the loop button posts the action and updates the pill', async () => {
     assert.equal(text(w, '#pp-loop-pill'), 'Loop Stopped');
     assert.equal(text(w, '#pp-loop-button'), 'Start loop');
 });
+
+test('the graph is drawn top to bottom when its left-to-right drawing is wider than the panel, and left to right otherwise', () => {
+    const w = boot();
+    const graph = w.document.getElementById('pw-graph');
+    let width = 5000;
+    Object.defineProperty(graph, 'clientWidth', { get: () => width });
+    w.document.querySelector('#pw-tabs .pw-tab').click();
+    assert.equal(graph.dataset.orientation, 'ltr');
+    width = 700;
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(graph.dataset.orientation, 'ttb');
+    const y = (n) => +node(w, n).querySelector('rect').getAttribute('y');
+    assert.ok(y('test') > y('implement'));
+    assert.ok(+graph.querySelector('svg').getAttribute("width") <= 700);
+    width = 5000;
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(graph.dataset.orientation, 'ltr');
+});
