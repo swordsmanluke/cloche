@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	osExec "os/exec"
 	"path/filepath"
@@ -1906,6 +1907,33 @@ func testModuleCallWith(t *testing.T, ref string) {
 	assert.Equal(t, "T-1", v)
 	v, _, _ = store.GetContextKey(ctx, "t1", "att1", "r1", "feedback_path")
 	assert.Equal(t, "/tmp/r", v)
+}
+
+// A "m::w" step records the module workflow's inner steps on the calling run,
+// and its child run id carries the workflow name alone.
+func TestDaemonExecutor_ModuleCall_RecordsInnerStepsOnCaller(t *testing.T) {
+	de, _, _, _ := moduleCallFixture(t, nil, `echo mref-ran`)
+	var logged strings.Builder
+	prev := log.Writer()
+	log.SetOutput(io.MultiWriter(prev, &logged))
+	defer log.SetOutput(prev)
+	captures := &fakeExecutorCaptureStore{}
+	de.captures = captures
+
+	step := &domain.Step{Name: "ask", Type: domain.StepTypeWorkflow, Config: map[string]string{"workflow_name": "mod::check"}}
+	res, err := de.Execute(engine.WithWorkflow(context.Background(), buildHostWFForTest("main")), step)
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Result)
+
+	var recorded bool
+	for _, s := range captures.byRun["r1"] {
+		recorded = recorded || (s.StepName == "ask:step1" && s.Result == "success")
+	}
+	assert.True(t, recorded, "inner step recorded on the calling run")
+
+	// The daemon log is where the child run id shows for a host sub-workflow.
+	want := "(childRunID=" + domain.GenerateRunID("check", "att1") + ")"
+	assert.Contains(t, logged.String(), want)
 }
 
 func TestDaemonExecutor_ModuleCall_MissingInputFailsBeforeStart(t *testing.T) {

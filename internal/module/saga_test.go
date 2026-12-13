@@ -1,6 +1,7 @@
 package module_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/module/sagatest"
 )
 
@@ -23,8 +26,10 @@ s="${SAGA_STUB_DIR:?}"; mkdir -p "$s"
 echo "$@" >> "$s/log"
 case "$1" in
   ask)
+    pwd -P >> "$s/cwd"
     shift; file=""
     while [ $# -gt 0 ]; do case "$1" in --file) file="$2"; shift ;; esac; shift; done
+    cp "$file" "$s/batch.json"
     n=$(jq '.questions | length' "$file"); ids=()
     for i in $(seq "$n"); do
       c=$(( $(cat "$s/next" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$s/next"
@@ -53,6 +58,8 @@ type sagaBackend struct {
 	sagatest.Runner
 	t   *testing.T
 	dir string
+	// startDir is where scripts start, if not in the test's directory.
+	startDir string
 }
 
 func newSagaBackend(t *testing.T) *sagaBackend {
@@ -112,6 +119,7 @@ func (b *sagaBackend) runScript(script string, kv map[string]string) (map[string
 	args := strings.Fields(script)
 	args[0] = filepath.Join(b.ModuleDir, "scripts", args[0])
 	cmd := exec.Command("bash", args...)
+	cmd.Dir = b.startDir
 	cmd.Env = append(append(os.Environ(), b.Env...),
 		"KV_DIR="+b.KVDir, "CLOCHE_PROJECT_DIR="+b.ProjectDir, "CLOCHE_RUN_ID=r1")
 	out, err := cmd.CombinedOutput()
@@ -389,5 +397,239 @@ func TestSagaModule_JudgePromptKeepsTheRules(t *testing.T) {
 		"cloche get question_ids",
 	} {
 		assert.Contains(t, string(prompt), want)
+	}
+}
+
+// project writes files into the project directory.
+func (b *sagaBackend) project(files ...string) {
+	for _, f := range files {
+		write(b.t, filepath.Join(b.ProjectDir, f), "content of "+f)
+	}
+}
+
+// batch is the batch file the saga stub was last asked to post.
+func (b *sagaBackend) batch() map[string]any {
+	data, err := os.ReadFile(filepath.Join(b.dir, "state", "batch.json"))
+	require.NoError(b.t, err, "saga ask was not given a batch")
+	var m map[string]any
+	require.NoError(b.t, json.Unmarshal(data, &m))
+	return m
+}
+
+const docsQuestions = `{"title":"T","docs":["docs/batch.md"],"questions":[{"prompt":"one","docs":["docs/design.md"],"attach":"attach/diagram.txt"},{"prompt":"two"}]}`
+
+func TestSagaModule_AskPassesDocsAndAttachToSaga(t *testing.T) {
+	b := newSagaBackend(t)
+	b.project("docs/batch.md", "docs/design.md", "attach/diagram.txt")
+	ids, out, err := b.askFile(docsQuestions, "t", "a1")
+	require.NoError(t, err, out)
+	assert.Equal(t, "Q1 Q2", ids)
+	batch := b.batch()
+	q := batch["questions"].([]any)[0].(map[string]any)
+	assert.Equal(t, []any{"docs/batch.md"}, batch["docs"])
+	assert.Equal(t, []any{"docs/design.md"}, q["docs"])
+	assert.Equal(t, "attach/diagram.txt", q["attach"])
+}
+
+func TestSagaModule_BadDocsAndAttachPostNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		body  string
+		setup func(b *sagaBackend) string // may return a replacement body
+		want  string
+	}{
+		{"docs is a number", `{"title":"T","docs":5,"questions":[{"prompt":"p"}]}`, nil, "docs"},
+		{"attach is a list", `{"title":"T","questions":[{"prompt":"p","attach":["attach/diagram.txt"]}]}`,
+			func(b *sagaBackend) string { b.project("attach/diagram.txt"); return "" }, "attach"},
+		{"missing files", `{"title":"T","docs":["docs/gone-doc.md"],"questions":[{"prompt":"p","attach":"attach/gone-attachment.txt"}]}`, nil, "gone-doc.md"},
+		{"absolute path", "", func(b *sagaBackend) string {
+			b.project("abs.txt")
+			return `{"title":"T","questions":[{"prompt":"p","attach":"` + filepath.Join(b.ProjectDir, "abs.txt") + `"}]}`
+		}, "paths must be relative to the project"},
+		{"path leaving the project", `{"title":"T","docs":["../outside.md"],"questions":[{"prompt":"p"}]}`,
+			func(b *sagaBackend) string { write(b.t, filepath.Join(b.dir, "outside.md"), "x"); return "" }, "paths must be relative to the project"},
+		{"symlink", `{"title":"T","docs":["docs/link.md"],"questions":[{"prompt":"p"}]}`, func(b *sagaBackend) string {
+			outside := filepath.Join(b.t.TempDir(), "secret.md")
+			write(b.t, outside, "secret")
+			require.NoError(b.t, os.MkdirAll(filepath.Join(b.ProjectDir, "docs"), 0o755))
+			require.NoError(b.t, os.Symlink(outside, filepath.Join(b.ProjectDir, "docs", "link.md")))
+			return ""
+		}, "must be a regular file"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := newSagaBackend(t)
+			body := c.body
+			if c.setup != nil {
+				if replaced := c.setup(b); replaced != "" {
+					body = replaced
+				}
+			}
+			_, out, err := b.askFile(body, "t", "a1")
+			require.Error(t, err, out)
+			assert.Contains(t, out, c.want)
+			assert.NoFileExists(t, filepath.Join(b.dir, "state", "log"), "nothing may reach saga")
+		})
+	}
+}
+
+// A restarted ask is keyed on the content of every doc and attachment too, so
+// an edited one is posted again instead of showing the old one.
+func TestSagaModule_ReuseNoticesChangedDocsAndAttachments(t *testing.T) {
+	const doc, attach = "docs/design.md", "attach/diagram.txt"
+	for name, edit := range map[string]string{"untouched": "", "doc edited": doc, "attachment edited": attach} {
+		t.Run(name, func(t *testing.T) {
+			b := newSagaBackend(t)
+			b.project(doc, attach)
+			body := `{"title":"T","questions":[{"prompt":"one","docs":["` + doc + `"],"attach":"` + attach + `"}]}`
+			ids, out, err := b.askFile(body, "t1", "a1", "--reuse")
+			require.NoError(t, err, out)
+			assert.Equal(t, "Q1", ids)
+
+			want := "Q1" // reused
+			if edit != "" {
+				write(t, filepath.Join(b.ProjectDir, edit), "EDITED")
+				want = "Q2"
+			}
+			ids, out, err = b.askFile(body, "t1", "a2", "--reuse")
+			require.NoError(t, err, out)
+			assert.Equal(t, want, ids)
+			assert.Equal(t, edit == "", strings.Contains(out, "nothing posted"), out)
+		})
+	}
+
+	t.Run("a doc that is gone is still refused", func(t *testing.T) {
+		b := newSagaBackend(t)
+		b.project(doc)
+		body := `{"title":"T","questions":[{"prompt":"one","docs":["` + doc + `"]}]}`
+		_, out, err := b.askFile(body, "t1", "a1", "--reuse")
+		require.NoError(t, err, out)
+		require.NoError(t, os.Remove(filepath.Join(b.ProjectDir, doc)))
+		require.NoError(t, os.Remove(filepath.Join(b.dir, "state", "log")))
+		_, out, err = b.askFile(body, "t1", "a2", "--reuse")
+		require.Error(t, err, out)
+		assert.Contains(t, out, doc)
+		assert.NoFileExists(t, filepath.Join(b.dir, "state", "log"), "no second post")
+	})
+}
+
+// A relative SAGA_BIN is resolved against the directory the step started in; saga
+// then runs from the project directory only if the batch names docs or attachments.
+func TestSagaModule_RelativeSagaBin(t *testing.T) {
+	cases := map[string]struct {
+		body       string
+		inProject  bool
+		wantInPost []string
+	}{
+		"no docs: saga keeps the start directory": {body: sagatest.QuestionsFileBody},
+		"docs and attachment: saga runs in the project": {body: docsQuestions, inProject: true,
+			wantInPost: []string{"docs/batch.md", "attach/diagram.txt"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newSagaBackend(t)
+			b.project("docs/batch.md", "docs/design.md", "attach/diagram.txt")
+			start, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Join(start, "bin"), 0o755))
+			write(t, filepath.Join(start, "bin", "saga"), stubSaga)
+			require.NoError(t, os.Chmod(filepath.Join(start, "bin", "saga"), 0o755))
+			// The only saga the relative path can name: the one in start.
+			require.NoError(t, os.Remove(filepath.Join(b.dir, "bin", "saga")))
+			b.startDir = start
+			b.Env = append(b.Env, "SAGA_BIN=./bin/saga")
+
+			ids, out, err := b.askFile(c.body, "t", "a1")
+			require.NoError(t, err, out)
+			assert.NotEmpty(t, ids)
+
+			cwd, err := os.ReadFile(filepath.Join(b.dir, "state", "cwd"))
+			require.NoError(t, err)
+			want := start
+			if c.inProject {
+				want, err = filepath.EvalSymlinks(b.ProjectDir)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, []string{want}, strings.Fields(string(cwd)), "saga ran once, in this directory")
+			for _, p := range c.wantInPost {
+				assert.Contains(t, string(mustRead(t, filepath.Join(b.dir, "state", "batch.json"))), p)
+			}
+		})
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return data
+}
+
+// "ask" with no answer ends the step and closes nothing: a failing post or
+// check, and a poll that times out, each leave the questions open in saga.
+func TestSagaModule_AskFailuresCloseNothing(t *testing.T) {
+	failing := "#!/bin/sh\nmkdir -p \"$SAGA_STUB_DIR\"\necho \"$@\" >> \"$SAGA_STUB_DIR/log\"\nexit 1\n"
+	t.Run("posting fails", func(t *testing.T) {
+		b := newSagaBackend(t)
+		write(t, filepath.Join(b.dir, "bin", "saga"), failing)
+		require.NoError(t, os.Chmod(filepath.Join(b.dir, "bin", "saga"), 0o755))
+		_, out, err := b.askFile(sagatest.QuestionsFileBody, "t", "a1", "--reuse")
+		require.Error(t, err, out)
+		assert.Contains(t, out, "saga ask failed")
+		logged := mustRead(t, filepath.Join(b.dir, "state", "log"))
+		assert.True(t, strings.HasPrefix(string(logged), "ask "), "only the post was tried: %s", logged)
+		assert.Equal(t, 1, strings.Count(string(logged), "\n"))
+	})
+	t.Run("checking for the answer fails", func(t *testing.T) {
+		b := newSagaBackend(t)
+		ids, out, err := b.askFile(sagatest.QuestionsFileBody, "t", "a1", "--reuse")
+		require.NoError(t, err, out)
+		write(t, filepath.Join(b.dir, "bin", "saga"), failing)
+		require.NoError(t, os.Chmod(filepath.Join(b.dir, "bin", "saga"), 0o755))
+		require.NoError(t, os.Remove(filepath.Join(b.dir, "state", "log")))
+		_, out, err = b.runScript("wait.sh", map[string]string{"question_ids": strings.ReplaceAll(ids, " ", "\n")})
+		require.Error(t, err, out)
+		assert.Contains(t, out, "saga show Q1 failed")
+		logged := mustRead(t, filepath.Join(b.dir, "state", "log"))
+		assert.NotContains(t, string(logged), "answer", "nothing is answered or closed on a failed check")
+		assert.Equal(t, 1, strings.Count(string(logged), "\n"), string(logged))
+	})
+	t.Run("a poll that times out or fails ends the ask", func(t *testing.T) {
+		wf := askWorkflow(t, "ask")
+		assert.Equal(t, "abort", wireTarget(wf, "wait", "timeout"))
+		assert.Equal(t, "abort", wireTarget(wf, "wait", "fail"))
+		assert.Equal(t, "abort", wireTarget(wf, "post", "fail"))
+	})
+}
+
+func askWorkflow(t *testing.T, name string) *domain.Workflow {
+	path := filepath.Join("..", "..", ".cloche", "modules", "saga", "qa.cloche")
+	src, err := os.ReadFile(path)
+	require.NoError(t, err)
+	wfs, err := dsl.ParseAll(string(src), dsl.WithSourceFile(path))
+	require.NoError(t, err)
+	require.Contains(t, wfs, name)
+	return wfs[name]
+}
+
+func wireTarget(wf *domain.Workflow, from, result string) string {
+	for _, w := range wf.Wiring {
+		if w.From == from && w.Result == result {
+			return w.To
+		}
+	}
+	return "<unwired>"
+}
+
+// However the judge ends, the ask goes on: its every result leads to the wait,
+// and ask-async's to done. With the gate sending "judge" (the default) or
+// "skip" (SAGA_JUDGE=off, see TestSagaModule_JudgeGate) the judge runs or not.
+func TestSagaModule_JudgeNeverFailsTheAsk(t *testing.T) {
+	for name, next := range map[string]string{"ask": "wait", "ask-async": domain.StepDone} {
+		wf := askWorkflow(t, name)
+		assert.Equal(t, "judge", wireTarget(wf, "judge-gate", "judge"), name)
+		assert.Equal(t, next, wireTarget(wf, "judge-gate", "skip"), name)
+		for _, result := range []string{"success", "fail", "timeout", "token-limit"} {
+			assert.Equal(t, next, wireTarget(wf, "judge", result), "%s: judge %s", name, result)
+		}
 	}
 }
