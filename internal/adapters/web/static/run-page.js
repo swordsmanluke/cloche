@@ -61,4 +61,50 @@
             }
         }
     });
+    // Stop: asks first, POSTs to the run stop endpoint (the Task page's Stop
+    // uses the same one), then refreshes the header, banner, facts and
+    // Attempts table in place. A failure goes in the banner under the header.
+    var stopStatus = document.getElementById('run-action-status');
+
+    function showStopError(detail) {
+        if (!stopStatus) { return; }
+        stopStatus.textContent = 'Stop did not work. The attempt may still be running. Reload the page to see its state, then try again.' +
+            (detail ? ' Detail: ' + detail : '');
+        stopStatus.hidden = false;
+        stopStatus.setAttribute('tabindex', '-1');
+        stopStatus.focus();
+    }
+
+    function refreshInPlace() {
+        return fetch(window.location.href).then(function (r) {
+            if (!r.ok) { throw new Error('status ' + r.status); }
+            return r.text();
+        }).then(function (text) {
+            var next = new DOMParser().parseFromString(text, 'text/html');
+            ['.page-head .task-actions', '.task-banner[role="status"]', '.task-facts', 'section[aria-labelledby="att-title"] .panel'].forEach(function (sel) {
+                var cur = document.querySelector(sel), fresh = next.querySelector(sel);
+                if (cur && fresh) { cur.replaceWith(fresh); }
+            });
+            if (stopStatus) { stopStatus.hidden = true; stopStatus.textContent = ''; }
+        });
+    }
+
+    function stop(btn) {
+        if (btn.dataset.confirm && !window.confirm(btn.dataset.confirm)) { return; }
+        btn.disabled = true;
+        fetch(btn.dataset.stopUrl, { method: 'POST' }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (body) {
+                if (!r.ok) { btn.disabled = false; showStopError(body.hint || body.error); return; }
+                return refreshInPlace().catch(function () { window.location.reload(); });
+            });
+        }).catch(function (e) {
+            btn.disabled = false;
+            showStopError(String(e));
+        });
+    }
+
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest && e.target.closest('.task-actions [data-action="stop"]');
+        if (btn && !btn.disabled) { stop(btn); }
+    });
 })();

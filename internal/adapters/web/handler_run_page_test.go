@@ -186,3 +186,33 @@ func TestRunPageIDs(t *testing.T) {
 		assert.False(t, ok, s)
 	}
 }
+
+func TestRunPage_StopOnlyWhileTheAttemptIsActive(t *testing.T) {
+	for state, want := range map[domain.RunState]bool{
+		domain.RunStateRunning: true, domain.RunStateWaiting: true, domain.RunStateParked: true, domain.RunStatePending: true,
+		domain.RunStateFailed: false, domain.RunStateSucceeded: false, domain.RunStateCancelled: false,
+	} {
+		e := newRunPageEnv(t)
+		e.addRun("r1", 0, state, "")
+		_, body := e.get(e.runURL("r1"))
+		assert.Equal(t, want, strings.Contains(body, `data-action="stop"`), "state %s", state)
+		if want {
+			assert.Contains(t, body, `data-stop-url="/api/runs/r1/stop"`)
+			assert.Contains(t, body, `data-confirm="`+stopConfirm+`"`)
+		}
+	}
+}
+
+func TestAPIStopRun_AcceptsWaitingRun(t *testing.T) {
+	h, store, mgr := setupHandlerWithContainerManager(t)
+	ctx := context.Background()
+	run := domain.NewRun("run-stop-wait", "develop")
+	run.ProjectDir, run.ContainerID, run.State = "/proj", "cid-wait", domain.RunStateWaiting
+	require.NoError(t, store.CreateRun(ctx, run))
+	require.NoError(t, store.UpdateRun(ctx, run))
+	mgr.containers["cid-wait"], mgr.running["cid-wait"] = true, true
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/api/runs/run-stop-wait/stop", nil))
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}

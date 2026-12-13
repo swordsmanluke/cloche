@@ -11,10 +11,11 @@
         <div class="page-head">
             <h1>{{.TaskTitle}}</h1>
             <div class="task-actions">
-                {{range .Actions}}{{if .Href}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{else}}<button type="button" class="btn"{{if .Note}} disabled aria-disabled="true" title="{{.Note}}"{{end}}>{{.Label}}</button>{{end}}
+                {{range .Actions}}{{if .Href}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{else}}<button type="button" class="btn"{{if .Key}} data-action="{{.Key}}"{{end}}{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}{{if .StopURL}} data-stop-url="{{.StopURL}}"{{end}}{{if .Note}} disabled aria-disabled="true" title="{{.Note}}"{{end}}>{{.Label}}</button>{{end}}
                 {{end}}
             </div>
         </div>
+        <div id="run-action-status" class="task-banner task-action-status" role="alert" hidden></div>
         <div class="task-banner" role="status"><span class="pill {{.BannerCls}}">{{.BannerPill}}</span> <span>{{.BannerText}}</span></div>
         <dl class="task-facts">
             {{range .Facts}}<div><dt>{{.Label}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd></div>

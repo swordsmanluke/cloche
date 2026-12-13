@@ -40,6 +40,10 @@ type runAction struct {
 	Label string
 	Href  string // a link when set, otherwise a button
 	Note  string // why a button is disabled
+
+	Key     string // data-action of a button that calls the daemon
+	Confirm string // asked before the button's request is sent
+	StopURL string // the run stop endpoint the button POSTs to
 }
 
 type runFact struct {
@@ -156,6 +160,13 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 	}
 
 	sm := rows[cur]
+	// Stop is offered while the attempt has something to stop, and posts to the
+	// same run stop endpoint as the Task page's Stop.
+	switch domain.RunState(sm.state) {
+	case domain.RunStatePending, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStateParked:
+		d.Actions = append([]runAction{{Label: "Stop", Key: "stop", Confirm: stopConfirm,
+			StopURL: "/api/runs/" + url.PathEscape(run.ID) + "/stop"}}, d.Actions...)
+	}
 	d.BannerPill, d.BannerCls = outcomePill(domain.RunState(sm.state))
 	d.BannerText = runBannerText(sm, rows, cur)
 	d.Facts = []runFact{

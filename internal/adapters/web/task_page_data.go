@@ -170,9 +170,9 @@ func (h *Handler) taskActions(entry *TaskEntry, workflow string, topLevel []*dom
 	// run stop endpoint as Cancel in the Tasks table.
 	for i := len(topLevel) - 1; i >= 0; i-- {
 		switch topLevel[i].State {
-		case domain.RunStatePending, domain.RunStateRunning, domain.RunStateParked:
+		case domain.RunStatePending, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStateParked:
 			acts = append([]taskAction{{Label: "Stop", Key: "stop",
-				Confirm: "Stop the running attempt for this task?",
+				Confirm: stopConfirm,
 				StopURL: "/api/runs/" + url.PathEscape(topLevel[i].ID) + "/stop"}}, acts...)
 		default:
 			continue
@@ -417,3 +417,6 @@ func hasClaimNear(events []taskHistoryEvent, t time.Time) bool {
 	}
 	return false
 }
+
+// stopConfirm is what the Stop button on the Task and Run pages asks first.
+const stopConfirm = "Stop the running attempt for this task?"

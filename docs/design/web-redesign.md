@@ -133,7 +133,7 @@ Mockup: `mockups/logs-combined.html` (the four earlier option mockups are supers
 ### Running attempts (wrapped_cloche-nq31, -3cg5, -t6et)
 - Opens in follow mode: the tail is pinned and new lines from the SSE stream append, interleaved by time. Scrolling up by hand turns Follow off and shows a pill "N new lines ↓" at the bottom of the well; clicking it, or [Follow tail], resumes. Sidebar gets new steps live, current step has the info pill "running".
 - Output blank on running attempts (nq31) is the same bug class: the Logs tab must show live step output from the stream, not only archived `full.log`; the dev slice covers it.
-- Stop control (t6et) belongs to the page actions in the header, not the tab; its confirm dialog names the attempt. When the attempt ends, the stream closes, Follow turns off, and a final row "Attempt failed at develop > test · 09:20:03" appears.
+- Stop control (t6et) belongs to the page actions in the header, not the tab; it reuses the Task page Stop (same confirm text, same `/api/runs/{id}/stop`). When the attempt ends, the stream closes, Follow turns off, and a final row "Attempt failed at develop > test · 09:20:03" appears.
 - Stream drops: banner "Live updates paused" with [Reconnect]; lines are refetched from the last seen index with no duplicates.
 
 ### States

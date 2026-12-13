@@ -1317,10 +1317,10 @@ func (h *Handler) handleAPIStopRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only allow stopping active runs. RunStateParked is included so a run
+	// Only allow stopping active runs. RunStateWaiting (a poll step) and RunStateParked are included so a run
 	// stuck awaiting a help-thread reply can be cancelled from the parked
 	// pane instead of only being resumable.
-	if run.State != domain.RunStatePending && run.State != domain.RunStateRunning && run.State != domain.RunStateParked {
+	if run.State != domain.RunStatePending && run.State != domain.RunStateRunning && run.State != domain.RunStateWaiting && run.State != domain.RunStateParked {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "run is not active"})

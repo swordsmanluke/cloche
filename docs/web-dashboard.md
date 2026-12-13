@@ -128,6 +128,20 @@ claim) must already see the attempt as cancelled. A failed request is shown in t
 under the header and the attempt is left as it was. A cancelled task stays stopped; it is not
 put back in the queue.
 
+### Run page: Stop
+
+The Run page (`/{project}/tasks/{task}/runs/{run}`) header has a **Stop** button while the
+attempt is active: running, waiting (a poll step), parked or pending. A finished, failed or
+cancelled attempt has no Stop. It does the same as the Task page **Stop**: it asks the same
+confirmation ("Stop the running attempt for this task?") and sends `POST /api/runs/{id}/stop`
+for the attempt's run, the same endpoint the Task page and the Tasks table **Cancel** use, so
+the daemon's `StopRun` marks the attempt **cancelled** first and then stops it. Declining the
+confirmation sends nothing. When the request succeeds the page updates without a reload: the
+header actions, outcome banner, facts and Attempts table are replaced from a fresh copy of the
+page, so the attempt shows as cancelled and Stop is gone, while the selected step and tab stay
+as they were. A failed request is shown in the banner under the header and the attempt and its
+Stop button are left as they were.
+
 Which repository a task appears under is decided by `internal/domain.ResolveRunRepositories`
 (see the `[[repositories]]` reference in [USAGE.md](USAGE.md#repositories-1)): a task can
 appear under more than one repository, and **All** shows the union. A task attributed to no
