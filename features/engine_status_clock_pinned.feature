@@ -18,4 +18,4 @@ Feature: Engine status tests do not depend on the wall clock
   Scenario: Engine status tests still pass (guard)
     Given the engine status test file internal/adapters/web/handler_engine_status_test.go
     When the engine status tests are run
-    Then they pass
+    Then the engine status tests pass

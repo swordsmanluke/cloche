@@ -102,7 +102,7 @@ func initEngineStatusClockPinnedScenarios(ctx *godog.ScenarioContext) {
 		w.out, w.err = string(out), err
 		return nil
 	})
-	ctx.Step(`^they pass$`, func() error {
+	ctx.Step(`^the engine status tests pass$`, func() error {
 		if w.err != nil {
 			return fmt.Errorf("engine status tests failed: %v\n%s", w.err, w.out)
 		}
