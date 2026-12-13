@@ -256,8 +256,11 @@ func runLLMInitPhase(agentCommand, workflow string) {
 		return
 	}
 
-	allowed := make(map[string]bool, len(paths))
-	for _, p := range paths {
+	// Only files that were sent to the LLM (they still carried a placeholder)
+	// may be rewritten; anything else, such as an agent-built workflow with no
+	// placeholders, must stay as it is.
+	allowed := make(map[string]bool, len(templates))
+	for p := range templates {
 		allowed[p] = true
 	}
 

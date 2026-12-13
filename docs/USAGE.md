@@ -1196,6 +1196,10 @@ The LLM phase has a 30-second timeout and is non-fatal — if no LLM is availabl
 the phase fails, a warning is printed and the placeholders are left for manual
 editing. Use `--no-llm` to skip the phase entirely (for CI or scripted setups).
 
+Only files that still carry a `TODO(cloche-init)` marker are sent to the LLM and
+rewritten. An agent-built workflow with no placeholders is left exactly as built,
+even if the LLM's answer includes a `.cloche/<name>.cloche`.
+
 **Building the workflow from your existing agent material:** on an interactive
 `--new` (a terminal, no `--non-interactive`), if the project has `AGENTS.md` or
 `CLAUDE.md` (root or nested), `.claude/{skills,commands,agents}/`,
