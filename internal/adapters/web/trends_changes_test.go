@@ -69,3 +69,27 @@ func TestBuildChanges_OnShowsAndTurnsOff(t *testing.T) {
 	assert.Len(t, v.Items, 2)
 	assert.NotContains(t, v.Hidden, [2]string{"changes", "1"})
 }
+
+// A commit that edits several files arrives as one TrendsChange per file.
+func twoFilesOneCommit(project string) []TrendsChange {
+	at := changesFirst.AddDate(0, 0, 5)
+	return []TrendsChange{
+		{File: "develop.cloche", NewRev: "e0ad5d4aaaa", Title: "Rework", Project: project, At: at},
+		{File: "implement.md", NewRev: "e0ad5d4aaaa", Title: "Rework", Project: project, At: at},
+	}
+}
+
+func TestChangeMarkers_SameCommitOnce(t *testing.T) {
+	assert.Len(t, changeMarkers(twoFilesOneCommit("cloche"), changesFirst, 30, 56, 704), 1)
+}
+
+func TestChangeListItems_SameCommitOnce(t *testing.T) {
+	assert.Len(t, changeListItems(twoFilesOneCommit("cloche"), changesFirst, 30, ""), 1)
+}
+
+func TestChanges_SameShaInOtherProjectStaysSeparate(t *testing.T) {
+	cs := twoFilesOneCommit("cloche")
+	cs[1].Project = "other"
+	assert.Len(t, changeMarkers(cs, changesFirst, 30, 56, 704), 2)
+	assert.Len(t, changeListItems(cs, changesFirst, 30, ""), 2)
+}

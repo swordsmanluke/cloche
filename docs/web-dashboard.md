@@ -109,7 +109,8 @@ choices, and the pickers keep `changes=1`. On, the Now chart draws a dashed vert
 `<title>`) at each commit of the period, and a list under it reads `<sha> <title> (<date>)`, newest
 first, each with a **See what changed** link (the project's Trends page, the same target as the Run
 page's link). The title is the commit's subject; a commit without one shows the changed file's name.
-A period with no commit says "No changes in this period." The Engine capacity page has the same
+A commit that edits several files is listed and marked once (commits are told apart by project and
+sha). A period with no commit says "No changes in this period." The Engine capacity page has the same
 toggle, with the markers on its main chart (Slots busy and polls); the Host pages and the overview
 have none.
 

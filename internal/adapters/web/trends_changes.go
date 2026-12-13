@@ -52,10 +52,27 @@ func changeOffset(c TrendsChange, first time.Time, n int) (float64, bool) {
 	return off, n > 0 && off >= 0 && off <= float64(n-1)
 }
 
+// uniqueChanges copies cs, keeping the first entry of each commit (NewRev in a
+// Project): a commit that edits several files arrives once per file.
+func uniqueChanges(cs []TrendsChange) []TrendsChange {
+	type key struct{ project, rev string }
+	seen := map[key]bool{}
+	out := make([]TrendsChange, 0, len(cs))
+	for _, c := range cs {
+		k := key{c.Project, c.NewRev}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, c)
+	}
+	return out
+}
+
 // changeMarkers places a dashed line for each change inside the period of n
 // days that starts on first, oldest first, on a plot from left to right.
 func changeMarkers(cs []TrendsChange, first time.Time, n int, left, right float64) []changeMark {
-	sorted := append([]TrendsChange(nil), cs...)
+	sorted := uniqueChanges(cs)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.Before(sorted[j].At) })
 	var out []changeMark
 	for _, c := range sorted {
@@ -79,7 +96,7 @@ func changeLine(c TrendsChange) string {
 // changeListItems lists the changes inside the period, newest first. fallback
 // is the project slug of a change that does not name its own.
 func changeListItems(cs []TrendsChange, first time.Time, n int, fallback string) []changeItem {
-	sorted := append([]TrendsChange(nil), cs...)
+	sorted := uniqueChanges(cs)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.After(sorted[j].At) })
 	var out []changeItem
 	for _, c := range sorted {
