@@ -449,6 +449,7 @@ func buildWorkflowWithAgent(p workflowBuildPlan) bool {
 	sort.Strings(protected)
 
 	baseline := validateProject(cwd, "")
+	outsideBefore := takeOutsideSnapshot(cwd)
 	prompt := buildWorkflowPrompt(p, scaffold, protected)
 	fmt.Fprintf(os.Stderr, "\nBuilding the workflow with %s (time limit %s)...\n", p.agent, initAgentTimeout())
 
@@ -460,6 +461,7 @@ func buildWorkflowWithAgent(p workflowBuildPlan) bool {
 			fmt.Fprintf(os.Stderr, "warning: the agent failed: %v; keeping the standard scaffold.\n", err)
 		}
 		before.restoreTo(clocheDir)
+		reportOutsideChanges(cwd, outsideBefore, true)
 		return false
 	}
 
@@ -482,8 +484,10 @@ func buildWorkflowWithAgent(p workflowBuildPlan) bool {
 			fmt.Fprintf(os.Stderr, "  %s\n", e)
 		}
 		before.restoreTo(clocheDir)
+		reportOutsideChanges(cwd, outsideBefore, true)
 		return false
 	}
+	reportOutsideChanges(cwd, outsideBefore, false)
 	fmt.Fprintf(os.Stderr, "  workflow built from existing agent material\n")
 	return true
 }
@@ -543,7 +547,10 @@ func cmdInitWorkflow(args []string) {
 	if interactive && !includeHome {
 		includeHome = askHomePermission()
 	}
-	if !buildWorkflowWithAgent(workflowBuildPlan{agent: agent, workflow: workflow, includeHome: includeHome, interactive: interactive}) {
+	// Files already in .cloche/ are the user's: the agent may add files but
+	// never change or remove these.
+	protect := takeClocheSnapshot(".cloche")
+	if !buildWorkflowWithAgent(workflowBuildPlan{agent: agent, workflow: workflow, includeHome: includeHome, interactive: interactive, protect: protect}) {
 		os.Exit(1)
 	}
 	fmt.Fprint(os.Stderr, reviewAndCommitNote)

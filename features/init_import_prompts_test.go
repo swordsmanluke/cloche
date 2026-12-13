@@ -741,6 +741,11 @@ echo AGENT-CLOBBER >> .cloche/prompts/implement.md`)
 		if w.exitErr != nil || !w.exists(".cloche/develop.cloche") {
 			return fmt.Errorf("could not initialize project: %v\n%s", w.exitErr, w.output)
 		}
+		// init-workflow never overwrites an existing .cloche/ file, so the
+		// workflow it is asked to generate must not exist yet.
+		if err := os.Remove(filepath.Join(w.proj, ".cloche/develop.cloche")); err != nil {
+			return err
+		}
 		return nil
 	})
 	ctx.Step(`^a stub agent that copies the review command and writes a valid workflow using it$`, func() error {

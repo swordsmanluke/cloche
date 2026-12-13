@@ -1229,6 +1229,13 @@ set up with `cloche init --new`. Without `--agent`, a terminal session asks whic
 agent on PATH to use; otherwise the `CLOCHE_AGENT_COMMAND` / `llm_command` /
 `claude` resolution applies. Output is left uncommitted.
 
+Files already in `.cloche/` are never overwritten: if the agent rewrites or
+deletes one, the original is restored and the agent may only add new files. The
+agent is told to write only inside `.cloche/` but this is not enforced while it
+runs, so the command compares the project before and after. Changes outside
+`.cloche/` are listed as a warning; they are reverted if generation fails, and
+left in place (for you to review with `git status`/`git diff`) if it succeeds.
+
 Use `grep -r 'TODO(cloche-init)' .cloche/` to find any remaining placeholders.
 
 Also creates `~/.config/cloche/config` (global daemon config) if it does not already
