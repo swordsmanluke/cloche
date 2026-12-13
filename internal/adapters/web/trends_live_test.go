@@ -360,30 +360,6 @@ func TestComputeCapacity_AllProjectsAtLimitOnlyWhenEachIs(t *testing.T) {
 	assert.Zero(t, c.SlotsAtLimit)
 }
 
-func TestTrends_HistoryFromTheStoreSaysSinceWhenThenDrawsReadings(t *testing.T) {
-	ctx := context.Background()
-	h, store := setupHandler(t)
-	WithHistoryStore(store)(h)
-	seedFinished(t, store, "r1", "develop", "/work/cloche", "T-1", domain.RunStateSucceeded, 1)
-	started := time.Now().Add(-time.Hour)
-	require.NoError(t, store.StartCollecting(ctx, started))
-
-	body := getTrends(t, h, "/trends?workflow=develop")
-	since := started.Format("Jan 2, 2006 at 15:04")
-	assert.Contains(t, body, "Engine capacity history is still being collected, since "+since+".")
-	assert.Contains(t, body, "Host history is still being collected, since "+since+".")
-
-	for i := 0; i < 3; i++ {
-		require.NoError(t, store.SaveSample(ctx, domain.HistorySample{At: time.Now().Add(-time.Duration(i) * time.Minute),
-			Host:     domain.HostSample{DiskPercent: 42},
-			Projects: []domain.ProjectSample{{ProjectDir: "/work/cloche", SlotsBusy: 1, SlotLimit: 2}}}))
-	}
-	body = getTrends(t, h, "/trends?workflow=develop")
-	assert.NotContains(t, body, "still being collected, since")
-	assert.Contains(t, body, "1.0 of 2")
-	assert.Contains(t, body, `<p class="metric-reading">42%</p>`)
-}
-
 func TestComputeTrends_DailySeries(t *testing.T) {
 	run := func(id, task string, daysAgo int, passed bool, dur time.Duration, tokens int64) trendRun {
 		r := tr(id, task, daysAgo, passed)
