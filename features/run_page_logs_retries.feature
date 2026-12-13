@@ -25,9 +25,8 @@ Feature: Logs tab dividers for back-to-back retries of the same step
     When the retry viewer opens the logs tab of that attempt
     Then the log well has dividers for "test", "fix" and "test" in that order
 
-  Scenario: Jumping to a try whose lines are not loaded gives feedback
+  Scenario: Jumping to a try whose lines are not loaded loads them and lands on its divider
     Given a finished attempt whose second try of "test" has no lines in the loaded window
     When the retry viewer opens the logs tab of that attempt
     And the retry viewer clicks the second "test" button in the sidebar
-    Then the retry viewer sees a message that the try is not in the loaded lines
-    And the log well does not move
+    Then the log well is scrolled to the divider of try 2 of "test"

@@ -202,14 +202,31 @@ run back to back.
 The 220px sidebar on the left lists the attempt's steps, each with its result pill, duration and
 the same hue bar as its lines; pressing one scrolls the log to that step's divider and sets
 `aria-current`. The jump uses the `step_starts` field of the logs response (the index of each
-step's first line in the whole log) to tell which run of a step name a divider belongs to. If that try has no divider in the loaded
-lines, the jump does not move the log and a message under the header says
+step's first line in the whole log) to tell which run of a step name a divider belongs to. If that try has no start index and no divider
+in the loaded lines, the jump does not move the log and a message under the header says
 "Try N of <step> is not in the loaded lines."
-The log well is `role="log"`, `aria-live="off"` and keyboard focusable. With no lines it says
-"No log lines yet"; if the API fails it says "Could not load the log" with a **Try again**
-button; while loading it shows 12 skeleton rows. Loading older lines, jumping to steps older
-than the loaded lines, and following the tail are not part of this view yet: the **Follow tail**
-toggle is a placeholder.
+The log well is `role="log"`, `aria-live="off"` and keyboard focusable. It opens scrolled to the
+newest line. With no lines it says "No log lines yet"; if the API fails it says "Could not load
+the log" with a **Try again** button; while loading it shows 12 skeleton rows.
+
+**Older lines.** When the viewer scrolls to within 300px of the top of the well, the page asks for
+the 100 lines before the loaded ones (`end=<index of the first loaded line>&limit=100`) and puts
+them above, adjusting the scroll position by the height it added so the lines on screen do not
+move. While the page loads, a "Loading earlier lines" row sits at the top of the well. At line 0
+the top row reads "Start of log" and no more requests are sent. If a page request fails, the
+loading row becomes an inline row "Could not load earlier lines" with a **Retry** button; the
+loaded lines stay, and no new request is sent until Retry is pressed.
+
+**Jumping to older steps.** Pressing a step whose first line (its `step_starts` index) is older
+than the loaded lines loads the pages back to that index, 100 lines at a time (the last page is
+cut at the index), while the step's sidebar item shows a spinner. The log then scrolls to the
+step's divider and the item gets `aria-current`. A step already in the loaded lines loads
+nothing. The same applies to `#step=<step id>` on opening.
+
+**Errors only** hides every line that is not a failed line (containing "fail", "error" or
+"panic", other than system lines). It filters the loaded lines. If none match, the well says "No failed lines";
+turning the toggle off shows the lines again. Following the tail is not part of this view yet: the
+**Follow tail** toggle is a placeholder.
 
 ### Workflows
 

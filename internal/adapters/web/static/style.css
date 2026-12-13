@@ -731,6 +731,11 @@ h2 {
 .rd .log-src { width: 96px; flex: none; }
 .rd .log-tag { display: inline-block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-size: 11px; padding: 0 5px; border: 1px solid var(--hue); border-radius: 4px; color: var(--hue); }
 .rd .log-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.rd .log-edge { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 8px; color: var(--mu); font-size: 11px; }
+.rd .log-edge-err { color: var(--bad-fg); }
+.rd .log-empty { padding: 16px; text-align: center; color: var(--mu); }
+.rd .logs-spin { display: inline-block; width: 10px; height: 10px; margin-left: 6px; border: 2px solid var(--ln-strong); border-top-color: var(--ac); border-radius: 50%; animation: logs-spin 0.8s linear infinite; }
+@keyframes logs-spin { to { transform: rotate(360deg); } }
 .rd .log-divider { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; padding: 2px 8px 2px 11px; color: var(--mu); font-size: 11px; border-top: 1px solid var(--ln); }
 
 /* System page (templates/system.html) */
