@@ -28,6 +28,10 @@ type EngineStatus struct {
 	Projects       []string // names for the Project picker
 }
 
+// maxTodayBars caps the Today widget's run history bars. The strip's CSS also
+// clips the bars to the room the widget has, so a narrow screen shows fewer.
+const maxTodayBars = 60
+
 // DiskUnknown is the DiskPercent of a host that cannot measure disk usage.
 const DiskUnknown = -1
 
@@ -157,7 +161,13 @@ func buildStrip(s EngineStatus) stripView {
 	today := stripWidget{Key: "today", Href: "/trends", HasGfx: true,
 		Label: fmt.Sprintf("%d of %d runs passed", s.TodayPassed, finished),
 		Text:  fmt.Sprintf("%d/%d", s.TodayPassed, finished)}
-	for _, ok := range s.Today {
+	// Only the most recent runs get a bar (Today is oldest first); the label and
+	// text above still count every run.
+	recent := s.Today
+	if len(recent) > maxTodayBars {
+		recent = recent[len(recent)-maxTodayBars:]
+	}
+	for _, ok := range recent {
 		today.Bars = append(today.Bars, stripBar{On: ok, Fail: !ok})
 	}
 	ws = append(ws, today)

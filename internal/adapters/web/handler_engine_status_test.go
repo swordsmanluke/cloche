@@ -300,3 +300,50 @@ func noonToday() time.Time {
 	n := time.Now()
 	return time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, n.Location())
 }
+
+func TestBuildStrip_TodayBarsAreCappedToTheNewestRuns(t *testing.T) {
+	today := make([]bool, 236)
+	for i := range today {
+		today[i] = i >= 100 // the oldest 100 failed, the newest 136 passed
+	}
+	v := buildStrip(EngineStatus{Today: today, TodayPassed: 136, TodayFailed: 100, DiskPercent: 10})
+	for _, w := range v.Widgets {
+		if w.Key != "today" {
+			continue
+		}
+		require.Len(t, w.Bars, maxTodayBars)
+		assert.True(t, w.Bars[len(w.Bars)-1].On, "newest run is the last bar")
+		assert.Equal(t, "136/236", w.Text)
+		assert.Equal(t, "136 of 236 runs passed", w.Label)
+		for _, b := range w.Bars {
+			assert.True(t, b.On, "the failed runs are the oldest and are dropped")
+		}
+		return
+	}
+	t.Fatal("no today widget")
+}
+
+func TestBuildStrip_FewRunsKeepOneBarEach(t *testing.T) {
+	v := buildStrip(EngineStatus{Today: []bool{true, false, true}, TodayPassed: 2, TodayFailed: 1})
+	for _, w := range v.Widgets {
+		if w.Key == "today" {
+			assert.Len(t, w.Bars, 3)
+			return
+		}
+	}
+	t.Fatal("no today widget")
+}
+
+func TestStatusPage_TodayStripDrawsCappedBarsWithFullTotals(t *testing.T) {
+	w := newEngineWorld(t)
+	w.project("/work/cloche", true, 3, 0, 0, 0)
+	w.seedTodayRuns("/work/cloche", 236, 58)
+	widgets, body := w.page("/")
+	assert.Equal(t, "178 of 236 runs passed", widgets["today"].label)
+	assert.Contains(t, body, ">178/236<")
+	i := strings.Index(body, `data-widget="today"`)
+	end := strings.Index(body[i:], "</a>")
+	bars := regexp.MustCompile(`<i class="bar (on|fail)">`).FindAllStringSubmatch(body[i:i+end], -1)
+	require.Len(t, bars, maxTodayBars)
+	assert.Equal(t, "on", bars[len(bars)-1][1], "newest run passed")
+}

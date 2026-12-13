@@ -41,7 +41,7 @@ Graph nodes: prompt step bg `#2d2757` border `#8e7cf0`; script step bg `#123b30`
 
 ## Status page (`/`)
 
-1. **Engine strip**: one bordered bar of link widgets: engine warnings ("1 warning", warn colour, triangle icon) / Loops (dot per project loop, filled = running, hollow = stopped, "4/5") / Slots (bar per slot, "5/5", "+1 queued") / Burn (48x14 sparkline, "118.8k/h", links to Trends) / Today (bar per finished run, green or red, "6/8", links to Trends) / Disk, CPU, Mem (40px meter and %; Disk turns warn above its alert threshold) / daemon version at the far right.
+1. **Engine strip**: one bordered bar of link widgets: engine warnings ("1 warning", warn colour, triangle icon) / Loops (dot per project loop, filled = running, hollow = stopped, "4/5") / Slots (bar per slot, "5/5", "+1 queued") / Burn (48x14 sparkline, "118.8k/h", links to Trends) / Today (bar per finished run, green or red, newest 60 at most and clipped to the room available, oldest dropped first; the "6/8" text counts every run; links to Trends) / Disk, CPU, Mem (40px meter and %; Disk turns warn above its alert threshold) / daemon version at the far right.
 2. **Needs attention N**: panel of rows; each row is kind pill (132px), title and one-line reason, age, actions. Samples:
    - System: "Disk 91% full on /var/lib/docker", "14 retained containers use 38 GB. New runs fail to start at 95%.", since 08:52, [Review containers].
    - Failed 3 times: "Intent A/B: bonsai executor wrapper (agent_command CLI)", "cloche-usjb · cloche · Failed at develop > test on every attempt, with the same error.", 22m ago, [Compare attempts] [Run once] [Release claim].

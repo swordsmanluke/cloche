@@ -511,6 +511,13 @@ h2 {
     border-radius: 1px;
 }
 
+/* The run history never widens the page: the widget may shrink to the strip's
+   width and the bars clip at the old end, keeping the newest in view. */
+.rd .strip-today { min-width: 0; max-width: 100%; }
+.rd .strip-today .strip-bars { min-width: 0; flex: 0 1 auto; overflow: hidden; justify-content: flex-end; }
+.rd .strip-today .bar { flex: none; }
+.rd .strip-today .strip-text { flex: none; }
+
 .rd .strip-slots .bar.on { background: var(--run); }
 .rd .strip-today .bar.on { background: var(--ok); }
 .rd .strip-today .bar.fail { background: var(--bad); }
