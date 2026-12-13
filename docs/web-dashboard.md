@@ -48,7 +48,8 @@ Each card has its label, a 28px value, a comparison line (the Work cards against
 before; Disk, CPU and Memory against their alert threshold or their daily peak) and a chart of
 the period's daily series, with a dotted line at the alert threshold on Engine and Host. The
 Work cards' series are the daily pass rate, median duration, attempts per passed task and tokens
-per passed task. A card is one link, named "See breakdown of <label>", to `/trends/{measure}`
+per passed task. The pass-rate card reads "no earlier value to compare" when the period before
+had no runs. A card is one link, named "See breakdown of <label>", to `/trends/{measure}`
 (`pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load`).
 The link carries the Project, Workflow and period choices; Host cards carry only the period.
 The Work links open the Work detail pages and the Engine and Host links open the Engine capacity and

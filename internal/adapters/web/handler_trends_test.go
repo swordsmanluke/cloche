@@ -99,7 +99,7 @@ func TestTrends_PillOnlyWhenSampleAndZeroPassesShowDashes(t *testing.T) {
 	d := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
 	data := TrendsData{
 		Projects: []string{"p"},
-		KPIs:     TrendsKPIs{PassRate: 0, PassRatePrev: 0.5, AttemptsPerPassedPrev: 2, TokensPerPassedPrev: 1000},
+		KPIs:     TrendsKPIs{PassRate: 0, PassRatePrev: 0.5, HasPrev: true, AttemptsPerPassedPrev: 2, TokensPerPassedPrev: 1000},
 		Days:     []TrendsDay{{Date: d.AddDate(0, 0, -1)}, {Date: d}},
 	}
 	h, _ := setupHandler(t)

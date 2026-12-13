@@ -32,6 +32,7 @@ type TrendsQuery struct {
 // TrendsKPIs holds each KPI for the period and for the period before it.
 type TrendsKPIs struct {
 	PassRate, PassRatePrev                   float64 // 0..1
+	HasPrev                                  bool    // the previous period had runs; false means PassRatePrev is not a real 0
 	AttemptsPerPassed, AttemptsPerPassedPrev float64 // 0 when nothing passed
 	MedianDuration, MedianDurationPrev       time.Duration
 	TokensPerPassed, TokensPerPassedPrev     int // 0 when nothing passed

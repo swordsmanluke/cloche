@@ -37,7 +37,7 @@ func (s sampleTrends) Trends(_ context.Context, q TrendsQuery) TrendsData {
 		Projects:  sampleProjects,
 		Workflows: sampleWorkflows,
 		KPIs: TrendsKPIs{
-			PassRate: 0.78, PassRatePrev: 0.71,
+			PassRate: 0.78, PassRatePrev: 0.71, HasPrev: true,
 			AttemptsPerPassed: 1.6, AttemptsPerPassedPrev: 1.9,
 			MedianDuration: 11*time.Minute + 20*time.Second, MedianDurationPrev: 10*time.Minute + 5*time.Second,
 			TokensPerPassed: 84000, TokensPerPassedPrev: 97000,

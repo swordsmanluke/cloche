@@ -19,7 +19,7 @@ const markersLayoutEnv = "CLOCHE_MARKERS_LAYOUT_DIR"
 // last with a 60 character name.
 func crowdedTrends(n int) TrendsData {
 	start := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
-	d := TrendsData{Projects: []string{"p"}, KPIs: TrendsKPIs{PassRate: 0.7, PassRatePrev: 0.6}}
+	d := TrendsData{Projects: []string{"p"}, KPIs: TrendsKPIs{PassRate: 0.7, PassRatePrev: 0.6, HasPrev: true}}
 	for i := 0; i < 30; i++ {
 		d.Days = append(d.Days, TrendsDay{Date: start.AddDate(0, 0, i), PassRate: 0.5 + float64(i%5)/10})
 	}
