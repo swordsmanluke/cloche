@@ -240,6 +240,15 @@ modules export; built-in workflows are not listed. Contents are read from the wo
 Revisions are the last commit that changed each file, marked **+ uncommitted changes** when the
 file differs from it, or **not committed**. Tabs are in the order the files were added to git.
 
+The built view is cached by workflow file content: a hash of the `.cloche/*.cloche` files and
+the prompt and script files under `.cloche/prompts/` and `.cloche/scripts/`. Only the first load
+of a given set of files builds it. While that build runs the page appears at once with a
+spinner and **Building workflows...**, and reloads itself when the build is over. Opening the
+tab again, or rewriting a file with the same text, reuses the cached view; changing a file's
+content rebuilds. Revisions, module workflows and **+ uncommitted changes** marks are as of the
+build, so a commit alone does not rebuild. If the build fails the tab names the problem instead of
+the workflows, and the next load tries again.
+
 A file that is missing, cannot be parsed, or links outside the project (or module) directory is
 named, with what to do about it, instead of being shown.
 

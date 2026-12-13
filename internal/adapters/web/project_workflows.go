@@ -38,6 +38,10 @@ type projectWorkflowData struct {
 	// Rendered by the template, not the script.
 	Notices []string `json:"-"` // things wrong that no single workflow shows
 	Empty   string   `json:"-"` // why there is nothing at all, and what to do
+	// Building: the first build of these files is still running.
+	Building bool `json:"-"`
+	// Failed: why the build failed, and what to do.
+	Failed string `json:"-"`
 }
 
 type projectWorkflow struct {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -169,7 +170,7 @@ func (h *Handler) renderProjectPage(w http.ResponseWriter, r *http.Request, stat
 		page = "project_tasks"
 	case projectTabWorkflows:
 		page = "project_workflows"
-		data.Workflows = h.projectWorkflows(r.Context(), dir, slug)
+		data.Workflows = h.workflowView(dir, slug)
 	case projectTabModules:
 		page = "project_modules"
 		var err error
@@ -191,4 +192,17 @@ func (h *Handler) handleProjectTab(w http.ResponseWriter, r *http.Request, tab s
 		return
 	}
 	h.renderProjectPage(w, r, http.StatusOK, dir, slug, tab, "", "")
+}
+
+// handleWorkflowBuildStatus tells the Building state's script whether to reload.
+func (h *Handler) handleWorkflowBuildStatus(w http.ResponseWriter, r *http.Request) {
+	dir, _, ok := h.resolveProjectDir(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(map[string]string{"state": h.workflowBuildStatus(dir)}); err != nil {
+		log.Printf("web: writing workflow build status: %v", err)
+	}
 }

@@ -3,7 +3,18 @@
 <div class="rd">
     <main class="rd-main pw-main">
         {{range .Workflows.Notices}}<p class="pw-problem">{{.}}</p>{{end}}
-        {{if .Workflows.Empty}}
+        {{if .Workflows.Building}}
+        <section class="panel pw-building" id="pw-building" role="status" aria-live="polite" aria-label="Building workflows" data-status-url="/api/projects/{{.ProjectSlug}}/workflows/status">
+            <span class="pw-spinner" aria-hidden="true"></span>
+            <p>Building workflows...</p>
+        </section>
+        <noscript><p>The page does not refresh itself without JavaScript. <a class="lnk" href="">Reload</a> in a moment.</p></noscript>
+        {{else if .Workflows.Failed}}
+        <section class="panel pw-problem" aria-label="Workflows could not be built">
+            <p>{{.Workflows.Failed}}</p>
+            <p><a class="lnk" href="">Reload</a></p>
+        </section>
+        {{else if .Workflows.Empty}}
         <section class="panel pw-problem" aria-label="No workflows">
             <p>{{.Workflows.Empty}}</p>
             <p><a class="lnk" href="">Reload</a></p>
@@ -45,4 +56,4 @@
     </main>
 </div>
 {{end}}
-{{define "scripts"}}<script src="/static/workflow-dag.js"></script><script src="/static/project.js"></script><script src="/static/project-workflows.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/workflow-dag.js"></script><script src="/static/project.js"></script><script src="/static/project-workflows.js"></script><script src="/static/project-workflows-building.js"></script>{{end}}

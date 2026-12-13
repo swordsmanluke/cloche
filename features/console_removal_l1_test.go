@@ -327,12 +327,45 @@ func (w *sweptWorld) visitPages(names ...string) error {
 		if page.path == "" {
 			return fmt.Errorf("unknown page %q", page.name)
 		}
+		if name == "Workflows" {
+			if err := w.warmWorkflows(base); err != nil {
+				return err
+			}
+		}
 		if err := w.node(sweptDriver, &page.view, w.server.URL, page.path); err != nil {
 			return err
 		}
 		w.pages = append(w.pages, page)
 	}
 	return nil
+}
+
+// warmWorkflows loads the Workflows tab once and waits for its first build, as
+// a browser does when the Building page reloads itself; the driver does not
+// follow that reload.
+func (w *sweptWorld) warmWorkflows(base string) error {
+	first, err := http.Get(w.server.URL + base + "/workflows")
+	if err != nil {
+		return err
+	}
+	first.Body.Close()
+	for i := 0; i < 300; i++ {
+		resp, err := http.Get(w.server.URL + "/api/projects" + base + "/workflows/status")
+		if err != nil {
+			return err
+		}
+		var st struct{ State string }
+		err = json.NewDecoder(resp.Body).Decode(&st)
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		if st.State != "building" {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return fmt.Errorf("workflows build did not finish")
 }
 
 func (w *sweptWorld) pagesShowContent() error {

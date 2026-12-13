@@ -246,6 +246,8 @@ type Handler struct {
 	container         ContainerLogger
 	logBroadcast      *logstream.Broadcaster
 	fileRevision      func(dir, relPath string) string // nil = promptrev.GitRevision
+	workflowBuilds    workflowCache                    // Workflows tab builds; see workflow_cache.go
+	workflowBuildHook func(dir string) error
 	taskProvider      TaskProvider
 	startTimings      StartTimingsSource // optional; see WithStartTimingsSource
 	taskStore         ports.TaskStore
@@ -354,6 +356,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("POST /api/runs/{id}/stop", h.handleAPIStopRun)
 	h.route("DELETE /api/runs/{id}/container", h.handleAPIDeleteContainer)
 	h.route("GET /api/projects/{name}/workflows", h.handleAPIWorkflows)
+	h.route("GET /api/projects/{name}/workflows/status", h.handleWorkflowBuildStatus)
 	h.route("GET /api/projects/{name}/workflows/{workflow}/steps/{step}/content", h.handleAPIStepContent)
 	h.route("GET /api/projects/{name}/tasks", h.handleAPITasks)
 	h.route("GET /api/recent-runs", h.handleAPIRecentRuns)
