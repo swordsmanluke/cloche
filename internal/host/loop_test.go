@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1905,4 +1907,49 @@ func TestLoop_SetMaxConcurrent(t *testing.T) {
 	if l.MaxConcurrent() != 5 {
 		t.Fatalf("cap after invalid set = %d, want 5", l.MaxConcurrent())
 	}
+}
+
+// runGoroutines counts goroutines launched by the loop for task runs.
+func runGoroutines() int {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	n := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "(*Loop).runPhased.func") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLoop_StopAfterRaisedCap_DoesNotLeakRunGoroutines(t *testing.T) {
+	store := &fakeStore{runs: map[string]*domain.Run{}}
+	const raised = 6
+
+	listTasksFn := func(context.Context, string) ([]Task, error) {
+		var ts []Task
+		for i := 0; i < raised; i++ {
+			ts = append(ts, Task{ID: fmt.Sprintf("task-%d", i), Status: "open"})
+		}
+		return ts, nil
+	}
+	var started atomic.Int32
+	release := make(chan struct{})
+	mainFn := func(context.Context, string, string, string, string) (*RunResult, error) {
+		started.Add(1)
+		<-release
+		return &RunResult{State: domain.RunStateSucceeded}, nil
+	}
+
+	// Other tests in the package may leave their own run goroutines behind.
+	baseline := runGoroutines()
+	loop := NewPhaseLoop(LoopConfig{ProjectDir: "/tmp/leak", MaxConcurrent: 2, DedupTimeout: time.Minute}, store, listTasksFn, mainFn)
+	loop.SetMaxConcurrent(raised)
+	loop.Start()
+	require.Eventually(t, func() bool { return started.Load() == raised }, 5*time.Second, 10*time.Millisecond)
+
+	loop.Stop()
+	close(release)
+	assert.Eventually(t, func() bool { return runGoroutines() <= baseline }, 5*time.Second, 10*time.Millisecond,
+		"run goroutines blocked sending their completion after the loop stopped")
 }

@@ -351,7 +351,7 @@ func (l *Loop) Start() {
 		defer stopSlots()
 		l.run()
 	}()
-	log.Printf("orchestration loop: started for %s (max_concurrent=%d, stagger=%s)", l.config.ProjectDir, l.config.MaxConcurrent, l.config.StaggerDelay)
+	log.Printf("orchestration loop: started for %s (max_concurrent=%d, stagger=%s)", l.config.ProjectDir, l.MaxConcurrent(), l.config.StaggerDelay)
 }
 
 // Stop signals the loop to stop. Active runs continue to completion.
@@ -402,7 +402,13 @@ func (l *Loop) runPhased() {
 		errMsg string
 	}
 
-	completions := make(chan result, l.config.MaxConcurrent)
+	// The cap can be raised at runtime, so more runs than the buffer holds can
+	// be in flight. loopDone is closed when this function returns; run
+	// goroutines that finish after that drop their completion rather than
+	// block on a channel nobody drains.
+	completions := make(chan result, l.MaxConcurrent())
+	loopDone := make(chan struct{})
+	defer close(loopDone)
 	inFlight := 0
 
 	for {
@@ -555,7 +561,10 @@ func (l *Loop) runPhased() {
 						log.Printf("orchestration loop: panic in task %s goroutine: %v\n%s", tid, r, debug.Stack())
 					}
 					l.completeAttempt(aid, overallState)
-					completions <- result{state: overallState, errMsg: fmt.Sprintf("task %s failed", tid)}
+					select {
+					case completions <- result{state: overallState, errMsg: fmt.Sprintf("task %s failed", tid)}:
+					case <-loopDone:
+					}
 				}()
 
 				if baseErr != nil {
@@ -596,8 +605,8 @@ func (l *Loop) runPhased() {
 			}()
 
 			// Once mode: one task launched — stop the loop. The launched
-			// goroutine continues to completion (completions is buffered, so
-			// its final send never blocks).
+			// goroutine continues to completion (its final send gives up once
+			// the loop has returned, so it never blocks).
 			if l.config.Once {
 				log.Printf("orchestration loop: once mode — launched task %q for %s, stopping loop", tid, l.config.ProjectDir)
 				l.Stop()

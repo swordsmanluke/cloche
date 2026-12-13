@@ -53,7 +53,7 @@ func (l *Loop) slotGranted(since time.Time) {
 	if !since.IsZero() {
 		wait = time.Since(since)
 	}
-	l.onSlotWait(l.config.MaxConcurrent, wait)
+	l.onSlotWait(l.MaxConcurrent(), wait)
 }
 
 // SlotCounts returns the busy slots and the number of tasks and resuming runs
