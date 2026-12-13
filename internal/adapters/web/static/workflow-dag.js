@@ -220,7 +220,7 @@
             var n = L.nodes[id];
             var w = n.pill ? PILL_W : stepW, h = n.pill ? PILL_H : STEP_H;
             info[id] = {
-                n: n, w: w, h: h,
+                n: n, w: w, h: h, vertical: ttb,
                 m: PAD + n.col * mPitch + mHalf,
                 c: PAD + n.lane * cPitch + cHalf,
                 hm: ttb ? h / 2 : w / 2,
@@ -261,6 +261,7 @@
             return [i.x - i.w / 2 - 2, i.y - i.h / 2 - 2, i.x + i.w / 2 + 2, i.y + i.h / 2 + 2];
         });
         var detours = 0, out = '';
+        var routes = [];
         L.edges.forEach(function (e) {
             var a = info[e.from], b = info[e.to];
             var dl = b.n.lane - a.n.lane, dc = b.n.col - a.n.col;
@@ -294,7 +295,12 @@
             } else {
                 pts = [[a.m + (dc > 0 ? a.hm : -a.hm), a.c], [b.m, a.c], [b.m, b.c + b.hc]];
             }
-            pts = pts.map(function (p) { return [px(p[0], p[1]), py(p[0], p[1])]; });
+            routes.push({ e: e, pts: pts, sign: sign });
+        });
+        spreadAttachments(routes, info);
+        routes.forEach(function (rt) {
+            var e = rt.e, sign = rt.sign;
+            var pts = rt.pts.map(function (p) { return [px(p[0], p[1]), py(p[0], p[1])]; });
             pts.forEach(function (p) { grow(p[0], p[1]); });
             out += '<path class="dag-edge" data-from="' + esc(domId(e.from)) + '" data-to="' + esc(domId(e.to)) + '" marker-end="url(#dag-arrow)" d="' +
                 pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0] + ' ' + p[1]; }).join(' ') + '"/>';
@@ -361,26 +367,119 @@
         return { svg: head + out + '</svg>', w: w, h: h, orientation: ttb ? 'ttb' : 'ltr' };
     }
 
+
+    // Attachment points. Every edge end that lands on the same side of a node is
+    // ordered along that side by the direction the line heads in (toward lower
+    // coordinates first, straight lines between, then higher), so a line that
+    // turns left does not cross its neighbour on the way out. Of lines turning
+    // the same way, the one that turns sooner sits on the inner side (nearest
+    // the turn direction's start) so none of them cross. Points are spread
+    // within the straight part of the side and, on pointed or round ends, move
+    // inward to stay on the outline. Works on routes in abstract (m, c) space
+    // and edits their points in place.
+    var SPREAD = 20;
+    function sideShape(i, nrm) {
+        // nrm: axis (0 = m, 1 = c) the side faces; the spread runs along the other.
+        var half = nrm === 0 ? i.hc : i.hm;
+        var lr = i.vertical ? nrm === 1 : nrm === 0; // page-left/right side
+        var type = i.n.pill ? 'pill' : i.n.step.type, r = i.h / 2;
+        function none() { return 0; }
+        if (type === 'pill') {
+            if (!lr) return { span: Math.max(0, half - r), inset: none };
+            return { span: r * 0.7, inset: function (d) { return r - Math.sqrt(r * r - d * d); } };
+        }
+        if (type === 'poll') {
+            if (!lr) return { span: Math.max(0, half - POLL_TIP), inset: none };
+            return { span: half * 0.7, inset: function (d) { return POLL_TIP * d / half; } };
+        }
+        return { span: half - (type === 'script' ? CHAMFER : CARD_R), inset: none };
+    }
+    function spreadAttachments(routes, info) {
+        var sideOf = {}, ends = [];
+        routes.forEach(function (rt, ri) {
+            var pts = rt.pts, n = pts.length;
+            [false, true].forEach(function (atEnd) {
+                var i0 = atEnd ? n - 1 : 0, st = atEnd ? -1 : 1;
+                var P = pts[i0], Q = pts[i0 + st];
+                var nrm = P[0] === Q[0] ? 1 : 0, along = 1 - nrm;
+                var dir = 0, stub = 0;
+                for (var k = 1; k < n; k++) {
+                    var R = pts[i0 + st * k];
+                    if (R[along] !== P[along]) {
+                        dir = R[along] > P[along] ? 1 : -1;
+                        stub = Math.abs(pts[i0 + st * (k - 1)][nrm] - P[nrm]);
+                        break;
+                    }
+                }
+                var id = atEnd ? rt.e.to : rt.e.from, out = Q[nrm] > P[nrm] ? 1 : -1;
+                var end = { rt: rt, ri: ri, atEnd: atEnd, i0: i0, st: st, id: id, nrm: nrm, along: along, out: out, dir: dir, stub: stub, base: P[along] };
+                var key = id + '\u0000' + nrm + '\u0000' + out;
+                (sideOf[key] = sideOf[key] || []).push(end);
+                ends.push(end);
+            });
+        });
+        Object.keys(sideOf).forEach(function (key) {
+            var list = sideOf[key];
+            if (list.length < 2) return;
+            list.sort(function (x, y) {
+                return x.dir - y.dir || (-x.dir * x.stub) - (-y.dir * y.stub) || x.base - y.base || x.ri - y.ri || (x.atEnd ? 1 : 0) - (y.atEnd ? 1 : 0);
+            });
+            var i = info[list[0].id];
+            var g = sideShape(i, list[0].nrm);
+            var sp = Math.min(SPREAD, 2 * g.span / (list.length - 1));
+            var centre = list[0].along === 0 ? i.m : i.c;
+            list.forEach(function (e, k) {
+                var d = (k - (list.length - 1) / 2) * sp;
+                e.along2 = centre + d;
+                e.inset = g.inset(Math.abs(d));
+            });
+        });
+        // Apply: the stub next to the node moves with the endpoint; a straight
+        // two-point line between differently placed ends gets a jog mid-way.
+        ends.forEach(function (e) {
+            if (e.along2 === undefined) return;
+            var pts = e.rt.pts, n = pts.length;
+            if (n === 2) { e.rt.straight = e.rt.straight || {}; e.rt.straight[e.atEnd ? 'b' : 'a'] = e; return; }
+            var P = pts[e.i0], Q = pts[e.i0 + e.st], old = P[e.along];
+            P[e.along] = e.along2;
+            if (Q[e.along] === old) Q[e.along] = e.along2;
+            P[e.nrm] -= e.out * e.inset;
+        });
+        routes.forEach(function (rt) {
+            if (!rt.straight) return;
+            var A = rt.pts[0], B = rt.pts[1], s = rt.straight;
+            var along = s.a ? s.a.along : s.b.along, nrm = 1 - along;
+            var a2 = s.a ? s.a.along2 : A[along], b2 = s.b ? s.b.along2 : B[along];
+            if (s.a) A[nrm] -= s.a.out * s.a.inset;
+            if (s.b) B[nrm] -= s.b.out * s.b.inset;
+            function pt(src, v) { var p = [0, 0]; p[nrm] = src[nrm]; p[along] = v; return p; }
+            var A2 = pt(A, a2), B2 = pt(B, b2);
+            if (a2 === b2) { rt.pts = [A2, B2]; return; }
+            var mid = (A2[nrm] + B2[nrm]) / 2;
+            rt.pts = [A2, pt([mid, mid], a2), pt([mid, mid], b2), B2];
+        });
+    }
+
     // shape draws a step's silhouette inside the box x,y,w,h: agent a rounded
     // rectangle, script a rectangle with chamfered corners, poll an elongated
     // hexagon (pointed left and right), workflow a stack of cards. The front
     // shape is always exactly the box, so edges attach to it; the workflow's two
     // back cards peek out CARD_OFF and 2*CARD_OFF below and to the right of it.
-    var CHAMFER = 8, CARD_OFF = 4;
+    var CHAMFER = 8, CARD_OFF = 4, POLL_TIP = 14, CARD_R = 8;
     function shape(type, x, y, w, h) {
         var cls = 'dag-node-rect dag-type-' + esc(type);
         function poly(pts) {
             return '<polygon class="' + cls + '" points="' + pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/>';
         }
         function card(dx) {
-            return '<rect class="' + cls + '" rx="8" x="' + (x + dx) + '" y="' + (y + dx) + '" width="' + w + '" height="' + h + '"/>';
+            return '<rect class="' + cls + '" rx="' + CARD_R + '" x="' + (x + dx) + '" y="' + (y + dx) + '" width="' + w + '" height="' + h + '"/>';
         }
         var r = x + w, b = y + h, c = CHAMFER, m = y + h / 2;
         if (type === 'script') {
             return poly([[x + c, y], [r - c, y], [r, y + c], [r, b - c], [r - c, b], [x + c, b], [x, b - c], [x, y + c]]);
         }
         if (type === 'poll') {
-            return poly([[x + 14, y], [r - 14, y], [r, m], [r - 14, b], [x + 14, b], [x, m]]);
+            return poly([[x + POLL_TIP, y], [r - POLL_TIP, y], [r, m], [r - POLL_TIP, b], [x + POLL_TIP, b], [x, m]]);
         }
         if (type === 'workflow') return card(CARD_OFF * 2) + card(CARD_OFF) + card(0);
         return card(0);

@@ -343,3 +343,121 @@ for (const ttb of [false, true]) {
         assert.ok(checked > 0);
     });
 }
+
+// --- attachment points on a shared node side -------------------------------
+
+const edgePts = (svg, from, to) => {
+    const m = new RegExp('<path class="dag-edge" data-from="' + from + '" data-to="' + to + '"[^>]* d="([^"]*)"').exec(svg);
+    assert.ok(m, 'edge ' + from + '->' + to);
+    return m[1].split(/[ML]/).filter(Boolean).map((p) => p.trim().split(' ').map(Number));
+};
+const segsCross = (p, q, r, s) => {
+    const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    return o(p, q, r) * o(p, q, s) < 0 && o(r, s, p) * o(r, s, q) < 0;
+};
+const wfOf = (steps, wires) => ({
+    name: 'w', entry_step: steps[0][0],
+    steps: steps.map(([name, type]) => ({ name, type: type || 'agent' })),
+    wires: wires.map(([from, to]) => ({ from, to, result: 'ok' }))
+});
+// Hand-built layout: cells is { id: [col, lane, type] }; edges are [from, to].
+const layoutOf = (cells, edges) => {
+    const nodes = {}, order = Object.keys(cells);
+    for (const id of order) {
+        const [col, lane, type] = cells[id];
+        nodes[id] = { id, col, lane, step: { name: id, type: type || 'agent' } };
+    }
+    return { nodes, order, edges: edges.map(([from, to]) => ({ from, to, results: [] })), cols: 6, lanes: 3, wfName: 'w' };
+};
+const crossAny = (p, q) => {
+    for (let i = 0; i + 1 < p.length; i++) for (let j = 0; j + 1 < q.length; j++) {
+        if (segsCross(p[i], p[i + 1], q[j], q[j + 1])) return true;
+    }
+    return false;
+};
+// Fixtures: node T has several lines on one side. `ends` lists, in the order the
+// lines should attach along that side (lower page coordinate first), the other
+// end of each line; `side` names the side of T in left-to-right flow.
+const SIDE_FIXTURES = {
+    'c+ (bottom in ltr): left-turning, straight, right-turning': {
+        cells: { T: [1, 0], X: [0, 1], Y: [1, 1], Z: [2, 1] },
+        edges: [['T', 'Y'], ['T', 'X'], ['T', 'Z']], order: ['X', 'Y', 'Z']
+    },
+    'c+ arrivals from lane below': {
+        cells: { T: [1, 0], X: [0, 1], Y: [1, 1], Z: [2, 1] },
+        edges: [['Z', 'T'], ['Y', 'T'], ['X', 'T']], order: ['X', 'Y', 'Z']
+    },
+    'c- (top in ltr) via detours round blocked lane': {
+        cells: { T: [2, 1], B1: [1, 1], B2: [3, 1], X: [0, 0], Y: [2, 0], Z: [4, 0] },
+        edges: [['T', 'Z'], ['T', 'Y'], ['T', 'X']], order: ['X', 'Y', 'Z']
+    },
+    'm- (left in ltr): arrivals from above and a line leaving upward': {
+        cells: { T: [3, 1], A: [0, 0], B: [1, 0], C: [2, 0] },
+        edges: [['A', 'T'], ['T', 'C'], ['B', 'T']], order: ['C', 'B', 'A']
+    },
+    'm+ (right in ltr): lines going up, nearest turn first': {
+        cells: { T: [1, 1], X: [2, 0], Y: [3, 0], Z: [4, 0] },
+        edges: [['T', 'Y'], ['Z', 'T'], ['T', 'X']], order: ['X', 'Y', 'Z']
+    }
+};
+
+for (const ttb of [false, true]) {
+    for (const [name, fx] of Object.entries(SIDE_FIXTURES)) {
+        test('shared side is ordered by direction, no crossing: ' + name + ' (ttb=' + ttb + ')', () => {
+            const r = Dag.svg(layoutOf(fx.cells, fx.edges), { orientation: ttb ? 'ttb' : 'ltr' });
+            const ends = fx.edges.map(([f, t]) => {
+                const p = edgePts(r.svg, f, t), atStart = f === 'T';
+                return { other: atStart ? t : f, pts: p, at: atStart ? p[0] : p[p.length - 1] };
+            });
+            // All attach on one side: they share one coordinate (the side's own line).
+            const k = ends.every((e) => e.at[0] === ends[0].at[0]) ? 1 : 0;
+            assert.ok(ends.every((e) => e.at[1 - k] === ends[0].at[1 - k]), 'one side');
+            const sorted = ends.slice().sort((a, b) => a.at[k] - b.at[k]);
+            assert.equal(new Set(sorted.map((e) => e.at[k])).size, ends.length, 'distinct points');
+            // Lower page coordinate first, in both orientations (ttb keeps abstract order).
+            assert.deepEqual(sorted.map((e) => e.other), fx.order);
+            for (let i = 0; i < ends.length; i++) for (let j = i + 1; j < ends.length; j++) {
+                assert.ok(!crossAny(ends[i].pts, ends[j].pts), ends[i].other + ' x ' + ends[j].other);
+            }
+        });
+    }
+}
+
+for (const type of ['poll', 'script', 'workflow']) {
+    test('spread points on a ' + type + ' side land on its outline', () => {
+        const fx = SIDE_FIXTURES['m- (left in ltr): arrivals from above and a line leaving upward'];
+        const cells = Object.assign({}, fx.cells, { T: [3, 1, type] });
+        const r = Dag.svg(layoutOf(cells, fx.edges));
+        const front = shapesOf(nodeMarkup(r.svg, 'T')).pop();
+        let box, pts = null;
+        if (front.startsWith('<rect')) {
+            const n = (k) => Number(front.match(new RegExp(' ' + k + '="([^"]*)"'))[1]);
+            box = [n('x'), n('y'), n('x') + n('width'), n('y') + n('height')];
+        } else {
+            pts = front.match(/points="([^"]*)"/)[1].split(' ').map((p) => p.split(',').map(Number));
+            box = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+        }
+        const mid = (box[1] + box[3]) / 2, hy = (box[3] - box[1]) / 2;
+        const ys = new Set();
+        for (const [f, t] of fx.edges) {
+            const p = edgePts(r.svg, f, t), at = f === 'T' ? p[0] : p[p.length - 1];
+            ys.add(at[1]);
+            const d = Math.abs(at[1] - mid);
+            if (type === 'poll') {
+                assert.ok(Math.abs(at[0] - (box[0] + 14 * d / hy)) < 0.01, 'on slanted tip');
+            } else {
+                assert.equal(at[0], box[0]);
+                assert.ok(d <= hy - 8 + 0.01, 'inside straight part');
+            }
+        }
+        assert.equal(ys.size, 3);
+    });
+}
+
+test('a side with one line keeps its centre; opposite pair keeps the 10px offset', () => {
+    const r = Dag.svg(layoutOf({ A: [0, 0], B: [1, 0], C: [2, 0] }, [['A', 'B'], ['B', 'A'], ['B', 'C']]));
+    const ab = edgePts(r.svg, 'A', 'B'), ba = edgePts(r.svg, 'B', 'A'), bc = edgePts(r.svg, 'B', 'C');
+    assert.equal(ab[0][1], 51 - 10);
+    assert.equal(ba[0][1], 51 + 10);
+    assert.equal(bc[0][1], 51);
+});
