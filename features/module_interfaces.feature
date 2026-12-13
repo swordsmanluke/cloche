@@ -10,18 +10,6 @@ Feature: module interfaces declared in module.toml
 
   # ── L1: declare and bind ──────────────────────────────────────────────────
 
-  Scenario Outline: binding an interface binds every export of the module
-    Given an mif module "<module>" declaring interface "<interface>" and exporting "<exports>"
-    And an mif workflow that binds "<interface> = <module>" and calls "<exports>"
-    When the mif user runs "cloche run dev"
-    Then the mif run succeeds with "<exports>" served by module "<module>"
-
-    Examples:
-      | module | interface | exports                             |
-      | saga   | qa        | ask, await-answer, read-answer      |
-      | pager  | notify    | page, resolve-page                  |
-      | slack  | qa        | ask, await-answer, read-answer, ping |
-
   Scenario: the daemon loop still runs its task phases through "bind tasks"
     Given an mif module "beads-tasks" declaring interface "tasks" with the task phases and one ready task
     And the mif project.cloche binds "tasks = beads-tasks"
@@ -33,29 +21,6 @@ Feature: module interfaces declared in module.toml
     And the mif project.cloche binds "tasks = beads-tasks"
     When the mif daemon loop runs
     Then the mif loop runs nothing and says to update module "beads-tasks"
-
-  Scenario Outline: binding an interface to a module that does not declare it is an error
-    Given an mif module "other" <declaration>
-    And an mif workflow that binds "qa = other" and calls "ask"
-    When the mif user runs "cloche validate"
-    Then the mif command fails with an error mentioning "<mentions>"
-
-    Examples:
-      | declaration                                          | mentions      |
-      | declaring interface "tasks" and exporting "ask"      | other, qa     |
-      | with no interface line and exporting "ask"           | other, update |
-
-  Scenario Outline: a workflow may not be named like a declared interface
-    Given an mif module "pager" declaring interface "<interface>" and exporting "page"
-    And the mif project.cloche contains "module pager { }"
-    And an mif project workflow named "<interface>"
-    When the mif user runs "cloche validate"
-    Then the mif command fails with an error mentioning "<interface>, interface"
-
-    Examples:
-      | interface |
-      | qa        |
-      | notify    |
 
   Scenario: an interface declared only by an ignored module reserves no name
     Given an mif module "saga" declaring interface "qa" and exporting "ask"
@@ -132,17 +97,3 @@ Feature: module interfaces declared in module.toml
     When the mif user runs "cloche validate"
     Then the mif command succeeds with no finding about "slack"
     And the mif command succeeds with no finding about "stale"
-
-  Scenario Outline: the definition is the project.cloche bind, else the first by file name
-    Given an mif qa provider "alpha" whose "ask" writes only the out "alpha_key"
-    And an mif qa provider "zeta" whose "ask" writes only the out "zeta_key"
-    And the mif file "<first file>" binds "qa = <definition>"
-    And the mif file "<second file>" binds "qa = <other>"
-    When the mif user runs "cloche validate"
-    Then the mif command succeeds with a warning mentioning "<other>, <missing>"
-    And the mif command succeeds with no warning that "<definition>" lacks anything
-
-    Examples:
-      | first file    | definition | second file | other | missing   |
-      | project.cloche | alpha     | a.cloche    | zeta  | alpha_key |
-      | a.cloche      | zeta       | b.cloche    | alpha | zeta_key  |

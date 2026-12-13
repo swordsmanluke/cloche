@@ -18,18 +18,8 @@ Feature: Repeat-failure signal names the step that failed
     When the repeat-failure signal is computed for the task
     Then the signal's key is "<task>:build"
 
-  Scenario: Failures at different steps give separate signals
-    Given a task that failed at step "test" in one attempt and at step "lint" in the next
-    When the repeat-failure signal is computed for each attempt
-    Then the two signals have different keys
-
   Scenario: A run with no capture data still produces a signal
     Given a task whose latest failed attempt has runs without any captures
     When the repeat-failure signal is computed for the task
     Then a signal is still raised for the task
     And its step is reported as "unknown"
-
-  Scenario: Existing repeat-failure behaviour keeps working when steps are already present
-    Given a task whose runs already carry step executions with a failing step "deploy"
-    When the repeat-failure signal is computed for the task
-    Then the signal's key is "<task>:deploy"

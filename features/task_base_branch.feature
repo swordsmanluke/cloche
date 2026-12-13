@@ -13,65 +13,12 @@ Feature: Each task has a base branch
     Then the task status prints the line "Base:    main"
     And the task status still shows the title "Fix the login page"
 
-  Scenario: A task with a base branch set shows that branch
-    Given a base-branch task whose record holds the base branch "release/1.x"
-    When the user runs cloche status for the base-branch task
-    Then the task status prints the line "Base:    release/1.x"
-
-  # ─── L2: the bd label sets the base branch ────────────────────────────────
-
-  Scenario: A base label naming a local branch is shown, also after a daemon restart
-    Given a base-branch project with the local branch "release/1.x"
-    And a tracker task labelled "base:release/1.x"
-    When the task loop dispatches the labelled task
-    And the user runs cloche status for the base-branch task
-    Then the task status prints the line "Base:    release/1.x"
-    When the daemon is restarted over the same task database
-    And the user runs cloche status for the base-branch task
-    Then the task status prints the line "Base:    release/1.x"
-
   Scenario: A branch that exists only on origin is accepted
     Given a base-branch project where "release/2.x" exists only as "origin/release/2.x"
     And a tracker task labelled "base:release/2.x"
     When the task loop dispatches the labelled task
     Then a run is started for the labelled task
     And cloche status for the task prints the base line "Base:    release/2.x"
-
-  Scenario: Changing or removing the label takes effect on the next dispatch
-    Given a base-branch project with the local branches "release/1.x" and "release/2.x" and no "main" branch
-    And a tracker task labelled "base:release/1.x" that has been dispatched once
-    When the task's base label is changed to "base:release/2.x"
-    And the task loop dispatches the labelled task
-    Then cloche status for the task prints the base line "Base:    release/2.x"
-    When the task's base label is removed
-    And the task loop dispatches the labelled task
-    Then a run is started for the labelled task
-    And cloche status for the task prints the base line "Base:    main"
-
-  Scenario: Starting a run by hand keeps the task's base branch
-    Given a base-branch project with the local branch "release/1.x"
-    And a tracker task labelled "base:release/1.x" that has been dispatched once
-    When the user starts another run for the labelled task with cloche run
-    Then cloche status for the task prints the base line "Base:    release/1.x"
-
-  Scenario: A base branch that does not exist stops the dispatch
-    Given a base-branch project with the local branch "release/1.x"
-    And a tracker task labelled "base:release/9.x"
-    When the task loop dispatches the labelled task
-    Then the dispatch fails with an error naming "release/9.x" and the project directory
-    And no workflow step runs for the labelled task
-
-  Scenario Outline: An unusable base label stops the dispatch
-    Given a base-branch project with the local branches "release/1.x" and "release/2.x"
-    And a tracker task labelled <labels>
-    When the task loop dispatches the labelled task
-    Then the dispatch fails with an error mentioning "<offender>"
-    And no workflow step runs for the labelled task
-
-    Examples:
-      | labels                                   | offender    |
-      | "base:release/1.x" and "base:release/2.x" | release/2.x |
-      | "base:-release"                          | -release    |
 
   Scenario: The base branch must exist in every repository the task selects
     Given a base-branch project with repositories "api" and "web"

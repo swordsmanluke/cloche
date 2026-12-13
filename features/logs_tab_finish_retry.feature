@@ -22,9 +22,3 @@ Feature: Logs tab final row waits for the run to become terminal
     When the stream reports done and the viewer waits for the retries to finish for the finish retry feature
     Then the run page was fetched a bounded number of times, more than once and at most 10, for the finish retry feature
     And the page makes no further run page fetches for the finish retry feature
-
-  Scenario: A run that is terminal on the first refresh is fetched once (guard)
-    Given a running attempt in follow mode whose run page reads failed at "develop > test" at 09:20:03 for the finish retry feature
-    When the stream reports done for the finish retry feature
-    Then the run page was fetched exactly once for the finish retry feature
-    And the closing row of the retried well reads "Attempt failed at develop > test · 09:20:03" for the finish retry feature

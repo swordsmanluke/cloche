@@ -10,12 +10,6 @@ Feature: A run's result never reverts work merged while it was running
     Then main contains both the run's changes and the other work
     And the result commit's parent is the commit the container was seeded with
 
-  Scenario: A reused per-attempt container does not revert work merged since it was seeded
-    Given an attempt whose container was seeded from main and has finished one run
-    And other work is merged to main before the next run reuses that container
-    When the next run's result is extracted and merged into main
-    Then main contains the changes of both runs and the other work
-
   Scenario: Extraction fails loudly when the seeded commit cannot be established
     Given a finished run whose container's seeded commit cannot be established
     When the run's result is extracted

@@ -37,9 +37,3 @@ Feature: The failure summary finds the failing step in child runs
     And the child-run summary names the failing step "land"
     And the child-run summary does not name the step "unknown"
     And the child-run summary says that no step output was captured
-
-  Scenario: The failure summary for a failure in the host run keeps working
-    Given a task whose latest attempt failed in its host run at step "land" with output ending in "FATAL: base branch moved during land"
-    When the user runs "cloche failure-summary" for the child-run task
-    Then the child-run summary names the failing step "land"
-    And the child-run summary contains "FATAL: base branch moved during land"

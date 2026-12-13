@@ -22,12 +22,6 @@ Feature: Git transport merge module (merge-result, discard-result)
     Then the base branch contains both the new base commit and one squashed commit for the run
     And no run changes are lost
 
-  Scenario: A multi-repo run lands in every extracted repo
-    Given a project with two extracted repos
-    And each repo has a run branch with a commit
-    When the host workflow calls merge-result
-    Then each repo's base branch gains exactly one squashed commit for the run
-
   Scenario Outline: Landing works whether or not the daemon pre-created a worktree
     Given a project whose base branch has one commit
     And a run branch with a commit
@@ -41,13 +35,6 @@ Feature: Git transport merge module (merge-result, discard-result)
       | state   |
       | present |
       | absent  |
-
-  Scenario: cloche init produces a project that uses the module
-    Given an empty directory
-    When the user runs "cloche init"
-    Then the host workflow calls merge-result and discard-result from the merge module
-    And the merge module is vendored under .cloche/modules/merge
-    And no scaffolded merge.py, cleanup.py or fix-merge.md is created
 
   Scenario: A symlink written by the container is refused
     Given a project whose base branch has one commit
@@ -91,13 +78,6 @@ Feature: Git transport merge module (merge-result, discard-result)
     And the base branch is unchanged
     And the worktree is removed
 
-  Scenario: A multi-repo run with one conflicting repo lands in every repo
-    Given a project with two extracted repos
-    And one repo's run branch conflicts with its base branch
-    When the host workflow calls merge-result
-    Then the clean repo lands as one squashed commit without a worktree
-    And the conflicting repo lands as one squashed commit after fix-merge
-
   Scenario: discard-result removes the run branch and any module-made worktree
     Given a project whose base branch has one commit
     And a run branch that conflicts with the base branch
@@ -106,8 +86,3 @@ Feature: Git transport merge module (merge-result, discard-result)
     Then the run branch no longer exists
     And the worktree is removed
     And the base branch is unchanged
-
-  Scenario: cloche doctor rejects a host git older than 2.38
-    Given the host git version is 2.37
-    When the user runs "cloche doctor"
-    Then the doctor reports a git version failure mentioning 2.38

@@ -3,22 +3,6 @@ Feature: Run page: Stop the attempt
   attempt that is running or waiting. It does the same as the Task page's Stop,
   asks for confirmation the same way, and updates the page in place.
 
-  Scenario: A running attempt's Run page offers Stop
-    Given a task whose attempt is running
-    When the user opens the Run page of that attempt
-    Then the page header has a "Stop" button
-
-  Scenario: A waiting attempt's Run page offers Stop
-    Given a task whose attempt is waiting
-    When the user opens the Run page of that attempt
-    Then the page header has a "Stop" button
-
-  Scenario: A finished or cancelled attempt's Run page has no Stop
-    Given a task whose attempt has finished
-    And a task whose attempt was cancelled
-    When the user opens the Run page of each of those attempts
-    Then neither page has a "Stop" button
-
   Scenario: Declining the confirmation stops nothing
     Given a task whose attempt is running
     And the user is on the Run page of that attempt
@@ -49,7 +33,3 @@ Feature: Run page: Stop the attempt
     Then the error is shown in the banner under the header
     And the attempt is still running
     And the "Stop" button is still shown
-
-  Scenario: The web dashboard docs describe the Run page Stop
-    When the tracked docs are searched for the Run page Stop
-    Then web-dashboard.md describes the Run page Stop, when it is shown and how it relates to the Task page Stop

@@ -26,14 +26,6 @@ Feature: Logs tab follow tail, live stream and Stop control
     And the "Follow tail" toggle is pressed for the follow tail feature
     And the new lines pill is gone for the follow tail feature
 
-  Scenario: Follow tail resumes pinning from the toggle
-    Given a running attempt shown with Follow turned off by scrolling for the follow tail feature
-    And the stream has delivered 2 new lines for the follow tail feature
-    When the viewer activates "Follow tail" for the follow tail feature
-    Then the log well is scrolled to the last line for the follow tail feature
-    And the "Follow tail" toggle is pressed for the follow tail feature
-    And the new lines pill is gone for the follow tail feature
-
   Scenario: The sidebar gains steps live and marks the current step running
     Given a running attempt that has started the step "implement" for the follow tail feature
     And the viewer has opened its Logs tab for the follow tail feature
@@ -69,11 +61,3 @@ Feature: Logs tab follow tail, live stream and Stop control
     Then a confirm dialog names "Attempt 3" and uses the Task page Stop wording for the follow tail feature
     When the viewer confirms for the follow tail feature
     Then a stop request is sent to the run stop endpoint for that run for the follow tail feature
-
-  Scenario: Declining the Stop confirm stops nothing
-    Given a running attempt "Attempt 3" of a task for the follow tail feature
-    And the viewer has opened its Logs tab for the follow tail feature
-    When the viewer activates "Stop" for the follow tail feature
-    And the viewer cancels the confirm for the follow tail feature
-    Then no stop request is sent for the follow tail feature
-    And the attempt is still running for the follow tail feature

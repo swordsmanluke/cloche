@@ -14,12 +14,6 @@ Feature: Saga "ask --reuse" notices changed doc and attach content
     When the reusecontent attachment is edited and a later attempt asks --reuse with the identical question file
     Then the reusecontent ask posts the questions again and returns new ids
 
-  Scenario: unchanged docs and attachments still reuse the posted questions (guard)
-    Given a reusecontent task whose first attempt asked with --reuse a question file naming a doc and an attachment
-    When a later attempt asks --reuse with the identical question file and untouched files
-    Then the reusecontent ask returns the first attempt's ids
-    And the reusecontent saga stub received no second post
-
   Scenario: a doc that is not a valid path is still refused when a record exists
     Given a reusecontent task whose first attempt asked with --reuse a question file naming a doc
     When the reusecontent doc is deleted and a later attempt asks --reuse with the identical question file

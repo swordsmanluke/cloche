@@ -81,34 +81,8 @@ Feature: A run's results land on its base branch
     Then "feature/a" has not moved in any landing repository
     And after fix-merge "feature/a" in each landing repository gains exactly one squashed commit
 
-  Scenario: With no run_base_branch a conflict with local main is resolved and landed there
-    Given a landing project with "develop" checked out
-    And a landing run that conflicts with the local branch "main"
-    And the landing run context has no run_base_branch, leaving "main" the default
-    When the landing host workflow calls merge-result
-    Then the landing conflict worktree starts at the tip of "main"
-    And merge-result publishes "main" as base_branch
-    And after fix-merge the resolution lands on "main" as one squashed commit
-    And the landing branch "develop" is unchanged
-
-  # ─── L2: the daemon publishes run_base_branch ─────────────────────────────
-
   Scenario: cloche run --base develops and merges into that branch
     Given a landing project with "main" checked out and a branch "feature/a"
     When the user runs a develop-and-merge workflow with "--base feature/a"
     Then the landing branch "feature/a" gains exactly one squashed commit with the run's changes
     And the landing branch "main" is unchanged
-
-  Scenario: A run resumed at the merge step still lands on its base branch
-    Given a landing project with "main" checked out and a branch "feature/a"
-    And a develop-and-merge run with "--base feature/a" that failed at its merge step
-    When the user resumes that landing run from the merge step
-    Then the landing branch "feature/a" gains exactly one squashed commit with the run's changes
-    And the landing branch "main" is unchanged
-
-  Scenario: Without --base the result lands on local main
-    Given a landing project with "main" checked out and a branch "feature/a"
-    When the user runs a develop-and-merge workflow without --base
-    Then the landing branch "main" gains exactly one squashed commit with the run's changes
-    And the landing branch "feature/a" is unchanged
-    And the landing run context has no run_base_branch

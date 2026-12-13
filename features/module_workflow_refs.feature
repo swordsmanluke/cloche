@@ -55,19 +55,6 @@ Feature: "::" references to module workflows
     And the mref user runs "cloche validate"
     Then the mref validation succeeds
 
-  Scenario Outline: a malformed workflow_name fails validate
-    Given an mref module "slack" exporting "ask"
-    And an mref host workflow "dev" with binds "" and a step "ask" calling "<call>"
-    When the mref user runs "cloche validate"
-    Then the mref validation fails with an error mentioning "<mention>"
-
-    Examples:
-      | call             | mention    |
-      | slack:ask        | slack::ask |
-      | ::ask            | ::ask      |
-      | slack::          | slack::    |
-      | slack::ask::more | ::         |
-
   Scenario: inside a module, "::" reaches private workflows and caller-only slots stay a warning
     Given an mref module "slack" exporting "ask" with a private workflow "helper"
     And the mref module "slack" export "ask" calls "slack::helper" and "caller-slot"

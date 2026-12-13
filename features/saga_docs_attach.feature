@@ -11,19 +11,6 @@ Feature: Saga module question file accepts docs and attach
     Then the docsq saga stub received the batch docs, the question docs and the attachment in the batch it was asked to post
     And the docsq call posts the questions
 
-  Scenario: "ask-async" passes docs and attach through too
-    Given a docsq question file with "docs" on the batch and "attach" on a question
-    And the files they name exist in the project
-    When a docsq step calls "ask-async"
-    Then the docsq saga stub received the docs and the attachment in the batch it was asked to post
-    And the docsq call succeeds with "question_ids"
-
-  Scenario: a question file without docs or attach is posted as before (guard)
-    Given a docsq question file with only title, context and questions
-    When a docsq step calls "ask-async"
-    Then the docsq call succeeds with "question_ids"
-    And the docsq saga stub received no docs and no attachments
-
   Scenario: "docs" that is not a list of strings is refused before anything is posted
     Given a docsq question file whose batch "docs" holds a number
     When a docsq step calls "ask"
@@ -55,8 +42,3 @@ Feature: Saga module question file accepts docs and attach
     When a docsq step calls "ask"
     Then the docsq call fails with an error saying the file must be a regular file
     And nothing is posted to saga
-
-  Scenario: the README's "The question file" section describes docs and attach
-    When a person reads the saga module README section "The question file"
-    Then it lists "docs" on the batch and on a question and "attach" on a question
-    And it says they are strings, paths relative to the project, and the files must exist

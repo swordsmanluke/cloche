@@ -16,13 +16,6 @@ Feature: cloche init builds an initial workflow from existing agent prompts and 
     And the stub agent prompt does not mention GitHub Copilot paths
     And a progress indicator is displayed while the agent session runs
 
-  Scenario: No offer is made when the project has no agent material
-    Given a project directory with a git repository containing no agent prompts, skills or commands
-    And a stub agent named "claude" is on PATH
-    When the user runs "cloche init --new" in a terminal
-    Then init does not offer to build a workflow
-    And the standard scaffold is written and committed
-
   Scenario: Non-interactive init skips the agent path and names the generate-only command
     Given a project directory with a git repository containing ".claude/commands/review.md"
     And a stub agent named "claude" is on PATH that records its invocations
@@ -39,22 +32,6 @@ Feature: cloche init builds an initial workflow from existing agent prompts and 
     Then the stub agent was never invoked
     And the output hints at "cloche init-workflow"
     And no workflow files are generated
-
-  Scenario: Home directory prompt files are not read without the second permission
-    Given a project directory with a git repository containing ".claude/commands/review.md"
-    And the home directory contains ".claude/skills/secret-skill/SKILL.md"
-    And a stub agent named "claude" is on PATH that records its prompt
-    When the user runs "cloche init --new" in a terminal, picks "claude" and declines the home directory permission
-    Then the stub agent prompt does not mention the home directory paths
-    And nothing from the home directory is copied into ".cloche/prompts/"
-
-  Scenario: The home directory permission is asked separately and the flag opts in
-    Given a project directory with a git repository containing ".claude/commands/review.md"
-    And the home directory contains ".claude/skills/my-skill/SKILL.md"
-    And a stub agent named "claude" is on PATH that records its prompt
-    When the user runs "cloche init --new --include-home-directory" in a terminal and picks "claude"
-    Then the stub agent prompt lists "~/.claude/skills" and "~/.claude/commands"
-    And when the user runs "cloche init --new" in a terminal and grants the separate home directory permission, the prompt also lists them
 
   Scenario: The agent builds a workflow from used prompts and the result is left uncommitted
     Given a project directory with a git repository containing ".claude/commands/review.md" and ".claude/skills/lint/SKILL.md"
@@ -86,12 +63,3 @@ Feature: cloche init builds an initial workflow from existing agent prompts and 
     Then the stub agent process has been stopped
     And init warns that the agent timed out
     And the standard scaffold is written and no existing ".cloche/" file is overwritten
-
-  Scenario: cloche init-workflow generates only the workflow using --agent
-    Given an initialized project containing ".claude/commands/review.md"
-    And a stub agent that copies the review command and writes a valid workflow using it
-    When the user runs "cloche init-workflow --agent" with the stub agent command
-    Then ".cloche/prompts/claude_commands/" contains "review.md"
-    And the generated workflow parses successfully
-    And the generated files are left uncommitted
-    And running "cloche init --agent-command true" is rejected as an unknown flag

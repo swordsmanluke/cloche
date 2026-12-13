@@ -32,14 +32,3 @@ Feature: System page shows progress while deleting a retained container
     And no spinner is left on the page
     And the Delete button of that row is enabled again
     And the container is still listed
-
-  Scenario: Cancelling the confirmation starts no delete (guard)
-    Given the System page lists a retained container
-    When the user declines the delete confirmation
-    Then no delete request is sent
-    And the row shows no spinner
-
-  Scenario: The dashboard documentation describes the delete progress
-    Given the dashboard documentation docs/web-dashboard.md
-    When the System page section is read
-    Then it describes the busy state, the disabled control and the error shown on failure

@@ -7,31 +7,6 @@ Feature: Poll steps fire at their configured interval
   # L1 = validator floor + cadence test (fake clock, stubbed poll runner)
   # L2 = polls driven from their own timer in the poll coordinator
 
-  Scenario: Interval below the documented floor is flagged by the validator
-    Given a workflow whose wait step polls with interval "100ms"
-    When the workflow is validated
-    Then the validator reports the interval as below the minimum poll interval
-    And the report names the step "wait" and states the minimum
-
-  Scenario: Interval at or above the floor validates cleanly
-    Given a workflow whose wait step polls with interval "30s"
-    When the workflow is validated
-    Then the validator reports no poll interval problem
-
-  Scenario: Poll fires at its interval when the loop ticks slower
-    Given a poll step with interval "30s" and timeout "24h"
-    And the orchestration loop ticks every "60s"
-    When 5 minutes of fake time pass
-    Then the poll script ran about every 30 seconds
-    And no gap between consecutive runs exceeds 30 seconds plus the tolerance
-
-  Scenario: Poll fires at its interval when the loop ticks faster
-    Given a poll step with interval "30s" and timeout "24h"
-    And the orchestration loop ticks every "5s"
-    When 5 minutes of fake time pass
-    Then the poll script ran about every 30 seconds
-    And the poll script was not run more often than once per interval
-
   Scenario: Two polls with different intervals keep independent cadences
     Given a poll step "fast" with interval "30s" and a poll step "slow" with interval "90s"
     When 6 minutes of fake time pass

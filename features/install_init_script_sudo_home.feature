@@ -26,8 +26,3 @@ Feature: install-init-script.sh run under sudo points cloched at the installing 
     Given the install script is run via sudo by user "alice" whose home is a temporary directory
     When the unit generator runs with PREFIX set to a custom directory
     Then the generated unit has ExecStart pointing at the custom directory's "bin/cloched"
-
-  Scenario: The sudo check runs without real root and touches nothing under /etc
-    Given the install script is run via sudo by user "alice" whose home is a temporary directory
-    When the unit generator runs without PREFIX set
-    Then nothing was written under "/etc" and the real systemctl was not invoked

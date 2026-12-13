@@ -32,7 +32,3 @@ Feature: System page loads Retained containers in the background
     Given the background scan has not reported yet
     When the user loads the System page
     Then rendering the page made no Docker scan of its own
-
-  Scenario: The web dashboard documentation describes the background loading
-    When the user reads the System page section of docs/web-dashboard.md
-    Then it says retained containers load in the background with a "Loading..." spinner

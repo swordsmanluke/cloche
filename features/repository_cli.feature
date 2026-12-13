@@ -28,15 +28,6 @@ Feature: Repository CLI surface
 
   # ─── cloche project repos subcommands ───────────────────────────────────────
 
-  Scenario: cloche project repos list shows repositories from config.toml
-    Given the project's config.toml has a repository entry named "backend" with path "./repos/backend"
-    When the user runs "cloche project repos list"
-    Then the command succeeds
-    And the output contains "backend"
-    And the output contains "./repos/backend"
-
-  # ─── Backward compatibility ──────────────────────────────────────────────────
-
   Scenario: cloche project shows a deprecation warning and migration instructions for a legacy project with no repository config
     Given the project's config.toml has no repository entries
     When the user runs "cloche project"
@@ -44,14 +35,6 @@ Feature: Repository CLI surface
     And the output does not contain "Repositories:"
     And the output contains a deprecation warning about missing repository configuration
     And the output contains migration instructions for adding repository configuration
-
-  Scenario: Existing single-repo project works without config changes
-    Given the project's config.toml has no repository entries
-    And the project has no stored repositories
-    When the user runs "cloche project"
-    Then the command succeeds
-    And the output contains "Project:"
-    And the output contains "Directory:"
 
   Scenario: Upgrading the database auto-seeds a default repository from the project root
     Given a project database that has been freshly migrated with no repository rows

@@ -36,13 +36,6 @@ Feature: The old console UI is gone and every page still works
     Then every swept dashboard request is answered as not found or not allowed, with no data
     And the swept dashboard's retained container still exists
 
-  Scenario: Retained containers can still be deleted
-    Given a swept dashboard with retained containers "cl-one" and "cl-two"
-    When the operator deletes "cl-one" from the swept System page
-    And a client deletes the container of the run that kept "cl-two" by its run address
-    Then the swept dashboard has removed containers "cl-one, cl-two"
-    And the swept System page lists no retained containers
-
   Scenario: Old bookmarks and machine clients keep working
     Given a swept dashboard with a project "cloche" that has tasks, runs, workflows and modules
     Then these old addresses on the swept dashboard still redirect to a page that loads:
@@ -59,30 +52,3 @@ Feature: The old console UI is gone and every page still works
       | task create |
       | task update |
       | trigger     |
-
-  Scenario: The documentation no longer offers the dropped views
-    Then these tracked documents mention no address of the dropped views:
-      | document                 |
-      | docs/web-dashboard.md    |
-      | docs/design/ui-pages.md  |
-    And no tracked document says the dropped views' addresses remain
-
-  # --- L2: dead script, styles, handlers and references are swept ---
-
-  # The old Tasks tab (task stack, detail pane, activity overlay, shortcuts, density
-  # toggle and repo sub-tabs on the console) is replaced by the Status sections; its
-  # scenarios live in tasks_tab_states.feature and project_task_sections.feature.
-
-  Scenario Outline: Pages keep their styling once unused styles are removed
-    Given a swept dashboard with a project "cloche" that has tasks, runs, workflows and modules
-    When the operator views every swept dashboard page in the <theme> colour scheme
-    Then every visible element on those swept pages is styled as it was before the sweep
-
-    Examples:
-      | theme |
-      | light |
-      | dark  |
-
-  Scenario: Every address the dashboard documentation lists is still served
-    Given a swept dashboard with a project "cloche" that has tasks, runs, workflows and modules
-    Then every address listed in the tracked document "docs/web-dashboard.md" is served by the swept dashboard

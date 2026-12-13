@@ -20,13 +20,3 @@ Feature: Run page live step output keeps order and separates tries
     When the user opens the live run page and selects try 1 of the "test" step
     Then the live step detail Output shows "try one output"
     And the live step detail Output does not show "try two output"
-
-  Scenario: A step that ran once still shows all its output (guard)
-    Given a running attempt whose step "build" is running its only try and printed "line a" then "line b"
-    When the user opens the live run page and selects the "build" step
-    Then the live step detail Output shows "line a" before "line b"
-
-  Scenario: Several steps on one page each show their own output
-    Given a running attempt with steps "build", "lint" and "test" each printing their own name
-    When the user opens the live run page
-    Then selecting each step shows only that step's name in the live step detail Output

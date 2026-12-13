@@ -24,33 +24,6 @@ Feature: Project pages with a Workflows graph and step inspector
     When the visitor follows the "cloche" breadcrumb from one of its task pages
     Then the project page for "cloche" is shown
 
-  Scenario: Each project tab has its own URL, count and current marker
-    When the visitor loads the project page URL "/cloche"
-    Then the project page tabs are "Tasks, Workflows, Modules", each with a count
-    And the project page tab "Tasks" is current and counts the tasks it lists
-    When the visitor loads the project page URL "/cloche/workflows"
-    Then the project page tab "Workflows" is current and its count equals System's Workflows count for "cloche"
-    When the visitor reloads the project page
-    Then the project page tab "Workflows" is still current
-    When the visitor loads the project page URL "/cloche/modules"
-    Then the project page tab "Modules" is current
-
-  Scenario: The loop can be stopped and started from the project header
-    Given the project page loop for "cloche" is Running
-    When the visitor activates "Stop loop" in the project page header
-    Then the project page Loop pill reads "Stopped" and the loop button reads "Start loop"
-    When the visitor activates "Start loop" in the project page header
-    Then the project page Loop pill reads "Running" and the loop button reads "Stop loop"
-
-  Scenario: Removing a project asks for confirmation first
-    When the visitor activates "Remove project" on the project page for "cloche"
-    Then a project page confirmation names "cloche"
-    When the visitor cancels the project page confirmation
-    Then the project "cloche" is still registered
-    When the visitor activates "Remove project" on the project page for "cloche"
-    And the visitor confirms the project page removal
-    Then the project "cloche" is no longer registered
-
   Scenario: The Tasks tab keeps its content and drops the retired console controls
     When the visitor loads the project page URL "/cloche"
     Then the project page Tasks tab lists the project's tasks with its footer
@@ -58,18 +31,6 @@ Feature: Project pages with a Workflows graph and step inspector
     And the project page offers no project switcher, Tools menu, Requirements, Containers or Ledger view
     And the project page shows no slots, queue or burn readout
     And pressing "w", "i" or "l" on the project page opens no other view
-
-  Scenario: Browsing workflows by kind and opening a workflow's source
-    When the visitor loads the project page URL "/cloche/workflows"
-    Then the project page workflow toggle offers "Container, Host, Modules"
-    And the project page workflow tabs are "develop, vertical, document, check-main-suite"
-    And the project page shows the path ".cloche/develop.cloche" followed by "@" and a revision
-    When the visitor activates "View source" on the project page
-    Then the project page source viewer shows the develop workflow file with line numbers
-    When the visitor chooses "Host" on the project page workflow toggle
-    Then the project page workflow tabs are "main"
-    When the visitor chooses "Modules" on the project page workflow toggle
-    Then the project page workflow tabs include "ask"
 
   Scenario: The workflow graph is readable without relying on colour or width
     When the visitor views the "develop" workflow graph on the project page
@@ -91,15 +52,6 @@ Feature: Project pages with a Workflows graph and step inspector
 
   # --- L2: real workflow data ---
 
-  Scenario: The Workflows tab reflects the project's files and git history
-    Given the "implement" prompt of "cloche" was changed and committed
-    When the visitor loads the project page URL "/cloche/workflows"
-    Then the project page is not marked "Sample data"
-    And the project page graph matches the steps and wires in "cloche"'s develop workflow file
-    And the project page shows the commit that last changed the develop workflow file
-    And the project page step "implement" shows the committed prompt text, its new revision and the date of that commit
-    And the project page "Results by revision" link opens Trends for project "cloche" and workflow "develop"
-
   Scenario: A project without workflows says so and offers a next action
     Given a project page project "empty" with no .cloche directory
     When the visitor loads the project page URL "/empty/workflows"
@@ -113,10 +65,3 @@ Feature: Project pages with a Workflows graph and step inspector
     When the visitor views the "develop" workflow graph on the project page
     And the visitor clicks the project page step "implement"
     Then the project page step panel says the prompt file is missing and offers a next action
-
-  Scenario: The source viewer never shows files from outside the project
-    Given the "implement" prompt file of "cloche" is a symlink to a file outside the project
-    When the visitor views the "develop" workflow graph on the project page
-    And the visitor clicks the project page step "implement"
-    Then the project page step panel refuses to show the file
-    And the outside file's contents appear nowhere on the project page

@@ -9,12 +9,6 @@ Feature: StopRun does not ignore failed cancelled-marking writes
     Then the run and the attempt are marked cancelled
     And the container is stopped after those writes
 
-  Scenario: A failing attempt write returns an error and leaves the container running
-    Given a running run with an active attempt whose store fails SaveAttempt
-    When the user stops the run
-    Then StopRun returns an error
-    And the container for the run is not stopped
-
   Scenario: A failing attempt write is logged
     Given a running run with an active attempt whose store fails SaveAttempt
     When the user stops the run

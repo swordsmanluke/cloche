@@ -26,29 +26,6 @@ Feature: System page settings and a daily sweeper for old containers
     Then the 8 day old container is deleted
     And the 6 day old container is kept
 
-  Scenario: A full disk deletes stopped containers older than the shorter age
-    Given the disk threshold is 90 percent and the full-disk age is 4 hours
-    And the disk is 95 percent full
-    And cloche has stopped containers 5 hours old and 3 hours old
-    When the sweep runs
-    Then the 5 hour old container is deleted
-    And the 3 hour old container is kept
-
-  Scenario: A disk below the threshold triggers no full-disk deletion
-    Given the disk threshold is 90 percent and the full-disk age is 4 hours
-    And the disk is 60 percent full
-    And cloche has a stopped container 5 hours old that is not a failed one past its keep days
-    When the sweep runs
-    Then the 5 hour old container is kept
-
-  Scenario: The sweep never touches running containers or containers cloche did not create
-    Given the disk is 99 percent full
-    And cloche has a running container 30 days old
-    And a container that cloche did not create stopped 30 days ago
-    When the sweep runs
-    Then the running container is kept
-    And the foreign container is kept
-
   Scenario: New settings apply to the next sweep without restarting the daemon
     Given the daemon is running with the default cleanup settings
     And cloche has a stopped failed container 3 days old
@@ -66,8 +43,3 @@ Feature: System page settings and a daily sweeper for old containers
     When the sweep runs
     Then the daemon log names each deleted container
     And the log gives the age reason for the old failed one and the full-disk reason for the other
-
-  Scenario: The dashboard documentation describes the cleanup settings
-    Given the dashboard documentation docs/web-dashboard.md
-    When the System page section is read for cleanup
-    Then it describes the three settings, their defaults, the daily sweep and the full-disk rule

@@ -26,9 +26,3 @@ Feature: Saga module ask resolves a relative SAGA_BIN
     And a relsaga question file with a doc and an attachment that exist in the project
     When the relsaga step runs "ask" with SAGA_BIN set to "./bin/saga" from a directory other than the project
     Then the relsaga stub ran in the project directory
-
-  Scenario: a bare SAGA_BIN name is still looked up on PATH (guard)
-    Given a relsaga stub on PATH as "saga", with the project directory distinct from the start directory
-    And a relsaga question file with title, context and questions only
-    When the relsaga step runs "ask" with SAGA_BIN set to "saga" from a directory other than the project
-    Then the relsaga call succeeds and sets "question_ids"

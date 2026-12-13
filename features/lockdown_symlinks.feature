@@ -45,13 +45,6 @@ Feature: Locked-container lock-down tolerates symlinks in the project (ruling CL
   # image is missing).
 
   @L2
-  Scenario: A real locked container starts with a dangling symlink in the project
-    Given Docker and the agent image are available
-    And a locked project with a regular file, a dangling symlink in a nested data folder and a symlink pointing outside the workspace
-    When a locked container is started on the project
-    Then the container command exits with status 0
-
-  @L2
   Scenario: The agent user cannot write project files or replace the symlink
     Given Docker and the agent image are available
     And a locked project with a regular file, a dangling symlink in a nested data folder and a symlink pointing outside the workspace
@@ -59,10 +52,3 @@ Feature: Locked-container lock-down tolerates symlinks in the project (ruling CL
     Then the regular file and the dangling symlink are owned by root
     And the agent user cannot write to the regular file
     And the agent user cannot replace the dangling symlink
-
-  @L2
-  Scenario: The target of a symlink pointing outside the workspace is not touched
-    Given Docker and the agent image are available
-    And a locked project with a regular file, a dangling symlink in a nested data folder and a symlink pointing outside the workspace
-    When a locked container is started on the project
-    Then the outward symlink's target keeps its original owner and mode

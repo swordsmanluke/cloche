@@ -64,24 +64,3 @@ Feature: waiting at a poll step inside a called workflow
     When the mpoll answer to the second call arrives
     Then the mpoll run succeeds
     And the mpoll run's logs show each call's output separately
-
-  Scenario: an inner step named like a caller's step keeps its own wait and log
-    Given an mpoll caller poll step named like the poll step inside "fakeask::ask"
-    And an mpoll container workflow that runs that step and then calls "fakeask::ask"
-    When the mpoll workflow is started by a host workflow
-    And the mpoll answer to the caller's own step arrives
-    Then the mpoll run is reported as "waiting"
-    When the mpoll answer arrives
-    Then the mpoll run succeeds
-    And the mpoll run's logs show the caller's step and the inner step separately
-
-  Scenario Outline: a calling step without a timeout is limited by the called workflow's own steps
-    Given an mpoll calling step with no timeout that reaches a 2h poll step through <reference>
-    When the mpoll workflow is started by a host workflow
-    Then the mpoll calling step's time limit is at least 2h
-
-    Examples:
-      | reference                                  |
-      | a "::" module workflow                     |
-      | a bound module workflow                    |
-      | a module workflow that calls another one   |

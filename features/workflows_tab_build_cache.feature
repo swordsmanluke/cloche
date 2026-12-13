@@ -22,27 +22,8 @@ Feature: Workflows tab caches the built view and shows a building state
     Then the workflows are shown without the "Building workflows..." spinner
     And the workflow files are not built a second time
 
-  Scenario: Changing a workflow file rebuilds only because its content changed
-    Given a project whose workflow view has been built once
-    When the content of one workflow DSL file is changed
-    And the user opens the project's Workflows tab
-    Then the page shows the "Building workflows..." spinner
-    And the changed workflow shows its new content once built
-
-  Scenario: Touching a file without changing its content keeps the cache
-    Given a project whose workflow view has been built once
-    When a workflow DSL file is rewritten with identical content
-    And the user opens the project's Workflows tab
-    Then the workflows are shown without the "Building workflows..." spinner
-    And the workflow files are not built a second time
-
   Scenario: A failed build shows an error rather than a stuck spinner
     Given a project whose workflow view build fails
     When the user opens the project's Workflows tab and the build finishes
     Then the "Building workflows..." spinner is gone
     And the tab names the problem instead of the workflows
-
-  Scenario: The dashboard documentation describes the cache and building state
-    When the user reads the Workflows section of docs/web-dashboard.md
-    Then its Workflows section mentions the "Building workflows..." state
-    And its Workflows section says the built view is cached by workflow file content

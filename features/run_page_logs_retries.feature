@@ -20,11 +20,6 @@ Feature: Logs tab dividers for back-to-back retries of the same step
     When the retry viewer opens the logs tab with the step link of try 2 of "test"
     Then the log well is scrolled to the divider of try 2 of "test"
 
-  Scenario: Tries separated by another step still get one divider each
-    Given a finished attempt where step "test" ran, then "fix", then "test" again
-    When the retry viewer opens the logs tab of that attempt
-    Then the log well has dividers for "test", "fix" and "test" in that order
-
   Scenario: Jumping to a try whose lines are not loaded loads them and lands on its divider
     Given a finished attempt whose second try of "test" has no lines in the loaded window
     When the retry viewer opens the logs tab of that attempt

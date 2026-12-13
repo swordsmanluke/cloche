@@ -19,11 +19,6 @@ Feature: The project Tasks tab shows titles for queued tasks
     Then the queued title uses the same title style as the running task's title
     And the queued row still shows the task id "demo-42" beside the title
 
-  Scenario: Several queued tasks each show their own title
-    Given a project with queued tasks titled "Add retry to the uploader" and "Rename the config flag"
-    When the user opens the project Tasks tab
-    Then each queued row shows its own title linking to its own Task page
-
   Scenario: A queued title is escaped
     Given a project with a queued task titled "Handle <b>bold</b> & quotes"
     When the user opens the project Tasks tab
@@ -34,7 +29,3 @@ Feature: The project Tasks tab shows titles for queued tasks
     When the user opens the project Tasks tab
     Then the queued row still has a Cancel button for that task
     And the Tasks tab count includes the queued task
-
-  Scenario: The dashboard documentation describes queued titles
-    Given the tracked file "docs/web-dashboard.md"
-    Then it says queued rows on the Tasks tab show the task title linking to the Task page

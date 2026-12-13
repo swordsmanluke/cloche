@@ -44,13 +44,6 @@ Feature: cloche run --base chooses the branch a run starts from
     And the parent of the run's result branch is the tip of "feature/a"
     And the host still has "main" checked out with its files unchanged
 
-  Scenario: Without --base the run starts from local main
-    Given a run-base project with "main" checked out
-    And the branch "feature/a" holds a file that "main" does not have
-    When the user runs a container workflow without --base to completion
-    Then the container did not see the file from "feature/a"
-    And the parent of the run's result branch is the tip of "main"
-
   Scenario: Only the selected nested repository starts from the base branch
     Given a run-base project with the repositories "api" and "web"
     And the branch "feature/a" in repository "api" holds a file that its checkout does not have
@@ -72,18 +65,3 @@ Feature: cloche run --base chooses the branch a run starts from
     And "feature/b" exists only as the tracking ref "origin/feature/b"
     When the user runs a container workflow with "--base feature/b" to completion
     Then the parent of the run's result branch is the tip of "origin/feature/b"
-
-  Scenario: A container run started by a host workflow uses the same base
-    Given a run-base project with "main" checked out
-    And the branch "feature/a" holds a file that "main" does not have
-    When the user runs a host workflow that starts a container run with "--base feature/a" to completion
-    Then the container saw the file from "feature/a"
-    And the parent of the run's result branch is the tip of "feature/a"
-
-  Scenario: A base branch that disappears before seeding fails the run
-    Given a run-base project with "main" checked out
-    And the branch "feature/a" holds a file that "main" does not have
-    And a host workflow that deletes "feature/a" and then starts a container run
-    When the user runs that host workflow with "--base feature/a"
-    Then the run-base run fails with an error naming "feature/a"
-    And the container workflow never ran

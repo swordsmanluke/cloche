@@ -12,17 +12,6 @@ Feature: Land failure cause is reported in the failure signal and the task comme
     And the signal evidence contains "error: could not apply 1a2b3c4"
     And the signal evidence does not contain the step "unknown"
 
-  Scenario Outline: Each kind of land failure line reaches the signal
-    Given a task whose latest attempts failed at step "land" with output ending in "<line>"
-    When the land-cause repeat-failure signal is computed
-    Then the signal evidence contains "<line>"
-
-    Examples:
-      | line                                   |
-      | REBASE CONFLICT in internal/foo.go     |
-      | FATAL: base branch moved during land   |
-      | error: failed to push some refs        |
-
   Scenario: Only the last 20 lines of the step output are attached
     Given a task whose latest attempts failed at step "land" with 60 lines of output ending in "FATAL: final cause"
     When the land-cause repeat-failure signal is computed

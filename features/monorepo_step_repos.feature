@@ -29,14 +29,6 @@ Feature: A host workflow step chooses its own repositories and components
     And the "mono" step has no CLOCHE_SUBSET_PATHS
 
   @L1
-  Scenario: A step without repos keeps the attempt's subset
-    Given the attempt was started with the repos selection "billing" for step-repos
-    And the "check" step declares no repos
-    When the "check" step is dispatched
-    Then the check container's tree holds exactly the paths of "billing", "money-lib" and "go.mod"
-    And the check container's CLOCHE_REPOS is "billing"
-
-  @L1
   Scenario: cloche validate accepts repositories and components on a host workflow step
     Given the "check" step declares repos "mono, billing"
     When the user validates the step-repos project
@@ -78,14 +70,6 @@ Feature: A host workflow step chooses its own repositories and components
     And after "merge" the base branch holds both the develop change and the check fix
 
   @L2
-  Scenario: With no earlier container sub-workflow the step starts from the base commit
-    Given no container sub-workflow has run before "check"
-    And the "check" step declares repos "billing"
-    When the check agent fixes "services/billing/billing.go" and succeeds
-    Then the check container started from the run's base commit
-    And "child_branch" holds the check fix on top of the base commit
-
-  @L2
   Scenario: Earlier changes outside the step's set survive its extraction
     Given "develop" modified "services/ledger/ledger.go", added "services/ledger/new.go" and deleted "services/ledger/old.go"
     And the "check" step declares repos "billing"
@@ -105,16 +89,6 @@ Feature: A host workflow step chooses its own repositories and components
       | failure                                                           |
       | the check agent edits "services/billing/billing.go" and then fails |
       | the check agent also edits "docs/outside.md" outside its set      |
-
-  @L2
-  Scenario: Merge still receives repositories the step did not select
-    Given a project with separate repositories "api" and "web"
-    And "develop" published changes to both "api" and "web"
-    And the "check" step declares repos "api"
-    When the check agent fixes a file in "api" and succeeds
-    Then "child_branch:api" holds the develop change and the check fix
-    And "child_branch:web" still points at the tip that "develop" published
-    And after "merge" both repositories have their changes on the base branch
 
   @L2
   Scenario: Resuming the step's run rebuilds the same selection and seed

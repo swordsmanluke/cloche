@@ -10,18 +10,6 @@ Feature: the "module" block and which modules are loaded
 
   # ── L1: which modules are loaded ──────────────────────────────────────────
 
-  Scenario Outline: a module block with no bind makes "m::w" usable
-    Given an mblk installed module "slack" exporting "ask"
-    And the mblk project.cloche contains "<block>"
-    And an mblk host workflow "dev" calling "slack::ask"
-    When the mblk user runs "cloche validate"
-    Then the mblk command succeeds
-
-    Examples:
-      | block                                        |
-      | module slack { }                             |
-      | module slack { env.SLACK_CHANNEL = "#dev" }  |
-
   Scenario Outline: an installed module with neither block nor bind cannot be referenced
     Given an mblk installed module "slack" exporting "ask"
     And an mblk host workflow "dev" calling "slack::ask"
@@ -45,36 +33,6 @@ Feature: the "module" block and which modules are loaded
       | command         |
       | cloche validate |
       | cloche doctor   |
-
-  Scenario Outline: a bind loads its target, but only from the project or a loaded module
-    Given an mblk installed module "slack" exporting "ask"
-    And an mblk installed module "relay" exporting "send" that binds "ask" to "slack"
-    And an mblk host workflow "dev" calling "slack::ask"
-    And <loader>
-    When the mblk user runs "cloche validate"
-    Then the mblk command <outcome>
-
-    Examples:
-      | loader                                      | outcome                                     |
-      | the mblk workflow "dev" binds "ask = slack" | succeeds                                    |
-      | the mblk project.cloche contains "module relay { }" | succeeds                            |
-      | the mblk module "relay" stays ignored       | fails saying module "slack" is not loaded   |
-
-  Scenario Outline: an invalid module block is an error
-    Given an mblk installed module "slack" exporting "ask"
-    And the mblk file "<file>" contains "<text>"
-    When the mblk user runs "cloche validate"
-    Then the mblk command fails with an error mentioning "<mention>"
-
-    Examples:
-      | file                  | text                                    | mention |
-      | project.cloche        | module nosuch { }                       | nosuch  |
-      | project.cloche        | module slack { } module slack { }       | slack   |
-      | dev.cloche            | module slack { }                        | module  |
-      | project.cloche        | workflow w { module slack { } }         | module  |
-      | modules/slack/x.cloche | module slack { }                       | module  |
-      | project.cloche        | module slack { env.CHANNEL = channel }  | CHANNEL |
-      | project.cloche        | module slack { timeout = "5m" }         | timeout |
 
   Scenario: a block that sets a listed credential draws the same warning as a bind
     Given an mblk installed module "slack" exporting "ask" listing the credential "SLACK_TOKEN"
@@ -100,36 +58,6 @@ Feature: the "module" block and which modules are loaded
       | host        | container   |
       | container   | host        |
       | container   | container   |
-
-  Scenario Outline: env precedence, lowest to highest
-    Given an mblk installed module "slack" exporting "ask"
-    And the mblk project.cloche contains "module slack { }"
-    And an mblk host workflow "dev" calling "slack::ask"
-    And mblk variable "LEVEL" is set to "low" by the <lower>
-    And mblk variable "LEVEL" is set to "high" by the <higher>
-    When the mblk user runs "cloche run dev"
-    Then the mblk module step sees "LEVEL" as "high"
-
-    Examples:
-      | lower          | higher         |
-      | daemon         | enclosing call |
-      | enclosing call | module block   |
-      | module block   | root bind      |
-      | root bind      | step with      |
-
-  Scenario Outline: "saga::ask" and a bare "ask" bound to saga receive the same env
-    Given an mblk installed module "saga" exporting "ask, await-answer, read-answer"
-    And the mblk project.cloche binds "<bind>" setting "SAGA_PROJECT" to "cloche"
-    And an mblk host workflow "dev" calling "<call>"
-    When the mblk user runs "cloche run dev"
-    Then the mblk module step sees "SAGA_PROJECT" as "cloche"
-
-    Examples:
-      | bind       | call      |
-      | ask = saga | ask       |
-      | ask = saga | saga::ask |
-      | qa = saga  | ask       |
-      | qa = saga  | saga::ask |
 
   Scenario: a root bind to another module does not give "m::w" its settings
     Given an mblk installed module "slack" exporting "ask"

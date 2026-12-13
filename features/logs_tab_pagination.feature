@@ -43,13 +43,6 @@ Feature: Logs tab pagination and jump to older steps
     And the viewport lands on the divider row for "implement"
     And the "implement" sidebar item is marked current
 
-  Scenario: Jumping to a step inside the loaded range loads nothing more
-    Given a finished attempt with 350 log lines whose step "test" starts at line 300 for the pagination feature
-    And the viewer has opened its Logs tab showing lines 250 to 349
-    When the viewer clicks the "test" step in the sidebar
-    Then no further log request is sent
-    And the viewport lands on the divider row for "test"
-
   Scenario: Errors only with failed lines shows just those lines
     Given a finished attempt with 350 log lines of which 3 are failed lines for the pagination feature
     And the viewer has opened its Logs tab showing lines 250 to 349

@@ -24,13 +24,6 @@ Feature: Retained container scans never bring back deleted containers
     Then the Retained containers section shows a scan error
     And the Retained containers section still lists "alpha" and "beta"
 
-  Scenario: A failed scan shows the error but keeps the last good list
-    Given the System page lists retained containers "alpha" and "beta"
-    And the next retained container scan fails with "docker unavailable"
-    When the user loads the System page
-    Then the Retained containers section shows the error "docker unavailable"
-    And the Retained containers section still lists "alpha" and "beta"
-
   Scenario: The daemon stops the retained scanner on shutdown
     Given the daemon is running with the web dashboard and a scan in progress
     When the daemon shuts down

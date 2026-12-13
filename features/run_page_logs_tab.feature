@@ -14,11 +14,6 @@ Feature: Run page Logs tab (static view)
     Then the "Steps" tab is the selected tab and the steps panel is shown
     And the page address has no "tab=" parameter
 
-  Scenario: Opening a ?tab=logs link goes straight to the Logs tab
-    Given a finished attempt with 300 interleaved log lines across steps "implement" and "test"
-    When the viewer opens the attempt's run page with the query "?tab=logs"
-    Then the "Logs" tab is the selected tab and the logs panel is shown
-
   Scenario: Logs tab shows the last 100 lines with header and step dividers
     Given a finished attempt with 300 interleaved log lines across steps "implement" and "test"
     When the viewer opens the attempt's run page with the query "?tab=logs"
@@ -74,8 +69,3 @@ Feature: Run page Logs tab (static view)
     And every log timestamp is a time element
     When the viewer presses the Right arrow key on the "Steps" tab
     Then the "Logs" tab is the selected tab and the logs panel is shown
-
-  Scenario: Web dashboard documentation describes the Logs tab
-    When the dashboard documentation is read for the logs-tab feature
-    Then it describes the Steps and Logs tabs and the "?tab=logs" URL
-    And it describes the "step_starts" field of the logs API

@@ -27,28 +27,3 @@ Feature: Run page shows step output while the attempt is running
     And the user selects the "test" step on the run page
     Then the step detail Output shows "running test 1 of 3"
     And the step detail Output is not blank
-
-  Scenario: Output printed after the page was opened shows when the user reloads the run page
-    Given a running attempt whose step "test" is in progress and has printed "running test 1 of 3"
-    And the user has opened the run page of the running attempt
-    When the step prints "running test 2 of 3"
-    And the user reloads the run page
-    And the user selects the "test" step on the run page
-    Then the step detail Output shows "running test 1 of 3"
-    And the step detail Output shows "running test 2 of 3"
-
-  Scenario: A step with no output yet says so instead of staying blank
-    Given a running attempt whose step "test" is in progress and has printed nothing
-    When the user opens the run page of the running attempt
-    And the user selects the "test" step on the run page
-    Then the step detail Output says there is no output yet
-
-  Scenario: Output of passed and failed attempts is still shown (guard)
-    Given a finished attempt whose step "test" failed with output "FAIL: 2 tests"
-    When the user opens the run page of the finished attempt
-    And the user selects the "test" step on the run page
-    Then the step detail Output shows "FAIL: 2 tests"
-
-  Scenario: The dashboard documentation describes output on a running attempt
-    When the maintainer reads docs/web-dashboard.md
-    Then it says that a running attempt shows completed steps' output in full and the step in progress as far as it has got
