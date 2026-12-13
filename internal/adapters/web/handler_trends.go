@@ -176,8 +176,10 @@ type chartPoint struct{ X, Y string }
 
 type chartTick struct{ X, Y, GY, Label, Anchor string } // GY: the gridline height of a Y tick
 
+// chartMarker is one edit: a dashed line at its day, a numbered badge at the
+// top of the line, and the legend entry the number points to.
 type chartMarker struct {
-	X, LabelX, LabelY, Text, Anchor string
+	X, BadgeY, Num, Text, Date string
 }
 
 type trendsChartView struct {
@@ -439,12 +441,20 @@ const (
 )
 
 func buildTrendsChart(days int, d TrendsData) trendsChartView {
-	c := trendsChartView{W: chartW, H: chartH,
-		PlotL: strconv.Itoa(chartL), PlotR: strconv.Itoa(chartR), PlotT: strconv.Itoa(chartT), PlotB: strconv.Itoa(chartB)}
 	n := len(d.Days)
+	// Markers first: their badge rows decide how much room the plot leaves above it.
+	markers := layoutMarkers(d)
+	rows := 1
+	for _, m := range markers {
+		rows = max(rows, m.row+1)
+	}
+	top := chartT + (rows-1)*badgeRow
+	c := trendsChartView{W: chartW, H: chartH + top - chartT,
+		PlotL: strconv.Itoa(chartL), PlotR: strconv.Itoa(chartR), PlotT: strconv.Itoa(top), PlotB: strconv.Itoa(chartB + top - chartT)}
+	plotB := float64(chartB + top - chartT)
 	y := func(v float64) float64 {
 		v = math.Max(0, math.Min(1, v))
-		return chartB - v*float64(chartB-chartT)
+		return plotB - v*(plotB-float64(top))
 	}
 	x := func(i float64) float64 {
 		if n < 2 {
@@ -484,29 +494,16 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 		if n == 1 {
 			anchor = "middle"
 		}
-		c.XTicks = append(c.XTicks, chartTick{X: coord(x(float64(i))), Y: strconv.Itoa(chartH - 10), Label: shortDate(d.Days[i].Date), Anchor: anchor})
+		c.XTicks = append(c.XTicks, chartTick{X: coord(x(float64(i))), Y: strconv.Itoa(c.H - 10), Label: shortDate(d.Days[i].Date), Anchor: anchor})
 		if n <= 2 {
 			break
 		}
 	}
 
-	// Markers at the edit's day; label heights alternate so near edits do not overlap.
-	first := d.Days[0].Date
-	chs := append([]TrendsChange(nil), d.Changes...)
-	sort.Slice(chs, func(i, j int) bool { return chs[i].At.Before(chs[j].At) })
 	var edits []string
-	for i, ch := range chs {
-		off := ch.At.Sub(first).Hours() / 24
-		if off < 0 || off > float64(n-1) {
-			continue
-		}
-		mx := x(off)
-		m := chartMarker{X: coord(mx), Text: ch.File + " edited", Anchor: "start", LabelX: coord(mx + 4), LabelY: strconv.Itoa(chartT - 8 - 14*(i%2))}
-		if mx > float64(chartW-190) {
-			m.Anchor, m.LabelX = "end", coord(mx-4)
-		}
-		c.Markers = append(c.Markers, m)
-		edits = append(edits, fmt.Sprintf("%s edited %s", ch.File, shortDate(ch.At)))
+	for _, m := range markers {
+		c.Markers = append(c.Markers, m.chartMarker)
+		edits = append(edits, m.Text+" "+m.Date)
 	}
 
 	k := n / 3
@@ -531,6 +528,67 @@ func buildTrendsChart(days int, d TrendsData) trendsChartView {
 		c.Label += " Dashed markers show edits: " + strings.Join(edits, ", ") + "."
 	}
 	return c
+}
+
+// Badge geometry in chart units: a numbered circle sits on the dashed marker
+// at the top of the plot. Badges closer than badgeGap sideways go on another
+// row, so none overlaps; the legend under the chart carries the names.
+const (
+	badgeR   = 9
+	badgeGap = 2*badgeR + 3
+	badgeRow = 2*badgeR + 2
+)
+
+type placedMarker struct {
+	chartMarker
+	row int
+}
+
+// layoutMarkers numbers the edits inside the period, oldest first, and puts
+// each badge on the first row where it clears the badges already there.
+func layoutMarkers(d TrendsData) []placedMarker {
+	n := len(d.Days)
+	if n == 0 {
+		return nil
+	}
+	first := d.Days[0].Date
+	chs := append([]TrendsChange(nil), d.Changes...)
+	sort.SliceStable(chs, func(i, j int) bool { return chs[i].At.Before(chs[j].At) })
+	var rowX [][]float64
+	var out []placedMarker
+	for _, ch := range chs {
+		off := ch.At.Sub(first).Hours() / 24
+		if off < 0 || off > float64(n-1) {
+			continue
+		}
+		mx := float64(chartL)
+		if n >= 2 {
+			mx = chartL + off*float64(chartR-chartL)/float64(n-1)
+		}
+		row := 0
+		for ; row < len(rowX); row++ {
+			free := true
+			for _, ox := range rowX[row] {
+				if math.Abs(ox-mx) < badgeGap {
+					free = false
+					break
+				}
+			}
+			if free {
+				break
+			}
+		}
+		if row == len(rowX) {
+			rowX = append(rowX, nil)
+		}
+		rowX[row] = append(rowX[row], mx)
+		num := len(out) + 1
+		out = append(out, placedMarker{row: row, chartMarker: chartMarker{
+			X: coord(mx), Num: strconv.Itoa(num), Text: ch.File + " edited", Date: shortDate(ch.At),
+			BadgeY: strconv.Itoa(badgeR + 2 + row*badgeRow),
+		}})
+	}
+	return out
 }
 
 // avgPass averages the days that have data; 0 when none do.

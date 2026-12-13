@@ -80,8 +80,8 @@ func TestTrends_ChartStatesTrendAndMarksEdits(t *testing.T) {
 	assert.Contains(t, label[1], "develop.cloche edited")
 
 	assert.Equal(t, 2, strings.Count(body, `stroke-dasharray="5 4"`))
-	assert.Contains(t, body, ">implement.md edited</text>")
-	assert.Contains(t, body, ">develop.cloche edited</text>")
+	assert.Contains(t, body, `<span class="marker-name">implement.md edited</span>`)
+	assert.Contains(t, body, `<span class="marker-name">develop.cloche edited</span>`)
 	assert.Contains(t, body, ">0%</text>")
 	assert.Contains(t, body, ">100%</text>")
 }
@@ -90,7 +90,7 @@ func TestTrends_ShortPeriodDropsEditsOutsideIt(t *testing.T) {
 	h, _ := setupHandler(t)
 	body := getTrends(t, h, "/trends?days=7")
 
-	assert.NotContains(t, body, "edited</text>")
+	assert.NotContains(t, body, "marker-name")
 	assert.Contains(t, body, "No prompt, script or workflow was edited in this period.")
 	assert.Contains(t, body, `href="/trends?days=30">Show 30 days`)
 }

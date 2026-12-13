@@ -41,11 +41,19 @@
                     {{end}}
                     {{range .Chart.XTicks}}<text class="axis" x="{{.X}}" y="{{.Y}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
                     {{range .Chart.Markers}}
-                    <line class="marker" data-marker="{{.Text}}" x1="{{.X}}" x2="{{.X}}" y1="{{$.Chart.PlotT}}" y2="{{$.Chart.PlotB}}" stroke-dasharray="5 4"/>
-                    <text class="marker-label" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="{{.Anchor}}">{{.Text}}</text>
+                    <line class="marker" data-marker="{{.Text}}" x1="{{.X}}" x2="{{.X}}" y1="{{.BadgeY}}" y2="{{$.Chart.PlotB}}" stroke-dasharray="5 4"/>
                     {{end}}
                     {{if .Chart.Points}}<polyline class="line" points="{{.Chart.Points}}"/>{{end}}
+                    {{range .Chart.Markers}}
+                    <g class="marker-badge" data-badge="{{.Num}}"><circle cx="{{.X}}" cy="{{.BadgeY}}" r="9"/><text x="{{.X}}" y="{{.BadgeY}}" text-anchor="middle" dominant-baseline="central">{{.Num}}</text></g>
+                    {{end}}
                 </svg>
+                {{if .Chart.Markers}}
+                <ol class="marker-legend" aria-label="Edits marked on the chart">
+                    {{range .Chart.Markers}}<li data-legend="{{.Num}}"><span class="marker-num" aria-hidden="true">{{.Num}}</span><span class="marker-name">{{.Text}}</span> <span class="mono status-sub">{{.Date}}</span></li>
+                    {{end}}
+                </ol>
+                {{end}}
             </div>
         </section>
 

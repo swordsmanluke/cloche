@@ -239,7 +239,8 @@ func (w *trendsWorld) dashedMarker(label string) error {
 	if !re.MatchString(w.text()) {
 		return fmt.Errorf("no dashed marker %q", label)
 	}
-	if !strings.Contains(w.text(), ">"+label+"</text>") {
+	// The name is in the legend under the graph (event names no longer sit on the graph).
+	if !strings.Contains(w.text(), `<span class="marker-name">`+label+`</span>`) {
 		return fmt.Errorf("marker %q has no visible label", label)
 	}
 	return nil

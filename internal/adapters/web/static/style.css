@@ -405,7 +405,12 @@ h2 {
 .rd .trends-svg .axis { fill: var(--mu); font-family: var(--mono); font-size: 11px; }
 .rd .trends-svg .line { fill: none; stroke: var(--chart-a); stroke-width: 2; stroke-linejoin: round; }
 .rd .trends-svg .marker { stroke: var(--ac); stroke-width: 1.5; }
-.rd .trends-svg .marker-label { fill: var(--ac-text); font-family: var(--font-sans); font-size: 12px; }
+.rd .trends-svg .marker-badge circle { fill: var(--ac); }
+.rd .trends-svg .marker-badge text { fill: var(--bg); font-family: var(--mono); font-size: 11px; font-weight: 600; }
+.rd .marker-legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 4px 0; padding: 0; list-style: none; font-size: 13px; }
+.rd .marker-legend li { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.rd .marker-num { flex: none; min-width: 18px; padding: 0 4px; border-radius: 9px; background: var(--ac); color: var(--bg); font-family: var(--mono); font-size: 11px; font-weight: 600; text-align: center; }
+.rd .marker-name { min-width: 0; color: var(--ac-text); overflow-wrap: anywhere; }
 
 .rd .trends-row {
     --cols: minmax(180px, 2fr) 80px minmax(220px, 2fr) 150px 120px;

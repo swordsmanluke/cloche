@@ -33,6 +33,17 @@ The Status page's Disk widget turns to the warning colour when the filesystem ho
 daemon's data directory is more than 90% used. Change the threshold with `disk_alert_percent`
 under `[daemon]` in `~/.config/cloche/config`.
 
+### Trends pass-rate graph
+
+The pass-rate graph marks each edit of a prompt, script or workflow in the period (an event) with a
+dashed vertical line and a numbered badge at its top, numbered oldest first. The names are not
+drawn on the graph, where they would run into each other; they are a legend under the graph, one
+entry per event with its number, its name ("implement.md edited") and its date. Long names wrap
+inside the legend rather than being cut. Badges whose days are too close to fit side by side, and
+events on the same day, are staggered onto further rows above the plot, so no two badges
+overlap, and the graph grows taller to make room. At a narrow viewport the graph keeps a readable
+width and scrolls inside its panel, while the legend wraps to the panel's width.
+
 ### Trends history and alert thresholds
 
 While it runs, the daemon samples its slots and the machine every minute into `cloche.db` and
