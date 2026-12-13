@@ -36,6 +36,8 @@ type lcnlCtx struct {
 	logBuf     lcnlLog
 	slotLimit  atomic.Int32
 	slotWaited atomic.Bool
+	trigger    bool
+	raiseTo    int // cap requested by the scenario, applied when the loop starts or runs
 	baseline   int // run goroutines other scenarios left behind
 }
 
@@ -78,6 +80,11 @@ func (c *lcnlCtx) configure(max int, mutate func(*host.LoopConfig)) error {
 	}
 	listTasks := func(context.Context, string) ([]host.Task, error) {
 		var ts []host.Task
+		if c.trigger {
+			// Holds a slot of the small cap; finishing it wakes the loop to
+			// rescan with the raised cap.
+			ts = append(ts, host.Task{ID: "trigger", Status: "open", Title: "t"})
+		}
 		for i := 0; i < int(c.nTasks.Load()); i++ {
 			ts = append(ts, host.Task{ID: fmt.Sprintf("task-%d", i), Status: "open", Title: "t"})
 		}
@@ -93,6 +100,12 @@ func (c *lcnlCtx) configure(max int, mutate func(*host.LoopConfig)) error {
 		c.slotWaited.Store(true)
 	})
 	return nil
+}
+
+func (c *lcnlCtx) applyRaise() {
+	if c.raiseTo > 0 {
+		c.loop.SetMaxConcurrent(c.raiseTo)
+	}
 }
 
 func waitFor(d time.Duration, cond func() bool) bool {
@@ -153,14 +166,25 @@ func initLoopCompletionsNoLeakScenarios(ctx *godog.ScenarioContext) {
 		return c.configure(n, func(cfg *host.LoopConfig) { cfg.StopOnError = true })
 	})
 	ctx.Step(`^the concurrency is raised to (\d+) at runtime$`, func(n int) error {
-		c.loop.SetMaxConcurrent(n)
+		c.raiseTo = n
 		return nil
 	})
 	ctx.Step(`^(\d+) runs are in flight$`, func(n int) error {
+		// Start with the configured (small) cap and raise it only once the
+		// first run is going: the completions buffer is sized at start, so a
+		// raise before Start would hide a blocking completion send.
 		c.nTasks.Store(int32(n))
+		c.trigger = true
 		c.loop.Start()
-		if !waitFor(10*time.Second, func() bool { return int(c.started.Load()) == n }) {
-			return fmt.Errorf("only %d of %d runs started", c.started.Load(), n)
+		if !waitFor(10*time.Second, func() bool { return c.started.Load() >= 1 }) {
+			return fmt.Errorf("no run started")
+		}
+		c.applyRaise()
+		// A full loop rescans only on a completion or its next tick: finish
+		// the trigger run so the loop launches up to the raised cap.
+		c.releaseChan("trigger") <- domain.RunStateSucceeded
+		if want := n + 1; !waitFor(10*time.Second, func() bool { return int(c.started.Load()) == want }) {
+			return fmt.Errorf("only %d of %d runs started", c.started.Load()-1, n)
 		}
 		return nil
 	})
@@ -203,6 +227,7 @@ func initLoopCompletionsNoLeakScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the slot history is read$`, func() error {
 		// A run getting its slot reports the cap it was granted under.
 		c.nTasks.Store(1)
+		c.applyRaise()
 		c.loop.Start()
 		if !waitFor(10*time.Second, c.slotWaited.Load) {
 			return fmt.Errorf("no slot was granted")
@@ -216,6 +241,7 @@ func initLoopCompletionsNoLeakScenarios(ctx *godog.ScenarioContext) {
 		return nil
 	})
 	ctx.Step(`^the loop starts a scan and logs its concurrency$`, func() error {
+		c.applyRaise()
 		c.loop.Start()
 		return nil
 	})

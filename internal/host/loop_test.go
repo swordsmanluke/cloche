@@ -1927,7 +1927,9 @@ func TestLoop_StopAfterRaisedCap_DoesNotLeakRunGoroutines(t *testing.T) {
 	const raised = 6
 
 	listTasksFn := func(context.Context, string) ([]Task, error) {
-		var ts []Task
+		// The trigger task comes first so it holds one of the small cap's
+		// slots; its completion is what wakes the loop to rescan.
+		ts := []Task{{ID: "trigger", Status: "open"}}
 		for i := 0; i < raised; i++ {
 			ts = append(ts, Task{ID: fmt.Sprintf("task-%d", i), Status: "open"})
 		}
@@ -1935,18 +1937,29 @@ func TestLoop_StopAfterRaisedCap_DoesNotLeakRunGoroutines(t *testing.T) {
 	}
 	var started atomic.Int32
 	release := make(chan struct{})
-	mainFn := func(context.Context, string, string, string, string) (*RunResult, error) {
+	releaseTrigger := make(chan struct{})
+	mainFn := func(_ context.Context, _, taskID, _, _ string) (*RunResult, error) {
 		started.Add(1)
-		<-release
+		if taskID == "trigger" {
+			<-releaseTrigger
+		} else {
+			<-release
+		}
 		return &RunResult{State: domain.RunStateSucceeded}, nil
 	}
 
 	// Other tests in the package may leave their own run goroutines behind.
 	baseline := runGoroutines()
 	loop := NewPhaseLoop(LoopConfig{ProjectDir: "/tmp/leak", MaxConcurrent: 2, DedupTimeout: time.Minute}, store, listTasksFn, mainFn)
-	loop.SetMaxConcurrent(raised)
 	loop.Start()
-	require.Eventually(t, func() bool { return started.Load() == raised }, 5*time.Second, 10*time.Millisecond)
+	// The completions buffer is sized from the cap at start, so raise it only
+	// once the loop is running with the small cap.
+	require.Eventually(t, func() bool { return started.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
+	loop.SetMaxConcurrent(raised)
+	// A full loop only rescans on a completion or its next tick, so finish
+	// the trigger run to make it use the raised cap: `raised` runs remain.
+	close(releaseTrigger)
+	require.Eventually(t, func() bool { return started.Load() == raised+1 }, 5*time.Second, 10*time.Millisecond)
 
 	loop.Stop()
 	close(release)
