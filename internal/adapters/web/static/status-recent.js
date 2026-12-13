@@ -89,14 +89,19 @@
         row.dataset.id = run.id;
 
         var task = cell(doc, 'rd-recent-task' + (isEarlier ? ' rd-recent-earlier' : ''));
-        if (project) {
+        // The API sets id to the run ID when the run has no task; that is not
+        // a task page. On a project page such a run links to its run page; on
+        // the Status page it has nothing to link to.
+        var slug = project || run.projectSlug;
+        var noTask = run.runId && run.id === run.runId;
+        if (slug && !noTask) {
             var title = el(doc, 'a', 'rd-recent-title', run.title);
-            // The API sets id to the run ID when the run has no task; that is
-            // not a task page, so link to the project's run page instead.
-            title.href = run.runId && run.id === run.runId
-                ? '/' + encodeURIComponent(project) + '/runs/' + encodeURIComponent(run.runId)
-                : '/' + encodeURIComponent(project) + '/' + encodeURIComponent(run.id);
+            title.href = '/' + encodeURIComponent(slug) + '/tasks/' + encodeURIComponent(run.id);
             task.appendChild(title);
+        } else if (project) {
+            var runTitle = el(doc, 'a', 'rd-recent-title', run.title);
+            runTitle.href = '/' + encodeURIComponent(project) + '/runs/' + encodeURIComponent(run.runId);
+            task.appendChild(runTitle);
         } else {
             task.appendChild(el(doc, 'span', 'rd-recent-title', run.title));
         }

@@ -313,7 +313,7 @@ func (w *statusWorld) rowsShowDetails(idProject string) error {
 	}
 	for _, r := range rows {
 		text := statusText(r)
-		for _, re := range []string{`class="status-title">[^<]+`, `class="mono status-sub">[^<]+ · <a class="proj-link" href="/[^"]+">[^<]+</a>`, `<span>[a-z-]+</span>`, `<span class="mono">[a-z-]+</span>`, `<span class="mono">\d+[smh]`, `<span class="num">[\d.]+k?</span>`} {
+		for _, re := range []string{`class="status-title"[^>]*>[^<]+`, `class="mono status-sub">[^<]+ · <a class="proj-link" href="/[^"]+">[^<]+</a>`, `<span>[a-z-]+</span>`, `<span class="mono">[a-z-]+</span>`, `<span class="mono">\d+[smh]`, `<span class="num">[\d.]+k?</span>`} {
 			if !regexp.MustCompile(re).MatchString(r) {
 				return fmt.Errorf("row lacks %s: %s", re, text)
 			}

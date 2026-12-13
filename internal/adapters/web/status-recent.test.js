@@ -236,6 +236,16 @@ test('scoped rows link task runs to the task page and task-less runs to the run 
     ];
     const { doc } = await boot(NOW - MIN, fakeServer(runs, 8), 'alpha');
     const href = (id) => doc.querySelector('[data-id="' + id + '"] a.rd-recent-title').getAttribute('href');
-    assert.equal(href('alpha-12'), '/alpha/alpha-12');
+    assert.equal(href('alpha-12'), '/alpha/tasks/alpha-12');
     assert.equal(href('run-2'), '/alpha/runs/run-2');
+});
+
+test('on the Status page a task run links to the task page and a task-less run has no link', async () => {
+    const runs = [
+        run('alpha-12', 'passed', 5, { projectSlug: 'alpha' }),
+        run('run-2', 'passed', 10, { runId: 'run-2', projectSlug: 'alpha' }),
+    ];
+    const { doc } = await boot(NOW - MIN, fakeServer(runs, 8));
+    assert.equal(doc.querySelector('[data-id="alpha-12"] a.rd-recent-title').getAttribute('href'), '/alpha/tasks/alpha-12');
+    assert.equal(doc.querySelector('[data-id="run-2"] a.rd-recent-title'), null);
 });

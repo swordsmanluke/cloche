@@ -6,7 +6,7 @@ Feature: Scoped Recent rows link to the right page for task-less runs
   Scenario: A run with a task links to the task page
     Given the project "alpha" has a recent run "run-1" for task "alpha-12"
     When I open the "/alpha" page
-    Then the Recent row for that run links to "/alpha/alpha-12"
+    Then the Recent row for that run links to "/alpha/tasks/alpha-12"
 
   Scenario: A task-less run links to the run page
     Given the project "alpha" has a recent run "run-2" with no task
@@ -17,7 +17,7 @@ Feature: Scoped Recent rows link to the right page for task-less runs
     Given the project "alpha" has a recent run "run-1" for task "alpha-12"
     And the project "alpha" has a recent run "run-2" with no task
     When I open the "/alpha" page
-    Then the Recent row for "run-1" links to "/alpha/alpha-12"
+    Then the Recent row for "run-1" links to "/alpha/tasks/alpha-12"
     And the Recent row for "run-2" links to "/alpha/runs/run-2"
 
   Scenario: Unscoped Recent rows are unaffected

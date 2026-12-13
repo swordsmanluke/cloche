@@ -266,6 +266,9 @@ func (w *stripWorld) focusRing() error {
 // openStatusPage serves both Status features, which share these step texts:
 // the running-table world opens the page when its Given steps set it up.
 func (w *stripWorld) openStatusPage() error {
+	if activeTitleLinks != nil && activeTitleLinks.recent != nil && activeTitleLinks.recent.store != nil {
+		return activeTitleLinks.open(false)
+	}
 	if activeTaskSections != nil && activeTaskSections.store != nil {
 		return activeTaskSections.openStatus()
 	}

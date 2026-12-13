@@ -46,7 +46,7 @@ func initNeedsAttentionScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^that row shows the pill "([^"]*)"$`, w.rowShowsPill)
 	ctx.Step(`^that row offers exactly the actions "([^"]*)"$`, w.rowOffersActions)
 	ctx.Step(`^the Status page has a task item and a run item$`, func() error { return w.items("failed-repeat", "waiting") })
-	ctx.Step(`^the task item's title links to its Task page$`, func() error { return w.titleLinks("failed-repeat", "/cloche/cloche-usjb") })
+	ctx.Step(`^the task item's title links to its Task page$`, func() error { return w.titleLinks("failed-repeat", "/cloche/tasks/cloche-usjb") })
 	ctx.Step(`^the run item's title links to its Run page$`, func() error { return w.titleLinks("waiting", "/runs/") })
 	ctx.Step(`^there are no attention items$`, func() error { return w.items() })
 	ctx.Step(`^the panel says nothing needs attention$`, w.saysNothingNeedsAttention)

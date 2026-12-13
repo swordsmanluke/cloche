@@ -19,7 +19,7 @@ Feature: Project-scoped task sections on the project Tasks tab
   Scenario: Task rows link to the Task page
     Given project "alpha" has a running task "alpha-1"
     When the user opens "/alpha"
-    Then the row for "alpha-1" links to "/alpha/alpha-1"
+    Then the row for "alpha-1" links to "/alpha/tasks/alpha-1"
 
   Scenario: Needs attention shows the same kinds and actions as Status
     Given project "alpha" has a task that failed 3 times

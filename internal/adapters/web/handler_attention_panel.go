@@ -137,7 +137,7 @@ func buildAttentionRow(it attention.Item, slug, taskTitle string, now time.Time)
 
 	switch {
 	case it.TaskID != "":
-		row.Href = "/" + url.PathEscape(slug) + "/" + url.PathEscape(it.TaskID)
+		row.Href = "/" + url.PathEscape(slug) + "/tasks/" + url.PathEscape(it.TaskID)
 	case it.RunID != "":
 		row.Href = "/runs/" + url.PathEscape(it.RunID)
 	}
