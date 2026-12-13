@@ -167,6 +167,12 @@
         return { nodes: nodes, order: order, edges: all, cols: maxCol - minCol + 1, lanes: maxLane + 1, wfName: wf.name };
     }
 
+    // Traffic-light tone per pill name; unmapped terminals stay neutral.
+    var PILL_TONES = { task: 'ok', done: 'ok', abort: 'bad' };
+    function pillToneClass(name) {
+        return Object.prototype.hasOwnProperty.call(PILL_TONES, name) ? ' dag-pill-' + PILL_TONES[name] : '';
+    }
+
     // Stable DOM id for a node; the synthetic start pill can't collide with a step name.
     function domId(id) { return id === '\u0000start' ? '@start' : id; }
 
@@ -337,7 +343,7 @@
             var x = i.x - i.w / 2, y = i.y - i.h / 2;
             grow(x + i.w, y + i.h);
             if (i.n.pill) {
-                out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
+                out += '<g class="dag-pill dag-pill-' + esc(i.n.pill) + pillToneClass(i.n.pill) + '" data-node="' + esc(domId(id)) + '"><rect class="dag-node-rect" rx="' + i.h / 2 + '" x="' + x + '" y="' + y + '" width="' + i.w + '" height="' + i.h + '"/>' +
                     '<text class="dag-node-text" text-anchor="middle" x="' + i.x + '" y="' + (i.y + 4) + '">' + esc(i.n.pill) + '</text></g>';
             } else {
                 var s = i.n.step;
