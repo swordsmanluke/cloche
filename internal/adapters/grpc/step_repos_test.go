@@ -3,12 +3,14 @@ package grpc
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -97,4 +99,87 @@ func TestStepBaseSeed_AppliesTheBaseRuleBeyondTheAttemptsSelection(t *testing.T)
 		got[c.Name] = c.Seed.SHA
 	}
 	assert.Equal(t, main, got)
+}
+
+const monorepoConfig = `
+[[repositories]]
+name = "mono"
+path = "./repos/mono"
+shared = ["go.mod"]
+
+[[components]]
+name = "billing"
+repo = "mono"
+paths = ["services/billing"]
+depends_on = ["money-lib"]
+
+[[components]]
+name = "money-lib"
+repo = "mono"
+paths = ["libs/money"]
+
+[[components]]
+name = "ledger"
+repo = "mono"
+paths = ["services/ledger"]
+`
+
+// A container started for a component selection is told which repository and
+// which paths it holds.
+func TestStepRepos_ComponentSelectionReachesTheContainerEnv(t *testing.T) {
+	dir := t.TempDir()
+	writeRepoConfig(t, dir, monorepoConfig)
+	leaf := &domain.Workflow{
+		Name: "leaf", Location: domain.LocationContainer, EntryStep: "work",
+		Steps:  map[string]*domain.Step{"work": {Name: "work", Type: domain.StepTypeScript, Results: []string{"success"}, Config: map[string]string{"run": "true"}}},
+		Wiring: []domain.Wire{{From: "work", Result: "success", To: domain.StepDone}},
+	}
+	rt := &envRuntime{}
+	d := NewDaemonExecutor(DaemonExecutorConfig{
+		ProjectDir: dir, AttemptID: "at01", TaskID: "t1", Pool: docker.NewContainerPool(rt),
+		Store:  newAttemptStore(&domain.Attempt{ID: "at01"}),
+		AllWFs: map[string]*domain.Workflow{"leaf": leaf},
+	})
+	defer d.Close(false)
+
+	step := &domain.Step{Name: "build", Type: domain.StepTypeWorkflow, Config: map[string]string{"workflow_name": "leaf"}, Repos: []string{"billing"}}
+	_, err := d.Execute(engine.WithWorkflow(context.Background(), &domain.Workflow{Name: "main", Location: domain.LocationHost}), step)
+	require.NoError(t, err)
+
+	require.Len(t, rt.envs, 1)
+	assert.Contains(t, rt.envs[0], domain.ReposEnvVar+"=billing")
+	assert.Contains(t, rt.envs[0], domain.SubsetPathsEnvVar+"=services/billing,libs/money,go.mod")
+}
+
+// A component path the base commit lacks fails the dispatch naming the path,
+// before any container starts.
+func TestCheckPathSetAtBase_MissingComponentPathNamesIt(t *testing.T) {
+	dir := t.TempDir()
+	writeRepoConfig(t, dir, monorepoConfig)
+	mono := filepath.Join(dir, "repos", "mono")
+	initGitRepo(t, mono)
+	require.NoError(t, os.MkdirAll(filepath.Join(mono, "libs", "money"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(mono, "libs", "money", "m.go"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(mono, "go.mod"), []byte("x"), 0o644))
+	gitCmd(t, mono, "add", "-A")
+	gitCmd(t, mono, "commit", "-q", "-m", "money")
+
+	cfg, err := config.Load(dir)
+	require.NoError(t, err)
+	sel, err := cfg.SelectRepositories(dir, []string{"billing"})
+	require.NoError(t, err)
+	children, err := childRepoSeeds(dir)
+	require.NoError(t, err)
+
+	err = checkPathSetAtBase(sel, RepoSeed{}, children)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "services/billing")
+
+	require.NoError(t, os.MkdirAll(filepath.Join(mono, "services", "billing"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(mono, "services", "billing", "b.go"), []byte("x"), 0o644))
+	gitCmd(t, mono, "add", "-A")
+	gitCmd(t, mono, "commit", "-q", "-m", "billing")
+	children, err = childRepoSeeds(dir)
+	require.NoError(t, err)
+	assert.NoError(t, checkPathSetAtBase(sel, RepoSeed{}, children))
 }

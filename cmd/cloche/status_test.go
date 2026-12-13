@@ -229,6 +229,22 @@ func TestCmdStatusOverview_LoopStopped(t *testing.T) {
 	}
 }
 
+// The project status shows how many runs a hard loop stop parked.
+func TestCmdStatusOverview_ResumableRuns(t *testing.T) {
+	client := &statusMockClient{
+		versionResp:     &pb.GetVersionResponse{Version: "1.7.0"},
+		projectInfoResp: &pb.GetProjectInfoResponse{Name: "test", Concurrency: 1, ResumableRunsCount: 2},
+		listRunsResp:    &pb.ListRunsResponse{},
+	}
+
+	var buf bytes.Buffer
+	cmdStatusProject(context.Background(), client, &buf, "/fake")
+
+	if !strings.Contains(buf.String(), "Resumable runs: 2") {
+		t.Errorf("expected the resumable runs count, got:\n%s", buf.String())
+	}
+}
+
 func TestCmdStatusOverview_DaemonVersion(t *testing.T) {
 	client := &statusMockClient{
 		versionResp:  &pb.GetVersionResponse{Version: "2.0.0"},

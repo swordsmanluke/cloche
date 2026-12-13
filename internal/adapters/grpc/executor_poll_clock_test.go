@@ -21,6 +21,7 @@ type pollingAgentRuntime struct {
 	*fakeAgentRuntime
 	reportsPolling bool
 	answerAfter    time.Duration
+	answer         string // the answer's result; "" is success
 }
 
 func (r *pollingAgentRuntime) Start(context.Context, ports.ContainerConfig) (string, error) {
@@ -39,7 +40,11 @@ func (r *pollingAgentRuntime) Start(context.Context, ports.ContainerConfig) (str
 			}
 			if r.answerAfter > 0 {
 				time.Sleep(r.answerAfter)
-				r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: "success"})
+				result := r.answer
+				if result == "" {
+					result = "success"
+				}
+				r.pool.DeliverResult(id, &pb.StepResult{RequestId: es.RequestId, Result: result})
 			}
 		}()
 		return nil
@@ -55,16 +60,18 @@ func TestDaemonExecutor_ContainerPollWaitAndCallerTimeout(t *testing.T) {
 		reportsPolling bool
 		answerAfter    time.Duration
 		pollTimeout    time.Duration
+		answer         string
 		want           string // the calling step's result
 	}{
 		{name: "the wait does not count", answerAfter: 3 * limit, want: "success"},
 		{name: "with a skip command, the wait after it does not count", skip: "false", reportsPolling: true, answerAfter: 3 * limit, want: "success"},
 		{name: "a skip command still running counts", skip: "sleep 60", answerAfter: 10 * limit, want: "timeout"},
+		{name: "a failed answer is the calling step's fail", answerAfter: limit / 4, answer: "fail", want: "fail"},
 		{name: "the poll step keeps its own timeout", pollTimeout: 3 * limit, want: "fail"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rt := &pollingAgentRuntime{fakeAgentRuntime: newFakeAgentRuntime(), reportsPolling: tc.reportsPolling, answerAfter: tc.answerAfter}
+			rt := &pollingAgentRuntime{fakeAgentRuntime: newFakeAgentRuntime(), reportsPolling: tc.reportsPolling, answerAfter: tc.answerAfter, answer: tc.answer}
 			rt.pool = docker.NewContainerPool(rt)
 
 			config := map[string]string{"poll": "check", "interval": "1s"}
@@ -76,8 +83,8 @@ func TestDaemonExecutor_ContainerPollWaitAndCallerTimeout(t *testing.T) {
 			}
 			callee := &domain.Workflow{
 				Name: "waiter", Location: domain.LocationContainer, EntryStep: "wait",
-				Steps:  map[string]*domain.Step{"wait": {Name: "wait", Type: domain.StepTypePoll, Config: config, Results: []string{"success", "timeout"}}},
-				Wiring: []domain.Wire{{From: "wait", Result: "success", To: domain.StepDone}, {From: "wait", Result: "timeout", To: domain.StepAbort}},
+				Steps:  map[string]*domain.Step{"wait": {Name: "wait", Type: domain.StepTypePoll, Config: config, Results: []string{"success", "fail", "timeout"}}},
+				Wiring: []domain.Wire{{From: "wait", Result: "success", To: domain.StepDone}, {From: "wait", Result: "fail", To: domain.StepAbort}, {From: "wait", Result: "timeout", To: domain.StepAbort}},
 			}
 			caller := &domain.Workflow{
 				Name: "main", Location: domain.LocationHost, EntryStep: "call",

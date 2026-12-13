@@ -14,8 +14,10 @@ import (
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/activitylog"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/host"
+	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/runcontext"
 	"google.golang.org/grpc/metadata"
@@ -351,4 +353,83 @@ func TestResumeContainerRunWithPool_CleanSkipsCommit(t *testing.T) {
 func TestResumeContainerRunWithPool_ReuseCommits(t *testing.T) {
 	assert.Equal(t, 1, runResumeForkTest(t, resumeReuse),
 		"reuse mode must commit the failed attempt's container")
+}
+
+// imageRecordingRuntime is a fakeAgentRuntime that notes the image of each
+// container it starts.
+type imageRecordingRuntime struct {
+	*fakeAgentRuntime
+	images []string
+}
+
+func (r *imageRecordingRuntime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
+	r.mu.Lock()
+	r.images = append(r.images, cfg.Image)
+	r.mu.Unlock()
+	return r.fakeAgentRuntime.Start(ctx, cfg)
+}
+
+// Resuming a run whose workflow image is templated resolves it against the
+// run's KV: the container pre-started for the resume is on the resolved image
+// and runs the resumed step, so no second container is created.
+func TestResumeContainerRunWithPool_TemplatedImageReusesPrestartedContainer(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	clocheDir := filepath.Join(dir, ".cloche")
+	require.NoError(t, os.MkdirAll(clocheDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(clocheDir, "Dockerfile"), []byte("FROM alpine\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(clocheDir, "web.Dockerfile"), []byte("FROM alpine\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(clocheDir, "project.cloche"),
+		[]byte("image web {\n  dockerfile = \".cloche/web.Dockerfile\"\n}\n"), 0o644))
+	wf := `workflow develop {
+  container {
+    image = "{{ $image }}"
+  }
+  step build {
+    run     = "true"
+    results = [success]
+  }
+  step test {
+    run     = "true"
+    results = [success]
+  }
+  build:success -> test
+  test:success  -> done
+}`
+	require.NoError(t, os.WriteFile(filepath.Join(clocheDir, "develop.cloche"), []byte(wf), 0o644))
+
+	const taskID, attemptID = "task-resume-img", "att-resume-img"
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: taskID, Title: "t", ProjectDir: dir, CreatedAt: time.Now()}))
+	require.NoError(t, store.SaveAttempt(ctx, &domain.Attempt{ID: attemptID, TaskID: taskID, StartedAt: time.Now(), Result: domain.AttemptResultRunning}))
+	old := domain.NewRun("develop-old-img", "develop")
+	old.TaskID, old.AttemptID, old.ProjectDir = taskID, attemptID, dir
+	old.State = domain.RunStateFailed
+	require.NoError(t, store.CreateRun(ctx, old))
+	require.NoError(t, store.SetContextKey(ctx, taskID, attemptID, old.ID, "image", "web"))
+	old.StepExecutions = []*domain.StepExecution{{StepName: "build", Result: "success", CompletedAt: time.Now()}}
+
+	inner := newFakeAgentRuntime()
+	inner.script("success", "success")
+	rt := &imageRecordingRuntime{fakeAgentRuntime: inner}
+	pool := docker.NewContainerPool(rt)
+	inner.pool = pool
+	srv := newResumeForkServer(rt, pool)
+	srv.store = store
+
+	resp, err := srv.resumeContainerRunWithPool(ctx, old, "test", resumeRebuild)
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		r, err := store.GetRun(ctx, resp.RunId)
+		return err == nil && r.State == domain.RunStateSucceeded
+	}, 10*time.Second, 20*time.Millisecond)
+
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	assert.Equal(t, []string{images.ResolveProject(dir, "test-image:latest", "web").Tag}, rt.images, "one container, on the resolved image")
+	assert.Len(t, rt.steps, 1, "only the resumed step runs, in the pre-started container")
 }

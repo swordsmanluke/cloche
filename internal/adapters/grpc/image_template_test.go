@@ -162,6 +162,29 @@ func TestDaemonExecutor_TemplatedImageFromRunKV(t *testing.T) {
 		assert.Zero(t, rt.n)
 	})
 
+	// A step's own templated image selects only that step's container; the
+	// workflow's other steps keep the default image.
+	t.Run("step-level key", func(t *testing.T) {
+		require.NoError(t, store.SetContextKey(ctx, taskID, attemptID, hostRunID, "step_image", "alpine:3.20"))
+		wf := &domain.Workflow{
+			Name: "develop", Location: domain.LocationContainer,
+			Steps: map[string]*domain.Step{
+				"prepare": {Name: "prepare", Type: domain.StepTypeScript, Results: []string{"success"}, Config: map[string]string{"run": "true"}},
+				"serve": {Name: "serve", Type: domain.StepTypeScript, Results: []string{"success"},
+					Config: map[string]string{"run": "true", "container.image": "{{ $step_image }}"}},
+			},
+		}
+		for step, wantImage := range map[string]string{"prepare": "default", "serve": "alpine:3.20"} {
+			rt := newFakeAgentRuntime()
+			rt.script("success", "success")
+			de := newExec(rt, wf)
+			_, err := de.Execute(engine.WithWorkflow(ctx, wf), wf.Steps[step])
+			require.NoError(t, err, step)
+			assert.Equal(t, containerPoolKey(attemptID, "_default", wantImage), de.WorkspaceOwner("_default"), step)
+			de.Close(true)
+		}
+	})
+
 	t.Run("set key", func(t *testing.T) {
 		require.NoError(t, store.SetContextKey(ctx, taskID, attemptID, hostRunID, "image", "alpine:3.20"))
 		rt := newFakeAgentRuntime()

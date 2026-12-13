@@ -66,6 +66,55 @@ func TestCallPath_SameNamedPollStepsStaySeparate(t *testing.T) {
 	}
 }
 
+// Two calls of the same workflow in one run wait at the same inner step
+// separately: one's answer does not release the other, and each keeps its own
+// log.
+func TestCallPath_TwoCallsOfTheSameWorkflowWaitSeparately(t *testing.T) {
+	dir := t.TempDir()
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	logDir := filepath.Join(dir, ".cloche", "logs", "task", "att")
+	exec := &host.Executor{ProjectDir: dir, Store: store, PollStore: store, PollCoord: host.NewPollCoordinator(),
+		OutputDir: logDir, HostRunID: "run"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	results := make(chan string, 2)
+	for _, call := range []string{"first", "second"} {
+		step := &domain.Step{Name: "wait", Type: domain.StepTypePoll, Results: []string{"success", "fail"},
+			Config: map[string]string{"poll": "echo " + call + "; [ -f " + call + " ] && echo CLOCHE_RESULT:success; true", "interval": "10ms"}}
+		callCtx := engine.WithCall(ctx, call)
+		go func() {
+			res, err := exec.Execute(callCtx, step)
+			assert.NoError(t, err)
+			results <- call + "=" + res.Result
+		}()
+	}
+
+	require.Eventually(t, func() bool {
+		polls, err := store.ListPolls(context.Background(), "run")
+		return err == nil && len(polls) == 2
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, 2, exec.PollCoord.SessionCount())
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "first"), nil, 0o644))
+	assert.Equal(t, "first=success", <-results)
+	polls, err := store.ListPolls(context.Background(), "run")
+	require.NoError(t, err)
+	assert.Len(t, polls, 1, "the second call is still waiting")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "second"), nil, 0o644))
+	assert.Equal(t, "second=success", <-results)
+
+	for _, call := range []string{"first", "second"} {
+		data, err := os.ReadFile(filepath.Join(logDir, call, "wait.log"))
+		require.NoError(t, err)
+		assert.Contains(t, string(data), call)
+		assert.NotContains(t, string(data), map[string]string{"first": "second", "second": "first"}[call])
+	}
+}
+
 // A call that leads back into itself is not followed, so the derived timeout
 // stays finite.
 func TestWorkflowStepTimeout_NestedAndRecursiveCalls(t *testing.T) {
