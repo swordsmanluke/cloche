@@ -16,15 +16,26 @@
                     <span role="columnheader">Requires</span>
                 </div>
                 {{range .Modules}}
-                <div role="row" class="row pm-row" data-module="{{.Name}}">
+                <div role="rowgroup" class="pm-group" data-module="{{.Name}}">
+                <div role="row" class="row pm-row">
                     <span role="cell" class="pm-module"><b>{{.Name}}</b><span class="pm-desc">{{.Description}}</span></span>
-                    <span role="cell" class="pm-chips">{{range .Workflows}}<a class="btn pm-chip" href="{{.Href}}">{{.Name}}</a>{{end}}</span>
+                    <span role="cell" class="pm-chips">{{range .Workflows}}<a class="btn pm-chip" href="{{.Href}}" data-workflow="{{.Name}}">{{.Name}}</a>{{end}}</span>
                     <span role="cell"><span class="pill pm-bound {{.BoundClass}}">{{.BoundLabel}}</span></span>
                     <span role="cell" class="mono pm-requires">{{.RequiresText}}</span>
+                </div>
+                <div role="row" class="pm-graph-row" hidden>
+                    <div role="cell" class="pm-graph-cell">
+                        <p class="pw-problem pm-graph-note" role="status" hidden></p>
+                        <div class="pw-graph pm-graph" tabindex="0" role="group" hidden></div>
+                    </div>
+                </div>
                 </div>
                 {{end}}
             </div>
         </section>
+        {{if .Workflows.Building}}<div id="pm-building" data-status-url="/api/projects/{{.ProjectSlug}}/workflows/status" hidden></div>{{end}}
+        {{if .Workflows.Failed}}<p class="pw-problem" id="pm-failed" hidden>{{.Workflows.Failed}}</p>{{end}}
+        <script type="application/json" id="pm-data">{{.Workflows}}</script>
         {{else}}
         <section class="panel" aria-label="No modules">
             <p>This project has no modules. Add one by running <code>cloche module add &lt;git-url or path&gt;</code> in its directory, then <a href="/{{.Head.Slug}}/modules">reload</a>.</p>
@@ -33,4 +44,4 @@
     </main>
 </div>
 {{end}}
-{{define "scripts"}}<script src="/static/project.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/workflow-dag.js"></script><script src="/static/project.js"></script><script src="/static/project-modules.js"></script>{{end}}

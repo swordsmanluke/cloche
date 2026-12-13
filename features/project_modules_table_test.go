@@ -151,10 +151,10 @@ func (w *pmWorld) open(project string) error { return w.page.load("/" + project 
 
 var (
 	pmHeadRe = regexp.MustCompile(`<span role="columnheader">([^<]*)</span>`)
-	pmRowRe  = regexp.MustCompile(`(?s)data-module="([^"]*)">\s*<span role="cell" class="pm-module"><b>[^<]*</b><span class="pm-desc">([^<]*)</span></span>\s*` +
+	pmRowRe  = regexp.MustCompile(`(?s)data-module="([^"]*)">\s*<div role="row" class="row pm-row">\s*<span role="cell" class="pm-module"><b>[^<]*</b><span class="pm-desc">([^<]*)</span></span>\s*` +
 		`<span role="cell" class="pm-chips">(.*?)</span>\s*<span role="cell"><span class="pill pm-bound [\w-]+">([^<]*)</span></span>\s*` +
 		`<span role="cell" class="mono pm-requires">([^<]*)</span>`)
-	pmChipRe = regexp.MustCompile(`<a class="btn pm-chip" href="([^"]*)">([^<]*)</a>`)
+	pmChipRe = regexp.MustCompile(`<a class="btn pm-chip" href="([^"]*)" data-workflow="[^"]*">([^<]*)</a>`)
 )
 
 type pmRow struct {

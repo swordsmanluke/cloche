@@ -189,6 +189,10 @@ func (h *Handler) renderProjectPageWith(w http.ResponseWriter, r *http.Request, 
 		if data.Modules, err = projectModules(dir, slug); err != nil {
 			data.ModulesError = modulesProblem(err)
 		}
+		// The graphs drawn under the modules: the same cached build as the
+		// Workflows tab, narrowed to what modules export.
+		data.Workflows = h.workflowView(dir, slug)
+		data.Workflows.Workflows = slices.DeleteFunc(slices.Clone(data.Workflows.Workflows), func(w projectWorkflow) bool { return w.Kind != kindModule })
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

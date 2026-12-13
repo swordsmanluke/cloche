@@ -115,7 +115,13 @@ Three tabs follow, each with a count and its own URL:
   stopped** with **Start loop**, or **Waiting for tasks**); a load failure says **Could not
   load tasks** with **Try again**.
 - **Workflows** (`/{project}/workflows`) — see [Workflows](#workflows).
-- **Modules** (`/{project}/modules`) — not built yet.
+- **Modules** (`/{project}/modules`) — one row per installed module, with the workflows it
+  provides as chips. Selecting a chip draws that workflow's graph inline, directly below its
+  module, so a long list needs no scrolling to see the graph or change the selection. A module
+  shows at most one graph (selecting another of its workflows replaces it), each module keeps
+  its own, and selecting the selected chip again hides the graph. The page stays on the Modules
+  tab; the graph is the one the Workflows tab draws (same cached build: while it is still
+  building the slot says so and the page reloads when it is done), without the step inspector.
 
 The System pseudo-project (`/_system`) groups tasks and runs with no owning project, e.g. a
 `cloche run` invoked outside a registered project. It has no loop, removal or tabs;

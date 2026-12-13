@@ -906,3 +906,7 @@ h2 {
 @keyframes pw-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .rd .pw-spinner { animation: none; } }
 .rd .pw-empty { margin: 0; color: var(--mu, inherit); }
+.rd .pm-group + .pm-group { border-top: 1px solid var(--ln); }
+.rd .pm-group .pm-row { border-top: 0; }
+.rd .pm-graph-cell { padding: 0 16px 16px; }
+.rd .pm-chip[aria-pressed="true"] { color: var(--ac-text); border-color: var(--ac); }
