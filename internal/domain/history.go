@@ -15,6 +15,9 @@ type ProjectSample struct {
 	SlotsBusy  int
 	SlotLimit  int
 	Queued     int // runs waiting for a slot
+	// PollWaiting is the runs parked at a poll step. They hold no slot, so
+	// they are not part of SlotsBusy.
+	PollWaiting int
 	// Waits holds how long each run that got a slot since the previous sample
 	// had waited for it.
 	Waits []time.Duration

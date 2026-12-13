@@ -46,18 +46,18 @@ func (s *ClocheServer) EngineSample(ctx context.Context) []domain.ProjectSample 
 
 	var out []domain.ProjectSample
 	for dir, loop := range loops {
-		busy, queued, err := loop.SlotCounts(ctx)
+		busy, queued, polls, err := loop.SlotCounts(ctx)
 		if err != nil {
 			log.Printf("history: counting slots of %s: %v", dir, err)
 			continue
 		}
 		w := waits[dir]
 		delete(waits, dir)
-		if !loop.Running() && busy == 0 && len(w.waits) == 0 {
+		if !loop.Running() && busy == 0 && polls == 0 && len(w.waits) == 0 {
 			continue
 		}
 		out = append(out, domain.ProjectSample{ProjectDir: dir, SlotsBusy: busy,
-			SlotLimit: loop.MaxConcurrent(), Queued: queued, Waits: w.waits})
+			SlotLimit: loop.MaxConcurrent(), Queued: queued, PollWaiting: polls, Waits: w.waits})
 	}
 	// Loops stopped since their last launch.
 	for dir, w := range waits {

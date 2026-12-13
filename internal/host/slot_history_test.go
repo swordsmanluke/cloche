@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // A task that turns up while every slot is busy is only listed by the loop once
@@ -53,7 +55,7 @@ func TestPhaseLoop_RecordsSlotWaits(t *testing.T) {
 
 	close(arrived)
 	loop.ObserveTasks(both)
-	_, queued, err := loop.SlotCounts(context.Background())
+	_, queued, _, err := loop.SlotCounts(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued, "only the open, unassigned task waits")
 
@@ -83,4 +85,27 @@ func TestPhaseLoop_SlotWaitReportsRaisedCap(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "no run got a slot")
 	}
+}
+
+// A run parked at a poll step is in state waiting and holds no slot: the poll
+// count is on top of the busy slots, not part of them.
+func TestSlotCounts_PollWaitingRunsHoldNoSlot(t *testing.T) {
+	dir := t.TempDir()
+	store := &fakeStore{runs: map[string]*domain.Run{}}
+	add := func(id string, state domain.RunState, isHost bool) {
+		r := domain.NewRun(id, "develop")
+		r.ProjectDir, r.State, r.IsHost = dir, state, isHost
+		store.runs[id] = r
+	}
+	add("running", domain.RunStateRunning, true)
+	add("poll-1", domain.RunStateWaiting, true)
+	add("poll-2", domain.RunStateWaiting, true)
+	add("container-poll", domain.RunStateWaiting, false) // not a host run
+	loop := NewLoop(LoopConfig{ProjectDir: dir, MaxConcurrent: 3}, store, nil)
+
+	busy, queued, polls, err := loop.SlotCounts(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, busy, "only the running run holds a slot")
+	assert.Equal(t, 0, queued)
+	assert.Equal(t, 2, polls, "both waiting host runs, and no others")
 }

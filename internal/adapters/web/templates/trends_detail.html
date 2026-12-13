@@ -23,7 +23,7 @@
         {{end}}
 
         {{if eq (printf "%s" .State) "loading"}}{{template "trends-detail-skeleton" .}}
-        {{else if or (eq (printf "%s" .State) "error") (eq (printf "%s" .State) "unknown") (eq (printf "%s" .State) "later")}}
+        {{else if or (eq (printf "%s" .State) "error") (eq (printf "%s" .State) "unknown")}}
         <p class="trends-empty" role="status">{{.Message}} {{if .ActionHref}}<a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a>{{end}}</p>
         {{else}}
         {{if eq (printf "%s" .State) "empty"}}<p class="trends-empty" role="status">{{.Message}} {{if .ActionHref}}<a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a>{{end}}</p>{{end}}

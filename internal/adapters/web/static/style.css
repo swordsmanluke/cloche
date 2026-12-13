@@ -912,3 +912,26 @@ h2 {
 .rd .tdetail-spark polyline { fill: none; stroke: var(--chart-a); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .rd .tdetail-skeleton { display: flex; flex-direction: column; gap: 16px; }
 .rd .tdetail-skeleton .skel-chart { height: 120px; }
+
+/* Trends detail pages: the charts of one measure and their breakdown tables. */
+.rd .crumb { margin: 0; color: var(--tx2); font-size: 13px; }
+.rd .crumb a { color: var(--tx2); }
+.rd .detail-panel { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.rd .detail-h { margin: 0; font-size: 16px; font-weight: 600; }
+.rd .detail-sub { color: var(--mu); font-size: 12px; font-weight: 400; margin-left: 6px; }
+.rd .detail-value { margin: 0; font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rd .detail-note { margin: 0; color: var(--tx2); font-size: 13px; overflow-wrap: anywhere; }
+.rd .detail-svg { min-width: 30rem; }
+.rd .trends-svg .threshold { stroke: var(--mu); stroke-width: 1.5; }
+.rd .trends-svg .line-a { stroke: var(--chart-a); }
+.rd .trends-svg .line-b { stroke: var(--chart-b); }
+.rd .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; color: var(--tx2); font-size: 12px; }
+.rd .legend-swatch { vertical-align: middle; }
+.rd .legend-swatch line { stroke-width: 2; stroke: var(--chart-a); }
+.rd .legend-swatch.swatch-b line { stroke: var(--chart-b); }
+.rd .legend-swatch.swatch-threshold line { stroke: var(--mu); }
+.rd .detail-table { width: 100%; min-width: 30rem; border-collapse: collapse; font-size: 13px; }
+.rd .detail-table th, .rd .detail-table td { padding: 10px 8px; text-align: left; border-top: 1px solid var(--ln); font-weight: 400; }
+.rd .detail-table thead th { border-top: 0; color: var(--mu); font-size: 12px; font-weight: 500; }
+.rd .detail-table .n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.rd .detail-go { display: inline-flex; align-items: center; min-height: 44px; }

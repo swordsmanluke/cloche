@@ -38,7 +38,6 @@ const (
 	DetailEmpty   TrendsDetailState = "empty"   // no finished runs in the period
 	DetailError   TrendsDetailState = "error"   // the runs could not be read
 	DetailUnknown TrendsDetailState = "unknown" // no such measure
-	DetailLater   TrendsDetailState = "later"   // a measure whose page is not built yet
 )
 
 type trendsCell struct {
@@ -83,17 +82,11 @@ func detailHref(m Measure, q TrendsQuery) string {
 	return "/trends/" + string(m) + "?" + trendsValues(q).Encode()
 }
 
-// buildTrendsUnavailable is the page of a measure that has no data page: an
-// unknown address, or an Engine or Host measure this page does not draw yet.
-func buildTrendsUnavailable(q TrendsQuery, slug string, known bool) trendsDetailView {
-	v := trendsDetailView{Title: "Trends", Heading: "No such measure", State: DetailUnknown,
+// buildTrendsUnavailable is the page of an unknown address.
+func buildTrendsUnavailable(q TrendsQuery) trendsDetailView {
+	return trendsDetailView{Title: "Trends", Heading: "No such measure", State: DetailUnknown,
 		CrumbHref: "/trends?" + trendsValues(q).Encode(), Message: "No such measure",
 		ActionLabel: "Back to Trends", ActionHref: "/trends?" + trendsValues(q).Encode()}
-	if known {
-		v.Heading, v.State = slug, DetailLater
-		v.Message = "The page for this measure is not available yet."
-	}
-	return v
 }
 
 func buildTrendsDetail(q TrendsQuery, d TrendsData, m Measure) trendsDetailView {
@@ -293,15 +286,16 @@ func firstNonEmpty(a, b string) string {
 }
 
 func (h *Handler) handleTrendsDetail(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("measure")
-	m, known := ParseMeasure(slug)
+	m, known := ParseMeasure(r.PathValue("measure"))
+	if known && detailMeasure(m) {
+		h.handleSamplesDetail(w, r, m)
+		return
+	}
 	var v trendsDetailView
 	code := http.StatusOK
-	if !known || !m.isWork() {
-		v = buildTrendsUnavailable(parseTrendsQuery(r.URL.Query()), slug, known)
-		if !known {
-			code = http.StatusNotFound
-		}
+	if !known {
+		v = buildTrendsUnavailable(parseTrendsQuery(r.URL.Query()))
+		code = http.StatusNotFound
 	} else {
 		q, data := h.loadTrends(r)
 		v = buildTrendsDetail(q, data, m)

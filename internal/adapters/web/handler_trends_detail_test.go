@@ -101,11 +101,11 @@ func TestTrendsDetail_UnknownMeasure(t *testing.T) {
 	assert.Contains(t, body, `href="/trends?days=7">Back to Trends</a>`)
 	assert.NotContains(t, body, "tdetail-panel")
 
-	// Engine and Host measures belong to another ticket; they must not claim to be unknown.
+	// Engine and Host measures have their own page.
 	code, body = detailGet(t, detailTrends(), "/trends/disk")
 	assert.Equal(t, http.StatusOK, code)
 	assert.NotContains(t, body, "No such measure")
-	assert.Contains(t, body, "Back to Trends")
+	assert.Contains(t, body, "<h1>Disk used</h1>")
 }
 
 func TestTrendsDetail_Breadcrumb(t *testing.T) {

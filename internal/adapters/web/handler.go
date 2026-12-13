@@ -276,6 +276,7 @@ type Handler struct {
 	thresholds          TrendsThresholds        // see WithTrendsThresholds
 	statusRuns          StatusRunsProvider      // optional override of the Status page data (tests)
 	trends              TrendsProvider          // Trends page data; nil means sampleTrends
+	clock               func() time.Time        // Trends detail pages; nil means time.Now
 	engineStatus        EngineStatusSource
 	engineCfg           EngineStatusConfig
 	hostProbe           HostProbe
@@ -301,7 +302,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "trends_detail", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)

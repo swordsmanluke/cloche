@@ -37,7 +37,7 @@ func TestRecorder_RecordsWhenCollectionStartedAndEachReading(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
 	defer store.Close()
-	engine := []domain.ProjectSample{{ProjectDir: "/work/app", SlotsBusy: 1, SlotLimit: 2, Queued: 3, Waits: []time.Duration{2 * time.Minute}}}
+	engine := []domain.ProjectSample{{ProjectDir: "/work/app", SlotsBusy: 1, SlotLimit: 2, Queued: 3, PollWaiting: 4, Waits: []time.Duration{2 * time.Minute}}}
 	host := domain.HostSample{DiskPercent: 70, CPUPercent: 34, MemoryPercent: 61, Load: 2.4}
 	r := Recorder{Store: store,
 		Engine: func(context.Context) []domain.ProjectSample { return engine },

@@ -103,8 +103,30 @@ func (f *fakeStore) ListRunsByProject(_ context.Context, _ string, _ time.Time) 
 func (f *fakeStore) ListRecentRunsByProject(_ context.Context, _ string, _ int) ([]*domain.Run, error) {
 	return nil, nil
 }
-func (f *fakeStore) CountActiveRunsByProject(_ context.Context, _ string, _ bool) (int, error) {
-	return 0, nil
+func (f *fakeStore) CountActiveRunsByProject(_ context.Context, dir string, hostOnly bool) (int, error) {
+	return f.countRuns(dir, hostOnly, domain.RunStatePending, domain.RunStateRunning), nil
+}
+func (f *fakeStore) CountWaitingRunsByProject(_ context.Context, dir string, hostOnly bool) (int, error) {
+	return f.countRuns(dir, hostOnly, domain.RunStateWaiting), nil
+}
+
+// countRuns counts the runs of a project in one of the states, as the sqlite
+// store does.
+func (f *fakeStore) countRuns(dir string, hostOnly bool, states ...domain.RunState) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.runs {
+		if r.ProjectDir != dir || (hostOnly && !r.IsHost) {
+			continue
+		}
+		for _, s := range states {
+			if r.State == s {
+				n++
+			}
+		}
+	}
+	return n
 }
 func (f *fakeStore) ListRunsFiltered(_ context.Context, _ domain.RunListFilter) ([]*domain.Run, error) {
 	return nil, nil

@@ -48,6 +48,11 @@ func migrateHistory(db *sql.DB) error {
 			return fmt.Errorf("history migration: %w", err)
 		}
 	}
+	// poll_waiting came later: a database from before it reads 0.
+	if _, err := db.Exec(`ALTER TABLE history_projects ADD COLUMN poll_waiting INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		return fmt.Errorf("history migration: %w", err)
+	}
 	return nil
 }
 
@@ -95,9 +100,9 @@ func (s *Store) SaveSample(ctx context.Context, sample domain.HistorySample) err
 	}
 	for _, p := range sample.Projects {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO history_projects (at, project_dir, slots_busy, slot_limit, queued, waits)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			at, p.ProjectDir, p.SlotsBusy, p.SlotLimit, p.Queued, encodeWaits(p.Waits)); err != nil {
+			`INSERT OR REPLACE INTO history_projects (at, project_dir, slots_busy, slot_limit, queued, poll_waiting, waits)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			at, p.ProjectDir, p.SlotsBusy, p.SlotLimit, p.Queued, p.PollWaiting, encodeWaits(p.Waits)); err != nil {
 			return err
 		}
 	}
@@ -142,7 +147,7 @@ func (s *Store) Samples(ctx context.Context, from, to time.Time) ([]domain.Histo
 	}
 
 	projects, err := s.read.QueryContext(ctx,
-		`SELECT at, project_dir, slots_busy, slot_limit, queued, waits FROM history_projects
+		`SELECT at, project_dir, slots_busy, slot_limit, queued, poll_waiting, waits FROM history_projects
 		 WHERE at >= ? AND at < ? ORDER BY at, project_dir`,
 		from.UnixMilli(), to.UnixMilli())
 	if err != nil {
@@ -154,7 +159,7 @@ func (s *Store) Samples(ctx context.Context, from, to time.Time) ([]domain.Histo
 		var at int64
 		var p domain.ProjectSample
 		var waits string
-		if err := projects.Scan(&at, &p.ProjectDir, &p.SlotsBusy, &p.SlotLimit, &p.Queued, &waits); err != nil {
+		if err := projects.Scan(&at, &p.ProjectDir, &p.SlotsBusy, &p.SlotLimit, &p.Queued, &p.PollWaiting, &waits); err != nil {
 			return nil, err
 		}
 		for i < len(times) && times[i] < at {
