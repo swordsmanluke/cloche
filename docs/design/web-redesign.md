@@ -149,3 +149,48 @@ Mockup: `mockups/logs-combined.html` (the four earlier option mockups are supers
 
 ### Doc changes by the dev slices
 `docs/web-dashboard.md`: Run page section (tabs, `?tab=logs`), the logs API (`step_starts`), live behaviour. Do not edit it in this ticket.
+
+## Trends: a graph per measure, with a detail page (wrapped_cloche-pnet, saga feature trends-drilldown)
+
+Scope note: this task adds this section and supersedes the "Trends page" section above for the page layout only. The tokens, KPI wording, pickers and chart rules there stay. Nothing in other sections changes. All three questions are answered (CLOCHE-Q438, Q439, Q440) and applied below; nothing is open.
+
+### Findings: the measures the page has today
+From `templates/trends.html`, `handler_trends.go`, `trends_live.go`, `trends_history.go`:
+
+| Measure | Today | Graph on the overview | Detail page breakdowns |
+|---|---|---|---|
+| Pass rate | KPI card, "Pass rate by day" line, Changes table | line by day, 0 to 100% | by workflow; by step (failure rate) |
+| Median task duration | KPI card only | line by day | by workflow; by step (median, sparkline, change pill) |
+| Attempts per passed task | KPI card only | line by day | by workflow; by step where retries started |
+| Tokens per passed task | KPI card, "by agent" chart | line by day | by workflow; by step; by agent (claude / codex lines) |
+| Engine capacity | three small cards | slots busy line with limit | slots busy and polls waiting, queue depth, wait for a slot, each by day; by project |
+| Disk used | part of Host | line with alert threshold | disk breakdown as on System (images, retained containers, logs, db) |
+| CPU | part of Host | line, daily average | daily average and peak |
+| Memory used | part of Host | line with alert threshold | daily average and peak |
+| Load average | part of Host | line | daily average and peak |
+
+"Host" is not one measure: it is split into Disk, CPU, Memory and Load, one chart each, so a leak in any one shows up (CLOCHE-Q439). Load was not named by the owner; it was a Host card today and stays as its own card (cheap to drop). "Step performance" is the by-step breakdown of duration and moves to the detail pages. Gaps: duration, attempts and tokens have no daily series today; `computeTrends` has the runs, so the dev slice adds them. By-project capacity needs the history samples to carry a project (they do: `ProjectSample`). Runs waiting at a poll step are not in `HistorySample` today (only slots, queue, waits and host); the dev slice adds a per-project count.
+
+### Overview (CLOCHE-Q438: grid of cards)
+Mockup: `mockups/trends-grid.html`. Title with the "Sample data" pill, then the Project, Workflow and 7 / 30 / 90 days pickers. Cards in an `auto-fill, minmax(300px, 1fr)` grid under three headings: **Work** (Pass rate, Median task duration, Attempts per passed task, Tokens per passed task), **Engine** (Engine capacity), **Host** (Disk used, CPU, Memory used, Load average). Each card: label, 28px value, comparison line, sparkline chart, and a link line such as "See breakdown by workflow and step". The Workflow picker does not apply to Engine and Host cards; they ignore it and say so in the picker's hint.
+- The whole card is one link, named "See breakdown of Pass rate" (44px tall link line); hover shows the accent border.
+- The Changes table is gone from the overview (see Changes below). Step performance and Agent tokens moved to the detail pages.
+
+### Detail pages
+- URL `/trends/{measure}`, `measure` one of `pass-rate`, `duration`, `attempts`, `tokens`, `capacity`, `disk`, `cpu`, `memory`, `load` (CLOCHE-Q439). The pickers carry over in the query string (Host measures have only the period). The reserved slug list already covers `trends`.
+- Layout: breadcrumb `Trends / Median task duration`, title with the "Sample data" pill, pickers, a [Show changes] toggle (Work measures and capacity), a "Now" panel (value, comparison, full-width chart), then one panel per breakdown (tables use the Step performance row grid). A workflow name in a table opens that project's Workflows tab; a step name selects it there.
+- Mockups: `mockups/trends-detail-runtime.html` (Work measures, the owner's example), `mockups/trends-detail-capacity.html`, `mockups/trends-detail-disk.html`. CPU, Memory and Load follow the Disk page without the breakdown panel (the grid mockup links them to the Disk mockup as a stand-in).
+- **Engine capacity** (CLOCHE-Q439): a main chart with slots busy (solid chart A) and runs waiting at a poll step as a separate dashed line (chart B), plus the slot limit as a dotted line. The legend names both lines and the note states the poll average, peak and change, so a rising poll line shows tasks backing up on pollers. Below: Queue depth, Wait for a slot (with the wait alert threshold), and By project with a "Waiting at poll (avg / peak)" column. The two lines differ in dash as well as hue.
+- **Disk, CPU, Memory, Load**: one chart each with the dotted alert threshold where one exists, a "Now" value, and the change over the period, so a steady climb is visible. Disk adds "Now, by use" with a link to Retained containers on System.
+
+### Changes (CLOCHE-Q440)
+The Changes table (before/after of prompt and workflow edits) is dropped as a primary widget, and with it the before/after verdicts. A change is just a commit sha and title with a date. As a nice-to-have, the Work detail pages and Engine capacity get a [Show changes] toggle (`aria-pressed`, off by default) that draws dashed vertical markers on the main chart and lists "sha title (date)" under it, each linking to the Run page's "See what changed". Drop the toggle from the first dev slice if it is not easy: the daily datetimes on the axis already let users find changes. No change data on the overview.
+
+### States
+Loading: skeleton card (grey chart, three lines) on the overview; skeleton chart and three rows on a detail page. Empty: "No finished runs in this period" with [Show 90 days]; capacity and host empty keep the "collecting since" wording. Error: "Could not load this measure" with [Try again]; on the overview a card that fails shows "Could not load" with [Try again] and the others stay. A filter with no data keeps the page and says so in each panel. Unknown `{measure}`: "No such measure" with [Back to Trends].
+
+### Accessibility
+Each graph is `role="img"` with an `aria-label` stating value and change (for example "Disk 91% used, above the alert threshold"); the poll line is described in the capacity label. No colour-only meaning (dash plus legend text, threshold named). Toggles use `aria-pressed`; controls at least 44px; tables scroll inside their panel; no page-level horizontal overflow from 375px to 1440px.
+
+### Doc changes by the dev slices
+`docs/web-dashboard.md`: Trends page, new routes. Not edited in this ticket.
