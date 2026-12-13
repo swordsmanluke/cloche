@@ -16,8 +16,6 @@ import (
 
 func init() { registerScenarios(initGroupBindsScenarios) }
 
-var gbTaskSlots = []string{"list-tasks", "claim-task", "close-task", "release-task", "create-task", "update-task"}
-
 // gbState is the per-scenario project built up by the L1 steps: modules and
 // workflows are recorded first and written to a temp dir when validate or
 // resolve runs.

@@ -147,15 +147,6 @@ func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 			w.q(0)[attach] = valueFor(attach, docsAttach)
 			return nil
 		})
-	ctx.Step(`^the files they name exist in the project$`, func() error {
-		return w.createFiles(docsBatchDoc, docsQDoc, docsAttach)
-	})
-	ctx.Step(`^a docsq step calls "([^"]*)"$`, func(call string) error {
-		if call != "ask" && call != "ask-async" {
-			return fmt.Errorf("unknown call %q", call)
-		}
-		return w.call(call)
-	})
 
 	ctx.Step(`^the docsq saga stub received the batch docs, the question docs and the attachment in the batch it was asked to post$`,
 		func() error {
@@ -188,82 +179,7 @@ func initSagaDocsAttachScenarios(ctx *godog.ScenarioContext) {
 			}
 			return nil
 		})
-	ctx.Step(`^the docsq call posts the questions$`, func() error {
-		if err := w.checkRC(); err != nil {
-			return err
-		}
-		if !strings.Contains(w.res["question_ids"], "Q2") {
-			return fmt.Errorf("question_ids = %q, want an id per question", w.res["question_ids"])
-		}
-		return nil
-	})
 
-	ctx.Step(`^a docsq question file whose batch "([^"]*)" holds a number$`, func(key string) error {
-		w.file[key] = 5
-		return nil
-	})
-	ctx.Step(`^a docsq question file whose question "([^"]*)" is a list$`, func(key string) error {
-		w.q(0)[key] = []any{docsAttach}
-		return w.createFiles(docsAttach)
-	})
-	ctx.Step(`^the docsq call fails with an error naming "([^"]*)"$`, func(key string) error { return w.failsWith(key) })
-	ctx.Step(`^nothing is posted to saga$`, func() error {
-		log, err := os.ReadFile(filepath.Join(w.dir, "state", "log"))
-		if err == nil && strings.Contains(string(log), "ask") {
-			return fmt.Errorf("saga was called: %s", log)
-		}
-		return nil
-	})
-
-	ctx.Step(`^a docsq question file naming a doc and an attachment that are not in the project$`, func() error {
-		w.file["docs"] = []any{"docs/gone-doc.md"}
-		w.q(0)["attach"] = "attach/gone-attachment.txt"
-		return nil
-	})
-	ctx.Step(`^the docsq call fails with an error naming the missing file$`, func() error {
-		return w.failsWith("gone-doc.md")
-	})
-
-	ctx.Step(`^a docsq question file whose "([^"]*)" is an absolute path to an existing file$`, func(key string) error {
-		if err := w.createFiles("abs.txt"); err != nil {
-			return err
-		}
-		w.q(0)[key] = filepath.Join(w.dir, "abs.txt")
-		return nil
-	})
 	const relMsg = "paths must be relative to the project"
-	ctx.Step(`^the docsq call fails with an error saying paths must be relative to the project$`, func() error {
-		return w.failsWith(relMsg)
-	})
-	ctx.Step(`^the same docsq file names "([^"]*)" as a doc$`, func(path string) error {
-		delete(w.q(0), "attach")
-		w.file["docs"] = []any{path}
-		if err := os.WriteFile(filepath.Join(filepath.Dir(w.dir), "outside.md"), []byte("x"), 0o644); err != nil {
-			return err
-		}
-		return w.call("ask")
-	})
-
-	ctx.Step(`^a docsq question file whose "([^"]*)" names a symlink to a file outside the project$`, func(key string) error {
-		outside, err := os.MkdirTemp("", "docsq-outside-")
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(outside, "secret.md")
-		if err := os.WriteFile(target, []byte("secret"), 0o644); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(w.dir, "docs"), 0o755); err != nil {
-			return err
-		}
-		if err := os.Symlink(target, filepath.Join(w.dir, "docs", "link.md")); err != nil {
-			return err
-		}
-		w.put(key, valueFor(key, "docs/link.md"), false)
-		return nil
-	})
-	ctx.Step(`^the docsq call fails with an error saying the file must be a regular file$`, func() error {
-		return w.failsWith("must be a regular file")
-	})
 
 }

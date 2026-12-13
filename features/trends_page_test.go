@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
-
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
@@ -22,59 +20,6 @@ import (
 // markup and stylesheet, and press pickers by submitting the form the markup
 // describes; web-redesign-layout.test.js measures rendering). The L2 steps (real
 // run history) seed a temporary git project and a store of finished runs.
-
-func init() { registerScenarios(initTrendsPageScenarios) }
-
-func initTrendsPageScenarios(ctx *godog.ScenarioContext) {
-	w := &trendsWorld{}
-	activeTrends = w
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = trendsWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.rd.close()
-		if w.dir != "" {
-			os.RemoveAll(w.dir)
-		}
-		return c, nil
-	})
-
-	// L1: sample-data surface.
-	ctx.Step(`^the web dashboard has no run history$`, w.noHistory)
-	ctx.Step(`^the user opens the Trends page$`, func() error { return w.rd.open("/trends") })
-	ctx.Step(`^the user opens the Trends page at 375 pixels wide$`, func() error { return w.rd.open("/trends") })
-	ctx.Step(`^the page shows a "([^"]*)" pill$`, w.showsPill)
-	ctx.Step(`^the KPI card "([^"]*)" shows "([^"]*)" with "([^"]*)"$`, w.kpiShows)
-	ctx.Step(`^the period pickers 7, 30 and 90 days are pressable toggles at least 44px tall$`, w.periodTogglesTall)
-	ctx.Step(`^the user picks the "([^"]*)" period$`, w.pick)
-	ctx.Step(`^the user picks the workflow "([^"]*)"$`, w.pick)
-	ctx.Step(`^the address query includes the 7 day period$`, func() error { return w.queryHas("days", "7") })
-	ctx.Step(`^the address query includes the workflow "([^"]*)"$`, func(v string) error { return w.queryHas("workflow", v) })
-	ctx.Step(`^the KPI comparison lines say "([^"]*)"$`, w.comparisonSays)
-	ctx.Step(`^"([^"]*)" is the pressed period toggle$`, w.pressedIs)
-	ctx.Step(`^a Project picker and a Workflow picker are shown$`, w.projectAndWorkflowPickers)
-	ctx.Step(`^the "([^"]*)" workflow picker is shown as selected$`, w.pressedIs)
-	ctx.Step(`^the pass rate by day chart is an image with a text label that states the trend$`, w.chartLabelled)
-	ctx.Step(`^the chart's vertical axis runs from 0 to 100 percent$`, w.axisZeroTo100)
-	ctx.Step(`^the chart has a dashed marker labelled "([^"]*)"$`, w.dashedMarker)
-	ctx.Step(`^the page does not scroll horizontally$`, w.noPageScroll)
-	ctx.Step(`^the pass rate chart scrolls inside its own panel$`, w.tableScrolls)
-
-	// L2: real run history.
-	ctx.Step(`^the project has finished runs over the last 30 days$`, w.finishedRuns)
-	ctx.Step(`^the prompt "([^"]*)" was edited 10 days ago$`, w.promptEdited)
-	ctx.Step(`^the page does not show the "([^"]*)" pill$`, w.noPill)
-	ctx.Step(`^the KPI card "([^"]*)" shows "([^"]*)"$`, w.kpiValue)
-	ctx.Step(`^the KPI cards show values computed from those runs$`, w.kpisComputed)
-	ctx.Step(`^the project has finished runs in the period but none passed$`, w.noPasses)
-	ctx.Step(`^the KPI cards "([^"]*)" and "([^"]*)" show a dash$`, w.cardsShowDash)
-	ctx.Step(`^no KPI card shows "NaN" or "Infinity"$`, w.noNaN)
-	ctx.Step(`^the page offers a next action for getting real data$`, w.offersNextAction)
-}
-
-// activeTrends is the Trends world, for the steps of trends_engine_host_cards_test.go.
-var activeTrends *trendsWorld
 
 // trendsWorld is one scenario's dashboard and the Trends page it last opened.
 type trendsWorld struct {

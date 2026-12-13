@@ -10,13 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"net/http/httptest"
 )
-
-func init() { registerScenarios(initStatusRunningTableScenarios) }
 
 // initStatusRunningTableScenarios binds every step of
 // status_running_table.feature. The steps build real runs, tasks, attempts and
@@ -27,23 +24,6 @@ func init() { registerScenarios(initStatusRunningTableScenarios) }
 // activeRunningTable is the running-table scenarios' world, for the step
 // bindings the two Status features share.
 var activeRunningTable *statusWorld
-
-func initStatusRunningTableScenarios(ctx *godog.ScenarioContext) {
-	w := &statusWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = statusWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.rd.close()
-		return c, nil
-	})
-
-	// "the user opens the Status page" and "the user tabs through the Status page"
-	// are shared with status_engine_strip.feature; its binding calls w.open here
-	// when this world is set up (see stripWorld.openStatusPage).
-	activeRunningTable = w
-}
 
 // statusWorld is one scenario's daemon state: real runs in a real store, a
 // stub of the loop's occupancy, and recorders for the stop/release actions the
@@ -231,7 +211,6 @@ var (
 	statusHeadingRe = regexp.MustCompile(`<h2 id="running-title"[^>]*>(.*?)</h2>`)
 	statusTagRe     = regexp.MustCompile(`<[^>]*>`)
 	statusRowRe     = regexp.MustCompile(`(?s)<div class="row status-row">(.*?)\n\s*</div>`)
-	statusQueuedRe  = regexp.MustCompile(`(?s)<div class="row status-queued">(.*?)\n\s*</div>`)
 )
 
 func statusText(s string) string { return strings.TrimSpace(statusTagRe.ReplaceAllString(s, "")) }

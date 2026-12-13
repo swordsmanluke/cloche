@@ -12,14 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
-
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initStatusAllRunningRunsScenarios) }
 
 // activeAllRunning is this feature's world; stripWorld.openStatusPage defers to it.
 var activeAllRunning *sarWorld
@@ -311,37 +307,4 @@ func (w *sarWorld) liveRowShown() error {
 		return fmt.Errorf("the Running table has no row for task-live: %+v", w.state.Running)
 	}
 	return w.notReloaded()
-}
-
-func initStatusAllRunningRunsScenarios(ctx *godog.ScenarioContext) {
-	w := &sarWorld{}
-	activeAllRunning = w
-	reset := func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = sarWorld{}
-		return c, nil
-	}
-	ctx.Before(reset)
-	ctx.After(func(c context.Context, s *godog.Scenario, _ error) (context.Context, error) { return reset(c, s) })
-
-	ctx.Step(`^the\ daemon\ has\ a\ project\ whose\ loop\ is\ running\ with\ no\ loop\ slot\ in\ use$`, w.loopNoSlot)
-	ctx.Step(`^a\ run\ of\ workflow\ "([^"]*)"\ was\ started\ by\ hand\ with\ "([^"]*)"\ for\ task\ "([^"]*)"$`, w.startedByHand)
-	ctx.Step(`^the\ Running\ table\ has\ a\ row\ for\ task\ "([^"]*)"$`, w.rowForTask)
-	ctx.Step(`^that\ row\ has\ the\ same\ columns\ as\ a\ loop\-started\ row$`, w.sameColumns)
-	ctx.Step(`^a\ project\ run\ is\ going\ in\ a\ loop\ slot\ for\ task\ "([^"]*)"$`, w.slotRun)
-	ctx.Step(`^the\ project's\ loop\ is\ then\ stopped$`, w.loopStopped)
-	ctx.Step(`^the\ Status\ page\ does\ not\ say\ "([^"]*)"$`, w.pageDoesNotSay)
-	ctx.Step(`^a\ running\ run\ named\ "([^"]*)"\ that\ belongs\ to\ no\ project$`, w.noProjectRun)
-	ctx.Step(`^the\ Running\ table\ has\ a\ row\ for\ "([^"]*)"$`, w.rowForName)
-	ctx.Step(`^that\ row\ has\ no\ project\ link$`, w.rowNoProjectLink)
-	ctx.Step(`^a\ loop\ has\ 20\ slots\ with\ one\ loop\-started\ run\ in\ a\ slot$`, w.twentySlots)
-	ctx.Step(`^two\ running\ runs\ are\ outside\ any\ loop$`, w.twoOutside)
-	ctx.Step(`^the\ Running\ table\ has\ three\ rows$`, w.threeRows)
-	ctx.Step(`^the\ page\ reports\ "([^"]*)"$`, w.pageReports)
-	ctx.Step(`^a\ finished\ run\ and\ a\ cancelled\ run\ exist\ on\ the\ server$`, w.finishedAndCancelled)
-	ctx.Step(`^one\ run\ is\ running\ outside\ any\ loop$`, w.oneOutside)
-	ctx.Step(`^the\ Running\ table\ has\ only\ the\ one\ running\ run$`, w.onlyTheOne)
-	ctx.Step(`^the\ Status\ page\ is\ open\ with\ nothing\ running$`, w.pageOpenEmpty)
-	ctx.Step(`^a\ run\ starts\ outside\ any\ loop$`, w.runStartsOutside)
-	ctx.Step(`^the\ Running\ table\ shows\ a\ row\ for\ it\ after\ the\ next\ live\ update$`, w.liveRowShown)
 }

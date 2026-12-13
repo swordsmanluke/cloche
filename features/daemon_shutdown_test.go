@@ -387,17 +387,6 @@ func initDaemonShutdownScenarios(ctx *godog.ScenarioContext) {
 	})
 }
 
-// nextStep is the step after busy; it leaves a marker as its first action.
-func nextStep(id, then string) string {
-	return fmt.Sprintf(`  step next {
-    run = "touch %s.next.started%s"
-    results = [success, fail]
-  }
-  next:success -> done
-  next:fail -> done
-`, id, then)
-}
-
 func (d *daemonShutdownCtx) startProc() error {
 	if d.proc != nil {
 		return nil

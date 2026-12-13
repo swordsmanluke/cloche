@@ -13,48 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-func init() { registerScenarios(initNeedsAttentionScenarios) }
-
-// Layer mapping: the steps run the real handler against fake daemon providers (attention snapshot, task
-// actions, stop, mute) with no browser, so size, scroll and focus steps check the served markup and
-// stylesheet (rendered results are measured by internal/adapters/web/web-redesign-layout.test.js), and
-// a "click" sends the request the page's script sends for that button (internal/adapters/web/status-attention.test.js
-// runs the script itself).
-func initNeedsAttentionScenarios(ctx *godog.ScenarioContext) {
-	w := &needsAttentionWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = needsAttentionWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		return c, nil
-	})
-
-	ctx.Step(`^the Status page has attention items of every kind$`, func() error { return w.items(allAttentionKinds...) })
-	ctx.Step(`^the operator opens the Status page$`, w.openStatus)
-	ctx.Step(`^the Status page has a "([^"]*)" attention item$`, func(kind string) error { return w.items(kind) })
-	ctx.Step(`^that row shows the pill "([^"]*)"$`, w.rowShowsPill)
-	ctx.Step(`^that row offers exactly the actions "([^"]*)"$`, w.rowOffersActions)
-	ctx.Step(`^the operator views the Status page at 375px and at 1440px wide$`, w.openStatus)
-	// "the page does not scroll horizontally" is shared with trends_page.feature; its binding
-	// calls w.noHorizontalScroll when this world holds the page (see trendsWorld.noPageScroll).
-	activeNeedsAttention = w
-	ctx.Step(`^every action control is at least 44px tall and shows a focus ring when focused$`, w.controlsTallWithFocusRing)
-
-}
-
 // activeNeedsAttention is the world of the scenario set up by initNeedsAttentionScenarios.
 var activeNeedsAttention *needsAttentionWorld
-
-var allAttentionKinds = []string{"system", "failed-repeat", "waiting", "repeat-failure"}
 
 // fakeAttentionDaemon stands in for the daemon objects behind the handler's
 // providers; it records what the page's actions asked for.

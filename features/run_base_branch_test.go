@@ -9,7 +9,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -115,45 +114,6 @@ func initRunBaseBranchScenarios(ctx *godog.ScenarioContext) {
 		w.fake.restoreEnv()
 		return c, nil
 	})
-
-	ctx.Step(`^a run-base project with "([^"]*)" checked out and the local branches "([^"]*)" and "([^"]*)"$`, func(head, a, b string) error {
-		if err := w.newProject([]string{a, b}); err != nil {
-			return err
-		}
-		return baseBranchGit(w.project, "checkout", "-q", "-b", head)
-	})
-	ctx.Step(`^a run-base project with the repositories "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return w.newProject(nil, a, b)
-	})
-	ctx.Step(`^the run-base branch "([^"]*)" exists in repository "([^"]*)" only$`, func(branch, repo string) error {
-		return baseBranchGit(filepath.Join(w.project, repo), "branch", branch)
-	})
-	ctx.Step(`^the user runs cloche run with "([^"]*)"$`, func(args string) error {
-		w.stdout, w.runErr = w.cloche(append([]string{"run", "main"}, strings.Fields(args)...)...)
-		return nil
-	})
-	ctx.Step(`^the run-base command succeeds and a run is started$`, w.started)
-	ctx.Step(`^the user runs cloche run again for the same task with "([^"]*)"$`, func(args string) error {
-		if _, err := w.cloche(append([]string{"run", "main", "--issue", w.taskID}, strings.Fields(args)...)...); err != nil {
-			return err
-		}
-		return w.waitForRuns(2)
-	})
-	ctx.Step(`^cloche status for the run-base task prints the line "([^"]*)"$`, func(line string) error {
-		out, err := w.cloche("status", w.taskID, "--no-color")
-		if err != nil {
-			return err
-		}
-		w.stdout = out
-		return w.printsLine(line)
-	})
-	ctx.Step(`^the run-base command fails with an error mentioning "([^"]*)"$`, func(offender string) error {
-		return w.failedMentioning(offender)
-	})
-	ctx.Step(`^the run-base command's error names the repository "([^"]*)"$`, func(repo string) error {
-		return w.failedMentioning(fmt.Sprintf("repository %q", repo))
-	})
-	ctx.Step(`^no run-base task, attempt or run is created$`, w.nothingCreated)
 
 	initRunBaseSeedingSteps(ctx, w)
 }

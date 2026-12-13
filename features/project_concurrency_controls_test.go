@@ -261,18 +261,6 @@ func initProjectConcurrencyControlsScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^a running daemon with a project whose concurrency is 3$`, w.daemon)
-	ctx.Step(`^the user opens the project page$`, w.get)
-	ctx.Step(`^the page shows the project's concurrency as 3$`, func() error { return w.shows(3) })
-	ctx.Step(`^the page has a control to increase concurrency$`, func() error { return w.hasControl("pp-concurrency-increase") })
-	ctx.Step(`^the page has a control to decrease concurrency$`, func() error { return w.hasControl("pp-concurrency-decrease") })
-	ctx.Step(`^the user presses the increase concurrency control$`, func() error { return w.press("increase") })
-	ctx.Step(`^the project page shows the concurrency as 4$`, func() error { return w.shows(4) })
 	ctx.Step("^`cloche status` in the project reports 4 slots$", func() error { return w.reports(4) })
 	ctx.Step("^`cloche status` in the project reports 2 slots$", func() error { return w.reports(2) })
-	ctx.Step(`^3 runs are active and a further task is ready$`, w.threeActive)
-	ctx.Step(`^the user lowers the concurrency to 1$`, func() error { return w.lowerTo(1) })
-	ctx.Step(`^all 3 active runs keep running$`, w.keepRunning)
-	ctx.Step(`^no new run starts while 2 or more runs are active$`, w.noNewWhileTwoOrMore)
-	ctx.Step(`^a new run starts once fewer than 1 run is active$`, w.newStartsBelowOne)
 }

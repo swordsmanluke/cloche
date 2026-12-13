@@ -7,26 +7,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/cucumber/godog"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-func init() { registerScenarios(initTasksTableElapsedScenarios) }
-
 // activeTasksTableElapsed is the running scenario's world, so the shared Status page step can open the page for it.
 var activeTasksTableElapsed *elapsedWorld
-
-// elapsedDoc is the docs/web-dashboard.md text read by the shared "the tracked file" step.
-var elapsedDoc string
 
 const elapsedWorkflow = `workflow develop {
   step s1 { run = "true"
@@ -231,45 +223,4 @@ func (w *elapsedWorld) cellIs(name, want string) error {
 		return fmt.Errorf("%s cell is %q, want %q", name, got, want)
 	}
 	return nil
-}
-
-// trackedWebFiles are the tracked templates, stylesheets, scripts and non-test handlers.
-func trackedWebFiles() (map[string]string, error) {
-	out, err := exec.Command("git", "-C", "..", "ls-files", "internal/adapters/web").Output()
-	if err != nil {
-		return nil, err
-	}
-	files := map[string]string{}
-	for _, f := range strings.Fields(string(out)) {
-		if strings.Contains(f, "node_modules") || strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join("..", f))
-		if err != nil {
-			return nil, err
-		}
-		files[f] = string(b)
-	}
-	return files, nil
-}
-
-func initTasksTableElapsedScenarios(ctx *godog.ScenarioContext) {
-	w := &elapsedWorld{}
-	ctx.Before(func(c context.Context, sc *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = elapsedWorld{}
-		// Hooks run for every feature; only this feature's scenarios own the shared steps.
-		if strings.HasSuffix(sc.Uri, "tasks_table_elapsed.feature") || strings.HasSuffix(sc.Uri, "elapsed_attempt_start.feature") {
-			activeTasksTableElapsed = w
-		}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		activeTasksTableElapsed = nil
-		return c, nil
-	})
-	// "the user opens the project Tasks tab" and "the tracked file ..." are shared; see queuedTitlesWorld.open and trackedFile.
-	// "the user opens the Status page" is shared; see stripWorld.openStatusPage.
-
 }

@@ -8,11 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/cucumber/godog"
 )
-
-func init() { registerScenarios(initGitTransportMergeScenarios) }
 
 // gtmRepo is one git repository a scenario lands a run branch into.
 type gtmRepo struct {
@@ -750,42 +746,3 @@ func (w *gtmWorld) moduleCreatedConflictWorktree() error {
 }
 
 func (w *gtmWorld) hostCallsDiscardResult() error { return w.runScript("discard-result.sh") }
-
-func initGitTransportMergeScenarios(ctx *godog.ScenarioContext) {
-	w := &gtmWorld{}
-
-	// L1: clean squash landing, host wiring, init scaffold.
-	ctx.Step(`^a project whose base branch has one commit$`, w.aProjectWithOneCommit)
-	ctx.Step(`^a run branch with three commits touching different files$`, w.aRunBranchWithThreeCommits)
-	ctx.Step(`^a run branch with a commit$`, w.aRunBranchWithACommit)
-	ctx.Step(`^the host workflow calls merge-result$`, w.hostCallsMergeResult)
-	ctx.Step(`^the base branch gains exactly one new commit containing all the run's changes$`, w.baseGainsOneCommit)
-	ctx.Step(`^merge-result outputs the landed commit SHA as merged_sha$`, w.outputsMergedSHA)
-	ctx.Step(`^the run branch no longer exists$`, w.runBranchGone)
-	ctx.Step(`^the landed commit message keeps every run commit's subject and body$`, w.landedMessageKeepsBodies)
-	ctx.Step(`^no worktree was created$`, w.noWorktreeCreated)
-	ctx.Step(`^the base branch advances while merge-result is running$`, w.baseAdvances)
-	ctx.Step(`^the base branch contains both the new base commit and one squashed commit for the run$`, w.bothBaseAndSquashed)
-	ctx.Step(`^no run changes are lost$`, w.noRunChangesLost)
-	ctx.Step(`^the base branch gains exactly one squashed commit$`, w.baseGainsOneCommit)
-	ctx.Step(`^a daemon-created run worktree is (present|absent)$`, w.daemonWorktree)
-	ctx.Step(`^no run worktree remains$`, w.noRunWorktreeRemains)
-	ctx.Step(`^the container wrote a symlink to a host file where merge-result expects a file$`, w.containerWroteSymlink)
-	ctx.Step(`^merge-result fails$`, w.mergeResultFails)
-	ctx.Step(`^the host file is not published or copied$`, w.hostFileNotPublished)
-	ctx.Step(`^the base branch is unchanged$`, w.baseUnchanged)
-
-	ctx.Step(`^run_base_branch cannot be read from the run context$`, w.runBaseBranchUnreadable)
-	ctx.Step(`^run_base_branch names the run branch itself$`, w.runBaseBranchIsRunBranch)
-	ctx.Step(`^nothing lands and the run branch is kept$`, w.checkoutUnchangedAndRunBranchKept)
-
-	// L2: conflict worktree, fix-merge, discard-result, doctor.
-	ctx.Step(`^a run branch that conflicts with the base branch$`, w.aConflictingRunBranch)
-	ctx.Step(`^a worktree is created at the base tip with the conflict left in files$`, w.worktreeCreatedWithConflict)
-	ctx.Step(`^the fix-merge step resolves the conflict$`, w.fixMergeResolves)
-	ctx.Step(`^the base branch gains exactly one squashed commit containing the resolution$`, w.baseGainsOneResolved)
-	ctx.Step(`^the worktree is removed$`, w.worktreeRemoved)
-	ctx.Step(`^the fix-merge step fails to resolve the conflict$`, w.fixMergeFails)
-	ctx.Step(`^the module has created a conflict worktree for it$`, w.moduleCreatedConflictWorktree)
-	ctx.Step(`^the host workflow calls discard-result$`, w.hostCallsDiscardResult)
-}

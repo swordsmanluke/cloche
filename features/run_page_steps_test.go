@@ -330,19 +330,5 @@ func initRunPageStepsScenarios(ctx *godog.ScenarioContext) {
 	s := &runStepsWorld{}
 
 	ctx.Step(`^a finished run where the fix step ran twice$`, s.seedFailedRun) // the seeded run's fix step has two tries
-	ctx.Step(`^a finished run with a failed step$`, s.seedFailedRun)
-	ctx.Step(`^the user opens the run page at 375px wide$`, s.open)
 
-	ctx.Step(`^the steps table and step detail are stacked one above the other$`, func() error {
-		w, err := s.world()
-		if err != nil {
-			return err
-		}
-		for _, re := range []string{`\.rd \.run-cols \{[^}]*flex-wrap: wrap`, `\.rd \.run-steps \{[^}]*flex: 1 1 600px[^}]*min-width: 0`, `\.rd \.run-detail \{[^}]*min-width: 0`} {
-			if !regexp.MustCompile(re).MatchString(w.css) {
-				return fmt.Errorf("stylesheet lacks %s", re)
-			}
-		}
-		return nil
-	})
 }

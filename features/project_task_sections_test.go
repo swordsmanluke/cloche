@@ -14,41 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
-
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-func init() { registerScenarios(initProjectTaskSectionsScenarios) }
-
 // activeTaskSections is the world of the running scenario, so the Status page
 // step shared with the Status features can open the page for it.
 var activeTaskSections *taskSectionsWorld
-
-func initProjectTaskSectionsScenarios(ctx *godog.ScenarioContext) {
-	w := &taskSectionsWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = taskSectionsWorld{}
-		activeTaskSections = w
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		activeTaskSections = nil
-		return c, nil
-	})
-	ctx.Step(`^a daemon with projects "alpha" and "beta" and the System pseudo-project$`, w.setup)
-	ctx.Step(`^project "([a-z]+)" has a failed task, a running task and a finished task$`, w.oneOfEach)
-	ctx.Step(`^the user opens "([^"]*)"$`, w.open)
-	ctx.Step(`^the Needs attention, Running and Recent sections list only alpha's tasks$`, w.onlyAlpha)
-	ctx.Step(`^project "alpha" has (\d+) running tasks and (\d+) queued task$`, w.runningAndQueued)
-	ctx.Step(`^the Running section lists the 2 running tasks and the queued task$`, w.runningListed)
-	ctx.Step(`^the Tasks tab label shows a live count of (\d+)$`, w.tabCount)
-}
 
 type taskSectionsWorld struct {
 	store  *sqlite.Store

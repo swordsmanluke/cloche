@@ -9,14 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initStatusTaskTitleLinksScenarios) }
 
 // Layer mapping: the real handler runs over an in-memory store with fake
 // Running and Needs attention providers. Running and Needs attention rows are
@@ -38,35 +35,8 @@ type titleLinksWorld struct {
 	project               string
 }
 
-func initStatusTaskTitleLinksScenarios(ctx *godog.ScenarioContext) {
-	w := &titleLinksWorld{}
-	activeTitleLinks = w
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = titleLinksWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		if w.server != nil {
-			w.server.Close()
-		}
-		if w.recent != nil && w.recent.store != nil {
-			w.recent.store.Close()
-		}
-		return c, nil
-	})
-
-	ctx.Step(`^the project "([^"]*)" has a running task "([^"]*)" titled "([^"]*)"$`, w.runningTask)
-	ctx.Step(`^the user opens the "([^"]*)" Tasks tab$`, func(p string) error { w.project = p; return w.openTasks() })
-	ctx.Step(`^the Running row titled "([^"]*)" links to "([^"]*)"$`, func(t, href string) error {
-		return w.wantLink(w.pageForRows(), "running", t, href)
-	})
-}
-
 // activeTitleLinks is the world of the running scenario; "the user opens the Status page" is shared (stripWorld.openStatusPage).
 var activeTitleLinks *titleLinksWorld
-
-// docsText is docs/web-dashboard.md once read.
-var docsText string
 
 func (w *titleLinksWorld) world() *statusRecentWorld {
 	if w.recent == nil {

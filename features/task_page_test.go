@@ -3,7 +3,6 @@ package features_test
 import (
 	"context"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,39 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initTaskPageScenarios) }
-
-// Every step is pending until the layer that owns it lands:
-//
-//	L1 (surface, fixture data; now seeded real data): layout, facts, tables, colours, responsiveness
-//	L2 (real data, working actions): banner states, empty states, actions, 404
-func initTaskPageScenarios(ctx *godog.ScenarioContext) {
-	// L1: the real handler on its sample data. There is no browser here, so the
-	// scroll and size steps check the served markup and stylesheet;
-	// web-redesign-layout.test.js measures the rendered pages.
-	w := &taskPageWorld{}
-	activeTaskPage = w
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = taskPageWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.rd.close()
-		return c, nil
-	})
-	ctx.Step(`^the task page for task "([^"]*)" in project "([^"]*)" is open$`, w.open)
-	ctx.Step(`^the viewport is 375 pixels wide$`, func() error { w.narrow = true; return nil })
-	// "the page does not scroll horizontally" is shared; its binding in trends_page_test.go
-	// calls w.noHorizontalScroll when this world holds the page.
-	ctx.Step(`^every action is at least 44 pixels tall$`, w.actionsTall)
-
-	// L2: real data, seeded into the store and a fake tracker.
-}
 
 // activeTaskPage is the world of the scenario set up by initTaskPageScenarios.
 var activeTaskPage *taskPageWorld
@@ -234,16 +203,6 @@ func (w *taskPageWorld) chooseAndConfirm(label string) error {
 		return fmt.Errorf("release returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-var (
-	taskTagRe = regexp.MustCompile(`<[^>]*>`)
-	taskWSRe  = regexp.MustCompile(`\s+`)
-)
-
-// text is markup as a reader sees it: tags dropped, entities decoded, spaces collapsed.
-func taskText(markup string) string {
-	return strings.TrimSpace(taskWSRe.ReplaceAllString(html.UnescapeString(taskTagRe.ReplaceAllString(markup, " ")), " "))
 }
 
 // all returns the first capture group of every match of re in the page.

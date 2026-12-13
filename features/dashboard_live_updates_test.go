@@ -15,15 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cucumber/godog"
-
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initDashboardLiveUpdatesScenarios) }
 
 // pollWait is longer than the page's refresh interval (3s), so one wait lets
 // the page fetch once.
@@ -540,32 +536,3 @@ func (w *dluWorld) inspectionSetup() error {
 }
 
 func (w *dluWorld) inspect() error { return w.inspectionSetup() }
-
-func initDashboardLiveUpdatesScenarios(ctx *godog.ScenarioContext) {
-	w := &dluWorld{}
-	reset := func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = dluWorld{}
-		return c, nil
-	}
-	ctx.Before(reset)
-	ctx.After(func(c context.Context, s *godog.Scenario, _ error) (context.Context, error) { return reset(c, s) })
-
-	ctx.Step(`^the\ Status\ page\ is\ open\ in\ a\ browser\ with\ no\ task\ running$`, w.statusOpenEmpty)
-	ctx.Step(`^a\ task\ starts\ running$`, w.aTaskStarts)
-	ctx.Step(`^the\ Running\ table\ shows\ a\ row\ for\ that\ task$`, w.runningShowsRow)
-	ctx.Step(`^the\ page\ was\ not\ reloaded$`, w.notReloaded)
-	ctx.Step(`^a\ project's\ Tasks\ tab\ is\ open\ showing\ a\ queued\ task\ and\ a\ running\ task$`, w.tabOpen)
-	ctx.Step(`^the\ queued\ task\ starts\ and\ the\ running\ task\ finishes$`, w.queuedStartsRunningFinishes)
-	ctx.Step(`^the\ queued\ list\ no\ longer\ shows\ the\ started\ task$`, w.queuedGone)
-	ctx.Step(`^the\ Running\ section\ shows\ the\ started\ task$`, w.runningShowsStarted)
-	ctx.Step(`^the\ finished\ task\ is\ shown\ under\ Recent$`, w.finishedUnderRecent)
-	ctx.Step(`^the\ Status\ page\ is\ open\ showing\ a\ running\ task\ with\ elapsed\ time\ "2m\ 00s"$`, w.statusElapsed2m)
-	ctx.Step(`^5\ seconds\ pass\ with\ no\ change\ on\ the\ server$`, w.fiveSecondsPass)
-	ctx.Step(`^the\ task's\ elapsed\ time\ has\ advanced\ by\ about\ 5\ seconds$`, w.elapsedAdvanced)
-	ctx.Step(`^the\ Status\ page\ is\ open\ and\ receiving\ live\ updates$`, w.receivingUpdates)
-	ctx.Step(`^the\ browser\ tab\ becomes\ hidden$`, w.tabHidden)
-	ctx.Step(`^the\ page\ makes\ no\ further\ polling\ requests\ and\ holds\ no\ open\ stream$`, w.noPollingWhileHidden)
-	ctx.Step(`^the\ browser\ tab\ becomes\ visible\ again$`, w.tabVisible)
-	ctx.Step(`^the\ page\ fetches\ the\ current\ state\ and\ live\ updates\ resume$`, w.fetchesAndResumes)
-}

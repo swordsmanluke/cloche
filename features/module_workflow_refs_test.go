@@ -235,65 +235,9 @@ func initModuleWorkflowRefsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^an mref module "([^"]*)" exporting "([^"]*)"$`, func(name, exports string) error {
 		return w.module(name, exports, "", "")
 	})
-	ctx.Step(`^an mref module "([^"]*)" exporting "([^"]*)" with a private workflow "([^"]*)"$`, func(name, exports, private string) error {
-		return w.module(name, exports, private, "")
-	})
-	ctx.Step(`^an mref module "([^"]*)" exporting "([^"]*)" whose contract requires kv "([^"]*)"$`, func(name, exports, key string) error {
-		return w.module(name, exports, "", "contract { kv: "+key+" }")
-	})
-	ctx.Step(`^the mref module "([^"]*)" export "([^"]*)" calls "([^"]*)" and "([^"]*)"$`, func(mod, export, first, second string) error {
-		// Rewrites the export; the private workflow lives in a second file.
-		root := ".cloche/modules/" + mod + "/"
-		if err := w.write(root+mod+".cloche", mrefCallingWorkflow("host", export, "", []string{"one", "two"}, []string{first, second})); err != nil {
-			return err
-		}
-		return w.write(root+"private.cloche", mrefScriptWorkflow("helper", "", "true"))
-	})
 	ctx.Step(`^an mref (host|container) workflow "([^"]*)" with binds "([^"]*)" and a step "([^"]*)" calling "([^"]*)"$`, func(kind, name, binds, step, call string) error {
 		w.kind, w.workflow, w.binds, w.step, w.call = kind, name, binds, step, call
 		return w.writeCaller()
-	})
-	ctx.Step(`^the mref user runs "cloche validate"$`, w.validate)
-	ctx.Step(`^the mref validation succeeds$`, w.succeeds)
-	ctx.Step(`^the mref validation fails with: (.+)$`, func(msg string) error { return w.failsWith(strings.TrimSpace(msg)) })
-	ctx.Step(`^the mref validation fails with an error mentioning "([^"]*)" and "([^"]*)"$`, func(a, b string) error { return w.failsWith(a, b) })
-	ctx.Step(`^the mref step "([^"]*)" is changed to call "([^"]*)"$`, func(step, call string) error {
-		w.step, w.call = step, call
-		return w.writeCaller()
-	})
-	ctx.Step(`^the mref binds of workflow "([^"]*)" are changed to "([^"]*)"$`, func(name, binds string) error {
-		w.workflow, w.binds = name, binds
-		return w.writeCaller()
-	})
-	ctx.Step(`^the mref validation warns about "([^"]*)"$`, func(subject string) error {
-		for _, line := range w.findings(subject) {
-			if strings.HasPrefix(line, "WARNING: ") {
-				return nil
-			}
-		}
-		return fmt.Errorf("no warning about %q:\n%s", subject, w.output())
-	})
-	ctx.Step(`^the mref validation reports a finding about "([^"]*)"$`, func(subject string) error {
-		if w.finding = w.findings(subject); len(w.finding) == 0 {
-			return fmt.Errorf("nothing about %q:\n%s", subject, w.output())
-		}
-		return nil
-	})
-	ctx.Step(`^the mref validation reports the same finding about "([^"]*)"$`, func(subject string) error {
-		if got := w.findings(subject); !slices.Equal(got, w.finding) {
-			return fmt.Errorf("findings differ: got %q, want %q", got, w.finding)
-		}
-		return nil
-	})
-	ctx.Step(`^the mref module "([^"]*)" is removed$`, func(name string) error {
-		w.loaded = slices.DeleteFunc(w.loaded, func(n string) bool { return n == name })
-		if err := w.writeProject(); err != nil {
-			return err
-		}
-		return os.RemoveAll(filepath.Join(w.dir, ".cloche", "modules", name))
-	})
-	ctx.Step(`^an mref project workflow overrides the built-in "([^"]*)"$`, func(name string) error {
-		return w.write(".cloche/override.cloche", mrefScriptWorkflow(name, "", "true"))
 	})
 	// ── L2 ──
 	ctx.Step(`^an mref module "([^"]*)" exporting container workflow "([^"]*)"$`, w.containerModule)
@@ -301,6 +245,5 @@ func initModuleWorkflowRefsScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mref run succeeds$`, w.runSucceeds)
 	ctx.Step(`^the mref calling run's logs include the inner steps of "([^"]*)"$`, w.logsInnerSteps)
 	ctx.Step(`^the mref child run id names "([^"]*)" and contains no "([^"]*)"$`, w.childRunID)
-	ctx.Step(`^the mref "([^"]*)" that ran belongs to module "([^"]*)"$`, w.ranModule)
 	ctx.Step(`^the mref inner step ran in a container$`, w.ranInContainer)
 }

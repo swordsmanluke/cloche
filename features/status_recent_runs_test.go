@@ -11,38 +11,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initStatusRecentRunsScenarios) }
-
-// Step definitions for status_recent_runs.feature.
-//
-// The real web handler runs over an in-memory sqlite store seeded here (runs,
-// tasks, attempts, step captures). The real Status template and
-// static/status-recent.js are booted in jsdom by
-// internal/adapters/web/status-recent-scenario-driver.js, which fetches
-// /api/recent-runs from that server, so display, header counts, divider,
-// last-visit, toggle, paging, empty and error states are exercised end to end.
-// Layout at 375px is checked on the stylesheet here and measured in a browser
-// by internal/adapters/web/web-status-recent-layout.test.js.
-// The driver needs node (with fetch) and `npm install` in internal/adapters/web;
-// without them the steps fail with an error that says what to install.
-func initStatusRecentRunsScenarios(ctx *godog.ScenarioContext) {
-	w := &statusRecentWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = statusRecentWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		return c, nil
-	})
-
-}
 
 type srRun struct {
 	RunID      string `json:"-"` // the stored run's ID when set; default is ID + "-run"

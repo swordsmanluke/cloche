@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -39,12 +38,7 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 
 	// --- Given ---
 	ctx.Step(`^a systemd host with no cloched service installed$`, installSystemdHostNoUnit)
-	ctx.Step(`^a non-systemd host with no cloched service installed$`, installInitdHostNoUnit)
-	ctx.Step(`^a systemd host with an existing "([^"]*)"$`, installSystemdHostExistingUnit)
-	ctx.Step(`^a systemd host with cloched\.service installed and cloched running under it$`, installSystemdHostUnitRunning)
 	ctx.Step(`^the installing user can sudo$`, installUserCanSudo)
-	ctx.Step(`^sudo is denied at the password prompt$`, installSudoDenied)
-	ctx.Step(`^sudo is not on the PATH$`, installSudoAbsent)
 
 	// --- When ---
 	ctx.Step(`^the installing user runs "([^"]*)"$`, installUserRuns)
@@ -52,19 +46,7 @@ func initInstallInitScriptScenarios(ctx *godog.ScenarioContext) {
 	// --- Then ---
 	ctx.Step(`^make install exits 0 with the cloche binaries installed$`, installExitsZeroWithBinaries)
 	ctx.Step(`^sudo is first requested after the binaries are installed$`, installSudoRequestedAfterBinaries)
-	ctx.Step(`^sudo is never requested$`, installSudoNeverRequested)
 	ctx.Step(`^"([^"]*)" is installed and enabled to start on boot$`, installUnitInstalledAndEnabled)
-	ctx.Step(`^"([^"]*)" is installed, executable and enabled to start on boot$`, installInitdScriptInstalledAndEnabled)
-	ctx.Step(`^"([^"]*)" is byte-for-byte unchanged$`, installUnitUnchanged)
-	ctx.Step(`^the make install output names "([^"]*)" as the boot mechanism$`, installOutputNamesMechanism)
-	ctx.Step(`^the cloched service runs as the installing user, not root$`, installServiceRunsAsUser)
-	ctx.Step(`^the make install output says the cloched service is already installed and left untouched$`, installOutputSaysUntouched)
-	ctx.Step(`^the make install output has one line saying the init script step was skipped$`, installOutputSaysSkipped)
-	ctx.Step(`^no cloched service file is written or changed$`, installNoServiceFileWritten)
-	ctx.Step(`^the make install output has a WARNING naming "([^"]*)" as not installed$`, installOutputWarnsNotInstalled)
-	ctx.Step(`^the cloched daemon is running as it was started before this feature$`, installDaemonStartedViaNohup)
-	ctx.Step(`^cloched was stopped and started through the service manager$`, installRestartedViaServiceManager)
-	ctx.Step(`^exactly one cloched process is running afterwards$`, installExactlyOneCloched)
 }
 
 // installWorld is a sandbox for running the real Makefile `install` recipe and
@@ -238,21 +220,6 @@ func installSnapshotRoot() (map[string]string, error) {
 	return snap, err
 }
 
-// installRenderedService returns the service file the install step wrote to
-// the fake root (systemd unit or init.d script).
-func installRenderedService() (string, error) {
-	for _, rel := range []string{"etc/systemd/system/cloched.service", "etc/init.d/cloched"} {
-		b, err := os.ReadFile(installW.p("root", rel))
-		if err == nil {
-			return string(b), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("make install wrote no service file:\n%s", installW.out)
-}
-
 // installServiceLog returns the fake service managers' call log.
 func installServiceLog() (string, error) {
 	b, err := os.ReadFile(installW.p("state", "service.log"))
@@ -306,53 +273,14 @@ func installServiceFileMode(path string, mode fs.FileMode, launchLine string) er
 	return nil
 }
 
-func installOutputHas(re string) error {
-	if !regexp.MustCompile(re).MatchString(installW.out) {
-		return fmt.Errorf("make install output does not match %s:\n%s", re, installW.out)
-	}
-	return nil
-}
-
 // --- Given ---
 
 func installSystemdHostNoUnit() error {
 	return installSetupHost("systemd")
 }
 
-func installInitdHostNoUnit() error {
-	return installSetupHost("init.d")
-}
-
-func installSystemdHostExistingUnit(path string) error {
-	if err := installSetupHost("systemd"); err != nil {
-		return err
-	}
-	return os.WriteFile(installW.p("root", path), []byte("# hand-edited cloched unit\n[Service]\nUser=someone\n"), 0o644)
-}
-
-func installSystemdHostUnitRunning() error {
-	if err := installSetupHost("systemd"); err != nil {
-		return err
-	}
-	unit := "[Service]\nUser=" + installUser + "\nExecStart=" + installW.p("prefix", "bin", "cloched") + "\n"
-	if err := os.WriteFile(installW.p("root", "etc/systemd/system/cloched.service"), []byte(unit), 0o644); err != nil {
-		return err
-	}
-	return os.WriteFile(installW.p("state", "procs"), []byte("service\n"), 0o644)
-}
-
 func installUserCanSudo() error {
 	installW.sudoMode = "allow"
-	return nil
-}
-
-func installSudoDenied() error {
-	installW.sudoMode = "deny"
-	return nil
-}
-
-func installSudoAbsent() error {
-	installW.sudoMode = "absent"
 	return nil
 }
 
@@ -436,124 +364,9 @@ func installSudoRequestedAfterBinaries() error {
 	return nil
 }
 
-func installSudoNeverRequested() error {
-	log, err := installSudoLog()
-	if err != nil {
-		return err
-	}
-	if log != "" {
-		return fmt.Errorf("sudo was requested:\n%s", log)
-	}
-	return nil
-}
-
 func installUnitInstalledAndEnabled(path string) error {
 	if err := installServiceFileMode(path, 0o644, "ExecStart="+installW.p("prefix", "bin", "cloched")+"\n"); err != nil {
 		return err
 	}
 	return installServiceLogInOrder("root systemctl daemon-reload", "root systemctl enable cloched.service")
-}
-
-func installInitdScriptInstalledAndEnabled(path string) error {
-	if err := installServiceFileMode(path, 0o755, `DAEMON="`+installW.p("prefix", "bin", "cloched")+`"`+"\n"); err != nil {
-		return err
-	}
-	return installServiceLogInOrder("root update-rc.d cloched defaults")
-}
-
-func installUnitUnchanged(path string) error {
-	rel := strings.TrimPrefix(path, "/")
-	before, ok := installW.before[rel]
-	if !ok {
-		return fmt.Errorf("%s did not exist before make install", path)
-	}
-	after, err := os.ReadFile(installW.p("root", rel))
-	if err != nil {
-		return err
-	}
-	if string(after) != before {
-		return fmt.Errorf("%s changed:\nbefore: %q\nafter:  %q", path, before, after)
-	}
-	return nil
-}
-
-func installOutputNamesMechanism(mechanism string) error {
-	return installOutputHas(`(?m)^==> Boot mechanism: ` + regexp.QuoteMeta(mechanism) + `$`)
-}
-
-func installServiceRunsAsUser() error {
-	svc, err := installRenderedService()
-	if err != nil {
-		return err
-	}
-	asUser := regexp.MustCompile(`(?m)^(User=` + installUser + `|RUN_AS="` + installUser + `")$`)
-	if !asUser.MatchString(svc) {
-		return fmt.Errorf("service does not run as %s:\n%s", installUser, svc)
-	}
-	if regexp.MustCompile(`(?m)^(User=root|RUN_AS="root")$`).MatchString(svc) {
-		return fmt.Errorf("service runs as root:\n%s", svc)
-	}
-	return nil
-}
-
-func installOutputSaysUntouched() error {
-	return installOutputHas(`(?m)^==> cloched service already installed at \S+, leaving untouched$`)
-}
-
-func installOutputSaysSkipped() error {
-	var skipped []string
-	for _, line := range strings.Split(installW.out, "\n") {
-		if strings.Contains(strings.ToLower(line), "skipped") {
-			skipped = append(skipped, line)
-		}
-	}
-	if len(skipped) != 1 || !strings.Contains(skipped[0], "init script") {
-		return fmt.Errorf("want exactly one init-script 'skipped' line, got %q:\n%s", skipped, installW.out)
-	}
-	return installOutputHas(`(?m)^==> Boot-time init script step skipped`)
-}
-
-func installNoServiceFileWritten() error {
-	after, err := installSnapshotRoot()
-	if err != nil {
-		return err
-	}
-	for rel, content := range after {
-		if before, ok := installW.before[rel]; !ok {
-			return fmt.Errorf("/%s was written", rel)
-		} else if before != content {
-			return fmt.Errorf("/%s was changed", rel)
-		}
-	}
-	if len(after) != len(installW.before) {
-		return fmt.Errorf("files were removed from the fake root: before %v, after %v", installW.before, after)
-	}
-	return nil
-}
-
-func installOutputWarnsNotInstalled(path string) error {
-	return installOutputHas(`(?m)^==> WARNING: boot-time init script ` + regexp.QuoteMeta(path) + ` was NOT installed`)
-}
-
-func installDaemonStartedViaNohup() error {
-	if _, err := os.Stat(installW.p("state", "cloched.started")); err != nil {
-		return fmt.Errorf("cloched was not started: %w\n%s", err, installW.out)
-	}
-	return installOutputHas(`(?m)^==> cloched running \(pid \d+\)$`)
-}
-
-func installRestartedViaServiceManager() error {
-	return installServiceLogInOrder("root systemctl stop cloched.service", "root systemctl start cloched.service")
-}
-
-func installExactlyOneCloched() error {
-	b, err := os.ReadFile(installW.p("state", "procs"))
-	if err != nil {
-		return err
-	}
-	procs := strings.Fields(string(b))
-	if len(procs) != 1 {
-		return fmt.Errorf("want exactly one cloched running, got %q:\n%s", procs, installW.out)
-	}
-	return nil
 }

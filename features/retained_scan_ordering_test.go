@@ -376,26 +376,6 @@ func initRetainedScanOrderingScenarios(ctx *godog.ScenarioContext) {
 	ctx.Before(func(c context.Context, sc *godog.Scenario) (context.Context, error) { w.reset(); return c, nil })
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) { w.reset(); return c, nil })
 
-	ctx.Step(`^the System page lists retained containers "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		// The timeout scenario needs a short scan timeout; it is harmless for
-		// the others, whose scans end at once or by their own gates.
-		return w.listsTwo(a, b, web.WithRetainedScanTimeout(500*time.Millisecond))
-	})
-	ctx.Step(`^a background scan that still lists "([^"]*)" and "([^"]*)" is running slowly$`, w.slowScanRunning)
-	ctx.Step(`^the user deletes the retained container "([^"]*)"$`, w.deleteContainer)
-	ctx.Step(`^the slow scan finishes after the delete's rescan$`, w.slowFinishes)
-	ctx.Step(`^the user loads the System page$`, func() error {
-		if w.server == nil && bgLoadStep != nil {
-			return bgLoadStep()
-		}
-		return w.load()
-	})
-	ctx.Step(`^the Retained containers section lists "([^"]*)" but not "([^"]*)"$`, w.listsNotThat)
-	ctx.Step(`^the user deletes the retained container "([^"]*)" and the browser disconnects before the rescan finishes$`, w.deleteAndDisconnect)
-	ctx.Step(`^the next retained container scan never finishes$`, w.hangingScan)
-	ctx.Step(`^the scan timeout passes$`, w.timeoutPasses)
-	ctx.Step(`^the Retained containers section shows a scan error$`, w.showsScanError)
-	ctx.Step(`^the Retained containers section still lists "([^"]*)" and "([^"]*)"$`, w.stillLists)
 	ctx.Step(`^the daemon is running with the web dashboard and a scan in progress$`, w.daemonRunning)
 	ctx.Step(`^the daemon shuts down$`, w.daemonShutsDown)
 	ctx.Step(`^the web handler has been closed and no scan is left running$`, w.handlerClosed)

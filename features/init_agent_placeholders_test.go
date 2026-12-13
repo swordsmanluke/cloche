@@ -19,28 +19,6 @@ func init() { registerScenarios(initAgentPlaceholdersScenarios) }
 // carries this sentence in its prompt.
 const fillDetect = `grep -q 'Fill in the TODO(cloche-init) placeholders' %s/claude.prompt`
 
-// stubFillDockerfile answers a fill request with a completed Dockerfile.
-const stubFillDockerfile = `printf '` + "```" + `.cloche/Dockerfile\n'
-sed '/TODO(cloche-init)/d' .cloche/Dockerfile
-printf '` + "```" + `\n'
-`
-
-// stubFillEverywhere answers a fill request with every allow-listed file that
-// still has a placeholder, placeholders replaced.
-const stubFillEverywhere = `for f in .cloche/develop.cloche .cloche/Dockerfile .cloche/prompts/implement.md; do
-  if grep -q 'TODO(cloche-init)' "$f" 2>/dev/null; then
-    printf '` + "```" + `%s\n' "$f"
-    sed 's/TODO(cloche-init)/filled/g' "$f"
-    printf '` + "```" + `\n'
-  fi
-done
-`
-
-// stubFillAndOverreach also answers with files init must never let it write.
-const stubFillAndOverreach = stubFillDockerfile + `printf '` + "```" + `README.md\nOVERWRITTEN BY AGENT\n` + "```" + `\n'
-printf '` + "```" + `.cloche/prompts/claude_commands/review.md\nOVERWRITTEN BY AGENT\n` + "```" + `\n'
-`
-
 type placeholderWorld struct {
 	*importWorld
 }

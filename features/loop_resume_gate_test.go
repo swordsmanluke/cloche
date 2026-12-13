@@ -329,14 +329,8 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// Given
-	ctx.Step(`^the orchestration loop is stopped$`, s.theOrchestrationLoopIsStopped)
-	ctx.Step(`^the orchestration loop is running$`, s.theOrchestrationLoopIsRunning)
-	ctx.Step(`^the cloche daemon is running$`, s.theClocheGateDaemonIsRunning)
-	ctx.Step(`^there are (\d+) resumable runs$`, s.thereAreNResumableRuns)
-	ctx.Step(`^a run was in-flight when the daemon last shut down$`, s.aRunWasInFlightAtShutdown)
 
 	// When
-	ctx.Step(`^the operator runs "([^"]*)"$`, s.theOperatorRuns)
 	// reverted_behaviour_restored.feature words its restart the same way; its
 	// Given steps set revertedRestart to take the step over.
 	ctx.Step(`^the daemon is restarted$`, func() error {
@@ -347,10 +341,4 @@ func initLoopResumeGateScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// Then
-	ctx.Step(`^the loop command succeeds$`, s.theLoopCommandSucceeds)
-	ctx.Step(`^the loop command output contains "([^"]*)"$`, s.theLoopCommandOutputContains)
-	ctx.Step(`^the orchestration loop is now stopped$`, s.theOrchestrationLoopIsNowStopped)
-	ctx.Step(`^the in-flight run is not automatically resumed$`, s.theInFlightRunIsNotAutomaticallyResumed)
-	ctx.Step(`^the in-flight run is automatically resumed$`, s.theInFlightRunIsAutomaticallyResumed)
-	ctx.Step(`^no runs are automatically resumed$`, s.noRunsAreAutomaticallyResumed)
 }

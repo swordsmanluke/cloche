@@ -230,72 +230,6 @@ func initModuleBlocksScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// ── L1 ──
-	ctx.Step(`^an mblk installed module "([^"]*)" exporting "([^"]*)"$`, func(name, exports string) error {
-		return w.installDumping(name, exports, "")
-	})
-	ctx.Step(`^the mblk project\.cloche contains "(.*)"$`, w.appendProject)
-	ctx.Step(`^an mblk (host|container) workflow "([^"]*)" calling "([^"]*)"$`, w.caller)
-	ctx.Step(`^the mblk user runs "([^"]*)"$`, w.command)
-	ctx.Step(`^the mblk command fails saying module "([^"]*)" is not loaded and to add its block to project\.cloche$`, w.notLoaded)
-	ctx.Step(`^an mblk installed module "([^"]*)" with a missing host binary, an unset credential, no README and an export named "([^"]*)"$`, func(name, export string) error {
-		if err := w.install(name, export, "", ""); err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(w.dir, ".cloche", "modules", name, "README.md")); err != nil {
-			return err
-		}
-		return w.manifest(name, export, fmt.Sprintf("requires = [%q]\ncredentials = [%q]\n", mblkMissingBinary, mblkCredential))
-	})
-	ctx.Step(`^the mblk output says nothing about module "([^"]*)"$`, func(name string) error {
-		for _, s := range []string{name, mblkMissingBinary, mblkCredential} {
-			if strings.Contains(w.output(), s) {
-				return fmt.Errorf("output mentions %q:\n%s", s, w.output())
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the mblk output reports the problems of module "([^"]*)"$`, func(name string) error {
-		// doctor checks only binaries and credentials, and stops at the first.
-		wants := []string{"Checking module " + name, mblkMissingBinary}
-		if !strings.Contains(w.stdout, "Checking") {
-			wants = []string{name, mblkMissingBinary, mblkCredential, "missing README", "built-in workflow"}
-		}
-		for _, want := range wants {
-			if !strings.Contains(w.output(), want) {
-				return fmt.Errorf("output lacks %q:\n%s", want, w.output())
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^an mblk installed module "([^"]*)" exporting "([^"]*)" listing the credential "([^"]*)"$`, func(name, export, credential string) error {
-		if err := w.install(name, export, "", ""); err != nil {
-			return err
-		}
-		return w.manifest(name, export, fmt.Sprintf("credentials = [%q]\n", credential))
-	})
-	ctx.Step(`^the mblk workflow "([^"]*)" binds "([^"]*)" setting "([^"]*)"$`, func(name, bind, variable string) error {
-		w.kind, w.workflow, w.step, w.call = "host", name, "ask", "ask"
-		w.binds = fmt.Sprintf("bind %s { env.%s = \"x\" }", bind, variable)
-		return w.writeCaller()
-	})
-	ctx.Step(`^the mblk output warns about "([^"]*)"$`, func(variable string) (err error) {
-		w.warning, err = w.credentialWarning(variable)
-		return err
-	})
-	ctx.Step(`^the mblk bind is replaced by a module block for "([^"]*)" setting "([^"]*)"$`, func(name, variable string) error {
-		w.binds, w.call = "", name+"::ask"
-		if err := w.writeCaller(); err != nil {
-			return err
-		}
-		return w.appendProject(fmt.Sprintf("module %s { env.%s = \"x\" }", name, variable))
-	})
-	ctx.Step(`^the mblk output warns about "([^"]*)" in the same way$`, func(variable string) error {
-		got, err := w.credentialWarning(variable)
-		if err == nil && got != w.warning {
-			err = fmt.Errorf("warning %q, want %q", got, w.warning)
-		}
-		return err
-	})
 	// ── L2 ──
 	ctx.Step(`^an mblk installed module "([^"]*)" exporting (host|container) workflow "([^"]*)"$`, func(name, kind, export string) error {
 		if err := w.installDumping(name, export, ""); err != nil || kind == "host" {
@@ -310,43 +244,5 @@ func initModuleBlocksScenarios(ctx *godog.ScenarioContext) {
   run:fail    -> abort
 }
 `, export))
-	})
-	ctx.Step(`^the mblk module step sees "([^"]*)" as "([^"]*)"$`, func(variable, want string) error {
-		got, ok, err := w.moduleStepEnv(variable)
-		if err == nil && (!ok || got != want) {
-			err = fmt.Errorf("%s = %q (set: %v), want %q", variable, got, ok, want)
-		}
-		return err
-	})
-	ctx.Step(`^the mblk project\.cloche binds "([^"]*)" setting "([^"]*)" to "([^"]*)"$`, func(bind, variable, value string) error {
-		if err := w.unsetenv(variable); err != nil {
-			return err
-		}
-		return w.appendProject(fmt.Sprintf("bind %s { env.%s = %q }", bind, variable, value))
-	})
-	ctx.Step(`^the mblk module step does not see "([^"]*)"$`, func(variable string) error {
-		got, ok, err := w.moduleStepEnv(variable)
-		if err == nil && ok {
-			err = fmt.Errorf("%s is set to %q", variable, got)
-		}
-		return err
-	})
-	ctx.Step(`^an mblk installed module "([^"]*)" exporting "([^"]*)" whose contract requires env "([^"]*)"$`, func(name, export, variable string) error {
-		if err := w.unsetenv(variable); err != nil {
-			return err
-		}
-		return w.installDumping(name, export, fmt.Sprintf("contract {\n    env: %s\n  }", variable))
-	})
-	ctx.Step(`^the mblk output reports a finding about "([^"]*)"$`, func(subject string) error {
-		if len(w.findings(subject)) == 0 {
-			return fmt.Errorf("no finding mentions %q:\n%s", subject, w.output())
-		}
-		return nil
-	})
-	ctx.Step(`^the mblk output says nothing about "([^"]*)"$`, func(subject string) error {
-		if w.failed || strings.Contains(w.output(), subject) {
-			return fmt.Errorf("validate failed or mentions %q:\n%s", subject, w.output())
-		}
-		return nil
 	})
 }

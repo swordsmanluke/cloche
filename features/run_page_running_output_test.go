@@ -10,13 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 )
-
-func init() { registerScenarios(initRunPageRunningOutputScenarios) }
 
 // Step definitions for run_page_running_output.feature. Each scenario seeds a
 // real store and the real log broadcaster the way the daemon fills them while
@@ -203,34 +200,4 @@ func (o *runningOutputWorld) outputShows(want string) error {
 		return fmt.Errorf("step Output does not show %q: %s", want, strings.Join(strings.Fields(t), " "))
 	}
 	return nil
-}
-
-func initRunPageRunningOutputScenarios(ctx *godog.ScenarioContext) {
-	o := &runningOutputWorld{}
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		if o.w != nil {
-			o.w.close()
-		}
-		activeRunPage = nil
-		*o = runningOutputWorld{}
-		return c, nil
-	})
-
-	ctx.Step(`^a running attempt whose container step "([^"]*)" has completed with output "([^"]*)"$`, o.containerStep)
-	ctx.Step(`^the user opens the run page of the running attempt$`, o.open)
-	ctx.Step(`^the user selects the "([^"]*)" step on the run page$`, o.selectStep)
-	ctx.Step(`^the step detail Output shows "([^"]*)"$`, o.outputShows)
-	ctx.Step(`^a running attempt whose host step "([^"]*)" has completed with output "([^"]*)"$`, o.hostStep)
-	ctx.Step(`^a running attempt whose called workflow "([^"]*)" has a completed step "([^"]*)" with output "([^"]*)"$`, o.calledWorkflow)
-	ctx.Step(`^a running attempt whose step "([^"]*)" is in progress and has printed "([^"]*)"$`, o.inProgress)
-	ctx.Step(`^the step detail Output is not blank$`, func() error {
-		t, err := o.outputText()
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(t) == "" {
-			return fmt.Errorf("step Output is blank")
-		}
-		return nil
-	})
 }

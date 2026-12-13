@@ -595,27 +595,6 @@ func (w *sagaflow) register(ctx *godog.ScenarioContext) {
  {"id":"Q2","prompt":"Ship when?","selected":[],"other":"after the freeze","text":"","author":"human"}]`)
 	})
 
-	ctx.Step(`^the sagaflow Saga stub is set so that (.+)$`, func(problem string) error {
-		switch problem {
-		case "posting fails":
-			return os.WriteFile(filepath.Join(w.stub, "fail-ask"), nil, 0o644)
-		case "checking for the answer fails":
-			return os.WriteFile(filepath.Join(w.stub, "fail-show"), nil, 0o644)
-		case "nobody answers before the timeout":
-			w.timeout = "3s"
-			return nil
-		}
-		return fmt.Errorf("unknown problem %q", problem)
-	})
-	ctx.Step(`^the sagaflow call fails$`, w.fails)
-	ctx.Step(`^every sagaflow question that was posted is still open in Saga$`, func() error {
-		want := 2
-		if _, err := os.Stat(filepath.Join(w.stub, "fail-ask")); err == nil {
-			want = 0
-		}
-		return w.allOpen(want)
-	})
-
 }
 
 // answerWhileWaiting answers every question once the run waits for it. A run
@@ -647,57 +626,6 @@ func (w *sagaflow) askedAndTimedOut() error {
 }
 
 func (w *sagaflow) registerL2(ctx *godog.ScenarioContext) {
-	ctx.Step(`^the sagaflow judge is (left at its default|switched off with SAGA_JUDGE|failing|timing out|hitting its token limit)$`, func(judge string) error {
-		if err := w.setup(); err != nil {
-			return err
-		}
-		w.judge = judge
-		if judge == "switched off with SAGA_JUDGE" {
-			return os.WriteFile(filepath.Join(w.dir, ".cloche", "project.cloche"),
-				[]byte("bind qa = saga {\n  env.SAGA_PROJECT = \"cloche\"\n  env.SAGA_JUDGE = \"off\"\n}\n"), 0o644)
-		}
-		return os.WriteFile(filepath.Join(w.stub, "judge-mode"), []byte(judge), 0o644)
-	})
-	ctx.Step(`^a sagaflow step calls "(ask|ask-async)" and any wait is answered by a person$`, func(call string) error {
-		if err := w.start(call, askPrep()); err != nil {
-			return err
-		}
-		return w.answerWhileWaiting(call)
-	})
-	ctx.Step(`^the sagaflow judge (was run|was not run)$`, func(ran string) error {
-		if _, err := w.finished(); err != nil {
-			return err
-		}
-		prompt, err := os.ReadFile(filepath.Join(w.stub, "judge-prompt"))
-		if ran == "was not run" {
-			if !os.IsNotExist(err) {
-				return fmt.Errorf("the judge ran (%v)", err)
-			}
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("the judge did not run: %w", err)
-		}
-		if !strings.Contains(string(prompt), "Never replace a human answer") {
-			return fmt.Errorf("judge prompt lacks the rules:\n%s", prompt)
-		}
-		// The task has no prompt of its own, so none may be made up from
-		// an earlier step's output.
-		if strings.Contains(string(prompt), "## User Request") {
-			return fmt.Errorf("judge prompt carries a user request:\n%s", prompt)
-		}
-		ids, err := os.ReadFile(filepath.Join(w.stub, "judge-ids"))
-		if err != nil {
-			return err
-		}
-		if got := strings.Join(strings.Fields(string(ids)), " "); got != "Q1 Q2" {
-			return fmt.Errorf("the judge read question_ids %q", got)
-		}
-		return nil
-	})
-	ctx.Step(`^the sagaflow call succeeds with "question_ids"$`, func() error {
-		return w.succeeds("question_ids")
-	})
 
 	// The first ask is answered and its run held open, so it can ask again.
 }

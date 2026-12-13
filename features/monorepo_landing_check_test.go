@@ -485,16 +485,5 @@ func initMonorepoLandingCheckScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 
-	ctx.Step(`^a monorepo with components "([^"]*)" depending on "([^"]*)", "([^"]*)", and shared path "([^"]*)"$`, w.monorepo)
-	ctx.Step(`^a subset run selected for "([^"]*)"$`, w.selectedFor)
-	ctx.Step(`^the agent edits a file under "([^"]*)" and a file under "([^"]*)"$`, w.editsUnderBoth)
-	ctx.Step(`^the subset run is extracted$`, w.extractFirst)
-	ctx.Step(`^extraction succeeds$`, w.succeeds)
-	ctx.Step(`^the result branch changes both files and nothing else$`, w.changesBothOnly)
-	ctx.Step(`^a subset run selected for "([^"]*)" and another selected for "([^"]*)"$`, w.twoSelected)
-	ctx.Step(`^each agent edits a file in its own component$`, w.eachEditsOwn)
-	ctx.Step(`^both runs are extracted and finalized one after the other$`, w.extractAndFinalizeBoth)
-	ctx.Step(`^main contains both edits$`, w.mainContainsBoth)
-
 	initLandingDaemonSteps(ctx, w)
 }

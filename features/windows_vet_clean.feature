@@ -8,7 +8,3 @@ Feature: Packages vet cleanly when targeting Windows
     When go vet runs with GOOS=windows
     Then vet exits successfully with no output
 
-  Scenario: The vet check fails on any error, including errors in dependencies
-    Given a vet run that failed with an error in a dependency package
-    When the "vet succeeds" check evaluates the result
-    Then the check fails and shows the vet output

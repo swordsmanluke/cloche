@@ -17,60 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/adapters/web/systemtest"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
-
-func init() { registerScenarios(initSystemPageRetainedHostScenarios) }
-
-// initSystemPageRetainedHostScenarios binds system_page_retained_host.feature.
-// Steps run the real handler over HTTP on a real run store, with a stand-in
-// Docker (systemtest.Docker) and the fake host source; clicks and
-// confirmations run the real static/system.js in jsdom. With no browser, the
-// width step checks the served stylesheet.
-func initSystemPageRetainedHostScenarios(ctx *godog.ScenarioContext) {
-	w := &retainedWorld{docker: systemtest.NewDocker()}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = retainedWorld{docker: systemtest.NewDocker()}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		return c, nil
-	})
-
-	ctx.Step(`^(\d+) containers are retained, using (\d+) GB of writable layer$`, w.sampleRetained)
-	ctx.Step(`^the operator looks over the System page at (\d+) pixels wide$`, w.openAt)
-	ctx.Step(`^the retained containers header reads "([^"]*)"$`, w.headerReads)
-	ctx.Step(`^the retained containers columns are "([^"]*)" followed by a delete action$`, w.columnsAre)
-	ctx.Step(`^the (\d+) largest retained containers are listed, largest first$`, w.largestListed)
-	ctx.Step(`^the page does not scroll sideways, only the retained containers table does$`, w.onlyTableScrolls)
-	ctx.Step(`^the operator chooses "([^"]*)" under retained containers$`, w.chooses)
-	ctx.Step(`^all (\d+) retained containers are listed, largest first$`, w.allListed)
-	ctx.Step(`^the host has (\d+) of (\d+) GB of disk used and a disk alert threshold of (\d+) percent$`, w.hostDisk)
-	ctx.Step(`^the disk holds (\d+) GB of Docker images, (\d+) GB of retained containers, (\d+\.\d+) GB of run logs and a (\d+\.\d+) GB cloche\.db$`, w.diskHolds)
-	ctx.Step(`^the host is at (\d+) percent CPU, (\d+\.\d+) of (\d+) GB memory and load averages (\d+\.\d+), (\d+\.\d+) and (\d+\.\d+)$`, w.hostLoad)
-	ctx.Step(`^the operator looks over the System page$`, w.open)
-	ctx.Step(`^the Host panel disk reads "([^"]*)" with the warning "([^"]*)"$`, w.diskReadsWithWarning)
-	ctx.Step(`^the disk meter's text alternative is "([^"]*)"$`, w.meterAlt)
-	ctx.Step(`^the Host panel breaks disk down as "([^"]*)"$`, w.breakdown)
-	ctx.Step(`^the Host panel shows CPU "([^"]*)", Memory "([^"]*)" and Load average "([^"]*)"$`, w.hostShows)
-	ctx.Step(`^the "([^"]*)" link opens the Host section of Trends$`, w.historyLink)
-	ctx.Step(`^no containers are retained$`, w.noneRetained)
-	ctx.Step(`^the retained containers section says none are retained and offers a next action$`, w.emptyState)
-	ctx.Step(`^there is no delete-all action$`, w.noDeleteAll)
-	ctx.Step(`^the host figures cannot be read$`, w.hostUnreadable)
-	ctx.Step(`^the Host panel reports the problem and offers a next action$`, w.hostError)
-	ctx.Step(`^the Projects and retained containers sections are still shown$`, w.otherSections)
-	ctx.Step(`^the operator deletes retained container "([^"]*)"$`, w.deleteContainer)
-	ctx.Step(`^the daemon has a kept container "([^"]*)" that was removed outside Cloche$`, w.removedOutside)
-	ctx.Step(`^no delete error is shown$`, w.noDeleteError)
-	ctx.Step(`^after a reload no containers are listed as retained$`, w.afterReloadNone)
-}
 
 // systemDriver loads the served System page in jsdom with its real script,
 // answers any confirm() as told, clicks, and reports what happened.

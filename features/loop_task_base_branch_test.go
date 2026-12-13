@@ -288,48 +288,6 @@ func initLoopTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
 	// ─── L2 ───
 }
 
-// loopBaseVerticalScript does what the vertical scripts do with the base keys:
-// each phase cuts its branch where the keys say, and land fast-forwards the
-// base to the top of the stack.
-const loopBaseVerticalScript = `set -eu
-base() { cloche get vertical_base_branch 2>/dev/null || echo main; }
-cut() { # branch parent
-  tmp=$(mktemp -d)
-  git worktree add -q -B "$1" "$tmp/wt" "$2"
-  echo "$1" > "$tmp/wt/$(basename "$1").txt"
-  git -C "$tmp/wt" add .
-  git -C "$tmp/wt" commit -qm "$1"
-  git worktree remove --force "$tmp/wt"
-  rmdir "$tmp"
-}
-case "$1" in
-  plan)
-    b=$(base)
-    cut vertical/test-plan "$b"
-    cloche set current_base_branch "$b" ;;
-  layer)
-    cloche set current_base_branch vertical/test-plan
-    cut vertical/layer "$(cloche get current_base_branch)"
-    cloche set current_base_branch "" ;;
-  docs)
-    cloche set current_base_branch vertical/layer
-    cut vertical/docs "$(cloche get current_base_branch)" ;;
-  land)
-    b=$(base)
-    git merge-base --is-ancestor "$b" vertical/docs
-    git update-ref "refs/heads/$b" vertical/docs
-    cloche set vertical_base_branch "" ;;
-esac
-`
-
-// loopBaseReadScript records what step $1 reads from the two keys, then sets
-// key $2 to $3 if given.
-const loopBaseReadScript = `for k in vertical_base_branch current_base_branch; do
-  echo "$1 $k=$(cloche get $k 2>&1)" >> .cloche/reads
-done
-if [ $# -gt 1 ]; then cloche set "$2" "$3"; fi
-`
-
 // hostChain is a host workflow that runs the commands in order, as steps s1...
 func hostChain(name string, commands ...string) string {
 	src := "workflow " + name + " {\n  host {}\n"

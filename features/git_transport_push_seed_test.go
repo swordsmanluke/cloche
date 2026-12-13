@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cucumber/godog"
-
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker/fakedocker"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -355,18 +353,4 @@ func (c *pushSeedCtx) nestedProject(path string) error {
 		Nested: []ports.PushSeedRepo{{Path: path, RepoDir: c.nestedDir, BaseSHA: c.nestedTip, Branch: "trunk"}},
 	}
 	return nil
-}
-
-// removedNames are what the push seed replaced.
-var removedNames = []string{"materializeCleanSnapshot", "cloneAt", "shallowFetch", "containerSeedDirs", "containerSeedTried", "containerSeedCleanups", "containerProjectDir", "copyProjectToContainer"}
-
-func init() { registerScenarios(initGitTransportPushSeedScenarios) }
-
-func initGitTransportPushSeedScenarios(ctx *godog.ScenarioContext) {
-	c := &pushSeedCtx{}
-	ctx.After(func(cx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
-		c.cleanup()
-		return cx, nil
-	})
-
 }

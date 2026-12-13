@@ -6,12 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 )
-
-func init() { registerScenarios(initRunPageLiveOutputTriesScenarios) }
 
 // Step definitions for run_page_live_output_tries.feature. They reuse the
 // running-output world: a real store and broadcaster seeded the way the
@@ -85,49 +82,4 @@ func before(text, a, b string) error {
 		return fmt.Errorf("want %q before %q in: %s", a, b, strings.Join(strings.Fields(text), " "))
 	}
 	return nil
-}
-
-func initRunPageLiveOutputTriesScenarios(ctx *godog.ScenarioContext) {
-	t := &liveTriesWorld{}
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		if t.w != nil {
-			t.w.close()
-		}
-		activeRunPage = nil
-		*t = liveTriesWorld{}
-		return c, nil
-	})
-
-	ctx.Step(`^a running attempt whose step "([^"]*)" printed "([^"]*)" under the host run and "([^"]*)" under the run itself$`, t.hostAndCalled)
-	ctx.Step(`^the user opens the live run page 20 times and selects the "([^"]*)" step each time$`, func(string) error {
-		for i := 0; i < 20; i++ {
-			if err := t.open(); err != nil {
-				return err
-			}
-			if err := t.selectStep(t.selectID); err != nil {
-				return err
-			}
-			text, err := t.outputText()
-			if err != nil {
-				return err
-			}
-			t.texts = append(t.texts, text)
-		}
-		return nil
-	})
-	ctx.Step(`^every time the step detail Output shows "([^"]*)" before "([^"]*)"$`, func(a, b string) error {
-		if len(t.texts) == 0 {
-			return fmt.Errorf("no page was opened")
-		}
-		for i, text := range t.texts {
-			if err := before(text, a, b); err != nil {
-				return fmt.Errorf("open %d: %w", i+1, err)
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^a running attempt whose step "([^"]*)" failed on try 1 printing "([^"]*)" and is running try 2 printing "([^"]*)"$`, t.retried)
-	ctx.Step(`^the user opens the live run page and selects try (\d+) of the "([^"]*)" step$`, t.selectTry)
-	ctx.Step(`^the live step detail Output shows "([^"]*)"$`, t.outputShows)
-	ctx.Step(`^the live step detail Output does not show "([^"]*)"$`, t.notShow)
 }

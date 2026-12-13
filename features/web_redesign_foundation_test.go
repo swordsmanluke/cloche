@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -23,33 +22,6 @@ import (
 // focus steps check the served stylesheet and markup; the rendered results are
 // measured by internal/adapters/web/web-redesign-layout.test.js. L2 steps are
 // still pending.
-
-func init() { registerScenarios(initWebRedesignFoundationScenarios) }
-
-func initWebRedesignFoundationScenarios(ctx *godog.ScenarioContext) {
-	w := &webRedesignWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = webRedesignWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		return c, nil
-	})
-
-	ctx.Step(`^the web dashboard is serving a project in directory "([^"]*)"$`, w.serveProject)
-	ctx.Step(`^the user opens the dashboard address "([^"]*)"$`, w.open)
-	ctx.Step(`^the project console for "([^"]*)" is shown$`, w.projectConsoleShown)
-	ctx.Step(`^the console sits under the shared header on its project page$`, w.consoleUnderHeader)
-	ctx.Step(`^the console is drawn in the redesign colours$`, w.consoleUsesRedesignColours)
-	ctx.Step(`^the console controls keep the sizes they had before the redesign$`, w.consoleControlsKeepSizes)
-	ctx.Step(`^loading "([^"]*)", "([^"]*)", "([^"]*)" and "([^"]*)" requests nothing from any other host$`, w.noRequestsToOtherHosts)
-	ctx.Step(`^the IBM Plex Sans and IBM Plex Mono fonts are served by the dashboard itself$`, w.fontsServedByDashboard)
-	ctx.Step(`^the web dashboard has activity in the System pseudo-project$`, w.systemPseudoProjectHasActivity)
-	ctx.Step(`^the dashboard address "([^"]*)" still shows the new "([^"]*)" page$`, w.addressStillShowsNewPage)
-	ctx.Step(`^the dashboard address "([^"]*)" shows the System pseudo-project console$`, w.addressShowsSystemConsole)
-	ctx.Step(`^the dashboard address "([^"]*)" shows the project console for "([^"]*)"$`, w.addressShowsProjectConsole)
-}
 
 // webRedesignWorld is one scenario's dashboard and the page it last opened.
 type webRedesignWorld struct {
@@ -130,8 +102,8 @@ func (w *webRedesignWorld) open(path string) error {
 }
 
 var (
-	webRedesignHeaderRe  = regexp.MustCompile(`(?s)<header class="rd-header">(.*?)</header>`)
-	webRedesignLinkRe    = regexp.MustCompile(`<a href="([^"]*)"([^>]*)>([^<]*)</a>`)
+	webRedesignHeaderRe = regexp.MustCompile(`(?s)<header class="rd-header">(.*?)</header>`)
+
 	webRedesignCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	webRedesignRuleRe    = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
 )

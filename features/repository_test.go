@@ -129,33 +129,17 @@ func initRepositoryScenarios(ctx *godog.ScenarioContext) {
 	})
 
 	// Background (CLI feature — L2)
-	ctx.Step(`^the daemon is running against a test project directory$`, s.theDaemonIsRunning)
 
 	// DSL parsing
-	ctx.Step(`^a \.cloche file containing:$`, s.aClocheFileContaining)
-	ctx.Step(`^the DSL parser processes the file$`, s.theDSLParserProcessesTheFile)
-	ctx.Step(`^no parse error is returned$`, s.noParsedError)
-	ctx.Step(`^step "([^"]*)" in workflow "([^"]*)" has repository "([^"]*)"$`, s.stepHasRepository)
 
 	// Config.toml parsing
 
 	// CLI project display (L2)
-	ctx.Step(`^the project's config\.toml declares:$`, s.theProjectConfigTOMLDeclares)
-	ctx.Step(`^the project's config\.toml has no repository entries$`, s.theProjectConfigTOMLHasNoRepos)
 	ctx.Step(`^the user runs "([^"]*)"$`, s.theUserRunsCommand)
-	ctx.Step(`^the command succeeds$`, s.theCommandSucceeds)
-	ctx.Step(`^the output contains "([^"]*)"$`, s.theOutputContains)
-	ctx.Step(`^the output does not contain "([^"]*)"$`, s.theOutputNotContains)
-	ctx.Step(`^the output contains a deprecation warning about missing repository configuration$`, s.outputContainsDeprecationWarning)
-	ctx.Step(`^the output contains migration instructions for adding repository configuration$`, s.outputContainsMigrationInstructions)
 
 	// Backward compatibility (L2)
 
 	// Auto-seeding (L3)
-	ctx.Step(`^a project database that has been freshly migrated with no repository rows$`, s.freshMigration)
-	ctx.Step(`^the repositories store is first accessed for that project$`, s.firstAccess)
-	ctx.Step(`^exactly (\d+) repositor(?:y|ies) (?:is|are) seeded automatically$`, s.seededCount)
-	ctx.Step(`^the seeded repository has path equal to the project root directory$`, s.seededPath)
 }
 
 // ─── CLI daemon integration steps (L2) ───────────────────────────────────────

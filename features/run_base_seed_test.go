@@ -342,64 +342,14 @@ func initRunBaseSeedingSteps(ctx *godog.ScenarioContext, w *runBaseWorld) {
 	})
 	// api depends_on web, so web is in the container although --repos does not
 	// select it; web and the project root have the branch too.
-	ctx.Step(`^the branch "([^"]*)" in repository "([^"]*)" holds a file that its checkout does not have$`, func(branch, repo string) error {
-		if err := os.WriteFile(filepath.Join(w.project, ".gitignore"), []byte("api/\nweb/\n.cloche/\n"), 0o644); err != nil {
-			return err
-		}
-		if err := baseBranchGit(w.project, "add", ".gitignore"); err != nil {
-			return err
-		}
-		if err := baseBranchGit(w.project, "commit", "-q", "-m", "ignore nested repos"); err != nil {
-			return err
-		}
-		config := "[intent]\nscan_after_tasks = false\n\n" +
-			"[[repositories]]\nname = \"api\"\npath = \"api\"\ndepends_on = [\"web\"]\n\n" +
-			"[[repositories]]\nname = \"web\"\npath = \"web\"\n"
-		if err := os.WriteFile(filepath.Join(w.project, ".cloche", "config.toml"), []byte(config), 0o644); err != nil {
-			return err
-		}
-		for _, dir := range []string{w.project, filepath.Join(w.project, "web"), filepath.Join(w.project, repo)} {
-			if err := commitOnBranch(dir, branch, runBaseFile(branch)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	ctx.Step(`^the local branch "([^"]*)" differs from "([^"]*)"$`, func(local, remote string) error {
-		if err := commitOnBranch(w.project, "elsewhere", "remote.txt"); err != nil {
-			return err
-		}
-		if err := baseBranchGit(w.project, "update-ref", "refs/remotes/"+remote, "elsewhere"); err != nil {
-			return err
-		}
-		return commitOnBranch(w.project, local, runBaseFile(local))
-	})
-	ctx.Step(`^the run-base origin cannot be fetched from$`, func() error {
-		return baseBranchGit(w.project, "remote", "add", "origin", filepath.Join(w.dir, "no-such-origin"))
-	})
-	ctx.Step(`^"([^"]*)" exists only as the tracking ref "([^"]*)"$`, func(branch, remote string) error {
-		if err := commitOnBranch(w.project, branch, runBaseFile(branch)); err != nil {
-			return err
-		}
-		if err := baseBranchGit(w.project, "update-ref", "refs/remotes/"+remote, branch); err != nil {
-			return err
-		}
-		return baseBranchGit(w.project, "branch", "-q", "-D", branch)
-	})
 	ctx.Step(`^the user runs a container workflow with "([^"]*)" to completion$`, func(args string) error {
 		return w.runSucceeds("build", args)
 	})
 	ctx.Step(`^the container saw the file from "([^"]*)"$`, func(branch string) error {
 		return w.containerSaw("", branch, true)
 	})
-	ctx.Step(`^the container saw the file from "([^"]*)" in repository "([^"]*)"$`, func(branch, repo string) error {
-		return w.containerSaw(repo, branch, true)
-	})
 	ctx.Step(`^the parent of the run's result branch is the tip of "([^"]*)"$`, func(ref string) error {
 		return w.resultParentIs("", ref)
-	})
-	ctx.Step(`^the parent of the result branch in repository "([^"]*)" is the tip of "([^"]*)"$`, func(repo, ref string) error {
-		return w.resultParentIs(repo, ref)
 	})
 	ctx.Step(`^the host still has "([^"]*)" checked out with its files unchanged$`, func(branch string) error {
 		for args, want := range map[string]string{
@@ -420,21 +370,6 @@ func initRunBaseSeedingSteps(ctx *godog.ScenarioContext, w *runBaseWorld) {
 	})
 	// seededFrom checks the commit pushed into the container for dir ("" is the
 	// project root) against rev in that repository.
-	seededFrom := func(dir, rev string) error {
-		if len(w.fake.starts) != 1 {
-			return fmt.Errorf("%d containers started, want 1", len(w.fake.starts))
-		}
-		want, err := simgGit(filepath.Join(w.project, dir), "rev-parse", rev)
-		if err != nil {
-			return err
-		}
-		if got := w.fake.starts[0].SeedPush.CommitFor(dir); got != strings.TrimSpace(want) {
-			return fmt.Errorf("%q seeded from %s, want %s (%s)", dir, got, rev, strings.TrimSpace(want))
-		}
-		return nil
-	}
 	// A depends_on repository follows the run's base branch, like a selected
 	// one (CLOCHE-A328); an unselected project root keeps its HEAD.
-	ctx.Step(`^repository "([^"]*)", which "[^"]*" depends on, was seeded from the tip of "([^"]*)"$`, seededFrom)
-	ctx.Step(`^the project root was seeded from its current HEAD$`, func() error { return seededFrom("", "HEAD") })
 }

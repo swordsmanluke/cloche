@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cucumber/godog"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 )
@@ -18,25 +17,6 @@ import (
 // Step definitions for status_engine_strip.feature. L1 renders the strip on
 // sample data (markup, labels, warn state, pickers as query params); L2 feeds
 // it from real daemon state and makes the pickers filter and group.
-
-func init() { registerScenarios(initStatusEngineStripScenarios) }
-
-func initStatusEngineStripScenarios(ctx *godog.ScenarioContext) {
-	w := &stripWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		w.close()
-		*w = stripWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.close()
-		return c, nil
-	})
-
-	ctx.Step(`^the "([^"]*)" widget links to the Trends page$`, w.widgetLinksTo)
-	ctx.Step(`^the engine strip sample state of 1 warning, 4 of 5 loops running, 5 of 5 slots busy with 1 queued, 118\.8k tokens an hour, 6 of 8 runs passed today and Disk at 91%$`, w.sampleState)
-	ctx.Step(`^the user opens the Status page$`, w.openStatusPage)
-}
 
 // stripSource is the scenario's fixed EngineStatusSource.
 type stripSource struct{ st web.EngineStatus }

@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -30,8 +29,6 @@ import (
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
-
-func init() { registerScenarios(initTaskBaseBranchScenarios) }
 
 const baseBranchTaskID = "base-task"
 
@@ -388,61 +385,4 @@ func (w *baseBranchWorld) oldDatabase(title string) error {
 	}
 	_, err = db.Exec(`INSERT INTO tasks (id, title) VALUES (?, ?)`, baseBranchTaskID, title)
 	return err
-}
-
-func initTaskBaseBranchScenarios(ctx *godog.ScenarioContext) {
-	w := &baseBranchWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = baseBranchWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-		w.teardown()
-		return c, nil
-	})
-
-	ctx.Step(`^a base-branch task titled "([^"]*)" with no base branch set$`, func(title string) error {
-		if err := w.start(); err != nil {
-			return err
-		}
-		return w.store.SaveTask(context.Background(), &domain.Task{ID: baseBranchTaskID, Title: title})
-	})
-	ctx.Step(`^the user runs cloche status for the base-branch task$`, w.status)
-	ctx.Step(`^the task status prints the line "([^"]*)"$`, w.printsLine)
-	ctx.Step(`^the task status still shows the title "([^"]*)"$`, func(title string) error {
-		return w.printsLine("Title:   " + title)
-	})
-	ctx.Step(`^a base-branch project where "([^"]*)" exists only as "([^"]*)"$`, func(_, remote string) error {
-		if err := w.newProject(nil); err != nil {
-			return err
-		}
-		return baseBranchGit(w.project, "update-ref", "refs/remotes/"+remote, "HEAD")
-	})
-	ctx.Step(`^a base-branch project with repositories "([^"]*)" and "([^"]*)"$`, func(a, b string) error {
-		return w.newProject(nil, a, b)
-	})
-	ctx.Step(`^the branch "([^"]*)" exists in repository "([^"]*)" only$`, func(branch, repo string) error {
-		return baseBranchGit(filepath.Join(w.project, repo), "branch", branch)
-	})
-	ctx.Step(`^a tracker task labelled "([^"]*)"$`, func(label string) error {
-		w.labels = []string{label}
-		return nil
-	})
-	ctx.Step(`^a tracker task labelled "([^"]*)" selecting repositories "([^"]*)" and "([^"]*)"$`, func(label, a, b string) error {
-		w.labels, w.repos = []string{label}, []string{a, b}
-		return nil
-	})
-	ctx.Step(`^a tracker task labelled "([^"]*)" selecting repository "([^"]*)"$`, func(label, repo string) error {
-		w.labels, w.repos = []string{label}, []string{repo}
-		return nil
-	})
-	ctx.Step(`^the task loop dispatches the labelled task$`, w.dispatch)
-	ctx.Step(`^a run is started for the labelled task$`, w.runStarted)
-	ctx.Step(`^cloche status for the task prints the base line "([^"]*)"$`, w.statusPrints)
-	ctx.Step(`^the dispatch fails with an error naming "([^"]*)" and repository "([^"]*)"$`, func(branch, repo string) error {
-		return w.dispatchFailed(branch, fmt.Sprintf("repository %q", repo))
-	})
-	ctx.Step(`^no workflow step runs for the labelled task$`, w.noStepRan)
-	ctx.Step(`^a task database created before tasks had a base branch, holding a task titled "([^"]*)"$`, w.oldDatabase)
-	ctx.Step(`^the daemon starts on that task database$`, w.start)
 }

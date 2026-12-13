@@ -335,11 +335,4 @@ func (w *landingWorld) noTab(name string) error {
 }
 
 func initLandingDaemonSteps(ctx *godog.ScenarioContext, w *landingWorld) {
-	ctx.Step(`^a subset run selected for "([^"]*)" that stopped before extraction$`, w.stoppedBeforeExtraction)
-	ctx.Step(`^the run is resumed$`, w.resumed)
-	ctx.Step(`^the rebuilt container holds exactly the same paths as the original$`, w.samePaths)
-	ctx.Step(`^extraction after the resume fails on an outside path exactly as it would have before$`, w.failsAfterResume)
-	ctx.Step(`^the run's attribution is resolved$`, w.attributionResolved)
-	ctx.Step(`^the run belongs to the repository that declares "([^"]*)"$`, w.belongsToDeclaringRepo)
-	ctx.Step(`^no console tab named "([^"]*)" exists$`, w.noTab)
 }

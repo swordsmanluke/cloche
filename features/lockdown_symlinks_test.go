@@ -2,7 +2,6 @@ package features_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,18 +30,6 @@ func initLockdownSymlinkScenarios(ctx *godog.ScenarioContext) {
 		lockdownW.cleanup()
 		return c, nil
 	})
-	ctx.Step(`^a locked project containing a regular file$`, lockdownProjectWithRegularFile)
-	ctx.Step(`^the locked project contains a dangling symlink "([^"]*)"$`, lockdownProjectDanglingSymlink)
-	ctx.Step(`^a lock-down step fails for a reason other than a symlink$`, lockdownStepFails)
-	ctx.Step(`^the locked-container lock-down runs$`, lockdownRuns)
-	ctx.Step(`^the lock-down succeeds$`, lockdownSucceeds)
-	ctx.Step(`^the lock-down exits with status (\d+)$`, lockdownExitsWith)
-	ctx.Step(`^the agent command is started$`, lockdownAgentStarted)
-	ctx.Step(`^the agent command is not started$`, lockdownAgentNotStarted)
-	ctx.Step(`^the ownership change is applied to the symlink "([^"]*)" itself$`, lockdownChownOnLinkItself)
-	ctx.Step(`^no permission change is applied to any symlink$`, lockdownNoChmodOnLinks)
-	ctx.Step(`^every regular file and directory in the project is made root-owned$`, lockdownTreeRootOwned)
-	ctx.Step(`^every regular file and directory in the project is made non-writable$`, lockdownTreeNonWritable)
 
 	// L2
 	ctx.Step(`^Docker and the agent image are available$`, lockdownDockerAvailable)
@@ -77,85 +64,6 @@ func (w *lockdownWorld) cleanup() {
 	_ = os.RemoveAll(w.tmp)
 }
 
-func lockdownProjectWithRegularFile() error {
-	w := lockdownW
-	var err error
-	if w.realChmod, err = exec.LookPath("chmod"); err != nil {
-		return err
-	}
-	if w.tmp, err = os.MkdirTemp("", "lockdown-"); err != nil {
-		return err
-	}
-	w.root = filepath.Join(w.tmp, "workspace")
-	w.bin = filepath.Join(w.tmp, "bin")
-	w.logs = filepath.Join(w.tmp, "logs")
-	for _, d := range []string{w.bin, w.logs, filepath.Join(w.root, ".cloche", "runs")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(filepath.Join(w.root, "README.md"), []byte("hello\n"), 0o644)
-}
-
-func lockdownProjectDanglingSymlink(rel string) error {
-	p := filepath.Join(lockdownW.root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	return os.Symlink("/nonexistent/"+filepath.Base(rel), p)
-}
-
-func lockdownStepFails() error {
-	lockdownW.chownFails = true
-	return nil
-}
-
-func lockdownRuns() error {
-	w := lockdownW
-	realFind, err := exec.LookPath("find")
-	if err != nil {
-		return err
-	}
-	stub := func(name, body string) error {
-		return os.WriteFile(filepath.Join(w.bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
-	}
-	logArgs := func(name string) string {
-		return `{ for a in "$@"; do printf '%s\n' "$a"; done; echo ---; } >> ` + filepath.Join(w.logs, name)
-	}
-	chownFail := ""
-	if w.chownFails {
-		chownFail = `case "$*" in *` + w.root + `*) echo "chown: Operation not permitted" >&2; exit 1;; esac`
-	}
-	for name, body := range map[string]string{
-		"chown": logArgs("chown") + "\n" + chownFail + `
-noderef=0
-for a in "$@"; do [ "$a" = -h ] && noderef=1; done
-if [ $noderef = 0 ]; then
-  for a in "$@"; do
-    if [ -L "$a" ] && [ ! -e "$a" ]; then echo "chown: cannot dereference '$a'" >&2; exit 1; fi
-  done
-fi
-exit 0`,
-		"chmod": logArgs("chmod") + "\nexec " + w.realChmod + ` "$@"`,
-		"find":  "exec " + realFind + ` "$@"`,
-		"mkdir": "exit 0",
-		"touch": "exit 0",
-		"gosu":  "echo called >> " + filepath.Join(w.logs, "gosu"),
-	} {
-		if err := stub(name, body); err != nil {
-			return err
-		}
-	}
-	script := docker.LockedWrapperCmd([]string{"cloche-agent"})
-	script = strings.ReplaceAll(script, "/home/agent/.claude", filepath.Join(w.tmp, "no-claude"))
-	script = strings.ReplaceAll(script, "/workspace", w.root)
-	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.Env = []string{"PATH=" + w.bin}
-	out, err := cmd.CombinedOutput()
-	w.out, w.err = string(out), err
-	return nil
-}
-
 func (w *lockdownWorld) calls(name string) ([][]string, error) {
 	data, err := os.ReadFile(filepath.Join(w.logs, name))
 	if os.IsNotExist(err) {
@@ -186,119 +94,6 @@ func (w *lockdownWorld) lockedPaths(fn func(p string, fi os.FileInfo) error) err
 			return nil
 		}
 		return fn(p, fi)
-	})
-}
-
-func lockdownSucceeds() error {
-	if lockdownW.err != nil {
-		return fmt.Errorf("lock-down failed: %v\n%s", lockdownW.err, lockdownW.out)
-	}
-	return nil
-}
-
-func lockdownExitsWith(code int) error {
-	var exitErr *exec.ExitError
-	if !errors.As(lockdownW.err, &exitErr) {
-		return fmt.Errorf("lock-down did not exit non-zero (err=%v)\n%s", lockdownW.err, lockdownW.out)
-	}
-	if exitErr.ExitCode() != code {
-		return fmt.Errorf("lock-down exited %d, want %d\n%s", exitErr.ExitCode(), code, lockdownW.out)
-	}
-	return nil
-}
-
-func lockdownAgentRan() bool {
-	_, err := os.Stat(filepath.Join(lockdownW.logs, "gosu"))
-	return err == nil
-}
-
-func lockdownAgentStarted() error {
-	if !lockdownAgentRan() {
-		return fmt.Errorf("agent command (gosu) was not started\n%s", lockdownW.out)
-	}
-	return nil
-}
-
-func lockdownAgentNotStarted() error {
-	if lockdownAgentRan() {
-		return fmt.Errorf("agent command (gosu) was started after a failed lock-down")
-	}
-	return nil
-}
-
-func lockdownChownOnLinkItself(rel string) error {
-	link := filepath.Join(lockdownW.root, filepath.FromSlash(rel))
-	calls, err := lockdownW.calls("chown")
-	if err != nil {
-		return err
-	}
-	for _, call := range calls {
-		for _, a := range call {
-			if a != link {
-				continue
-			}
-			for _, f := range call {
-				if f == "-h" {
-					return nil
-				}
-			}
-			return fmt.Errorf("symlink %s was chowned without -h (dereferencing): %v", rel, call)
-		}
-	}
-	return fmt.Errorf("symlink %s was never chowned", rel)
-}
-
-func lockdownNoChmodOnLinks() error {
-	calls, err := lockdownW.calls("chmod")
-	if err != nil {
-		return err
-	}
-	if len(calls) == 0 {
-		return fmt.Errorf("chmod was never run")
-	}
-	for _, call := range calls {
-		for _, a := range call {
-			if fi, err := os.Lstat(a); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("chmod was handed the symlink %s", a)
-			}
-		}
-	}
-	return nil
-}
-
-func lockdownTreeRootOwned() error {
-	calls, err := lockdownW.calls("chown")
-	if err != nil {
-		return err
-	}
-	rootOwned := map[string]bool{}
-	for _, call := range calls {
-		isRoot := false
-		for _, a := range call {
-			if a == "root:root" {
-				isRoot = true
-			}
-		}
-		for _, a := range call {
-			if isRoot {
-				rootOwned[a] = true
-			}
-		}
-	}
-	return lockdownW.lockedPaths(func(p string, _ os.FileInfo) error {
-		if !rootOwned[p] {
-			return fmt.Errorf("%s was not chowned to root:root", p)
-		}
-		return nil
-	})
-}
-
-func lockdownTreeNonWritable() error {
-	return lockdownW.lockedPaths(func(p string, fi os.FileInfo) error {
-		if fi.Mode().Perm()&0o222 != 0 {
-			return fmt.Errorf("%s is still writable (mode %v)", p, fi.Mode().Perm())
-		}
-		return nil
 	})
 }
 

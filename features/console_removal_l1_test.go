@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -107,12 +106,6 @@ func initConsoleRemovalL1Scenarios(ctx *godog.ScenarioContext, w *sweptWorld) {
 	ctx.Step(`^the operator visits each of these swept dashboard pages:$`, w.visit)
 	ctx.Step(`^each swept dashboard page shows its own content with no script errors$`, w.pagesShowContent)
 	ctx.Step(`^no swept dashboard page asks the daemon for anything that is not found$`, w.nothingMissing)
-	ctx.Step(`^a swept dashboard with a project "([^"]*)" that has intent requirements, run history and a retained container$`, w.withHistory)
-	ctx.Step(`^these requests are made to the swept dashboard:$`, w.request)
-	ctx.Step(`^every swept dashboard request is answered as not found or not allowed, with no data$`, w.allRefused)
-	ctx.Step(`^the swept dashboard's retained container still exists$`, w.containerStillExists)
-	ctx.Step(`^these old addresses on the swept dashboard still redirect to a page that loads:$`, w.redirects)
-	ctx.Step(`^the swept dashboard still accepts these machine requests:$`, w.machineRequests)
 }
 
 // start serves a daemon with one project, wired as cmd/cloched wires it.
@@ -478,67 +471,6 @@ func (w *sweptWorld) machineRequests(table *godog.Table) error {
 		}
 		if status < 200 || status > 299 || !strings.Contains(body, r.want) {
 			return fmt.Errorf("%s: %s %s answered %d: %s", row.Cells[0].Value, r.method, r.path, status, body)
-		}
-	}
-	return nil
-}
-
-// sweptDroppedAddress matches an HTTP address of a dropped view, but not the
-// .cloche/intent/ files or the /system container routes.
-var sweptDroppedAddress = regexp.MustCompile(`(/api/projects/[^/\s` + "`" + `]+|\.\.\.)/(ledger|intent|containers)\b|/api/containers\b`)
-
-// sweptTracked reads the tracked files matching the pathspecs.
-func sweptTracked(pathspecs ...string) (map[string]string, error) {
-	cmd := exec.Command("git", append([]string{"ls-files", "-z", "--"}, pathspecs...)...)
-	cmd.Dir = ".."
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
-	}
-	files := map[string]string{}
-	for _, path := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
-		b, err := os.ReadFile(filepath.Join("..", path))
-		if err != nil {
-			return nil, err
-		}
-		files[path] = string(b)
-	}
-	return files, nil
-}
-
-func sweptDocumentsClean(table *godog.Table) error {
-	for _, row := range table.Rows[1:] {
-		doc := row.Cells[0].Value
-		files, err := sweptTracked(doc)
-		if err != nil {
-			return err
-		}
-		text, ok := files[doc]
-		if !ok {
-			return fmt.Errorf("%s is not tracked", doc)
-		}
-		if m := sweptDroppedAddress.FindString(text); m != "" {
-			return fmt.Errorf("%s still mentions %s", doc, m)
-		}
-	}
-	return nil
-}
-
-// Design records under docs/plans and the changelogs describe the past, so they
-// are left alone.
-func sweptNoDocumentSaysTheyRemain() error {
-	files, err := sweptTracked("README.md", "docs/*.md", ":!docs/plans", ":!docs/CHANGELOG-DETAILED.md")
-	if err != nil {
-		return err
-	}
-	remain := regexp.MustCompile(`(Requirements|Ledger|Containers) (and \w+ )?views?[^.]*\.?[^.]*endpoints remain`)
-	for path, text := range files {
-		flat := strings.Join(strings.Fields(text), " ")
-		if m := sweptDroppedAddress.FindString(flat); m != "" {
-			return fmt.Errorf("%s still mentions %s", path, m)
-		}
-		if m := remain.FindString(flat); m != "" {
-			return fmt.Errorf("%s says %q", path, m)
 		}
 	}
 	return nil

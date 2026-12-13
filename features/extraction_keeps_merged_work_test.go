@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cucumber/godog"
-
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
@@ -23,8 +21,6 @@ import (
 // The real executor, push seeding and extraction against real git repositories;
 // only the container is fake: a directory per container, with the agent writing
 // one file per step.
-
-func init() { registerScenarios(initExtractionKeepsMergedWorkScenarios) }
 
 // localSeedTransport stands in for docker exec during docker.SeedWorkspace: dir
 // is the container's /workspace.
@@ -257,32 +253,4 @@ func (w *keepWorkWorld) AttachOutput(context.Context, string) (io.ReadCloser, er
 
 func (w *keepWorkWorld) Attach(context.Context, string) (io.ReadWriteCloser, error) {
 	return nil, errors.New("not supported")
-}
-
-func initExtractionKeepsMergedWorkScenarios(ctx *godog.ScenarioContext) {
-	w := &keepWorkWorld{}
-	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) {
-		*w = keepWorkWorld{}
-		return c, nil
-	})
-	ctx.After(func(c context.Context, _ *godog.Scenario, err error) (context.Context, error) {
-		if w.exec != nil {
-			w.exec.Close(true)
-			os.RemoveAll(w.tmp)
-		}
-		return c, err
-	})
-
-	// The run pins main when it starts; its container starts later, after the
-	// host steps ahead of it, which is when main moved in the real reverts.
-	ctx.Step(`^a run whose container was seeded from main$`, func() error { return w.newRun("") })
-	ctx.Step(`^other work is merged to main while the run is in progress$`, w.otherWorkMerged)
-	ctx.Step(`^the run's result is extracted and merged into main$`, func() error { return w.extractAndMerge("run-one.txt") })
-	ctx.Step(`^main contains both the run's changes and the other work$`, w.mainContainsEverything)
-	ctx.Step(`^the result commit's parent is the commit the container was seeded with$`, w.parentIsSeededCommit)
-
-	ctx.Step(`^a finished run whose container's seeded commit cannot be established$`, func() error { return w.newRun("cloche-park-img") })
-	ctx.Step(`^the run's result is extracted$`, func() error { return w.runBuild("run-one.txt") })
-	ctx.Step(`^the extraction fails with an error naming the seeded commit problem$`, w.failsNamingTheSeed)
-	ctx.Step(`^nothing new is published on the run's result branch$`, w.nothingPublished)
 }

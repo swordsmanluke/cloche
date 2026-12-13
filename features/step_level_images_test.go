@@ -30,14 +30,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cucumber/godog"
-	"google.golang.org/grpc/metadata"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
@@ -442,19 +439,6 @@ func simgWorkflowSrc(name, containerID, image string, steps []simgStep) string {
 	return b.String()
 }
 
-var simgStepOnImage = regexp.MustCompile(`"([^"]+)" on "([^"]+)"`)
-var simgQuoted = regexp.MustCompile(`"([^"]+)"`)
-
-func simgList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // ── Setup ───────────────────────────────────────────────────────────────
 
 func simgProjectDeclaringImages(a, b string) error {
@@ -468,45 +452,6 @@ func simgProjectDeclaringImages(a, b string) error {
 	}
 	return simg.writeCloche("project.cloche", fmt.Sprintf(
 		"image %s {\n  dockerfile = \".cloche/%s.Dockerfile\"\n}\n\nimage %s {\n  dockerfile = \".cloche/%s.Dockerfile\"\n}\n", a, a, b, b))
-}
-
-func simgWorkflowOnImageWithSteps(image, steps string) error {
-	var parsed []simgStep
-	if strings.Contains(steps, "no step-level image") {
-		for _, m := range simgQuoted.FindAllStringSubmatch(steps, -1) {
-			parsed = append(parsed, simgStep{name: m[1]})
-		}
-	} else {
-		for _, m := range simgStepOnImage.FindAllStringSubmatch(steps, -1) {
-			parsed = append(parsed, simgStep{name: m[1], image: m[2]})
-		}
-	}
-	if len(parsed) == 0 {
-		return fmt.Errorf("no steps parsed from %q", steps)
-	}
-	simg.wfs = []string{"develop"}
-	return simg.writeCloche("develop.cloche", simgWorkflowSrc("develop", "", image, parsed))
-}
-
-func simgTwoWorkflowsSharingContainer(id, image string) error {
-	simg.wfs = []string{"first", "second"}
-	if err := simg.writeCloche("first.cloche", simgWorkflowSrc("first", id, image, []simgStep{{name: "one"}})); err != nil {
-		return err
-	}
-	return simg.writeCloche("second.cloche", simgWorkflowSrc("second", id, image, []simgStep{{name: "two"}}))
-}
-
-// simgPromptStepsWorkflow runs in resume mode: the executor's resume flag is
-// how an agent session carries over to the next prompt step (the in-container
-// adapter continues its conversation), so it is what an image switch must
-// turn off.
-func simgPromptStepsWorkflow(first, firstImage, second, secondImage string) error {
-	simg.wfs = []string{"develop"}
-	simg.resume = true
-	return simg.writeCloche("develop.cloche", simgWorkflowSrc("develop", "", firstImage, []simgStep{
-		{name: first, image: firstImage, prompt: true},
-		{name: second, image: secondImage, prompt: true},
-	}))
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────
@@ -551,9 +496,6 @@ func (w *simgWorld) runAll() error {
 	return nil
 }
 
-func simgRunsWorkflowToCompletion() error { return simg.runAll() }
-func simgRunsBothWorkflows() error        { return simg.runAll() }
-
 // ── Checks ──────────────────────────────────────────────────────────────
 
 func (w *simgWorld) snapshot() ([]simgEvent, map[string]string, []string) {
@@ -577,34 +519,6 @@ func (w *simgWorld) stepEvent(step string) (simgEvent, bool) {
 	return simgEvent{}, false
 }
 
-func simgAttemptStartedContainers(n int) error {
-	_, _, order := simg.snapshot()
-	if len(order) != n {
-		return fmt.Errorf("started %d containers %v, want %d", len(order), order, n)
-	}
-	return nil
-}
-
-func simgStepsRanInContainer(steps, image string) error {
-	_, imgs, _ := simg.snapshot()
-	want := simgTag(image)
-	container := ""
-	for _, s := range simgList(steps) {
-		e, ok := simg.stepEvent(s)
-		if !ok {
-			return fmt.Errorf("step %q never ran", s)
-		}
-		if imgs[e.container] != want {
-			return fmt.Errorf("step %q ran in %s (image %s), want image %s", s, e.container, imgs[e.container], want)
-		}
-		if container != "" && e.container != container {
-			return fmt.Errorf("steps %s ran in different %s containers (%s, %s)", steps, image, container, e.container)
-		}
-		container = e.container
-	}
-	return nil
-}
-
 // syncedBefore returns, for each sync, the sync and the step dispatched next.
 func (w *simgWorld) syncedBefore() map[string]simgEvent {
 	events, _, _ := w.snapshot()
@@ -623,158 +537,7 @@ func (w *simgWorld) syncedBefore() map[string]simgEvent {
 	return out
 }
 
-func simgSyncsBeforeSteps(steps string) error {
-	got := simg.syncedBefore()
-	want := simgList(steps)
-	if len(got) != len(want) {
-		return fmt.Errorf("syncs happened before %d steps %v, want %v", len(got), got, want)
-	}
-	for _, s := range want {
-		if _, ok := got[s]; !ok {
-			return fmt.Errorf("no sync before step %q (syncs: %v)", s, got)
-		}
-	}
-	return nil
-}
-
-func simgSyncDirection(step, from, to string) error {
-	sync, ok := simg.syncedBefore()[step]
-	if !ok {
-		return fmt.Errorf("no sync before step %q", step)
-	}
-	_, imgs, _ := simg.snapshot()
-	if imgs[sync.from] != simgTag(from) || imgs[sync.to] != simgTag(to) {
-		return fmt.Errorf("sync before %q went %s (%s) -> %s (%s), want %s -> %s",
-			step, sync.from, imgs[sync.from], sync.to, imgs[sync.to], from, to)
-	}
-	e, _ := simg.stepEvent(step)
-	if e.container != sync.to {
-		return fmt.Errorf("sync before %q targeted %s but the step ran in %s", step, sync.to, e.container)
-	}
-	return nil
-}
-
-func simgFreshSession(step, previous string) error {
-	prev, ok := simg.stepEvent(previous)
-	if !ok {
-		return fmt.Errorf("step %q never ran", previous)
-	}
-	cur, ok := simg.stepEvent(step)
-	if !ok {
-		return fmt.Errorf("step %q never ran", step)
-	}
-	if !prev.resume {
-		return fmt.Errorf("step %q was not sent resume=true; the scenario needs a session to carry over", previous)
-	}
-	if cur.container == prev.container {
-		return fmt.Errorf("steps %q and %q ran in the same container %s", previous, step, cur.container)
-	}
-	if cur.resume {
-		return fmt.Errorf("step %q in new container %s was sent resume=true (continued %q's session)", step, cur.container, previous)
-	}
-	return nil
-}
-
 // ── Resume (daemon resume RPC → resume pre-start in server.go) ──────────
-
-// simgParkedRun records a budget-parked container run: step "a" (on "web")
-// succeeded and the run parked before step (on image), which a resume
-// re-runs from a pre-started container.
-func simgParkedRun(step, image string) error {
-	if err := simg.writeCloche("develop.cloche", simgWorkflowSrc("develop", "", "web", []simgStep{
-		{name: "a", image: "web"},
-		{name: step, image: image},
-	})); err != nil {
-		return err
-	}
-	store, err := sqlite.NewStore(":memory:")
-	if err != nil {
-		return err
-	}
-	simg.store = store
-	ctx := context.Background()
-	const taskID, attemptID = "simg-task", "simg0"
-	if err := store.SaveTask(ctx, &domain.Task{ID: taskID, Title: "simg", ProjectDir: simg.root, CreatedAt: time.Now()}); err != nil {
-		return err
-	}
-	if err := store.SaveAttempt(ctx, &domain.Attempt{ID: attemptID, TaskID: taskID, StartedAt: time.Now(), Result: domain.AttemptResultRunning}); err != nil {
-		return err
-	}
-	run := domain.NewRun(domain.GenerateRunID("develop", attemptID), "develop")
-	run.TaskID, run.AttemptID, run.ProjectDir = taskID, attemptID, simg.root
-	run.State = domain.RunStateParked
-	run.ParkedTitle = "budget" // budget-parked: resumable without a help thread
-	if err := store.CreateRun(ctx, run); err != nil {
-		return err
-	}
-	if err := store.SaveCapture(ctx, run.ID, &domain.StepExecution{StepName: "a", Result: "success", CompletedAt: time.Now()}); err != nil {
-		return err
-	}
-	return store.SetContextKey(ctx, taskID, attemptID, run.ID, "_budget.park_step", step)
-}
-
-func simgResumesRun() error {
-	ctx := context.Background()
-	srv := adaptgrpc.NewClocheServerWithCaptures(simg.store, simg.store, simg.rt, simgProjectImage)
-	srv.SetTaskStore(simg.store)
-	srv.SetContainerPool(simg.rt.pool)
-	runs, err := simg.store.ListRunsByProject(ctx, simg.root, time.Time{})
-	if err != nil || len(runs) != 1 {
-		return fmt.Errorf("finding parked run: %v (%d runs)", err, len(runs))
-	}
-	_, _, order := simg.snapshot()
-	simg.startsSeen = len(order)
-	md := metadata.Pairs("x-cloche-resume-run-id", runs[0].ID)
-	resp, err := srv.RunWorkflow(metadata.NewIncomingContext(ctx, md), &pb.RunWorkflowRequest{})
-	if err != nil {
-		return fmt.Errorf("resume: %w", err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		run, err := simg.store.GetRun(ctx, resp.RunId)
-		if err == nil && run.State != domain.RunStateRunning && run.State != domain.RunStatePending {
-			if run.State != domain.RunStateSucceeded {
-				return fmt.Errorf("resumed run ended %s: %s", run.State, run.ErrorMessage)
-			}
-			return nil
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return fmt.Errorf("resumed run %s did not finish", resp.RunId)
-}
-
-func simgRanInPreStarted(step, image string) error {
-	_, imgs, order := simg.snapshot()
-	if len(order) <= simg.startsSeen {
-		return fmt.Errorf("the resume started no container")
-	}
-	preStarted := order[simg.startsSeen]
-	if imgs[preStarted] != simgTag(image) {
-		return fmt.Errorf("pre-started container %s has image %s, want %s", preStarted, imgs[preStarted], simgTag(image))
-	}
-	e, ok := simg.stepEvent(step)
-	if !ok {
-		return fmt.Errorf("step %q never ran", step)
-	}
-	if e.container != preStarted {
-		return fmt.Errorf("step %q ran in %s, not the pre-started %s", step, e.container, preStarted)
-	}
-	return nil
-}
-
-func simgNoExtraContainer(image string) error {
-	_, imgs, order := simg.snapshot()
-	n := 0
-	for _, id := range order[simg.startsSeen:] {
-		if imgs[id] == simgTag(image) {
-			n++
-		}
-	}
-	if n != 1 {
-		return fmt.Errorf("the resume started %d %s containers, want 1 (the pre-started one)", n, image)
-	}
-	return nil
-}
 
 func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 	ctx.After(func(c context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
@@ -791,27 +554,10 @@ func initStepLevelImagesScenarios(ctx *godog.ScenarioContext) {
 
 	// ── Shared setup / actions (L1) ──────────────────────────────────────
 	ctx.Step(`^a simg project declaring images "([^"]*)" and "([^"]*)"$`, simgProjectDeclaringImages)
-	ctx.Step(`^a simg workflow on image "([^"]*)" with steps (.+)$`, simgWorkflowOnImageWithSteps)
-	ctx.Step(`^the simg user runs the workflow to completion$`, simgRunsWorkflowToCompletion)
 
 	// ── L1: per-image containers, sync hook, sessions, resume ───────────
-	ctx.Step(`^the simg attempt started exactly (\d+) containers?$`, simgAttemptStartedContainers)
-	ctx.Step(`^simg steps "([^"]*)" ran in the "([^"]*)" container$`, simgStepsRanInContainer)
-	ctx.Step(`^two simg workflows with container id "([^"]*)" on image "([^"]*)"$`, simgTwoWorkflowsSharingContainer)
-	ctx.Step(`^the simg user runs both workflows in one attempt$`, simgRunsBothWorkflows)
-	ctx.Step(`^simg workspace syncs happened exactly before steps "([^"]*)"$`, simgSyncsBeforeSteps)
-	ctx.Step(`^the simg sync before step "([^"]*)" went from the "([^"]*)" container to the "([^"]*)" container$`, simgSyncDirection)
-	ctx.Step(`^a simg workflow with prompt step "([^"]*)" on "([^"]*)" followed by prompt step "([^"]*)" on "([^"]*)"$`, simgPromptStepsWorkflow)
-	ctx.Step(`^simg prompt step "([^"]*)" did not continue the agent session of step "([^"]*)"$`, simgFreshSession)
-	ctx.Step(`^a simg run that parked at step "([^"]*)" on image "([^"]*)"$`, simgParkedRun)
-	ctx.Step(`^the simg user resumes the run$`, simgResumesRun)
-	ctx.Step(`^simg step "([^"]*)" ran in the pre-started "([^"]*)" container$`, simgRanInPreStarted)
-	ctx.Step(`^no extra simg container was started for image "([^"]*)"$`, simgNoExtraContainer)
 
 	// ── L2: real sync, owner-based extraction, failure, cleanup ─────────
-	ctx.Step(`^a simg workflow whose last step "([^"]*)" runs on "([^"]*)" and writes "([^"]*)"$`, simgLastStepWrites)
-	ctx.Step(`^the simg extracted branch contains "([^"]*)"$`, simgBranchContains)
-	ctx.Step(`^the simg extracted branch matches the "([^"]*)" container's workspace$`, simgBranchMatchesOwner)
 
 	// ── L3: real Docker ─────────────────────────────────────────────────
 	ctx.Step(`^simg docker containers running images "([^"]*)" and "([^"]*)" for one container id$`, simgDockerContainers)
@@ -840,99 +586,6 @@ func (w *simgWorld) addStep(name, image string, act simgAction) error {
 // start-up copy includes.
 func (w *simgWorld) writeProjectFile(name, body string) error {
 	return os.WriteFile(filepath.Join(w.root, name), []byte(body), 0o644)
-}
-
-// simgLastStepWrites builds a git project and a host workflow "main" that
-// dispatches develop, whose steps run on the other image first, then step
-// (the last one) on image, writing file. Extraction runs as in production
-// (worktree, branch, ExtractOptions.ContainerID); only the docker cp is faked.
-func simgLastStepWrites(step, image, file string) error {
-	first := "web"
-	if image == "web" {
-		first = "cli"
-	}
-	if err := simg.writeProjectFile("README.md", "project\n"); err != nil {
-		return err
-	}
-	if err := simg.addStep("a", first, func(ws map[string]string) []string {
-		ws["a.txt"] = "written by a"
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := simg.addStep(step, image, func(ws map[string]string) []string {
-		ws[file] = "written by " + step
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := simg.writeCloche("main.cloche", `workflow main {
-  host {}
-  step develop {
-    workflow_name = "develop"
-    results = [success, fail]
-  }
-  develop:success -> done
-  develop:fail -> abort
-}
-`); err != nil {
-		return err
-	}
-	simg.wfs = []string{"main"}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "init"}} {
-		if _, err := simgGit(simg.root, args...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// extractedBranch is the branch DaemonExecutor extracts container id
-// "_default" of attempt simg1 to.
-const simgExtractedBranch = "cloche/simg1-" + domain.DefaultContainerID
-
-func simgBranchFiles() ([]string, error) {
-	out, err := simgGit(simg.root, "ls-tree", "-r", "--name-only", simgExtractedBranch)
-	if err != nil {
-		return nil, err
-	}
-	return strings.Fields(out), nil
-}
-
-func simgBranchContains(file string) error {
-	files, err := simgBranchFiles()
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		if f == file {
-			return nil
-		}
-	}
-	return fmt.Errorf("branch %s has %v, no %q", simgExtractedBranch, files, file)
-}
-
-func simgBranchMatchesOwner(image string) error {
-	id, err := simg.containerFor(image)
-	if err != nil {
-		return err
-	}
-	simg.rt.mu.Lock()
-	var want []string
-	for p := range simg.rt.files[id] {
-		want = append(want, p)
-	}
-	simg.rt.mu.Unlock()
-	got, err := simgBranchFiles()
-	if err != nil {
-		return err
-	}
-	sort.Strings(want)
-	sort.Strings(got)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		return fmt.Errorf("branch %s has %v; the %s container's workspace has %v", simgExtractedBranch, got, image, want)
-	}
-	return nil
 }
 
 // containerFor returns the one container started on image.

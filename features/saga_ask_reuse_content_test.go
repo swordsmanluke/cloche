@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/cucumber/godog"
 )
@@ -83,43 +82,4 @@ func initSagaAskReuseContentScenarios(ctx *godog.ScenarioContext) {
 			}
 			return ask("a2")
 		})
-	ctx.Step(`^the reusecontent ask posts the questions again and returns new ids$`, func() error {
-		if w.rc != nil {
-			return fmt.Errorf("ask failed: %s", w.out)
-		}
-		if _, err := os.Stat(filepath.Join(w.dir, "state", "log")); err != nil {
-			return fmt.Errorf("saga was not asked again: %v", err)
-		}
-		if strings.Contains(w.out, "nothing posted") {
-			return fmt.Errorf("ask reused the old ids: %s", w.out)
-		}
-		if w.res["question_ids"] == "" {
-			return fmt.Errorf("no ids returned")
-		}
-		return nil
-	})
-	ctx.Step(`^the reusecontent posted batch carries the edited doc$`, func() error {
-		b, err := w.batch()
-		if err != nil {
-			return err
-		}
-		qs := b["questions"].([]any)
-		if docs, _ := qs[0].(map[string]any)["docs"].([]any); len(docs) != 1 || docs[0] != docsQDoc {
-			return fmt.Errorf("batch does not name the doc: %v", qs[0])
-		}
-		got, err := os.ReadFile(filepath.Join(w.dir, docsQDoc))
-		if err != nil || !strings.HasPrefix(string(got), "EDITED") {
-			return fmt.Errorf("doc on disk is not the edited one: %q %v", got, err)
-		}
-		return nil
-	})
-	ctx.Step(`^the reusecontent saga stub received no second post$`, func() error {
-		if b, err := os.ReadFile(filepath.Join(w.dir, "state", "log")); err == nil {
-			return fmt.Errorf("saga was called again: %s", b)
-		}
-		return nil
-	})
-	ctx.Step(`^the reusecontent ask fails with an error naming the missing file$`, func() error {
-		return w.failsWith(docsQDoc)
-	})
 }

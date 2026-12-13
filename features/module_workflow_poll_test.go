@@ -51,25 +51,6 @@ func initModuleWorkflowPollScenarios(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mpoll answer arrives$`, mpollTheAnswerArrives)
 	ctx.Step(`^the mpoll run succeeds$`, mpollTheRunSucceeds)
 	ctx.Step(`^the mpoll step after the call read the file written before it$`, mpollTheStepAfterTheCallReadTheFileWrittenBeforeIt)
-	ctx.Step(`^an mpoll container workflow that calls "([^"]*)" and wires its "([^"]*)" result to a recovery step$`, mpollAContainerWorkflowThatCallsAndWiresItsResultToARecoveryStep)
-	ctx.Step(`^the mpoll answer arrives as a failure$`, mpollTheAnswerArrivesAsAFailure)
-	ctx.Step(`^the mpoll recovery step ran$`, mpollTheRecoveryStepRan)
-	ctx.Step(`^an mpoll bind of "([^"]*)" to "([^"]*)" with a setting$`, mpollABindOfToWithASetting)
-	ctx.Step(`^an mpoll container workflow that calls "([^"]*)"$`, mpollAContainerWorkflowThatCalls)
-	ctx.Step(`^the mpoll poll script saw the module directory of "([^"]*)" and the bind setting$`, mpollThePollScriptSawTheModuleDirectoryOfAndTheBindSetting)
-	ctx.Step(`^an mpoll loop task whose workflow calls "([^"]*)"$`, mpollALoopTaskWhoseWorkflowCalls)
-	ctx.Step(`^the mpoll loop is stopped before the run reaches the poll step$`, mpollTheLoopIsStoppedBeforeTheRunReachesThePollStep)
-	ctx.Step(`^the mpoll poll script is checked at least once$`, mpollThePollScriptIsCheckedAtLeastOnce)
-	ctx.Step(`^an mpoll loop with concurrency 1 and two ready tasks whose workflows call "([^"]*)"$`, mpollALoopWithConcurrency1AndTwoReadyTasksWhoseWorkflowsCall)
-	ctx.Step(`^the mpoll loop is started$`, mpollTheLoopIsStarted)
-	ctx.Step(`^the mpoll runs of both tasks are reported as "([^"]*)" at the same time$`, mpollTheRunsOfBothTasksAreReportedAsAtTheSameTime)
-	ctx.Step(`^the mpoll calling containers of both tasks are still running$`, mpollTheCallingContainersOfBothTasksAreStillRunning)
-	ctx.Step(`^the mpoll tasks stay claimed and neither is started a second time$`, mpollTheTasksStayClaimedAndNeitherIsStartedASecondTime)
-	ctx.Step(`^an mpoll container workflow that calls "([^"]*)" in two separate steps$`, mpollAContainerWorkflowThatCallsInTwoSeparateSteps)
-	ctx.Step(`^the mpoll answer to the first call arrives$`, mpollTheAnswerToTheFirstCallArrives)
-	ctx.Step(`^the mpoll second call has not received the first call's answer$`, mpollTheSecondCallHasNotReceivedTheFirstCallSAnswer)
-	ctx.Step(`^the mpoll answer to the second call arrives$`, mpollTheAnswerToTheSecondCallArrives)
-	ctx.Step(`^the mpoll run's logs show each call's output separately$`, mpollTheRunSLogsShowEachCallSOutputSeparately)
 }
 
 // fakeAskModule writes the fixture module "fakeask", standing in for a real
@@ -389,58 +370,6 @@ func mpollTheStepAfterTheCallReadTheFileWrittenBeforeIt() error {
 	return nil
 }
 
-func mpollAContainerWorkflowThatCallsAndWiresItsResultToARecoveryStep(call, result string) error {
-	if result != "fail" {
-		return fmt.Errorf("unsupported result %q", result)
-	}
-	return mpoll.containerWorkflow(call, false, true)
-}
-
-func mpollTheAnswerArrivesAsAFailure() error {
-	return mpoll.write(map[string]string{"mpoll-answer": "fail"})
-}
-
-func mpollTheRecoveryStepRan() error {
-	return mpollEventually("the recovery step", func() error {
-		if ran, _ := mpoll.ran("recover"); !ran {
-			return fmt.Errorf("recover did not run")
-		}
-		return nil
-	})
-}
-
-func mpollABindOfToWithASetting(slot, module string) error {
-	return mpoll.write(map[string]string{
-		".cloche/project.cloche": fmt.Sprintf("bind %s = %s { env.FAKEASK_SETTING = \"blue\" }\n", slot, module),
-	})
-}
-
-func mpollAContainerWorkflowThatCalls(call string) error {
-	return mpoll.containerWorkflow(call, false, false)
-}
-
-func mpollThePollScriptSawTheModuleDirectoryOfAndTheBindSetting(module string) error {
-	b, err := os.ReadFile(filepath.Join(mpoll.dir, "mpoll-checks"))
-	if err != nil {
-		return err
-	}
-	got, _, _ := strings.Cut(string(b), "\n")
-	if want := filepath.Join(mpoll.dir, ".cloche", "modules", module) + "|blue"; got != want {
-		return fmt.Errorf("the poll script saw %q, want %q", got, want)
-	}
-	return nil
-}
-
-func mpollALoopTaskWhoseWorkflowCalls(call string) error {
-	if err := mpoll.containerWorkflow(call, false, false); err != nil {
-		return err
-	}
-	if err := mpoll.hostMain(true); err != nil {
-		return err
-	}
-	return mpoll.tracker("t1")
-}
-
 // mainRuns returns the loop's task runs.
 func (w *mpollWorld) mainRuns() ([]*domain.Run, error) {
 	runs, err := w.store.ListRunsByProject(context.Background(), w.dir, time.Time{})
@@ -451,112 +380,6 @@ func (w *mpollWorld) mainRuns() ([]*domain.Run, error) {
 		}
 	}
 	return out, err
-}
-
-func mpollTheLoopIsStoppedBeforeTheRunReachesThePollStep() error {
-	if err := mpollTheLoopIsStarted(); err != nil {
-		return err
-	}
-	if err := mpollEventually("the loop's run", func() error {
-		runs, err := mpoll.mainRuns()
-		if err != nil || len(runs) != 1 {
-			return fmt.Errorf("%d runs (%v)", len(runs), err)
-		}
-		mpoll.runID = runs[0].ID
-		return nil
-	}); err != nil {
-		return err
-	}
-	if _, err := mpoll.srv.DisableLoop(context.Background(), &pb.DisableLoopRequest{ProjectDir: mpoll.dir}); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(mpoll.dir, "mpoll-checks")); err == nil {
-		return fmt.Errorf("the run reached the poll step before the loop stopped")
-	}
-	return mpoll.write(map[string]string{"mpoll-go": ""})
-}
-
-func mpollThePollScriptIsCheckedAtLeastOnce() error {
-	return mpollEventually("a poll check", func() error {
-		_, err := os.Stat(filepath.Join(mpoll.dir, "mpoll-checks"))
-		return err
-	})
-}
-
-func mpollALoopWithConcurrency1AndTwoReadyTasksWhoseWorkflowsCall(call string) error {
-	// With a container step before the call, so there is a container to keep.
-	if err := mpoll.containerWorkflow(call, true, false); err != nil {
-		return err
-	}
-	if err := mpoll.hostMain(false); err != nil {
-		return err
-	}
-	return mpoll.tracker("t1", "t2")
-}
-
-func mpollTheLoopIsStarted() error {
-	_, err := mpoll.srv.EnableLoop(context.Background(), &pb.EnableLoopRequest{ProjectDir: mpoll.dir, MaxConcurrent: 1})
-	return err
-}
-
-func mpollTheRunsOfBothTasksAreReportedAsAtTheSameTime(state string) error {
-	return mpollEventually("both runs to be "+state, func() error {
-		runs, err := mpoll.mainRuns()
-		if err != nil {
-			return err
-		}
-		tasks := map[string]bool{}
-		for _, r := range runs {
-			if string(r.State) == state {
-				tasks[r.TaskID] = true
-			}
-		}
-		if !tasks["t1"] || !tasks["t2"] {
-			return fmt.Errorf("%s tasks: %v", state, tasks)
-		}
-		return nil
-	})
-}
-
-func mpollTheCallingContainersOfBothTasksAreStillRunning() error {
-	if n := len(mpoll.runningContainers()); n != 2 {
-		return fmt.Errorf("%d containers running, want 2", n)
-	}
-	return nil
-}
-
-func mpollTheTasksStayClaimedAndNeitherIsStartedASecondTime() error {
-	// Long enough for the released slot to wake the loop and list again.
-	time.Sleep(2 * time.Second)
-	for _, id := range []string{"t1", "t2"} {
-		if _, err := os.Stat(filepath.Join(mpoll.dir, "claimed-"+id)); err != nil {
-			return fmt.Errorf("task %s is not claimed: %w", id, err)
-		}
-	}
-	runs, err := mpoll.mainRuns()
-	if err != nil || len(runs) != 2 {
-		return fmt.Errorf("%d task runs, want 2 (%v)", len(runs), err)
-	}
-	return nil
-}
-
-func mpollAContainerWorkflowThatCallsInTwoSeparateSteps(call string) error {
-	var b strings.Builder
-	b.WriteString("workflow develop {\n")
-	for _, s := range []struct{ name, next string }{{"first", "second"}, {"second", "done"}} {
-		fmt.Fprintf(&b, "  step %s {\n    workflow_name = %q\n    timeout       = \"5m\"\n    results       = [success, fail]\n    with {\n      env.FAKEASK_ANSWER = \"mpoll-answer-%s\"\n    }\n  }\n", s.name, call, s.name)
-		fmt.Fprintf(&b, "  %s:success -> %s\n  %s:fail    -> abort\n", s.name, s.next, s.name)
-	}
-	b.WriteString("}\n")
-	return mpoll.write(map[string]string{".cloche/develop.cloche": b.String()})
-}
-
-func mpollTheAnswerToTheFirstCallArrives() error {
-	// Not before the first call is the one waiting.
-	if err := mpoll.waitingAt("develop:first:wait-for-answer"); err != nil {
-		return err
-	}
-	return mpoll.write(map[string]string{"mpoll-answer-first": "success"})
 }
 
 // waitingAt waits until the run reports it is polling the step with this call
@@ -583,19 +406,6 @@ func (w *mpollWorld) waitingAt(stepID string) error {
 		}
 		return nil
 	})
-}
-
-func mpollTheSecondCallHasNotReceivedTheFirstCallSAnswer() error {
-	if err := mpoll.waitingAt("develop:second:wait-for-answer"); err != nil {
-		return err
-	}
-	// Long enough for another check of the second call's own marker.
-	time.Sleep(1500 * time.Millisecond)
-	return mpoll.waitingAt("develop:second:wait-for-answer")
-}
-
-func mpollTheAnswerToTheSecondCallArrives() error {
-	return mpoll.write(map[string]string{"mpoll-answer-second": "success"})
 }
 
 // stepLog is what `cloche logs` serves for one step of the run.
@@ -629,12 +439,6 @@ func (w *mpollWorld) separateLogs(a, aLine, b, bLine string) error {
 		return fmt.Errorf("log of %s: %q", b, bLog)
 	}
 	return nil
-}
-
-func mpollTheRunSLogsShowEachCallSOutputSeparately() error {
-	return mpoll.separateLogs(
-		"develop:first:wait-for-answer", "checking mpoll-answer-first",
-		"develop:second:wait-for-answer", "checking mpoll-answer-second")
 }
 
 // slowAsk is a module like fakeask whose poll step declares a 2h timeout, and

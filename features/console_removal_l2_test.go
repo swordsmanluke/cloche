@@ -326,13 +326,3 @@ func (w *sweptWorld) viewEveryPage() error {
 	}
 	return w.noScriptErrors()
 }
-
-var (
-	sweptVarUse = regexp.MustCompile(`var\((--[\w-]+)\)`)
-	sweptVarDef = regexp.MustCompile(`(--[\w-]+)\s*:`)
-)
-
-var (
-	sweptListedRequest = regexp.MustCompile(`\b(GET|POST|PUT|DELETE)\s+((?:\.\.\.)?/[^\s` + "`" + `)]*)`)
-	sweptListedPage    = regexp.MustCompile("`(/[^`\\s?]*)`")
-)

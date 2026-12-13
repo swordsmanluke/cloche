@@ -3,7 +3,6 @@ package features_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -206,50 +205,7 @@ func initSagaQAScenarios(ctx *godog.ScenarioContext) {
 		return c, nil
 	})
 	w.register(ctx)
-	ctx.Step(`^I\ run\ "([^"]*)"\ on\ this\ repository$`, func(c string) error {
-		if c != "cloche validate" {
-			return fmt.Errorf("unsupported command %q", c)
-		}
-		cmd := exec.Command("go", "run", "./cmd/cloche", "validate")
-		cmd.Dir = filepath.Join("..")
-		// validate checks that each module's required binaries are on PATH; the
-		// stubs satisfy that without needing bd or saga installed.
-		if err := w.installStubBinaries("bd", "saga"); err != nil {
-			return err
-		}
-		cmd.Env = append(os.Environ(), "PATH="+filepath.Join(w.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
-		out, err := cmd.CombinedOutput()
-		w.out, w.rc = string(out), err
-		return nil
-	})
 }
 
 func (w *sagaWorld) register(ctx *godog.ScenarioContext) {
-	ctx.Step(`^a\ project\ with\ "([^"]*)"\ and\ SAGA_PROJECT\ set\ in\ the\ bind\ settings$`, func(bind string) error {
-		if bind != "bind qa = saga" {
-			return fmt.Errorf("unexpected bind %q", bind)
-		}
-		return nil // SAGA_PROJECT=cloche is supplied via env(), as the bind's settings would
-	})
-	ctx.Step(`^a\ stub\ saga\ binary\ on\ PATH$`, w.installStub)
-	ctx.Step(`^the\ saga\ scenario\ command\ exits\ 0$`, w.checkRC)
-}
-
-// staleReferenceScan lists tracked files under dir (a git checkout) that
-// mention the retired saga keys. It scans tracked files only, so untracked
-// .gitworktrees/ checkouts (holding old copies of the module) are ignored.
-// docs/plans (dated design records of the migration) and the scenarios that
-// name the keys are excluded. git grep exits 1 when nothing matches, which is
-// the passing case.
-func staleReferenceScan(dir string) (string, error) {
-	pat := `saga_batch_id|saga_batch_file|saga_outcome|\breframe\b`
-	cmd := exec.Command("git", "grep", "-lIE", pat, "--", ".",
-		":!docs/plans", ":!**/saga_qa_backend.feature", ":!**/saga_qa_backend_test.go", ":!**/stale_reference_scan_test.go")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	var ee *exec.ExitError
-	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
-		return "", fmt.Errorf("git grep for stale references: %w", err)
-	}
-	return strings.TrimSpace(string(out)), nil
 }
