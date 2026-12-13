@@ -36,6 +36,12 @@ func (h *Handler) handleSystem(w http.ResponseWriter, r *http.Request) {
 
 // renderSystem renders the page; loopError reports a failed loop toggle.
 func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status int, loopError string) {
+	h.renderSystemWith(w, r, status, loopError, nil)
+}
+
+// renderSystemWith is renderSystem with the cleanup form showing what the
+// owner typed (cleanupForm) instead of what is saved.
+func (h *Handler) renderSystemWith(w http.ResponseWriter, r *http.Request, status int, loopError string, cleanupForm *cleanupFormValues) {
 	projects, err := h.systemRows(r.Context())
 	loadError := ""
 	if err != nil {
@@ -64,6 +70,7 @@ func (h *Handler) renderSystem(w http.ResponseWriter, r *http.Request, status in
 		"LoopError": loopError,
 		"Retained":  retained,
 		"Host":      h.hostSection(r.Context()),
+		"Cleanup":   h.cleanupView(r.Context(), cleanupForm),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

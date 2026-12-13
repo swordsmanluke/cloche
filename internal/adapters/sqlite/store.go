@@ -332,6 +332,13 @@ func migrate(db *sql.DB) error {
 		return errKV
 	}
 
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS settings (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	)`); err != nil {
+		return err
+	}
+
 	// Migrate existing context_kv tables that lack the run_id column.
 	if err := migrateContextKVRunID(db); err != nil {
 		return fmt.Errorf("context_kv run_id migration: %w", err)

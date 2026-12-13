@@ -22,3 +22,16 @@ func diskPercent(dir string) int {
 	}
 	return int((used*100 + den - 1) / den)
 }
+
+// DiskPercent is how full the disk holding dir is, as df reports it; negative
+// when it cannot be read.
+func DiskPercent(dir string) int {
+	var fs syscall.Statfs_t
+	if dir == "" {
+		dir = "/"
+	}
+	if err := syscall.Statfs(dir, &fs); err != nil || fs.Blocks == 0 {
+		return DiskUnknown
+	}
+	return diskPercent(dir)
+}

@@ -910,3 +910,6 @@ h2 {
 .rd .pm-group .pm-row { border-top: 0; }
 .rd .pm-graph-cell { padding: 0 16px 16px; }
 .rd .pm-chip[aria-pressed="true"] { color: var(--ac-text); border-color: var(--ac); }
+.rd .clean-form { display: grid; gap: 12px; justify-items: start; }
+.rd .clean-field { display: grid; gap: 4px; color: var(--tx2); font-size: 13px; }
+.rd .clean-field .attn-input { width: 8em; }

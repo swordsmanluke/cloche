@@ -18,6 +18,7 @@ type Docker struct {
 	mu      sync.Mutex
 	sizes   map[string]int64 // the containers that exist
 	removed []string
+	running map[string]bool
 
 	// Failures by container id. Set them before serving.
 	InspectErr map[string]error
@@ -27,7 +28,7 @@ type Docker struct {
 
 // NewDocker is a runtime with no containers.
 func NewDocker() *Docker {
-	return &Docker{sizes: map[string]int64{}, InspectErr: map[string]error{}, SizeErr: map[string]error{}, RemoveErr: map[string]error{}}
+	return &Docker{sizes: map[string]int64{}, running: map[string]bool{}, InspectErr: map[string]error{}, SizeErr: map[string]error{}, RemoveErr: map[string]error{}}
 }
 
 // Add creates a stopped container with a writable layer of size bytes.
@@ -35,6 +36,13 @@ func (d *Docker) Add(id string, size int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.sizes[id] = size
+}
+
+// SetRunning makes the container a running one (Add it first).
+func (d *Docker) SetRunning(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.running[id] = true
 }
 
 // Exists reports whether the container is still there.
@@ -75,7 +83,9 @@ func (d *Docker) Inspect(_ context.Context, id string) (*ports.ContainerStatus, 
 	if _, err := d.lookup(id, d.InspectErr[id]); err != nil {
 		return nil, err
 	}
-	return &ports.ContainerStatus{}, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return &ports.ContainerStatus{Running: d.running[id]}, nil
 }
 
 func (d *Docker) Logs(context.Context, string) (string, error) { return "", nil }

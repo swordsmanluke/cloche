@@ -1,0 +1,174 @@
+package sweeper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
+
+// Interval is the time between sweeps.
+const Interval = 24 * time.Hour
+
+// Containers is the container runtime as the sweeper needs it.
+type Containers interface {
+	Inspect(ctx context.Context, containerID string) (*ports.ContainerStatus, error)
+	Remove(ctx context.Context, containerID string) error
+}
+
+// Sweeper deletes old stopped containers that Cloche created: those its run
+// store records. Containers of unfinished (running, waiting, parked) runs,
+// running containers, and containers not in the store are never touched.
+type Sweeper struct {
+	Runs       ports.RunStore
+	Settings   SettingsStore
+	Containers Containers
+	// DiskPercent is how full the disk is; negative when unknown (then the
+	// full-disk rule does not apply).
+	DiskPercent func() int
+
+	Now   func() time.Time                     // default time.Now
+	After func(time.Duration) <-chan time.Time // default time.After
+}
+
+func (s *Sweeper) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Run sweeps now and then every Interval until ctx ends.
+func (s *Sweeper) Run(ctx context.Context) {
+	after := s.After
+	if after == nil {
+		after = time.After
+	}
+	for {
+		if _, err := s.Sweep(ctx); err != nil {
+			log.Printf("sweeper: sweep failed: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-after(Interval):
+		}
+	}
+}
+
+type candidate struct {
+	id    string
+	runs  []*domain.Run
+	ended time.Time
+	state domain.RunState // of the newest run
+}
+
+// Sweep deletes what the current settings say is due and returns the ids
+// deleted. A container that cannot be deleted is logged and left for the next
+// sweep.
+func (s *Sweeper) Sweep(ctx context.Context) ([]string, error) {
+	set, err := Load(ctx, s.Settings)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.Runs.ListRuns(ctx, time.Time{})
+	if err != nil {
+		return nil, fmt.Errorf("listing runs: %w", err)
+	}
+	disk := -1
+	if s.DiskPercent != nil {
+		disk = s.DiskPercent()
+	}
+	full := disk > set.DiskThresholdPercent
+	now := s.now()
+
+	inUse := map[string]bool{}
+	for _, r := range runs {
+		if r.ContainerID != "" && !terminal(r.State) {
+			inUse[r.ContainerID] = true
+		}
+	}
+	var order []*candidate
+	byID := map[string]*candidate{}
+	for _, r := range runs {
+		if r.ContainerID == "" || !r.ContainerKept || inUse[r.ContainerID] {
+			continue
+		}
+		c := byID[r.ContainerID]
+		if c == nil {
+			c = &candidate{id: r.ContainerID}
+			byID[r.ContainerID] = c
+			order = append(order, c)
+		}
+		c.runs = append(c.runs, r)
+		end := r.CompletedAt
+		if end.IsZero() {
+			end = r.StartedAt
+		}
+		if !end.Before(c.ended) {
+			c.ended, c.state = end, r.State
+		}
+	}
+
+	var deleted []string
+	for _, c := range order {
+		age := now.Sub(c.ended)
+		var reason string
+		switch {
+		case c.state == domain.RunStateFailed && age > time.Duration(set.KeepFailedDays)*24*time.Hour:
+			reason = fmt.Sprintf("failed container older than the %d-day keep setting", set.KeepFailedDays)
+		case full && age > time.Duration(set.FullDiskAgeHours)*time.Hour:
+			reason = fmt.Sprintf("disk %d%% full, above the %d%% threshold, and the container is older than %d hours", disk, set.DiskThresholdPercent, set.FullDiskAgeHours)
+		default:
+			continue
+		}
+		if err := s.delete(ctx, c); err != nil {
+			if errors.Is(err, errRunning) {
+				continue
+			}
+			log.Printf("sweeper: could not delete container %s (%s): %v", c.id, reason, err)
+			continue
+		}
+		log.Printf("sweeper: deleted container %s of run %s, age %s: %s", c.id, c.runs[0].ID, age.Round(time.Minute), reason)
+		deleted = append(deleted, c.id)
+	}
+	log.Printf("sweeper: sweep done, deleted %d container(s) (disk %d%%)", len(deleted), disk)
+	return deleted, nil
+}
+
+var errRunning = errors.New("container is running")
+
+func (s *Sweeper) delete(ctx context.Context, c *candidate) error {
+	status, err := s.Containers.Inspect(ctx, c.id)
+	switch {
+	case errors.Is(err, ports.ErrContainerNotFound):
+		// Gone already: only the kept flag is stale.
+		return s.unkeep(ctx, c)
+	case err != nil:
+		return fmt.Errorf("inspect: %w", err)
+	case status.Running:
+		return errRunning
+	}
+	if err := s.Containers.Remove(ctx, c.id); err != nil && !errors.Is(err, ports.ErrContainerNotFound) {
+		return err
+	}
+	return s.unkeep(ctx, c)
+}
+
+func (s *Sweeper) unkeep(ctx context.Context, c *candidate) error {
+	for _, r := range c.runs {
+		r.ContainerKept = false
+		if err := s.Runs.UpdateRun(ctx, r); err != nil {
+			return fmt.Errorf("updating run %s: %w", r.ID, err)
+		}
+	}
+	return nil
+}
+
+func terminal(s domain.RunState) bool {
+	return s == domain.RunStateSucceeded || s == domain.RunStateFailed || s == domain.RunStateCancelled
+}

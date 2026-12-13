@@ -346,7 +346,7 @@ Retained containers are managed on the System page.
 
 ## System page
 
-`/system` lists Projects, Retained containers and Host. Scanning Docker for retained
+`/system` lists Projects, Retained containers, Host and Container cleanup. Scanning Docker for retained
 containers is slow, so retained containers load in the background and the page does not scan while rendering. A runner scans
 when the daemon starts and every 30 seconds after, and keeps the latest result; the page
 renders from that result at once.
@@ -369,6 +369,31 @@ While a delete is in flight, the button that was clicked shows a spinner and rea
 second delete starts while the section is waiting to be redrawn. When the delete succeeds the
 section is redrawn without the container. When it fails, the error is shown in the section,
 the spinner is gone and the buttons are enabled again so the delete can be retried.
+
+## Container cleanup
+
+The System page's **Container cleanup** panel sets how the daemon deletes Cloche's old
+stopped containers. It has three settings, saved with **Save cleanup settings**
+(`POST /system/cleanup`, then back to the System page):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Keep failed containers for (days) | 7 days | A failed run's stopped container older than this is deleted. |
+| Disk fullness threshold (percent) | 90% | The disk counts as full when it is fuller than this. |
+| Full-disk container age (hours) | 4 hours | While the disk is full, any stopped container older than this is deleted. |
+
+The sweeper runs when the daemon starts and then once a day (the daily sweep). Each sweep
+applies two rules: failed containers older than the keep days go, and, if the disk is fuller
+than the threshold, so does every stopped container older than the full-disk age. Age is
+counted from the end of the container's last run. Values must be whole numbers (days 1 or
+more, percent 1 to 100, hours 1 or more); invalid input saves nothing and the panel shows
+what is wrong with what was typed.
+
+The sweeper never touches running containers, containers of runs that have not finished
+(including parked runs), or containers Cloche did not create (those not recorded in a run).
+Settings are read at the start of every sweep, so a change applies to the next sweep with no
+daemon restart. The daemon log gets one line per deleted container, naming it and the reason
+(the keep setting, or the disk being full), and one summary line per sweep.
 
 ---
 

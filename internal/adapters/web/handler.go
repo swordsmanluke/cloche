@@ -32,6 +32,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/project"
 	"github.com/swordsmanluke/cloche/internal/promptrev"
 	"github.com/swordsmanluke/cloche/internal/signal"
+	"github.com/swordsmanluke/cloche/internal/sweeper"
 	"github.com/swordsmanluke/cloche/internal/version"
 )
 
@@ -278,6 +279,7 @@ type Handler struct {
 	engineStatus        EngineStatusSource
 	engineCfg           EngineStatusConfig
 	hostProbe           HostProbe
+	cleanup             sweeper.SettingsStore   // System page cleanup settings; see WithCleanupSettings
 	retained            RetainedContainerSource // System page; see WithRetainedContainerSource
 	retainedScanTimeout time.Duration           // 0 = retainedScanTimeout default
 	scanner             *retainedScanner        // background scan of retained; see retained_scanner.go
@@ -348,6 +350,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /trends", h.handleTrends)
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
+	h.route("POST /system/cleanup", h.handleSystemCleanup)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
 	h.route("POST /system/projects/{slug}/concurrency", h.handleProjectConcurrency)
 	h.route("DELETE /system/containers/{container}", h.handleSystemDeleteContainer)

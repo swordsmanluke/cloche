@@ -65,6 +65,7 @@
         {{end}}
         {{template "retained" .Retained}}
         {{template "host" .Host}}
+        {{template "cleanup" .Cleanup}}
     </main>
 </div>
 {{end}}
@@ -158,4 +159,27 @@
     </dl>
     {{end}}
 </section>
+{{end}}
+{{define "cleanup"}}
+{{if .Available}}
+<section class="panel" id="cleanup" aria-labelledby="cleanup-h">
+    <div class="sys-head">
+        <h2 id="cleanup-h">Container cleanup</h2>
+        <p class="sys-hint">Once a day, and whenever the disk is too full, the daemon deletes Cloche's old stopped containers. Running containers and containers Cloche did not create are never touched. Changes apply to the next sweep, with no restart.</p>
+    </div>
+    {{if .Error}}<p class="sys-head sys-error" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/system/cleanup" class="sys-head clean-form">
+        <label class="clean-field">Keep failed containers for (days)
+            <input class="attn-input mono" type="number" name="keep_days" value="{{.KeepDays}}" min="1" step="1" required>
+        </label>
+        <label class="clean-field">Disk fullness threshold (percent)
+            <input class="attn-input mono" type="number" name="disk_percent" value="{{.DiskPercent}}" min="1" max="100" step="1" required>
+        </label>
+        <label class="clean-field">When the disk is fuller, delete stopped containers older than (hours)
+            <input class="attn-input mono" type="number" name="full_disk_hours" value="{{.FullDiskHours}}" min="1" step="1" required>
+        </label>
+        <button type="submit" class="btn">Save cleanup settings</button>
+    </form>
+</section>
+{{end}}
 {{end}}

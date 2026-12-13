@@ -1,0 +1,76 @@
+// Package sweeper deletes Cloche's old stopped containers: failed ones after a
+// number of days, and any stopped one past a shorter age while the disk is
+// too full. Its settings live in the daemon's store and are read afresh by
+// every sweep, so a change applies without a restart.
+package sweeper
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+)
+
+// Settings are the three values the owner sets on the System page.
+type Settings struct {
+	KeepFailedDays       int // failed containers are kept this many days
+	DiskThresholdPercent int // "full" is a disk fuller than this
+	FullDiskAgeHours     int // on a full disk, stopped containers older than this go
+}
+
+// Defaults are the settings of a daemon whose owner never changed them.
+var Defaults = Settings{KeepFailedDays: 7, DiskThresholdPercent: 90, FullDiskAgeHours: 4}
+
+// Validate says what is wrong with s, or returns nil.
+func (s Settings) Validate() error {
+	if s.KeepFailedDays < 1 || s.KeepFailedDays > 3650 {
+		return fmt.Errorf("keep failed containers for must be a whole number of days from 1 to 3650")
+	}
+	if s.DiskThresholdPercent < 1 || s.DiskThresholdPercent > 100 {
+		return fmt.Errorf("disk fullness threshold must be a whole number of percent from 1 to 100")
+	}
+	if s.FullDiskAgeHours < 1 || s.FullDiskAgeHours > 87600 {
+		return fmt.Errorf("full-disk container age must be a whole number of hours from 1 to 87600")
+	}
+	return nil
+}
+
+// SettingsStore keeps named values. A missing key reports ok = false.
+type SettingsStore interface {
+	GetSetting(ctx context.Context, key string) (value string, ok bool, err error)
+	SetSetting(ctx context.Context, key, value string) error
+}
+
+const (
+	keyKeepDays  = "cleanup.keep_failed_days"
+	keyDiskPct   = "cleanup.disk_threshold_percent"
+	keyFullHours = "cleanup.full_disk_age_hours"
+)
+
+// Load reads the settings; one never saved (or unreadable as a number) has its
+// default.
+func Load(ctx context.Context, st SettingsStore) (Settings, error) {
+	s := Defaults
+	for key, dst := range map[string]*int{keyKeepDays: &s.KeepFailedDays, keyDiskPct: &s.DiskThresholdPercent, keyFullHours: &s.FullDiskAgeHours} {
+		v, ok, err := st.GetSetting(ctx, key)
+		if err != nil {
+			return Defaults, fmt.Errorf("reading setting %s: %w", key, err)
+		}
+		if n, convErr := strconv.Atoi(v); ok && convErr == nil && n > 0 {
+			*dst = n
+		}
+	}
+	return s, nil
+}
+
+// Save stores valid settings.
+func Save(ctx context.Context, st SettingsStore, s Settings) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	for key, n := range map[string]int{keyKeepDays: s.KeepFailedDays, keyDiskPct: s.DiskThresholdPercent, keyFullHours: s.FullDiskAgeHours} {
+		if err := st.SetSetting(ctx, key, strconv.Itoa(n)); err != nil {
+			return fmt.Errorf("saving setting %s: %w", key, err)
+		}
+	}
+	return nil
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	clochesignal "github.com/swordsmanluke/cloche/internal/signal"
+	"github.com/swordsmanluke/cloche/internal/sweeper"
 	"github.com/swordsmanluke/cloche/internal/version"
 	"google.golang.org/grpc"
 )
@@ -223,6 +224,7 @@ func main() {
 			web.WithSignalIntake(clochesignal.NewTokenStore(config.SignalTokenDir()), signalDispatcher),
 			web.WithContainerLogger(runtime),
 			web.WithLogStore(store),
+			web.WithCleanupSettings(store),
 			web.WithLogBroadcaster(broadcaster),
 			web.WithTaskProvider(srv),
 			web.WithTaskStore(store),
@@ -301,6 +303,12 @@ func main() {
 	defer historyCancel()
 	go history.Recorder{Store: store, Engine: srv.EngineSample,
 		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
+
+	// Delete old stopped containers once a day, and when the disk is too full.
+	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	defer sweepCancel()
+	go (&sweeper.Sweeper{Runs: store, Settings: store, Containers: runtime,
+		DiskPercent: func() int { return web.DiskPercent(filepath.Dir(dbPath)) }}).Run(sweepCtx)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
