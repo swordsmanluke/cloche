@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -116,4 +117,46 @@ func TestMergeAttemptLive_ChildArchivedWhileHostLive_KeepsTotalAndFromConsistent
 	second := h.mergeAttemptLive([]logstream.LogLine{ll("c1"), ll("c2")}, host, runs)
 	assert.Equal(t, 4, len(second))
 	assert.Equal(t, []string{"h2"}, contents(second[len(first):]))
+}
+
+// A retried step's live tries are told apart by counting step_started lines
+// in the broadcaster history. When the capped history evicted the earliest
+// lines, a try whose start is gone shows nothing rather than a later try's.
+func TestLiveStepOutput_TriesAfterEvictedHistory(t *testing.T) {
+	cases := []struct {
+		name string
+		outs []string // output of each try; the last try is still running
+		cap  int
+		try  int
+		want string // "" means no live output
+	}{
+		{"running try keeps its own output", []string{"try one output", "try two output"}, 3, 2, "try two output\n"},
+		{"evicted try shows nothing", []string{"try one output", "try two output"}, 3, 1, ""},
+		{"three tries, last", []string{"try one output", "try two output", "try three output"}, 5, 3, "try three output\n"},
+		{"three tries, middle", []string{"try one output", "try two output", "try three output"}, 5, 2, "try two output\n"},
+		{"three tries, evicted first", []string{"try one output", "try two output", "try three output"}, 5, 1, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bc := logstream.NewBroadcasterWithHistoryCap(c.cap)
+			bc.Start("r1")
+			pub := func(typ, content string) {
+				bc.Publish("r1", logstream.LogLine{Type: typ, Content: content, StepName: "test", RunID: "r1"})
+			}
+			for i, out := range c.outs {
+				pub("status", "step_started: test")
+				pub("script", out)
+				if i == 0 { // filler of another step pushes try 1's two lines out of the cap
+					bc.Publish("r1", logstream.LogLine{Type: "script", Content: "noise", StepName: "noise", RunID: "r1"})
+				}
+			}
+			h := &Handler{logBroadcast: bc}
+			run := domain.NewRun("r1", "develop")
+			run.State = domain.RunStateRunning
+
+			got, ok := h.liveStepOutput(context.Background(), run, "test", c.try, len(c.outs))
+			assert.Equal(t, c.want != "", ok)
+			assert.Equal(t, c.want, string(got))
+		})
+	}
 }

@@ -248,3 +248,17 @@ func TestTasksTab_QueuedRows(t *testing.T) {
 	assert.NotContains(t, body, "<b>bold</b>")
 	assert.Contains(t, body, `id="pp-count-tasks">3<`)
 }
+
+// A Running row's title links to the Task page, on the Status page and on the
+// project's Tasks tab alike.
+func TestRunningRowTitleLinksToTaskPage(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "a-1", "develop", domain.RunStateSucceeded, "/work/alpha")
+	WithStatusRuns(fixedStatusRuns{StatusSnapshot{Slots: 3, Running: []StatusRunningRun{
+		{RunID: "alpha-1-run", TaskID: "alpha-1", TaskTitle: "Fix login", Project: "alpha", Workflow: "develop", CurrentStep: "implement"},
+	}}})(h)
+
+	for _, path := range []string{"/", "/alpha"} {
+		assert.Contains(t, tasksPage(t, h, path), `<a class="status-title" href="/alpha/tasks/alpha-1">Fix login</a>`, path)
+	}
+}

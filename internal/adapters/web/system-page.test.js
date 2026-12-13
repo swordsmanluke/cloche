@@ -139,3 +139,47 @@ test('a partly failed delete shows what is left and the error', async () => {
     assert.equal(box.hidden, false);
     assert.match(box.textContent, /Try again/);
 });
+
+const busy = (w) => ({
+    spinners: w.document.querySelectorAll('.sys-spinner').length,
+    big: w.document.querySelector('[data-delete="big"]'),
+    small: w.document.querySelector('[data-delete="small"]'),
+});
+
+test('a delete in flight shows a busy state on its own row only, and disables the controls', async () => {
+    const { w } = loadRetained(() => new Promise(() => {}), true);
+    w.document.getElementById('retained-toggle').click();
+    w.document.querySelector('[data-delete="big"]').click();
+    await settle();
+    const { big, small, spinners } = busy(w);
+    assert.equal(spinners, 1);
+    assert.equal(big.querySelector('.sys-spinner') !== null, true);
+    assert.match(big.textContent, /Deleting/);
+    assert.equal(big.getAttribute('aria-busy'), 'true');
+    assert.equal(big.disabled, true);
+    assert.equal(small.querySelector('.sys-spinner'), null);
+    assert.doesNotMatch(small.textContent, /Deleting/);
+    assert.equal(small.disabled, true, 'the other delete buttons are disabled too');
+});
+
+test('a successful delete leaves no spinner and removes the row', async () => {
+    const { w } = loadRetained(() => Promise.resolve({ ok: true, text: () => Promise.resolve(section(row('small'))) }), true);
+    w.document.querySelector('[data-delete="big"]').click();
+    await settle();
+    assert.equal(busy(w).spinners, 0);
+    assert.equal(w.document.querySelector('[data-container="big"]'), null);
+});
+
+test('a failed delete shows the error, clears the busy state and re-enables the button', async () => {
+    const { w } = loadRetained(() => Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'docker: removal in progress' }) }), true);
+    w.document.querySelector('[data-delete="big"]').click();
+    await settle();
+    const { big, spinners } = busy(w);
+    assert.equal(w.document.getElementById('retained-error').textContent, 'docker: removal in progress');
+    assert.equal(w.document.getElementById('retained-error').hidden, false);
+    assert.equal(spinners, 0);
+    assert.equal(big.disabled, false);
+    assert.equal(big.hasAttribute('aria-busy'), false);
+    assert.doesNotMatch(big.textContent, /Deleting/);
+    assert.notEqual(w.document.querySelector('[data-container="big"]'), null);
+});

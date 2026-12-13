@@ -289,3 +289,39 @@ func TestFullLogPath_Legacy(t *testing.T) {
 	path := fullLogPath(run)
 	assert.Equal(t, "/project/.cloche/main-bold-fox/output/full.log", path)
 }
+
+func TestAttemptLogs_LimitReturnsTheLastLines(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	h, err := NewHandler(store, store)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	run := domain.NewRun("main-ab12-implement", "main")
+	run.ProjectDir, run.TaskID, run.AttemptID = dir, "task-004", "ab12"
+	run.Start()
+	run.Complete(domain.RunStateSucceeded)
+	require.NoError(t, store.CreateRun(context.Background(), run))
+
+	var sb strings.Builder
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&sb, "[2026-03-03T10:15:00Z] [script] line %d\n", i)
+	}
+	writeV2FullLog(t, dir, "task-004", "ab12", sb.String())
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/attempts/ab12/logs?limit=100", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp struct {
+		Lines []logstream.LogLine `json:"lines"`
+		Total int                 `json:"total"`
+		Start int                 `json:"start"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Equal(t, 300, resp.Total)
+	assert.Equal(t, 200, resp.Start)
+	require.Len(t, resp.Lines, 100)
+	assert.Equal(t, "line 200", resp.Lines[0].Content)
+	assert.Equal(t, "line 299", resp.Lines[99].Content)
+}
