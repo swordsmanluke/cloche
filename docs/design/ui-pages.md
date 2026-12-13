@@ -226,7 +226,10 @@ the current step), Attempt, Tokens (right-aligned mono) and Cancel.
 
 Data (`handler_status_live.go`) comes from the daemon's loop occupancy per project: each busy slot is a
 running row, `MaxConcurrency` summed over projects is M, and queued items are the queued rows (wait =
-now minus `Since`). Each slot's run supplies the rest: title and attempt number from the task store
+now minus `Since`). Every other top-level run in state `running` is a row too (started by hand, still
+going after `cloche loop stop`, or with no project), after the slot rows and oldest first; child
+container runs are not listed. These rows are marked `NoSlot` and do not count in N of "N of M slots".
+A run with no project has no project link, and its task title is plain text. Each slot's run supplies the rest: title and attempt number from the task store
 (attempt ordinal), workflow name, step segments from the workflow's steps (ordered breadth-first from
 the entry step) against the run's step captures (current step = active step; a step that ever failed shows
 failed; time in step from the open capture, else the run start), and tokens summed over the run and its

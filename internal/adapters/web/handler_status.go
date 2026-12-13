@@ -12,6 +12,7 @@ import (
 // StatusRunningRun is one row of the Status page's Running table.
 type StatusRunningRun struct {
 	RunID       string // run id; Cancel posts to its stop endpoint
+	NoSlot      bool   // the run holds no loop slot, so it is not counted in "N of M slots"
 	TaskTitle   string
 	TaskID      string
 	Project     string
@@ -158,10 +159,13 @@ func groupRunning(rows []statusRunRow, groupBy string) []statusGroup {
 func buildStatusView(s StatusSnapshot) statusView {
 	v := statusView{
 		Title:    "Status",
-		Heading:  fmt.Sprintf("%d of %d slots", len(s.Running), s.Slots),
 		NextHref: "/system",
 	}
+	inSlots := 0
 	for _, r := range s.Running {
+		if !r.NoSlot {
+			inSlots++
+		}
 		row := statusRunRow{
 			Title: r.TaskTitle, ID: r.TaskID, Project: r.Project, Workflow: r.Workflow,
 			CurrentStep: r.CurrentStep, InStep: formatWait(r.InStep), Elapsed: formatWait(r.Elapsed),
@@ -179,6 +183,7 @@ func buildStatusView(s StatusSnapshot) statusView {
 		}
 		v.Running = append(v.Running, row)
 	}
+	v.Heading = fmt.Sprintf("%d of %d slots", inSlots, s.Slots)
 	for i, q := range s.Queued {
 		detail := " · waiting " + formatWait(q.Waiting) + " for a slot"
 		if q.Qualifier != "" {

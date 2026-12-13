@@ -182,7 +182,7 @@ repository appears under **All** only.
 The pre-console URLs (`/projects/{name}[/runs]`, `/runs[/{id}]`, `/tasks/{id}`,
 `/failed-tasks`) redirect into the new scheme for one release before being removed.
 `GET /` is the redesign's Status page; a project's Tasks tab lives at `/{project-slug}`. `/trends` and `/system` are the Trends and System pages. Status
-shows the Running table and queued rows from live daemon state (see
+shows the Running table (every running run on the server, loop slot or not) and queued rows from live daemon state (see
 [`docs/design/ui-pages.md`](design/ui-pages.md)); its other sections and the Trends and System
 pages render a placeholder under the new header (see [Redesign pages](#redesign-pages)). `/runs` and `/failed-tasks` redirect to `/`.
 

@@ -275,6 +275,9 @@ func (w *stripWorld) openStatusPage() error {
 	if activeTasksTableElapsed != nil && activeTasksTableElapsed.store != nil {
 		return activeTasksTableElapsed.get("/")
 	}
+	if activeAllRunning != nil && activeAllRunning.server != nil {
+		return activeAllRunning.openStatus()
+	}
 	if activeRunningTable != nil && activeRunningTable.ready {
 		return activeRunningTable.open()
 	}

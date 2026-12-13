@@ -45,7 +45,7 @@
                 {{if .Name}}<div class="row status-group" role="presentation"><span class="mono">{{if .Href}}<a class="proj-link" href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span></div>{{end}}
                 {{range .Running}}
                 <div class="row status-row">
-                    <span class="status-task">{{if $.Scoped}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}}</span>{{else}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a></span>{{end}}</span>
+                    <span class="status-task">{{if $.Scoped}}{{if .ID}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}}</span>{{else}}{{if and .ID .Project}}<a class="status-title" href="/{{.Project}}/tasks/{{.ID}}">{{.Title}}</a>{{else}}<span class="status-title">{{.Title}}</span>{{end}}<span class="mono status-sub">{{.ID}}{{if .Project}} · <a class="proj-link" href="/{{.Project}}">{{.Project}}</a>{{end}}</span>{{end}}</span>
                     <span>{{.Workflow}}</span>
                     <span class="mono">{{.CurrentStep}}</span>
                     <span class="mono">{{.InStep}}</span>

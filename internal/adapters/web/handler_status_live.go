@@ -13,9 +13,6 @@ import (
 // and waiting, and the run/capture/task stores for each run's progress.
 func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 	var snap StatusSnapshot
-	if h.occupancyProvider == nil {
-		return snap
-	}
 	// Best effort: the page renders from whatever the store can list; loop
 	// occupancy below still contributes projects if listing fails.
 	dirs, _ := h.store.ListProjects(ctx)
@@ -24,9 +21,11 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 	for _, d := range dirs {
 		have[d] = true
 	}
-	for _, p := range h.occupancyProvider.AllLoopOccupancy() {
-		if p.ProjectDir != "" && !have[p.ProjectDir] {
-			dirs = append(dirs, p.ProjectDir)
+	if h.occupancyProvider != nil {
+		for _, p := range h.occupancyProvider.AllLoopOccupancy() {
+			if p.ProjectDir != "" && !have[p.ProjectDir] {
+				dirs = append(dirs, p.ProjectDir)
+			}
 		}
 	}
 	sort.Strings(dirs)
@@ -34,7 +33,11 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 	now := time.Now()
 	queuedRepos := map[string][]string{}
 
+	inSlot := map[string]bool{}
 	for _, dir := range dirs {
+		if h.occupancyProvider == nil {
+			break
+		}
 		occ, ok := h.occupancyProvider.LoopOccupancySnapshot(dir)
 		if !ok {
 			continue
@@ -46,6 +49,7 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 		snap.ProjectSlots[slugs[dir]] = occ.MaxConcurrency
 		for _, sl := range occ.Slots {
 			if row, ok := h.liveRunningRow(ctx, sl, slugs[dir], now); ok {
+				inSlot[row.RunID] = true
 				snap.Running = append(snap.Running, row)
 			}
 		}
@@ -65,7 +69,30 @@ func (h *Handler) liveStatusRuns(ctx context.Context) StatusSnapshot {
 			})
 		}
 	}
+	h.appendRunsOutsideSlots(ctx, &snap, inSlot, slugs, now)
 	return snap
+}
+
+// appendRunsOutsideSlots adds a row for every top-level run in state running
+// that no loop slot holds: runs started by hand, runs that outlive a stopped
+// loop, and runs with no project. They use no slot, so they are marked NoSlot.
+func (h *Handler) appendRunsOutsideSlots(ctx context.Context, snap *StatusSnapshot, inSlot map[string]bool, slugs map[string]string, now time.Time) {
+	// Best effort: a failed listing leaves just the loop slots' rows.
+	runs, err := h.store.ListRunsFiltered(ctx, domain.RunListFilter{State: domain.RunStateRunning})
+	if err != nil {
+		return
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt.Before(runs[j].StartedAt) })
+	for _, r := range runs {
+		// Child runs are the host run's container steps, shown under their parent.
+		if r.State != domain.RunStateRunning || inSlot[r.ID] || r.ParentRunID != "" {
+			continue
+		}
+		if row, ok := h.liveRunningRow(ctx, OccupancySlot{RunID: r.ID, TaskID: r.TaskID}, slugs[r.ProjectDir], now); ok {
+			row.NoSlot = true
+			snap.Running = append(snap.Running, row)
+		}
+	}
 }
 
 func (h *Handler) liveRunningRow(ctx context.Context, sl OccupancySlot, slug string, now time.Time) (StatusRunningRun, bool) {
