@@ -11,7 +11,7 @@
 
         <div class="trends-pickers">
             {{range .Pickers}}
-            <form class="picker" method="get" action="/trends" role="group" aria-label="{{.Label}}">
+            <form class="picker" method="get" action="{{.Action}}" role="group" aria-label="{{.Label}}">
                 <span class="picker-label">{{.Label}}</span>
                 {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
                 {{$name := .Name}}

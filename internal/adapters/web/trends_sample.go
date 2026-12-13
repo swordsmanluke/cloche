@@ -75,6 +75,7 @@ func (s sampleTrends) Trends(_ context.Context, q TrendsQuery) TrendsData {
 		}
 	}
 	d.Steps = sampleSteps(q)
+	d.ByWorkflow = sampleWorkflows2()
 	d.Agents = []TrendsAgent{
 		{Name: "claude", Tokens: sampleSeries(q.Days, 99000, 86000, 5000)},
 		{Name: "codex", Tokens: sampleSeries(q.Days, 88000, 73000, 4000)},
@@ -116,18 +117,19 @@ func sampleSteps(q TrendsQuery) []TrendsStep {
 		median, prev int // seconds
 		failure      float64
 		tokens       int
+		retries      int
 	}{
-		{"implement", 400, 390, 0.04, 52000},
-		{"test", 112, 81, 0.18, 0},
-		{"fix", 185, 220, 0.09, 21000},
-		{"review", 130, 128, 0.02, 11000},
-		{"finalize", 28, 29, 0.01, 0},
+		{"implement", 400, 390, 0.04, 52000, 3},
+		{"test", 112, 81, 0.18, 0, 14},
+		{"fix", 185, 220, 0.09, 21000, 9},
+		{"review", 130, 128, 0.02, 11000, 1},
+		{"finalize", 28, 29, 0.01, 0, 0},
 	} {
 		out = append(out, TrendsStep{
 			Workflow: wf, Name: r.name,
 			Median: time.Duration(r.median) * time.Second, MedianPrev: time.Duration(r.prev) * time.Second,
 			Trend:       sampleSeries(q.Days, float64(r.prev), float64(r.median), float64(r.median)*0.06),
-			FailureRate: r.failure, Tokens: r.tokens,
+			FailureRate: r.failure, Tokens: r.tokens, Attempts: 40, Retries: r.retries,
 		})
 	}
 	return out
@@ -157,5 +159,19 @@ func (s sampleTrends) sampleHost(days int) *TrendsHost {
 		Memory: sampleSeries(days, 57, 61, 4), MemoryNow: 61,
 		Load: sampleSeries(days, 2.1, 2.6, 0.7), LoadAverage: 2.4, LoadMax: 7.8,
 		DiskAlert: t.Disk, CPUAlert: t.CPU, MemoryAlert: t.Memory, LoadAlert: t.Load,
+	}
+}
+
+// sampleWorkflows2 are the by-workflow rows of the sample numbers; the figures
+// are made up, like the steps'.
+func sampleWorkflows2() []TrendsWorkflow {
+	m := time.Minute
+	return []TrendsWorkflow{
+		{Project: "cloche", Name: "develop", Runs: 52, Tasks: 41, PassRate: 0.78, PassRatePrev: 0.71, Median: 14*m + 2*time.Second, MedianPrev: 11*m + 53*time.Second,
+			AttemptsPerPassed: 1.6, AttemptsPerPassedPrev: 1.9, TokensPerPassed: 84000, TokensPerPassedPrev: 97000},
+		{Project: "cloche", Name: "vertical", Runs: 14, Tasks: 12, PassRate: 0.86, PassRatePrev: 0.8, Median: 9*m + 40*time.Second, MedianPrev: 10 * m,
+			AttemptsPerPassed: 1.3, AttemptsPerPassedPrev: 1.4, TokensPerPassed: 61000, TokensPerPassedPrev: 64000},
+		{Project: "cloche", Name: "document", Runs: 8, Tasks: 8, PassRate: 1, PassRatePrev: 1, Median: 3*m + 15*time.Second, MedianPrev: 3*m + 15*time.Second,
+			AttemptsPerPassed: 1, AttemptsPerPassedPrev: 1, TokensPerPassed: 18000, TokensPerPassedPrev: 18000},
 	}
 }

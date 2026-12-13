@@ -895,3 +895,18 @@ h2 {
 .rd .clean-form { display: grid; gap: 12px; justify-items: start; }
 .rd .clean-field { display: grid; gap: 4px; color: var(--tx2); font-size: 13px; }
 .rd .clean-field .attn-input { width: 8em; }
+
+/* ---------- Trends detail pages ---------- */
+.rd .tdetail-panel { min-width: 0; }
+.rd .tdetail-now { display: flex; flex-direction: column; gap: 2px; padding: 16px; }
+.rd .tdetail-chart { width: 100%; height: 120px; }
+.rd .tdetail-scroll [role="table"] { --row-min: 420px; }
+.rd .tcols-2 { --cols: minmax(160px, 2fr) minmax(100px, 1fr); }
+.rd .tcols-3 { --cols: minmax(160px, 2fr) minmax(120px, 1fr) minmax(120px, 1fr); --row-min: 460px; }
+.rd .tcols-4 { --cols: minmax(160px, 2fr) minmax(90px, 1fr) minmax(120px, 1fr) minmax(90px, 1fr); --row-min: 560px; }
+.rd .tdetail-name { min-width: 0; overflow-wrap: anywhere; }
+.rd .tdetail-name .lnk { display: inline-flex; align-items: center; min-height: 44px; }
+.rd .tdetail-spark { display: block; width: 100%; max-width: 140px; height: 30px; }
+.rd .tdetail-spark polyline { fill: none; stroke: var(--chart-a); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.rd .tdetail-skeleton { display: flex; flex-direction: column; gap: 16px; }
+.rd .tdetail-skeleton .skel-chart { height: 120px; }

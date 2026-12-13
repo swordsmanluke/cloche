@@ -1,0 +1,80 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main" data-measure="{{.Measure}}" data-state="{{.State}}">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="{{.CrumbHref}}">Trends</a> <span aria-hidden="true">/</span> <span aria-current="page">{{.Heading}}</span></nav>
+        <div class="page-head">
+            <h1>{{.Heading}}</h1>
+            {{if .Sample}}<span class="pill p-warn" tabindex="0" title="These numbers are examples, not your runs.">Sample data</span>{{end}}
+        </div>
+
+        {{if .Pickers}}
+        <div class="trends-pickers">
+            {{range .Pickers}}
+            <form class="picker" method="get" action="{{.Action}}" role="group" aria-label="{{.Label}}">
+                <span class="picker-label">{{.Label}}</span>
+                {{range .Hidden}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+                {{$name := .Name}}
+                {{range .Options}}<button type="submit" class="btn"{{if .Value}} name="{{$name}}" value="{{.Value}}"{{end}} aria-pressed="{{if .Pressed}}true{{else}}false{{end}}">{{.Label}}</button>{{end}}
+            </form>
+            {{end}}
+        </div>
+        <p class="trends-period">{{.PeriodLabel}}</p>
+        {{end}}
+
+        {{if eq (printf "%s" .State) "loading"}}{{template "trends-detail-skeleton" .}}
+        {{else if or (eq (printf "%s" .State) "error") (eq (printf "%s" .State) "unknown") (eq (printf "%s" .State) "later")}}
+        <p class="trends-empty" role="status">{{.Message}} {{if .ActionHref}}<a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a>{{end}}</p>
+        {{else}}
+        {{if eq (printf "%s" .State) "empty"}}<p class="trends-empty" role="status">{{.Message}} {{if .ActionHref}}<a class="lnk" href="{{.ActionHref}}">{{.ActionLabel}}</a>{{end}}</p>{{end}}
+        <section class="tdetail-panel" data-panel="now" aria-labelledby="tdetail-now">
+            <h2 id="tdetail-now" class="sec-title">Now</h2>
+            <div class="panel tdetail-now">
+                <span class="tcard-value kpi-value">{{.Now.Value}}</span>
+                <span class="tcard-compare kpi-compare {{.Now.Class}}">{{if .Now.Arrow}}<span aria-hidden="true">{{.Now.Arrow}}</span> {{end}}<span class="kpi-text">{{.Now.Compare}}</span></span>
+                <svg class="tcard-chart tdetail-chart" viewBox="0 0 {{.Now.Chart.W}} {{.Now.Chart.H}}" preserveAspectRatio="none" role="img" aria-label="{{.Now.AriaLabel}}">
+                    {{if .Now.Chart.Points}}<polyline points="{{.Now.Chart.Points}}"/>{{end}}
+                </svg>
+            </div>
+        </section>
+        {{range .Panels}}
+        <section class="tdetail-panel" data-panel="{{.Key}}" aria-labelledby="tdetail-{{.Key}}">
+            <h2 id="tdetail-{{.Key}}" class="sec-title">{{.Title}} <span class="status-sub">{{.Sub}}</span></h2>
+            {{if .Table.Rows}}
+            {{$kind := .Table.Kind}}
+            <div class="panel tdetail-scroll">
+                <div role="table" aria-label="{{.Table.Label}}" class="tcols-{{.Table.Cols}}">
+                    <div class="row status-head" role="row">{{range .Table.Head}}<span role="columnheader">{{.}}</span>{{end}}</div>
+                    {{range .Table.Rows}}
+                    <div class="row" role="row" data-row="{{$kind}}">
+                        {{range .}}{{template "trends-detail-cell" .}}{{end}}
+                    </div>
+                    {{end}}
+                </div>
+            </div>
+            {{else}}<div class="panel"><p>{{.Empty}}</p></div>{{end}}
+        </section>
+        {{end}}
+        {{end}}
+    </main>
+</div>
+{{end}}
+
+{{define "trends-detail-cell"}}
+{{- if .Spark -}}<span role="cell"><svg class="tdetail-spark" viewBox="0 0 {{.Spark.W}} {{.Spark.H}}" role="img" aria-label="{{.Aria}}">{{if .Spark.Points}}<polyline points="{{.Spark.Points}}"/>{{end}}</svg></span>
+{{- else if .Warn -}}<span role="cell" class="num"><span class="pill p-warn">{{.Text}}</span></span>
+{{- else if .Href -}}<span role="cell" class="tdetail-name"><a class="lnk" href="{{.Href}}">{{.Text}}</a>{{if .Sub}} <span class="status-sub">{{.Sub}}</span>{{end}}</span>
+{{- else if .Sub -}}<span role="cell" class="tdetail-name">{{.Text}} <span class="status-sub">{{.Sub}}</span></span>
+{{- else -}}<span role="cell" class="num">{{.Text}}</span>{{end}}
+{{end}}
+
+{{define "trends-detail-skeleton"}}
+<div class="tdetail-skeleton" aria-busy="true">
+    <span class="skel skel-chart"></span>
+    <div class="panel">
+        <div class="row skeleton-row"><span class="skeleton-bar"></span></div>
+        <div class="row skeleton-row"><span class="skeleton-bar"></span></div>
+        <div class="row skeleton-row"><span class="skeleton-bar"></span></div>
+    </div>
+</div>
+{{end}}

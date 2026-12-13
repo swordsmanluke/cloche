@@ -216,6 +216,65 @@ func TestComputeSteps(t *testing.T) {
 	assert.True(t, test.Trend[0].NoData)
 }
 
+func TestLiveTrends_ByStep(t *testing.T) {
+	run := func(project string, daysAgo int, steps ...trendStepExec) trendRun {
+		return trendRun{Project: project, Workflow: "develop", Done: day(daysAgo, 10), Steps: steps}
+	}
+	exec := func(name string) trendStepExec { return trendStepExec{Name: name, Duration: time.Minute} }
+	got := computeSteps([]trendRun{
+		// fix runs twice in the first run and three times in the second: 3 repeats.
+		run("cloche", 1, exec("implement"), exec("test"), exec("fix"), exec("test"), exec("fix")),
+		run("cloche", 2, exec("implement"), exec("test"), exec("fix"), exec("fix"), exec("fix")),
+		run("weave", 3, exec("implement")),
+		run("cloche", 9, exec("implement"), exec("implement")), // the period before: not counted
+	}, trendsNow, 7)
+
+	by := map[string]TrendsStep{}
+	for _, s := range got {
+		by[s.Project+"/"+s.Name] = s
+	}
+	require.Len(t, by, 4)
+	assert.Equal(t, 2, by["cloche/implement"].Attempts)
+	assert.Equal(t, 0, by["cloche/implement"].Retries)
+	assert.Equal(t, 5, by["cloche/fix"].Attempts, "every execution in the period")
+	assert.Equal(t, 3, by["cloche/fix"].Retries, "executions after the first of a run")
+	assert.Equal(t, 1, by["cloche/test"].Retries)
+	assert.Equal(t, 1, by["weave/implement"].Attempts, "the same workflow name in another project is its own row")
+}
+
+func TestLiveTrends_ByWorkflow(t *testing.T) {
+	run := func(project, wf, id, task string, daysAgo int, passed bool, dur time.Duration, tokens int64) trendRun {
+		return trendRun{Project: project, Workflow: wf, ID: id, Task: task, Attempt: id, Done: day(daysAgo, 10),
+			Duration: dur, Passed: passed, Tokens: tokens}
+	}
+	min := time.Minute
+	got := computeWorkflows([]trendRun{
+		run("cloche", "develop", "a1", "T1", 1, false, 10*min, 0),
+		run("cloche", "develop", "a2", "T1", 1, true, 20*min, 3000), // T1 passed on its second attempt
+		run("cloche", "develop", "b1", "T2", 2, true, 30*min, 1000),
+		run("cloche", "develop", "p1", "T0", 9, true, 5*min, 500), // the period before
+		run("cloche", "develop", "p2", "T0b", 9, false, 7*min, 0),
+		run("weave", "develop", "w1", "W1", 3, true, min, 10),
+		run("cloche", "document", "d1", "D1", 4, false, 3*min, 0),
+	}, trendsNow, 7)
+
+	require.Len(t, got, 3)
+	dev := got[0]
+	assert.Equal(t, []string{"cloche/develop", "cloche/document", "weave/develop"},
+		[]string{got[0].Project + "/" + got[0].Name, got[1].Project + "/" + got[1].Name, got[2].Project + "/" + got[2].Name})
+	assert.Equal(t, 3, dev.Runs)
+	assert.Equal(t, 2, dev.Tasks)
+	assert.InDelta(t, 2.0/3, dev.PassRate, 1e-9)
+	assert.InDelta(t, 0.5, dev.PassRatePrev, 1e-9)
+	assert.Equal(t, 20*min, dev.Median)
+	assert.Equal(t, 6*min, dev.MedianPrev)
+	assert.InDelta(t, 1.5, dev.AttemptsPerPassed, 1e-9)
+	assert.Equal(t, 2000, dev.TokensPerPassed)
+	assert.Equal(t, 500, dev.TokensPerPassedPrev)
+	assert.Equal(t, 0.0, got[1].PassRate)
+	assert.Zero(t, got[1].AttemptsPerPassed, "nothing passed")
+}
+
 func TestComputeAgents_PerPassedTaskThatUsedTheAgent(t *testing.T) {
 	run := func(task string, daysAgo int, tokens map[string]int64) trendRun {
 		return trendRun{Task: task, Done: day(daysAgo, 10), AgentTokens: tokens}

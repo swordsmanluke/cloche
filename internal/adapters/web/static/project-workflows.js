@@ -304,16 +304,21 @@
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(redrawIfOrientationChanged).observe(graph);
     else window.addEventListener('resize', redrawIfOrientationChanged);
 
-    // A link from the Modules tab names a module's workflow
-    // (?module=&workflow=). Without one, or when the project has no such
-    // workflow, open on the first kind that has anything.
+    // A link names a workflow, and a step in it. From the Modules tab it also
+    // names the module (?module=&workflow=), which picks between modules that
+    // export the same name. A link from Trends (?workflow=&step=) names no
+    // module and can reach a workflow of any kind. Without a link, or when the
+    // project has no such workflow or step, open on the first kind that has
+    // anything.
     var query = new URLSearchParams(window.location.search);
     var linked = workflows.filter(function (w) {
-        return w.kind === 'module' && w.module === query.get('module') && w.name === query.get('workflow');
+        if (query.has('module')) return w.kind === 'module' && w.module === query.get('module') && w.name === query.get('workflow');
+        return query.has('workflow') && w.name === query.get('workflow');
     })[0];
     if (linked) {
-        showKind('module');
+        showKind(linked.kind);
         showWorkflow(linked);
+        if (query.get('step') && !linked.problem && findStep(query.get('step'))) showStep(query.get('step'));
     } else {
         showKind(KINDS.filter(function (k) { return workflows.some(function (w) { return w.kind === k; }); })[0] || kind);
     }

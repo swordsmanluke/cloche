@@ -50,7 +50,9 @@ func (l liveTrends) Trends(ctx context.Context, q TrendsQuery) TrendsData {
 	runs, err := l.store.ListRuns(ctx, since)
 	if err != nil {
 		log.Printf("web: trends: listing runs, showing sample data: %v", err)
-		return l.fallback.Trends(ctx, q)
+		d := l.fallback.Trends(ctx, q)
+		d.WorkFailed = true // the overview shows the sample; a detail page says it could not load
+		return d
 	}
 
 	var finished []trendRun
@@ -81,6 +83,9 @@ func (l liveTrends) Trends(ctx context.Context, q TrendsQuery) TrendsData {
 		projects = append(projects, slugs[d])
 	}
 	sort.Strings(projects)
+	for i := range finished {
+		finished[i].Project = slugs[finished[i].ProjectDir]
+	}
 	wfSet := map[string]bool{}
 	for _, r := range finished {
 		wfSet[r.Workflow] = true
@@ -232,6 +237,7 @@ func fileEdits(commits []promptrev.Commit, rel string, loc *time.Location) []tre
 // trendRun is one finished top-level run reduced to what the page needs.
 type trendRun struct {
 	ID, ProjectDir, Workflow string
+	Project                  string // console slug of ProjectDir; empty when unknown
 	Task                     string // task key; the run's own ID when it has no task
 	Attempt                  string // attempt key; the run's own ID when it has none
 	Done                     time.Time
@@ -433,6 +439,7 @@ func computeTrends(in trendsInput) TrendsData {
 	d.DurationSeries, d.AttemptsSeries, d.TokensSeries = dailySeries(in.Runs, in.Now, in.Days)
 	d.Steps = computeSteps(in.Runs, in.Now, in.Days)
 	d.Agents = computeAgents(in.Runs, in.Now, in.Days)
+	d.ByWorkflow = computeWorkflows(in.Runs, in.Now, in.Days)
 	return d
 }
 
@@ -484,12 +491,14 @@ func medianPoints(days []stats) []TrendsPoint {
 // time in the period before. Workflows are listed by name and their steps in
 // the order they first ran.
 func computeSteps(runs []trendRun, now time.Time, days int) []TrendsStep {
-	type key struct{ workflow, name string }
+	type key struct{ project, workflow, name string }
 	type acc struct {
 		cur, prev stats
 		daily     []stats
 		failed    int
 		tokens    int64
+		attempts  int
+		retries   int
 	}
 	ordered := append([]trendRun(nil), runs...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Done.Before(ordered[j].Done) })
@@ -501,8 +510,11 @@ func computeSteps(runs []trendRun, now time.Time, days int) []TrendsStep {
 		if !ok {
 			continue
 		}
+		ran := map[string]bool{} // steps already executed in this run
 		for _, e := range r.Steps {
-			k := key{r.Workflow, e.Name}
+			k := key{r.Project, r.Workflow, e.Name}
+			repeat := ran[e.Name]
+			ran[e.Name] = true
 			a := steps[k]
 			if a == nil {
 				a = &acc{daily: make([]stats, days)}
@@ -516,12 +528,18 @@ func computeSteps(runs []trendRun, now time.Time, days int) []TrendsStep {
 			a.cur.durations = append(a.cur.durations, e.Duration)
 			a.daily[day].durations = append(a.daily[day].durations, e.Duration)
 			a.tokens += e.Tokens
+			a.attempts++
+			if repeat {
+				a.retries++
+			}
 			if e.Failed {
 				a.failed++
 			}
 		}
 	}
-	sort.SliceStable(keys, func(i, j int) bool { return keys[i].workflow < keys[j].workflow })
+	sort.SliceStable(keys, func(i, j int) bool {
+		return keys[i].project+"\x00"+keys[i].workflow < keys[j].project+"\x00"+keys[j].workflow
+	})
 
 	var out []TrendsStep
 	for _, k := range keys {
@@ -530,7 +548,7 @@ func computeSteps(runs []trendRun, now time.Time, days int) []TrendsStep {
 		if n == 0 {
 			continue // it only ran in the period before
 		}
-		s := TrendsStep{Workflow: k.workflow, Name: k.name, Median: a.cur.median(), MedianPrev: a.prev.median(),
+		s := TrendsStep{Project: k.project, Workflow: k.workflow, Name: k.name, Attempts: a.attempts, Retries: a.retries, Median: a.cur.median(), MedianPrev: a.prev.median(),
 			FailureRate: float64(a.failed) / float64(n), Tokens: int(a.tokens), Trend: medianPoints(a.daily)}
 		out = append(out, s)
 	}
@@ -577,5 +595,38 @@ func computeAgents(runs []trendRun, now time.Time, days int) []TrendsAgent {
 		out = append(out, line)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// computeWorkflows summarizes each workflow of each project that had a run in
+// the period or the one before, ordered by project then name. A workflow with
+// no run in the period (it only ran before) is not listed.
+func computeWorkflows(runs []trendRun, now time.Time, days int) []TrendsWorkflow {
+	type key struct{ project, name string }
+	groups := map[key][]trendRun{}
+	for _, r := range runs {
+		k := key{r.Project, r.Workflow}
+		groups[k] = append(groups[k], r)
+	}
+	end := startOfDay(now).AddDate(0, 0, 1)
+	start := end.AddDate(0, 0, -days)
+	var out []TrendsWorkflow
+	for k, rs := range groups {
+		cur, prev := summarize(rs, start, end), summarize(rs, start.AddDate(0, 0, -days), start)
+		if cur.runs == 0 {
+			continue
+		}
+		out = append(out, TrendsWorkflow{Project: k.project, Name: k.name, Runs: cur.runs, Tasks: cur.tasks,
+			PassRate: cur.passRate(), PassRatePrev: prev.passRate(),
+			Median: cur.median(), MedianPrev: prev.median(),
+			AttemptsPerPassed: cur.attemptsPerPassed(), AttemptsPerPassedPrev: prev.attemptsPerPassed(),
+			TokensPerPassed: cur.tokensPerPassed(), TokensPerPassedPrev: prev.tokensPerPassed()})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Project != out[j].Project {
+			return out[i].Project < out[j].Project
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
 }

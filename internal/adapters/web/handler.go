@@ -301,7 +301,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "trends_detail", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -348,6 +348,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 
 	h.route("GET /{$}", h.handleStatus)
 	h.route("GET /trends", h.handleTrends)
+	h.route("GET /trends/{measure}", h.handleTrendsDetail)
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
 	h.route("POST /system/cleanup", h.handleSystemCleanup)

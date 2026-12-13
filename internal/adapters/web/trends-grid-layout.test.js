@@ -51,9 +51,9 @@ test.before(async () => {
 });
 test.after(async () => { if (browser) await browser.close(); });
 
-async function open(width) {
+async function open(width, file = 'trends-grid.html') {
     const page = await browser.newPage({ viewport: { width, height: 800 } });
-    const html = fs.readFileSync(path.join(PAGES_DIR, 'trends-grid.html'), 'utf8')
+    const html = fs.readFileSync(path.join(PAGES_DIR, file), 'utf8')
         .replace(/<script src="\/static\/[^"]+"><\/script>/g, '');
     await page.route('**/*', (route) => {
         const p = new URL(route.request().url()).pathname;
@@ -93,6 +93,23 @@ for (const width of WIDTHS) {
                 assert.ok(!overlap(m.cards[i], m.cards[j]), `cards ${i + 1} and ${j + 1} overlap at ${width}`);
             }
         }
+        await page.close();
+    });
+}
+
+for (const width of WIDTHS) {
+    test(`a detail page does not scroll sideways at ${width}px; its tables scroll inside their panels`, async (t) => {
+        const why = skipReason || launchError;
+        if (why) { t.skip(why); return; }
+        assert.ok(!pagesError, pagesError);
+        const page = await open(width, 'trends-detail.html');
+        const m = await page.evaluate(() => ({
+            doc: document.documentElement.scrollWidth, win: window.innerWidth,
+            panels: [...document.querySelectorAll('.tdetail-scroll')].map((e) => ({ scrollW: e.scrollWidth, clientW: e.clientWidth, overflowX: getComputedStyle(e).overflowX })),
+        }));
+        assert.ok(m.panels.length >= 3, 'workflow, step and agent tables');
+        assert.ok(m.doc <= m.win, `the page scrolls sideways at ${width}: ${m.doc} > ${m.win}`);
+        for (const p of m.panels) assert.ok(p.scrollW <= p.clientW || p.overflowX === 'auto', 'a wide table scrolls in its panel');
         await page.close();
     });
 }

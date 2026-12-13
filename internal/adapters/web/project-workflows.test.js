@@ -83,6 +83,7 @@ test('the kind toggle swaps the workflow tabs, and an empty kind says what to do
     assert.equal(w.document.getElementById('pw-view-source').disabled, true);
 });
 
+const selectedSteps = (w) => [...w.document.querySelectorAll('.dag-node[aria-pressed="true"]')].map((n) => n.dataset.step);
 const chosen = (w) => ({
     kind: w.document.querySelector('.pw-toggle [aria-pressed="true"]').dataset.kind,
     tab: [...w.document.querySelectorAll('#pw-tabs [aria-pressed="true"]')].map((b) => b.dataset.module + '/' + b.dataset.workflow).join()
@@ -108,6 +109,37 @@ test('a link to an unknown module workflow shows the default view', () => {
     }
 });
 
+test('a link naming a workflow and a step selects both, whatever the workflow kind', () => {
+    const w = boot(null, '?workflow=develop&step=test');
+    assert.deepEqual(chosen(w), { kind: 'container', tab: '/develop' });
+    assert.deepEqual(selectedSteps(w), ['test']);
+    assert.equal(text(w, '#pw-details h2'), 'test');
+    // A workflow that is not a module's, listed after another kind's default.
+    const host = Object.assign({}, DATA.workflows[0], { name: 'nightly', kind: 'host', steps: [step('sweep', 'script')], wires: [] });
+    DATA.workflows.push(host);
+    try {
+        const h = boot(null, '?workflow=nightly&step=sweep');
+        assert.deepEqual(chosen(h), { kind: 'host', tab: '/nightly' });
+        assert.deepEqual(selectedSteps(h), ['sweep']);
+    } finally {
+        DATA.workflows.pop();
+    }
+});
+
+test('a link naming only a workflow selects it with no step', () => {
+    const w = boot(null, '?workflow=ask');
+    assert.deepEqual(chosen(w), { kind: 'module', tab: 'saga/ask' });
+    assert.deepEqual(selectedSteps(w), []);
+});
+
+test('an unknown workflow or step falls back to the default selection', () => {
+    assert.deepEqual(chosen(boot(null, '?workflow=nope&step=test')), { kind: 'container', tab: '/develop' });
+    assert.deepEqual(selectedSteps(boot(null, '?workflow=nope&step=test')), []);
+    const w = boot(null, '?workflow=develop&step=nope');
+    assert.deepEqual(chosen(w), { kind: 'container', tab: '/develop' });
+    assert.deepEqual(selectedSteps(w), []);
+});
+
 test('every wire has a text alternative', () => {
     const w = boot();
     assert.deepEqual([...w.document.querySelectorAll('#pw-wires li')].map((li) => li.textContent), [
@@ -118,7 +150,6 @@ test('every wire has a text alternative', () => {
 });
 
 const key = (w, name, k) => node(w, name).dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
-const selectedSteps = (w) => [...w.document.querySelectorAll('.dag-node[aria-pressed="true"]')].map((n) => n.dataset.step);
 
 test('clicking a step selects it and its edges stay lit after the pointer leaves', () => {
     const w = boot();

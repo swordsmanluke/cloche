@@ -70,10 +70,16 @@ type TrendsData struct {
 
 	// The lower sections. An empty slice or nil pointer means there is no
 	// history for that section, and the page shows its empty state.
-	Steps    []TrendsStep
-	Agents   []TrendsAgent
-	Capacity *TrendsCapacity
-	Host     *TrendsHost
+	Steps  []TrendsStep
+	Agents []TrendsAgent
+	// ByWorkflow is one row per workflow of the selection, for the by-workflow
+	// panel of the Work detail pages.
+	ByWorkflow []TrendsWorkflow
+	// WorkFailed is set when the runs could not be read (as against there being
+	// none); a Work detail page then offers "Try again".
+	WorkFailed bool
+	Capacity   *TrendsCapacity
+	Host       *TrendsHost
 	// CapacityFailed and HostFailed are set when the samples could not be read
 	// (as against there being none); their cards then offer "Try again".
 	CapacityFailed, HostFailed bool
@@ -88,13 +94,27 @@ type TrendsPoint struct {
 	NoData bool // nothing recorded that day; the chart leaves it out of the line
 }
 
+// TrendsWorkflow is how one workflow of one project did in the period, and the
+// value of each Work measure in the period before (the Prev fields).
+type TrendsWorkflow struct {
+	Project, Name                            string // Project is the console slug; empty when unknown
+	Runs, Tasks                              int
+	PassRate, PassRatePrev                   float64 // 0..1
+	Median, MedianPrev                       time.Duration
+	AttemptsPerPassed, AttemptsPerPassedPrev float64 // 0 when nothing passed
+	TokensPerPassed, TokensPerPassedPrev     int     // 0 when nothing passed
+}
+
 // TrendsStep is how one step of one workflow did in the period.
 type TrendsStep struct {
+	Project            string // console slug of the workflow's project; empty when unknown
 	Workflow, Name     string
 	Median, MedianPrev time.Duration // MedianPrev is 0 when it did not run before
 	Trend              []TrendsPoint // median seconds per day, oldest first
 	FailureRate        float64       // 0..1
 	Tokens             int           // 0 when the step used none
+	Attempts           int           // executions of the step in the period
+	Retries            int           // executions that were not the first of their run: where retries started
 }
 
 // TrendsAgent is one agent's tokens per passed task, one point per day of
@@ -166,6 +186,7 @@ type trendsPick struct {
 }
 
 type trendsPicker struct {
+	Action  string // the page the form submits to
 	Name    string // query parameter
 	Label   string
 	Hidden  [][2]string // the other pickers' current values, kept on submit
@@ -206,7 +227,10 @@ type trendsView struct {
 	SampleNote, SampleHref, SampleLabel string
 }
 
-func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
+// loadTrends reads the data the query asks for. The option lists come from the
+// data, so an unknown project or workflow in the address is dropped (shown as
+// "all") and the data read again.
+func (h *Handler) loadTrends(r *http.Request) (TrendsQuery, TrendsData) {
 	p := h.trends
 	if p == nil {
 		p = liveTrends{store: h.store, captures: h.captures, history: h.history,
@@ -215,8 +239,6 @@ func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
 	}
 	q := parseTrendsQuery(r.URL.Query())
 	data := p.Trends(r.Context(), q)
-	// The option lists come from the data, so an unknown project or workflow in
-	// the address is dropped (shown as "all") and the data read again.
 	if (q.Project != "" && !contains(data.Projects, q.Project)) || (q.Workflow != "" && !contains(data.Workflows, q.Workflow)) {
 		if !contains(data.Projects, q.Project) {
 			q.Project = ""
@@ -226,7 +248,11 @@ func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
 		}
 		data = p.Trends(r.Context(), q)
 	}
+	return q, data
+}
 
+func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
+	q, data := h.loadTrends(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.pages["trends"].ExecuteTemplate(w, "layout", buildTrendsView(q, data)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -260,43 +286,8 @@ func buildTrendsView(q TrendsQuery, d TrendsData) trendsView {
 		v.SampleHref, v.SampleLabel = "/system", "Review project loops to start some"
 	}
 
-	// Pickers. Each is its own GET form whose buttons set one parameter and
-	// carry the others as hidden inputs, so it works without JavaScript.
-	hidden := func(skip string) [][2]string {
-		var h [][2]string
-		if skip != "project" && q.Project != "" {
-			h = append(h, [2]string{"project", q.Project})
-		}
-		if skip != "workflow" && q.Workflow != "" {
-			h = append(h, [2]string{"workflow", q.Workflow})
-		}
-		if skip != "days" {
-			h = append(h, [2]string{"days", strconv.Itoa(q.Days)})
-		}
-		return h
-	}
-	proj := trendsPicker{Name: "project", Label: "Project", Hidden: hidden("project"),
-		Options: []trendsPick{{Label: "All projects", Pressed: q.Project == ""}}}
-	for _, n := range d.Projects {
-		proj.Options = append(proj.Options, trendsPick{Label: n, Value: n, Pressed: q.Project == n})
-	}
-	wf := trendsPicker{Name: "workflow", Label: "Workflow", Hidden: hidden("workflow"),
-		Options: []trendsPick{{Label: "All workflows", Pressed: q.Workflow == ""}}}
-	for _, n := range d.Workflows {
-		wf.Options = append(wf.Options, trendsPick{Label: n, Value: n, Pressed: q.Workflow == n})
-	}
-	per := trendsPicker{Name: "days", Label: "Period", Hidden: hidden("days")}
-	for _, n := range trendsPeriods() {
-		per.Options = append(per.Options, trendsPick{Label: fmt.Sprintf("%d days", n), Value: strconv.Itoa(n), Pressed: q.Days == n})
-	}
-	v.Pickers = []trendsPicker{proj, wf, per}
-
-	// Period label.
-	v.PeriodLabel = fmt.Sprintf("Last %d days, compared with the %d days before", q.Days, q.Days)
-	if len(d.Days) > 0 {
-		v.PeriodLabel = fmt.Sprintf("%s to %s, compared with the %d days before",
-			shortDate(d.Days[0].Date), shortDate(d.Days[len(d.Days)-1].Date), q.Days)
-	}
+	v.Pickers = buildTrendsPickers(q, d, "/trends")
+	v.PeriodLabel = trendsPeriodLabel(q, d)
 
 	v.Groups = buildTrendsCards(q, d)
 	v.WorkflowHint = "The Workflow picker narrows the Work cards. Engine and Host ignore it."
@@ -567,4 +558,48 @@ func avgPass(ds []TrendsDay) float64 {
 		return 0
 	}
 	return s / float64(n)
+}
+
+// buildTrendsPickers are the Project, Workflow and Period pickers of a Trends
+// page that submits to action.
+func buildTrendsPickers(q TrendsQuery, d TrendsData, action string) []trendsPicker {
+	// Pickers. Each is its own GET form whose buttons set one parameter and
+	// carry the others as hidden inputs, so it works without JavaScript.
+	hidden := func(skip string) [][2]string {
+		var h [][2]string
+		if skip != "project" && q.Project != "" {
+			h = append(h, [2]string{"project", q.Project})
+		}
+		if skip != "workflow" && q.Workflow != "" {
+			h = append(h, [2]string{"workflow", q.Workflow})
+		}
+		if skip != "days" {
+			h = append(h, [2]string{"days", strconv.Itoa(q.Days)})
+		}
+		return h
+	}
+	proj := trendsPicker{Action: action, Name: "project", Label: "Project", Hidden: hidden("project"),
+		Options: []trendsPick{{Label: "All projects", Pressed: q.Project == ""}}}
+	for _, n := range d.Projects {
+		proj.Options = append(proj.Options, trendsPick{Label: n, Value: n, Pressed: q.Project == n})
+	}
+	wf := trendsPicker{Action: action, Name: "workflow", Label: "Workflow", Hidden: hidden("workflow"),
+		Options: []trendsPick{{Label: "All workflows", Pressed: q.Workflow == ""}}}
+	for _, n := range d.Workflows {
+		wf.Options = append(wf.Options, trendsPick{Label: n, Value: n, Pressed: q.Workflow == n})
+	}
+	per := trendsPicker{Action: action, Name: "days", Label: "Period", Hidden: hidden("days")}
+	for _, n := range trendsPeriods() {
+		per.Options = append(per.Options, trendsPick{Label: fmt.Sprintf("%d days", n), Value: strconv.Itoa(n), Pressed: q.Days == n})
+	}
+	return []trendsPicker{proj, wf, per}
+}
+
+func trendsPeriodLabel(q TrendsQuery, d TrendsData) string {
+	label := fmt.Sprintf("Last %d days, compared with the %d days before", q.Days, q.Days)
+	if len(d.Days) > 0 {
+		label = fmt.Sprintf("%s to %s, compared with the %d days before",
+			shortDate(d.Days[0].Date), shortDate(d.Days[len(d.Days)-1].Date), q.Days)
+	}
+	return label
 }
