@@ -2803,6 +2803,27 @@ func TestServer_GetTask_WaitingStatus(t *testing.T) {
 	assert.Equal(t, "waiting", resp.Status)
 }
 
+// A task reports the branch its work is based on; with none set it is main.
+func TestServer_GetTask_ReportsEffectiveBaseBranch(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+	srv := server.NewClocheServer(store, nil)
+	srv.SetTaskStore(store)
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: "T-DEFAULT", Title: "Fix the login page"}))
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: "T-LABELLED", BaseBranch: "release/1.x"}))
+
+	resp, err := srv.GetTask(ctx, &pb.GetTaskRequest{TaskId: "T-DEFAULT"})
+	require.NoError(t, err)
+	assert.Equal(t, "main", resp.BaseBranch)
+	assert.Equal(t, "Fix the login page", resp.Title)
+
+	resp, err = srv.GetTask(ctx, &pb.GetTaskRequest{TaskId: "T-LABELLED"})
+	require.NoError(t, err)
+	assert.Equal(t, "release/1.x", resp.BaseBranch)
+}
+
 func TestServer_GetTask_NotFound(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)

@@ -156,3 +156,25 @@ func TestLoad_MalformedConfig(t *testing.T) {
 		t.Errorf("error should be wrapped with project.Load context: %v", err)
 	}
 }
+
+// Components are not repositories: they add no repository (console tab).
+func TestLoad_ComponentsAddNoRepository(t *testing.T) {
+	dir := setup(t, `
+[[repositories]]
+name = "mono"
+path = "."
+
+[[components]]
+name = "billing"
+repo = "mono"
+paths = ["services/billing"]
+`)
+
+	proj, err := project.Load(dir)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(proj.Repositories) != 1 || proj.Repositories[0].Name != "mono" {
+		t.Errorf("repositories = %v, want only mono", proj.Repositories)
+	}
+}

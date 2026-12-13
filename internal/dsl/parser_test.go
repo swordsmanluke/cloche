@@ -1265,6 +1265,22 @@ func TestParseWorkflow_NoReposFieldNoWarning(t *testing.T) {
 	assert.Empty(t, wf.DeprecationWarnings())
 }
 
+func TestParseStep_RepositoryField(t *testing.T) {
+	wf, err := dsl.Parse(`workflow deploy {
+  repos = ["backend"]
+  step build {
+    run        = "make build"
+    repository = "backend"
+    results    = [success, fail]
+  }
+  build:success -> done
+  build:fail    -> abort
+}`)
+	require.NoError(t, err)
+
+	assert.Equal(t, "backend", wf.Steps["build"].Config["repository"])
+}
+
 func TestParseBind_GroupAndSettings(t *testing.T) {
 	f, err := dsl.ParseFile(`
 bind qa = saga
@@ -1353,4 +1369,99 @@ func TestParse_WorkflowContainerLockDownKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "true", wf.Config["container.locked"])
 	assert.Equal(t, "api.anthropic.com,github.com", wf.Config["container.network_allow"])
+}
+
+func TestParseTokenLimit(t *testing.T) {
+	parse := func(t *testing.T, src string) *domain.Workflow {
+		t.Helper()
+		wf, err := dsl.Parse(src)
+		require.NoError(t, err)
+		require.NoError(t, wf.Validate())
+		return wf
+	}
+
+	t.Run("step-level limit is step config", func(t *testing.T) {
+		wf := parse(t, `workflow build {
+  step analyze {
+    run = "echo analyze"
+    results = [success]
+    token-limit = 750000
+  }
+  analyze:success -> done
+}`)
+		assert.Equal(t, "750000", wf.Steps["analyze"].Config["token-limit"])
+	})
+
+	t.Run("workflow-level limit is workflow config", func(t *testing.T) {
+		wf := parse(t, `workflow build {
+  token-limit = 1000000
+  step analyze {
+    run = "echo analyze"
+    results = [success]
+  }
+  analyze:success -> done
+}`)
+		assert.Equal(t, "1000000", wf.Config["token-limit"])
+	})
+
+	t.Run("every step gets an implicit token-limit result wired to abort", func(t *testing.T) {
+		wf := parse(t, `workflow build {
+  step analyze {
+    run = "echo analyze"
+    results = [success]
+  }
+  analyze:success -> done
+}`)
+		var found bool
+		for _, w := range wf.Wiring {
+			if w.From == "analyze" && w.Result == "token-limit" && w.Implicit {
+				found = true
+				assert.Equal(t, domain.StepAbort, w.To)
+			}
+		}
+		assert.True(t, found, "no implicit token-limit wire from analyze")
+	})
+
+	t.Run("an explicit token-limit wire overrides the implicit one", func(t *testing.T) {
+		wf := parse(t, `workflow build {
+  step analyze {
+    run = "echo analyze"
+    results = [success]
+  }
+  step next-step {
+    run = "echo continue"
+    results = [success]
+  }
+  analyze:success -> done
+  next-step:success -> done
+  token-limit -> next-step
+}`)
+		for name := range wf.Steps {
+			var to []string
+			for _, w := range wf.Wiring {
+				if w.From == name && w.Result == "token-limit" {
+					to = append(to, w.To)
+				}
+			}
+			assert.Equal(t, []string{"next-step"}, to, "wires from %s on token-limit", name)
+		}
+	})
+
+	for _, bad := range []string{"abc", "-2"} {
+		t.Run("invalid limit "+bad+" fails validation", func(t *testing.T) {
+			wf, err := dsl.Parse(`workflow build {
+  step analyze {
+    run = "echo analyze"
+    results = [success]
+    token-limit = ` + bad + `
+  }
+  analyze:success -> done
+}`)
+			if err == nil {
+				err = wf.Validate()
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "token-limit")
+		})
+	}
 }

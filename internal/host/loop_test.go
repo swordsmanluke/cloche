@@ -1,8 +1,11 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -2011,4 +2014,43 @@ func TestLoop_StopAfterRaisedCap_DoesNotLeakRunGoroutines(t *testing.T) {
 	close(release)
 	assert.Eventually(t, func() bool { return runGoroutines() <= baseline }, 5*time.Second, 10*time.Millisecond,
 		"run goroutines blocked sending their completion after the loop stopped")
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// The start line of the loop log shows the runtime cap, not the configured one.
+func TestLoop_StartLogShowsRaisedCap(t *testing.T) {
+	var buf syncBuf
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	loop := NewPhaseLoop(LoopConfig{ProjectDir: t.TempDir(), MaxConcurrent: 2, DedupTimeout: time.Hour},
+		newSQLiteStore(t),
+		func(context.Context, string) ([]Task, error) { return nil, nil },
+		func(context.Context, string, string, string, string) (*RunResult, error) {
+			return &RunResult{State: "succeeded"}, nil
+		})
+	loop.SetMaxConcurrent(6)
+	loop.Start()
+	defer loop.Stop()
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(buf.String(), "orchestration loop: started for")
+	}, 10*time.Second, 10*time.Millisecond)
+	assert.Contains(t, buf.String(), "max_concurrent=6,")
 }

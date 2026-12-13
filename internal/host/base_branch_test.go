@@ -98,3 +98,33 @@ func TestCheckBaseBranch_UnclonedNestedRepo(t *testing.T) {
 
 	assert.ErrorContains(t, CheckBaseBranch(dir, "release", nil), `repository "api"`)
 }
+
+// A branch that exists only as origin/<branch> is accepted.
+func TestCheckBaseBranch_OriginOnlyBranch(t *testing.T) {
+	dir := t.TempDir()
+	baseTestRepo(t, dir)
+	require.NoError(t, exec.Command("git", "-C", dir, "update-ref", "refs/remotes/origin/release/2.x", "HEAD").Run())
+
+	assert.NoError(t, CheckBaseBranch(dir, "release/2.x", nil))
+}
+
+// The branch must exist in every repository the task selects, and only those
+// are checked.
+func TestCheckBaseBranch_EverySelectedRepository(t *testing.T) {
+	dir := t.TempDir()
+	baseTestRepo(t, dir)
+	for _, name := range []string{"api", "web"} {
+		baseTestRepo(t, filepath.Join(dir, name))
+	}
+	require.NoError(t, exec.Command("git", "-C", filepath.Join(dir, "api"), "branch", "release/1.x").Run())
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"),
+		[]byte("[[repositories]]\nname = \"api\"\npath = \"api\"\n\n[[repositories]]\nname = \"web\"\npath = \"web\"\n"), 0o644))
+
+	err := CheckBaseBranch(dir, "release/1.x", []string{"api", "web"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release/1.x")
+	assert.Contains(t, err.Error(), `repository "web"`)
+
+	assert.NoError(t, CheckBaseBranch(dir, "release/1.x", []string{"api"}))
+}

@@ -409,3 +409,13 @@ func TestBudgetDefaults(t *testing.T) {
 func TestEmergencyDefaultsOff(t *testing.T) {
 	assert.Equal(t, 0, defaults().Orchestration.Emergency)
 }
+
+func TestLoadProjectAgentModeMCP(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"), []byte("[agent]\nmode = \"mcp\"\n"), 0644))
+
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "mcp", cfg.Agent.Mode)
+}
