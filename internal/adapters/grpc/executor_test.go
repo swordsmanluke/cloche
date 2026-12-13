@@ -2191,3 +2191,26 @@ func TestDaemonExecutor_Execute_ScriptKeyStoreErrorFailsStep(t *testing.T) {
 }
 
 func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }
+
+// A module's poll script, like its other host steps, sees the module's own
+// directory and the settings of the bind that selected it.
+func TestDaemonExecutor_ModulePollScriptSeesModuleDirAndBindSetting(t *testing.T) {
+	de, _, modDir, outFile := moduleCallFixture(t, nil, "")
+	de.modules.Root[0].Env = map[string]string{"X": "blue"}
+	child := de.modules.Modules["mod"].Workflows["check"]
+	child.Steps["step1"] = &domain.Step{
+		Name: "step1", Type: domain.StepTypePoll, Results: []string{"success"},
+		Config: map[string]string{
+			"poll":     `echo "$CLOCHE_MODULE_DIR|$X" > ` + outFile + `; echo CLOCHE_RESULT:success`,
+			"interval": "1s",
+		},
+	}
+	step := &domain.Step{Name: "review", Type: domain.StepTypeWorkflow, Config: map[string]string{"workflow_name": "check"}}
+
+	res, err := de.Execute(engine.WithWorkflow(context.Background(), buildHostWFForTest("main")), step)
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Result)
+	got, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	assert.Equal(t, modDir+"|blue", strings.TrimSpace(string(got)))
+}

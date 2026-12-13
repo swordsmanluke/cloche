@@ -148,3 +148,92 @@ func TestSignalRepeatFailure_NamesTheStepFromCaptures(t *testing.T) {
 		})
 	}
 }
+
+// landFailureProject stores two failed attempts of task T-land whose "land"
+// step failed, each with the given step output written where the daemon keeps
+// it. With child set, the step ran in a child run of the attempt's host run
+// and only the child carries the capture and output. An empty output means
+// none was captured.
+func landFailureProject(t *testing.T, output string, child bool) (string, *sqlite.Store) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"), []byte("[attention]\nrepeat_failure_threshold = 2\n"), 0o644))
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+
+	ctx := context.Background()
+	fail := func(run *domain.Run) {
+		run.Fail("boom")
+		require.NoError(t, store.UpdateRun(ctx, run))
+	}
+	capture := func(runID string) {
+		now := time.Now()
+		require.NoError(t, store.SaveCapture(ctx, runID, &domain.StepExecution{StepName: "land", StartedAt: now}))
+		require.NoError(t, store.SaveCapture(ctx, runID, &domain.StepExecution{StepName: "land", Result: "fail", StartedAt: now, CompletedAt: now}))
+		if output != "" {
+			out := filepath.Join(dir, ".cloche", runID, "output")
+			require.NoError(t, os.MkdirAll(out, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(out, "land.log"), []byte(output), 0o644))
+		}
+	}
+	for i := 0; i < 2; i++ {
+		host := domain.NewRun(fmt.Sprintf("host-%d", i), "main")
+		host.ProjectDir, host.IsHost, host.TaskID, host.AttemptID = dir, true, "T-land", fmt.Sprintf("att-%d", i)
+		require.NoError(t, store.CreateRun(ctx, host))
+		host.StartedAt = time.Now().Add(-time.Hour + time.Duration(i)*time.Minute)
+		fail(host)
+		if !child {
+			capture(host.ID)
+			continue
+		}
+		c := domain.NewRun(fmt.Sprintf("child-%d", i), "develop")
+		c.ProjectDir, c.TaskID, c.AttemptID, c.ParentRunID = dir, "T-land", host.AttemptID, host.ID
+		require.NoError(t, store.CreateRun(ctx, c))
+		fail(c)
+		capture(c.ID)
+	}
+	return dir, store
+}
+
+// The repeat-failure signal for a task failing at "land" names that step and
+// carries the last 20 lines of its output, wherever the step ran.
+func TestSignalRepeatFailure_CarriesTheLandCause(t *testing.T) {
+	long := ""
+	for i := 1; i <= 59; i++ {
+		long += fmt.Sprintf("log line %02d\n", i)
+	}
+	long += "FATAL: final cause\n"
+
+	for _, tc := range []struct {
+		name, output string
+		child        bool
+		contains     []string
+		absent       []string
+	}{
+		{name: "error line", output: "a\nb\nerror: could not apply 1a2b3c4\n", contains: []string{"error: could not apply 1a2b3c4"}},
+		{name: "only the last 20 lines", output: long, contains: []string{"FATAL: final cause", "log line 41"}, absent: []string{"log line 40"}},
+		{name: "step ran in a child run", output: "a\nb\nerror: could not apply 1a2b3c4\n", child: true, contains: []string{"error: could not apply 1a2b3c4"}},
+		{name: "no captured output", absent: []string{"Last 20 lines"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, store := landFailureProject(t, tc.output, tc.child)
+			s := NewClocheServerWithCaptures(store, store, nil, "")
+			f := &fakeSubmitter{}
+			s.SetSignalSubmitter(f)
+			s.signalRepeatFailure(dir, "T-land")
+
+			require.Len(t, f.got, 1)
+			sig := f.got[0]
+			assert.Equal(t, "T-land:land", sig.Key)
+			assert.True(t, strings.HasSuffix(sig.Title, "at step land"), sig.Title)
+			for _, want := range tc.contains {
+				assert.Contains(t, sig.Evidence, want)
+			}
+			for _, no := range append(tc.absent, "unknown") {
+				assert.NotContains(t, sig.Evidence, no)
+			}
+		})
+	}
+}
