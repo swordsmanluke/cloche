@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -79,5 +80,25 @@ func TestRetainedScannerStopWaitsForScans(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Stop did not end the scan in progress")
+	}
+}
+
+func TestRetainedScannerHangingScanIsGivenUpOnAndKeepsTheLastGoodList(t *testing.T) {
+	src := &gatedSource{list: []RetainedContainer{{ContainerID: "a"}, {ContainerID: "b"}}}
+	s := startRetainedScanner(src, time.Hour, 50*time.Millisecond)
+	defer s.Stop()
+	<-s.first
+
+	src.mu.Lock()
+	src.gates = []chan struct{}{make(chan struct{})} // never released
+	src.mu.Unlock()
+	s.Refresh(context.Background())
+
+	latest := s.Latest()
+	if !errors.Is(latest.err, errRetainedScanTimeout) {
+		t.Fatalf("scan error = %v, want the timeout", latest.err)
+	}
+	if len(latest.list) != 2 {
+		t.Fatalf("list after the failed scan = %v, want the last good one (a, b)", latest.list)
 	}
 }

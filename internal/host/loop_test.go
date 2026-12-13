@@ -1909,6 +1909,52 @@ func TestLoop_SetMaxConcurrent(t *testing.T) {
 	}
 }
 
+func TestLoop_LoweredCap_KeepsActiveRunsAndBlocksNewStartsUntilBelowIt(t *testing.T) {
+	store := &fakeStore{runs: map[string]*domain.Run{}}
+	ids := []string{"t-1", "t-2", "t-3", "t-4"}
+	listTasksFn := func(context.Context, string) ([]Task, error) {
+		var ts []Task
+		for _, id := range ids {
+			ts = append(ts, Task{ID: id, Status: "open"})
+		}
+		return ts, nil
+	}
+	var finished atomic.Int32
+	starts := make(chan string, len(ids))
+	release := map[string]chan struct{}{}
+	for _, id := range ids {
+		release[id] = make(chan struct{})
+	}
+	mainFn := func(_ context.Context, _, taskID, _, _ string) (*RunResult, error) {
+		starts <- taskID
+		<-release[taskID]
+		finished.Add(1)
+		return &RunResult{State: domain.RunStateSucceeded}, nil
+	}
+	loop := NewPhaseLoop(LoopConfig{ProjectDir: "/tmp/lowered", MaxConcurrent: 3, DedupTimeout: time.Minute}, store, listTasksFn, mainFn)
+	loop.Start()
+	defer loop.Stop()
+	require.Eventually(t, func() bool { return len(starts) == 3 }, 5*time.Second, 10*time.Millisecond)
+
+	loop.SetMaxConcurrent(1)
+	// The three active runs keep running; the fourth task waits.
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, int32(0), finished.Load())
+	assert.Len(t, starts, 3)
+
+	// Two runs still active, then one: neither is below the cap of 1.
+	for i, id := range []string{"t-1", "t-2"} {
+		close(release[id])
+		require.Eventually(t, func() bool { return finished.Load() == int32(i+1) }, 5*time.Second, 10*time.Millisecond)
+		time.Sleep(300 * time.Millisecond)
+		assert.Len(t, starts, 3, "a new run started with %s released", id)
+	}
+	// None active: the fourth task starts.
+	close(release["t-3"])
+	require.Eventually(t, func() bool { return len(starts) == 4 }, 5*time.Second, 10*time.Millisecond)
+	close(release["t-4"])
+}
+
 // runGoroutines counts goroutines launched by the loop for task runs.
 func runGoroutines() int {
 	buf := make([]byte, 1<<20)

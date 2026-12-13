@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
@@ -163,4 +164,68 @@ func TestProjectModules_LoadFailureIsExplained(t *testing.T) {
 	assert.Contains(t, body, "cloche validate")
 	assert.NotContains(t, body, "This project has no modules")
 	assert.NotContains(t, body, `role="table"`)
+}
+
+// liveOccupancy answers every project's loop snapshot from fn, which may change.
+type liveOccupancy func() LoopOccupancy
+
+func (o liveOccupancy) LoopOccupancySnapshot(string) (LoopOccupancy, bool) { return o(), true }
+func (o liveOccupancy) AllLoopOccupancy() []ProjectOccupancy               { return nil }
+
+// The project page's concurrency controls: the page shows the running loop's
+// slots with a decrease and an increase form, and a press changes the loop at
+// once without writing .cloche/config.toml.
+func TestProjectConcurrencyControls(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	dir := filepath.Join(t.TempDir(), "myproj")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	cfgPath := filepath.Join(dir, ".cloche", "config.toml")
+	cfg := "[orchestration]\nconcurrency = 3\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfg), 0o644))
+	seedRunWithProject(t, store, "pc-1", "develop", domain.RunStateSucceeded, dir)
+
+	slots := 3
+	var set []int
+	occ := liveOccupancy(func() LoopOccupancy { return LoopOccupancy{MaxConcurrency: slots} })
+	h, err := NewHandler(store, store, WithOccupancyProvider(occ), WithLoopStatusFunc(func(string) bool { return true }),
+		WithConcurrencyFunc(func(_ context.Context, d string, n int) error {
+			assert.Equal(t, dir, d)
+			set, slots = append(set, n), n
+			return nil
+		}))
+	require.NoError(t, err)
+	press := func(action string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/system/projects/myproj/concurrency", strings.NewReader(url.Values{"action": {action}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	_, body := getPage(t, h, "/myproj")
+	assert.Regexp(t, `id="pp-concurrency-value"[^>]*>3<`, body)
+	assert.Contains(t, body, `id="pp-concurrency-increase"`)
+	assert.Contains(t, body, `id="pp-concurrency-decrease"`)
+
+	w := press("increase")
+	assert.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/myproj", w.Header().Get("Location"))
+	_, body = getPage(t, h, "/myproj")
+	assert.Regexp(t, `id="pp-concurrency-value"[^>]*>4<`, body)
+
+	assert.Equal(t, http.StatusSeeOther, press("decrease").Code)
+	assert.Equal(t, []int{4, 3}, set)
+
+	// At the minimum a press is answered with a note and changes nothing.
+	slots = 1
+	w = press("decrease")
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "Minimum reached: concurrency stays at 1.")
+	assert.Equal(t, []int{4, 3}, set)
+
+	got, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, cfg, string(got))
 }

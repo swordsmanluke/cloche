@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -266,6 +268,111 @@ func TestSystemDeleteProjectContainers_PartialFailureRedrawsWhatIsLeft(t *testin
 	assert.NotContains(t, reply.Section, `data-container="goes"`)
 }
 
+// heldScans is a retained container source whose next scan can be held back
+// after it has taken its snapshot of the containers, as a slow Docker would.
+type heldScans struct {
+	mu      sync.Mutex
+	list    []web.RetainedContainer
+	gate    chan struct{} // the next scan waits for it to close
+	started chan struct{} // closed when a gated scan has taken its snapshot
+}
+
+func (s *heldScans) RetainedContainers(ctx context.Context) ([]web.RetainedContainer, error) {
+	s.mu.Lock()
+	snap, gate, started := append([]web.RetainedContainer(nil), s.list...), s.gate, s.started
+	s.gate = nil
+	s.mu.Unlock()
+	if gate != nil {
+		close(started)
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return snap, nil
+}
+
+func (s *heldScans) DeleteRetainedContainer(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, c := range s.list {
+		if c.ContainerID == id {
+			s.list = append(s.list[:i:i], s.list[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+func (s *heldScans) DeleteProjectContainers(context.Context, string) error { return nil }
+
+// hold makes the next scan wait; it returns what releases it and what says it began.
+func (s *heldScans) hold() (release func(), started <-chan struct{}) {
+	gate, st := make(chan struct{}), make(chan struct{})
+	s.mu.Lock()
+	s.gate, s.started = gate, st
+	s.mu.Unlock()
+	return func() { close(gate) }, st
+}
+
+func retainedPair(t *testing.T) (*heldScans, *web.Handler) {
+	t.Helper()
+	d := systemDaemon(t)
+	src := &heldScans{list: []web.RetainedContainer{
+		{ContainerID: "cont-alpha", Project: "alpha", KeptBecause: "failed", SizeBytes: 1 << 30},
+		{ContainerID: "cont-beta", Project: "beta", KeptBecause: "failed", SizeBytes: 1 << 30}}}
+	h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(src))
+	require.NoError(t, err)
+	t.Cleanup(h.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, h.WaitForRetainedScan(ctx))
+	return src, h
+}
+
+func retainedPage(h http.Handler) string {
+	body := serve(h, "GET", "/system").Body.String()
+	return regexp.MustCompile(`(?s)<section class="panel" id="retained".*?</section>`).FindString(body)
+}
+
+// A scan that started before a delete and ends after the delete's rescan must
+// not bring the deleted container back.
+func TestSystemRetainedContainers_SlowScanBeforeADeleteDoesNotRestoreIt(t *testing.T) {
+	src, h := retainedPair(t)
+	release, started := src.hold()
+	slow := make(chan struct{})
+	go func() { h.RescanRetained(context.Background()); close(slow) }()
+	<-started
+
+	require.Equal(t, http.StatusOK, serve(h, "DELETE", "/system/containers/cont-alpha").Code)
+	release()
+	<-slow
+
+	section := retainedPage(h)
+	assert.Contains(t, section, `data-container="cont-beta"`)
+	assert.NotContains(t, section, `data-container="cont-alpha"`)
+}
+
+// The scan a delete starts runs to the end and is stored even if the browser
+// goes away while it is running.
+func TestSystemRetainedContainers_DeleteRescanOutlivesTheRequest(t *testing.T) {
+	src, h := retainedPair(t)
+	release, started := src.hold()
+	ctx, cancel := context.WithCancel(context.Background())
+	answered := make(chan struct{})
+	go func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/system/containers/cont-alpha", nil).WithContext(ctx))
+		close(answered)
+	}()
+	<-started
+	cancel() // the browser disconnects mid-rescan
+	<-answered
+	release()
+
+	require.Eventually(t, func() bool { return !strings.Contains(retainedPage(h), `data-container="cont-alpha"`) }, 5*time.Second, 10*time.Millisecond)
+	assert.Contains(t, retainedPage(h), `data-container="cont-beta"`)
+}
+
 func TestSystemRetainedContainers_Failures(t *testing.T) {
 	d := systemDaemon(t)
 	h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(brokenContainers{}))
@@ -286,4 +393,36 @@ func TestSystemRetainedContainers_Failures(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "Could not delete "+what+": docker is down")
 		assert.Contains(t, w.Body.String(), "try again")
 	}
+}
+
+// A project opens from the System page's Projects table and from its tasks'
+// breadcrumb, and its page has the project header without a project picker.
+func TestProjectPage_OpensFromSystemAndTaskBreadcrumbWithHeader(t *testing.T) {
+	d := systemDaemon(t, systemtest.Project{Name: "cloche", Tasks: []string{"cl-1"}})
+	require.NoError(t, d.StartLoop("cloche"))
+	ctx, end := context.Background(), time.Now().Add(-time.Minute)
+	require.NoError(t, d.Store.SaveTask(ctx, &domain.Task{ID: "cl-1", Title: "Add pages", Source: domain.TaskSourceExternal, ProjectDir: d.Dir("cloche"), CreatedAt: end}))
+	require.NoError(t, d.Store.SaveAttempt(ctx, &domain.Attempt{ID: "att-1", TaskID: "cl-1", StartedAt: end.Add(-time.Minute), Result: domain.AttemptResultSucceeded}))
+	run := domain.NewRun("run-1", "develop")
+	run.ProjectDir, run.TaskID, run.AttemptID, run.State, run.StartedAt, run.CompletedAt = d.Dir("cloche"), "cl-1", "att-1", domain.RunStateSucceeded, end.Add(-time.Minute), end
+	require.NoError(t, d.Store.CreateRun(ctx, run))
+	get := func(target string) string {
+		w := httptest.NewRecorder()
+		d.Handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+		require.Equal(t, http.StatusOK, w.Code, target)
+		return w.Body.String()
+	}
+
+	assert.Contains(t, get("/system?idle=1"), `<a class="proj-link" href="/cloche"><b>cloche</b></a>`)
+	assert.Contains(t, get("/cloche/tasks/cl-1"), `<a href="/cloche">cloche</a>`)
+
+	page := get("/cloche")
+	crumbs := regexp.MustCompile(`(?s)<nav class="crumbs"[^>]*>(.*?)</nav>`).FindStringSubmatch(page)
+	require.NotNil(t, crumbs)
+	assert.Equal(t, "System / cloche", strings.Join(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(crumbs[1], " ")), " "))
+	assert.Contains(t, page, "<h1>cloche</h1>")
+	assert.Contains(t, page, `id="pp-loop-pill"`)
+	assert.Contains(t, page, `id="pp-loop-button"`)
+	assert.Contains(t, page, `class="mono pp-dir">`+d.Dir("cloche")+`<`)
+	assert.NotContains(t, page, "<select")
 }
