@@ -65,3 +65,19 @@ func TestAssemblePrompt_NoSubsetPreambleForWholeRepoRuns(t *testing.T) {
 	assert.NotContains(t, got, "## Paths in this container")
 	assert.NotContains(t, got, "sparse-checkout")
 }
+
+// A step the daemon widened the container for gets the widened list, not the
+// one the container started with.
+func TestAssemblePrompt_WidenedSubsetFromStepConfig(t *testing.T) {
+	t.Setenv(domain.SubsetPathsEnvVar, "services/billing")
+	a := &Adapter{}
+	step := &domain.Step{Name: "finish", Config: map[string]string{
+		"prompt": "paths={{ $subset_paths }}", "env." + domain.SubsetPathsEnvVar: "services/billing,services/ledger",
+	}}
+
+	got, err := a.assemblePrompt(context.Background(), step, t.TempDir(), "nonce")
+
+	require.NoError(t, err)
+	assert.Contains(t, got, "paths=services/billing,services/ledger")
+	assert.Contains(t, got, "services/billing, services/ledger")
+}

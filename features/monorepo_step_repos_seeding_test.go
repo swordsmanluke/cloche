@@ -386,9 +386,15 @@ func (w *stepReposWorld) sameSeedRebuilt() error {
 	return nil
 }
 
+// activeCheckFixes is the "the check agent fixes ..." step of the world the
+// running scenario set up.
+var activeCheckFixes = func(string) error { return fmt.Errorf("no scenario world answers this step") }
+
 func initStepReposSeedingSteps(ctx *godog.ScenarioContext, w *stepReposWorld) {
 	ctx.Step(`^"([^"]*)" published a change to "([^"]*)"$`, w.developPublished)
-	ctx.Step(`^the check agent fixes "([^"]*)" and succeeds$`, w.checkFixes)
+	// The container feature words this step the same way: the scenario's first
+	// Given says which world answers it.
+	ctx.Step(`^the check agent fixes "([^"]*)" and succeeds$`, func(path string) error { return activeCheckFixes(path) })
 	ctx.Step(`^the check container started from the tip that "([^"]*)" published$`, w.startedFromDevelop)
 	ctx.Step(`^"([^"]*)" holds both the develop change and the check fix$`, w.holdsBoth)
 	ctx.Step(`^after "([^"]*)" the base branch holds both the develop change and the check fix$`, w.baseBranchHoldsBoth)

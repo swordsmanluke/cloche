@@ -137,7 +137,7 @@ call's env, the module's `module` block, bind settings, then the step's `with { 
 (see [Env settings](modules.md#env-settings), including which steps see it).
 Optional: `prompt_step` — the name of a preceding step whose output is passed as the
 prompt to the dispatched workflow, overriding the default prompt selection.
-Optional, in host workflows: `repos` — see
+Optional: `repos` — see
 [Step-level `repos`](#step-level-repos).
 
 **poll** (has `poll`) — Polls a script at a fixed interval until a decision is available.
@@ -441,7 +441,7 @@ under the component's repository.
 
 A dependency or shared edit that lands can break components the container never had. A
 global check is opt-in per workflow (CLOCHE-A192): Cloche does not detect or block a run
-that changes `shared` or dependency paths. To run such a check, give a host workflow
+that changes `shared` or dependency paths. To run such a check, give a workflow
 [step `repos`](#step-level-repos) that hold more of the repository; it starts from the
 run's earlier results.
 
@@ -490,8 +490,10 @@ step global-check {
 - `cloche validate` rejects a name that is not in `config.toml`. At run time such a name,
   or a component path missing at the base commit, fails the step through its `fail`
   wiring.
-- Only host workflows support it for now. `cloche validate` rejects `repos` on a
-  `workflow` step in a container workflow, and dispatching one fails the step.
+- It works on a `workflow` step in a host workflow and in a container workflow (see
+  "In a container workflow" below). In a container workflow the called workflow must be a
+  container workflow, and the dispatching workflow's container must already be running:
+  put the step after one that ran in it.
 - Naming repositories or components ties the workflow to one project's `config.toml`.
   That is why there is no workflow-wide `repos` field: leave the list off a workflow meant
   to be shared.
@@ -515,6 +517,29 @@ published branch that no longer exists fails the step.
 - `cloche resume` of a failed step rebuilds its container with the same selection and seed
   commit, whatever `config.toml` and `child_branch` say by then. If the published branch
   has gained commits since, the resumed step is refused: resume from an earlier step.
+
+**In a container workflow.** The step's container starts from the dispatching container's
+work so far, not from the result branch:
+
+- When the step starts, the container's work is captured as a checkpoint commit (the same
+  copy-out, restore and landing check as a final extraction). A change outside the
+  workflow's landable set fails the step and names the paths; the container is kept. The
+  step's container is seeded with that commit and the step's own paths.
+- If the step succeeds, its changes (files changed, added and deleted since the
+  checkpoint) are copied into the dispatching container from the host-side result commit,
+  never from the step's container. On failure nothing is copied back. The checkpoint and
+  the step's branch are deleted when the step ends; `child_branch` is not touched. The
+  workflow's own extraction lands its work and the copied-back fixes on its one branch.
+- A change outside the dispatching container's paths widens it first. For each such path
+  the whole smallest unit holding it is added: the component whose `paths` contain it,
+  else the repository's `shared` path, else the top-level directory (or the file itself
+  at the root). `depends_on` is not followed. The unit is copied in from the result commit
+  (a large component is a large copy), the sparse checkout grows, and the container's
+  landable set grows with it, so its extraction lands the fix. Steps that run afterwards
+  get the widened list in `CLOCHE_SUBSET_PATHS` and `{{ $subset_paths }}`; processes
+  already running keep the old one. If widening fails the step fails with the error.
+- `cloche resume` rebuilds the step's container with the same seed commit, restores the
+  widened set, and does not copy a step's changes back twice.
 
 The `repos` workflow field is no longer supported: it's accepted, ignored, and reported
 as a warning by `cloche validate` and in the daemon log.

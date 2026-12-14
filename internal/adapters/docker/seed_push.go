@@ -345,21 +345,21 @@ func conePatterns(keep []string) string {
 	return b.String()
 }
 
-// seedFiltered delivers the base commit of r as a filtered pack: the commit,
-// all its trees and the blobs inside the cone keep, from the scoped repo (no parents) through the transport's stdin into git index-pack. Then, as the
-// agent user, the container repository is made a partial clone of the tip with
-// a cone sparse checkout of keep.
-func seedFiltered(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, scoped, dir, branch string, keep []string, env []string) error {
-	tip := r.BaseSHA
+// sendFilteredPack sends tip, all its trees and the blobs inside the cone keep,
+// from the scoped repo (no parents), through the transport's stdin into git
+// index-pack of the repository at dir. It returns the oid of the sparse
+// patterns the pack was filtered by.
+func sendFilteredPack(ctx context.Context, t SeedTransport, tip, scoped, dir string, keep []string, env []string) (string, error) {
+	tip = strings.TrimSpace(tip)
 	blob, err := gitRunStdin(ctx, scoped, env, conePatterns(keep), "hash-object", "-w", "--stdin")
 	if err != nil {
-		return err
+		return "", err
 	}
 	// The shallow file stops the traversal at the tip, so no parent is sent.
 	// Excluding the parents with ^rev would also leave out every object the
 	// tip shares with them, and the container has none.
 	if err := os.WriteFile(filepath.Join(scoped, "shallow"), []byte(tip+"\n"), 0o644); err != nil {
-		return fmt.Errorf("writing shallow file: %w", err)
+		return "", fmt.Errorf("writing shallow file: %w", err)
 	}
 	pack := exec.CommandContext(ctx, "git", "pack-objects", "--revs", "--stdout", "--quiet", "--filter=sparse:oid="+blob)
 	pack.Dir, pack.Env = scoped, env
@@ -368,20 +368,33 @@ func seedFiltered(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, sc
 	pack.Stderr = &packErr
 	pipe, err := pack.StdoutPipe()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := pack.Start(); err != nil {
-		return fmt.Errorf("git pack-objects: %w", err)
+		return "", fmt.Errorf("git pack-objects: %w", err)
 	}
 	out, indexErr := t.ExecStdin(ctx, "agent", pipe, "git", "-C", dir, "index-pack", "--stdin", "--fix-thin", "--promisor")
 	if indexErr != nil {
 		io.Copy(io.Discard, pipe) // let pack-objects finish
 	}
 	if waitErr := pack.Wait(); waitErr != nil {
-		return fmt.Errorf("git pack-objects: %s: %w", strings.TrimSpace(packErr.String()), waitErr)
+		return "", fmt.Errorf("git pack-objects: %s: %w", strings.TrimSpace(packErr.String()), waitErr)
 	}
 	if indexErr != nil {
-		return seedErr("git index-pack", out, indexErr)
+		return "", seedErr("git index-pack", out, indexErr)
+	}
+	return blob, nil
+}
+
+// seedFiltered delivers the base commit of r as a filtered pack: the commit,
+// all its trees and the blobs inside the cone keep, from the scoped repo (no parents) through the transport's stdin into git index-pack. Then, as the
+// agent user, the container repository is made a partial clone of the tip with
+// a cone sparse checkout of keep.
+func seedFiltered(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, scoped, dir, branch string, keep []string, env []string) error {
+	tip := r.BaseSHA
+	blob, err := sendFilteredPack(ctx, t, tip, scoped, dir, keep, env)
+	if err != nil {
+		return err
 	}
 
 	steps := [][]string{

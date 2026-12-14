@@ -72,7 +72,8 @@ func TestValidateProject_StepRepos(t *testing.T) {
 	}{
 		{name: "repository and component", repos: `"mono", "billing"`},
 		{name: "unknown name", repos: `"billng"`, want: "billng"},
-		{name: "on a container workflow's step", repos: `"billing"`, inContainer: true, want: "host workflow"},
+		{name: "on a container workflow's step", repos: `"billing"`, inContainer: true},
+		{name: "unknown name on a container workflow's step", repos: `"billng"`, inContainer: true, want: "repos:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			errs := strings.Join(validateProject(stepReposProject(t, tc.repos, tc.inContainer), ""), "\n")

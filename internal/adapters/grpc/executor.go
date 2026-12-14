@@ -204,6 +204,14 @@ type DaemonExecutor struct {
 	// parallel calls of one workflow get their own container (see claimLane).
 	lanes map[string][]bool
 
+	// widened holds, per workspaceSlot, the units a container workflow's
+	// parent was widened by (step_container.go); widenedLoaded marks the slots
+	// whose recorded set was read. Both are guarded by mapMu.
+	widened       map[string]config.PathSet
+	widenedLoaded map[string]bool
+	// parentTransport reaches a parent container to widen it; nil is docker exec.
+	parentTransport func(containerID string) docker.SeedTransport
+
 	// closed tracks whether Close() has already been called.
 	closed bool
 }
@@ -284,6 +292,9 @@ type DaemonExecutorConfig struct {
 	// Deepener deepens a shallow workspace for git_history = "full"
 	// workflows. Nil uses docker.Deepener.
 	Deepener ports.Deepener
+	// ParentTransport reaches a container workflow's container to copy a step's
+	// fixes back into it. Nil uses docker exec; tests substitute a local directory.
+	ParentTransport func(containerID string) docker.SeedTransport
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
@@ -333,6 +344,7 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		extractResults:        extract,
 		imageKV:               cfg.ImageKV,
 		keepContainer:         cfg.KeepContainer,
+		parentTransport:       cfg.ParentTransport,
 	}
 }
 
@@ -996,10 +1008,6 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	stack := d.pushFrame(module.StackFromContext(ctx), parentWF, step)
 	// The calling step's own identity, and the context its callee runs in.
 	stepID := engine.StepID(ctx, step.Name)
-	// TODO(wrapped_cloche-0hi): dispatch these from container workflows too.
-	if step.Repos != nil && parentWF != nil && parentWF.Location == domain.LocationContainer {
-		return d.repoFailed(ctx, step, fmt.Errorf("step %q: repos is only supported on a workflow step in a host workflow", step.Name)), nil
-	}
 	resolved, err := d.resolver().ResolveSlot(stack, targetName)
 	if err != nil {
 		var notLoaded *module.NotLoadedError
@@ -1016,6 +1024,16 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		scope, err := d.newStepScope(step.Repos)
 		if err != nil {
 			return d.repoFailed(ctx, step, err), nil
+		}
+		// In a container workflow the step's fixes are copied back into the
+		// workflow's own container (step_container.go).
+		if parentWF != nil && parentWF.Location == domain.LocationContainer {
+			if targetWF.Location != domain.LocationContainer {
+				return d.repoFailed(ctx, step, fmt.Errorf("step %q: a container workflow's step with repos must call a container workflow", step.Name)), nil
+			}
+			if scope.parent, err = d.parentOf(ctx, parentWF); err != nil {
+				return d.repoFailed(ctx, step, fmt.Errorf("step %q: %w", step.Name, err)), nil
+			}
 		}
 		ctx = withStepScope(ctx, scope)
 	}
@@ -1075,6 +1093,13 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 	}
 	// The seed is per dispatch: it follows the result published so far.
 	if scope := stepScopeFrom(ctx); scope != nil && targetWF.Location == domain.LocationContainer && d.pool != nil {
+		if scope.parent != nil {
+			// The child starts from the parent's work so far.
+			defer scope.parent.discard(d.cleanupCtx())
+			if err := d.checkpoint(ctx, scope.parent, checkpointTag(stepID)); err != nil {
+				return d.repoFailed(ctx, step, fmt.Errorf("step %q: %w", step.Name, err)), nil
+			}
+		}
 		seeded, err := d.seedStepScope(ctx, scope, targetName)
 		if err != nil {
 			return d.repoFailed(ctx, step, err), nil
@@ -1091,6 +1116,9 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 		// (see extractionKey and executeContainerStep).
 		containerID := d.containerIDFor(ctx, targetWF)
 		slot = d.workspaceSlot(containerID)
+		if scope := stepScopeFrom(ctx); scope != nil && scope.parent != nil {
+			defer d.discardStepResult(d.cleanupCtx(), slot)
+		}
 		d.trackPoolKey(d.workflowPoolKey(ctx, targetWF))
 		for _, key := range d.containerPoolKeys(containerID) {
 			d.mapMu.Lock()
@@ -1350,7 +1378,13 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 			succeeded = false
 			return d.contractFailed(ctx, step, err), nil
 		}
-		if scope := stepScopeFrom(ctx); scope != nil && targetWF.Location == domain.LocationContainer {
+		if scope := stepScopeFrom(ctx); scope != nil && scope.parent != nil {
+			if err := d.finishInParent(ctx, scope, slot); err != nil {
+				succeeded = false // keeps the container
+				d.appendStepLog(stepID, err.Error())
+				return domain.StepResult{Result: "fail"}, nil
+			}
+		} else if scope != nil && targetWF.Location == domain.LocationContainer {
 			if err := d.publishStepResult(ctx, scope, d.worktreesFor(slot)); err != nil {
 				succeeded = false // keeps the container
 				d.appendStepLog(step.Name, err.Error())
@@ -1647,6 +1681,9 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	if paths := sel.SubsetPaths(); len(paths) > 0 {
 		cfg.Env = append(cfg.Env, domain.SubsetPathsEnvVar+"="+strings.Join(paths, ","))
 	}
+	// A container already running is not re-exported the list; each step gets
+	// the list widened since it started (see widenedSubsetPaths).
+	widenedPaths := d.widenedSubsetPaths(containerID, sel)
 	// Local-path modules outside the project are not in the copied project
 	// root; copy them in where ContainerDir expects them.
 	for _, m := range d.modules.ExternalModules(d.projectDir) {
@@ -1727,6 +1764,9 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 	sent := *step
 	sent.Config = maps.Clone(step.Config)
 	sent.Config[domain.StepCallPathKey] = strings.Join(engine.CallPath(ctx), domain.CallPathSep)
+	if widenedPaths != "" {
+		sent.Config[module.StepEnvPrefix+domain.SubsetPathsEnvVar] = widenedPaths
+	}
 	// A poll step's wait in the container does not count against enclosing
 	// workflow_name steps, as on the host (host.Executor.executePollStep). Its
 	// skip command is script time, so with one the pause waits for the agent

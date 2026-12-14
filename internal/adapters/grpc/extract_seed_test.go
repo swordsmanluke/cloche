@@ -72,6 +72,11 @@ type seedRuntime struct {
 	agentFiles []string          // files the next steps write
 	result     string            // the agent's result; "" is success
 	onStart    func(ws string, cfg ports.ContainerConfig)
+	// stepActs runs in a container's workspace when it executes the named step,
+	// and may return a result other than success. stepsSeen records each step
+	// the containers were asked to run.
+	stepActs  map[string]func(ws string) string
+	stepsSeen []*pb.ExecuteStep
 }
 
 func (r *seedRuntime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
@@ -94,6 +99,10 @@ func (r *seedRuntime) Start(ctx context.Context, cfg ports.ContainerConfig) (str
 			return nil
 		}
 		result := cmp.Or(r.result, "success")
+		r.stepsSeen = append(r.stepsSeen, es)
+		if act := r.stepActs[es.StepName]; act != nil {
+			result = cmp.Or(act(ws), result)
+		}
 		for _, f := range r.agentFiles {
 			p := filepath.Join(ws, f)
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

@@ -45,13 +45,27 @@ func (d *DaemonExecutor) seedStepScope(ctx context.Context, scope *stepScope, ta
 	if err != nil {
 		return nil, err
 	}
+	if resumed && scope.parent != nil && !scope.parent.holdsSeed(rec.Root, rec.Children) {
+		resumed = false // the checkpoint it recorded is gone: seed from a new one
+	}
 	if resumed {
+		out.resumed = true
 		sel, err := d.stepSelection(rec.Repos)
 		if err != nil {
 			return nil, err
 		}
 		out.sel, out.repos = sel.WithPathSet(rec.PathSet), rec.Repos
 		out.seed = stepSeed{root: rec.Root, children: rec.Children}
+	} else if scope.parent != nil {
+		base, err := d.stepBaseSeed(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		out.seed = seedFromCheckpoint(base, scope.sel, scope.parent)
+		// A fresh dispatch has not applied its copy-back yet.
+		if err := d.clearCopyBack(ctx, scope.parent.containerID, key); err != nil {
+			return nil, err
+		}
 	} else if out.seed, err = d.publishedSeed(ctx, scope); err != nil {
 		return nil, err
 	}
