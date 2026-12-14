@@ -89,6 +89,8 @@ type stepReposFixture struct {
 	workflow map[string]*domain.Workflow
 	// parentTransport wraps the transport that reaches a parent container.
 	parentTransport func(docker.SeedTransport) docker.SeedTransport
+	// seedChildren are the nested repositories pushed with the root.
+	seedChildren []server.ChildRepoSeed
 }
 
 // newStepReposFixture builds the monorepo and an executor for an attempt that
@@ -169,7 +171,8 @@ func (f *stepReposFixture) newExecutor(hostRunID, resumeStep string) {
 	base := seedGit(f.t, f.repo, "rev-parse", "HEAD")
 	f.exec = server.NewDaemonExecutor(server.DaemonExecutorConfig{
 		Pool: f.rt.pool, Store: f.store, ProjectDir: f.repo, TaskID: "task1", AttemptID: "att1", AllWFs: f.workflow,
-		ContainerSeed: server.RepoSeed{SHA: base, Branch: "main"},
+		ContainerSeed: server.RepoSeed{SHA: base, Branch: "main"}, ContainerSeedChildren: f.seedChildren,
+		ChangedPaths: func(context.Context, string) ([]string, error) { return nil, nil },
 		ExtractResults: func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
 			return docker.ExtractFromLocalWorkspace(ctx, opts, f.rt.workspaces[opts.ContainerID])
 		},
