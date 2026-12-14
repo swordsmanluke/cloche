@@ -224,9 +224,11 @@ What happens to an edit of a root file:
   a direct `cloche run` of a container workflow without a base branch, which extracts
   only the project root, checks and publishes nothing for a monorepo nested under it.
 - **Trimmed wrapper root, host-dispatched run.** The unselected root is never extracted,
-  so an edit to any of its files, including those under `.cloche/` and `.claude/`, is
-  silently dropped: no error, and no branch holds it. This is a known gap; it should fail
-  loudly instead (CLOCHE-Q367).
+  so no branch can hold an edit to any of its files, including those under `.cloche/` and
+  `.claude/`. The run fails instead of dropping it: at extraction the daemon lists the
+  paths changed in the container (`git status`) and, for any outside the selected repos,
+  fails the step naming them (CLOCHE-Q367). If the container's changes can't be listed,
+  the daemon logs it and doesn't refuse.
 - **Trimmed wrapper root, direct run.** The project root's `cloche/<run-id>` branch is
   published whether or not the root is listed, so the edit lands there, with no
   landable-set check.
