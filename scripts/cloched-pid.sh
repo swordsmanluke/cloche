@@ -7,7 +7,8 @@
 #   cloched-pid.sh current        print the live daemon's pid (nothing if none)
 #   cloched-pid.sh listener       print the pid listening on the daemon's gRPC
 #                                 port (CLOCHE_GRPC_PORT, else the port of
-#                                 CLOCHE_ADDR, else 50051), found without a
+#                                 CLOCHE_ADDR, else daemon.listen in
+#                                 ~/.config/cloche/config, else 50051), found without a
 #                                 process-name match: for an old daemon that
 #                                 wrote no pid file (nothing if unknown)
 #   cloched-pid.sh is-cloched PID exit 0 if PID's executable is named cloched
@@ -49,11 +50,40 @@ current() {
 	return 0
 }
 
+# config_listen: daemon.listen from the global config, the same file cloched
+# reads (config.LoadGlobal): ~/.config/cloche/config, no extension. Only the
+# `listen` key of the [daemon] table counts; comments and other tables are
+# ignored. Prints nothing if unset.
+config_listen() {
+	local f="${HOME:-/}/.config/cloche/config" line table= v
+	[ -r "$f" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="${line#"${line%%[![:space:]]*}"}"
+		case "$line" in
+		\#*|"") ;;
+		\[*) table="${line%%]*}"; table="${table#[}"; table="${table//[[:space:]]/}" ;;
+		listen[[:space:]=]*)
+			[ "$table" = daemon ] || continue
+			v="${line#*=}"
+			v="${v#"${v%%[![:space:]]*}"}"
+			case "$v" in
+			\"*) v="${v#\"}"; v="${v%%\"*}" ;;
+			\'*) v="${v#\'}"; v="${v%%\'*}" ;;
+			*) v="${v%%#*}"; v="${v%"${v##*[![:space:]]}"}" ;;
+			esac
+			echo "$v"; return 0 ;;
+		esac
+	done < "$f"
+}
+
+# grpc_port: the daemon's gRPC port. CLOCHE_GRPC_PORT (install override), else
+# the port of CLOCHE_ADDR, else of daemon.listen in the global config, else
+# 50051. An address's port is what follows its last ':' ("[::]:p", ":p").
 grpc_port() {
 	local a="${CLOCHE_ADDR:-}"
-	if [ -n "${CLOCHE_GRPC_PORT:-}" ]; then echo "$CLOCHE_GRPC_PORT"
-	elif [ -n "$a" ]; then echo "${a##*:}"
-	else echo 50051; fi
+	[ -n "${CLOCHE_GRPC_PORT:-}" ] && { echo "$CLOCHE_GRPC_PORT"; return; }
+	[ -n "$a" ] || a=$(config_listen)
+	if [ -n "$a" ]; then echo "${a##*:}"; else echo 50051; fi
 }
 
 # port_pid PORT: pid of the process listening on TCP PORT, via ss, lsof, or

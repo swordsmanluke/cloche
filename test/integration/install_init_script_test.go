@@ -711,3 +711,80 @@ func TestInstall_StalePidFileNamingUnrelatedProcessIsNotKilled(t *testing.T) {
 	assert.NotContains(t, h.out, "SIGKILL")
 	assert.True(t, pidAlive(other.Process.Pid), "the unrelated process must survive")
 }
+
+// pidScript runs scripts/cloched-pid.sh with a temp HOME whose global config
+// (~/.config/cloche/config, the file config.LoadGlobal reads) holds cfg, and
+// no port override unless extra sets one.
+func pidScript(t *testing.T, cfg string, extra []string, args ...string) (string, int) {
+	t.Helper()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "cloche")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	if cfg != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte(cfg), 0o644))
+	}
+	// config.toml is the per-project file: the script must not read it.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[daemon]\nlisten = \"127.0.0.1:1\"\n"), 0o644))
+	script, err := filepath.Abs("../../scripts/cloched-pid.sh")
+	require.NoError(t, err)
+	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CLOCHE_PORT_TIMEOUT=1"}, extra...)
+	out, err := cmd.Output()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else {
+		require.NoError(t, err)
+	}
+	return strings.TrimSpace(string(out)), code
+}
+
+func listenOn(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestInstall_PortLookupHonorsDaemonListenFromGlobalConfig(t *testing.T) {
+	port := listenOn(t)
+	cfg := fmt.Sprintf("[daemon]\nlisten = \"127.0.0.1:%d\"\n", port)
+
+	out, _ := pidScript(t, cfg, nil, "listener")
+	assert.Equal(t, strconv.Itoa(os.Getpid()), out)
+	_, code := pidScript(t, cfg, nil, "wait-port")
+	assert.Equal(t, 1, code, "the configured port is held")
+
+	// Bare ":port" and "[::]:port" forms, comments and other tables.
+	for _, listen := range []string{fmt.Sprintf(":%d", port), fmt.Sprintf("[::]:%d", port)} {
+		cfg := fmt.Sprintf("[other]\nlisten = \"1.2.3.4:1\"\n[daemon]\n# listen = \"1.2.3.4:2\"\nlisten = %q # c\n", listen)
+		out, _ := pidScript(t, cfg, nil, "listener")
+		assert.Equal(t, strconv.Itoa(os.Getpid()), out, listen)
+	}
+}
+
+func TestInstall_PortLookupPrecedenceMatchesDaemon(t *testing.T) {
+	// Only the CLOCHE_ADDR port is held; the config port is free, so a script
+	// that preferred the config would find no listener.
+	envPort := listenOn(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	cfgPort := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close())
+	cfg := fmt.Sprintf("[daemon]\nlisten = \"127.0.0.1:%d\"\n", cfgPort)
+	// CLOCHE_ADDR wins over config.
+	_, code := pidScript(t, cfg, []string{"CLOCHE_ADDR=localhost:" + strconv.Itoa(envPort)}, "wait-port")
+	assert.Equal(t, 1, code)
+	out, _ := pidScript(t, cfg, []string{"CLOCHE_ADDR=localhost:" + strconv.Itoa(envPort)}, "listener")
+	assert.Equal(t, strconv.Itoa(os.Getpid()), out)
+
+	// Without config or without listen: default 50051, which nothing holds here.
+	for _, c := range []string{"", "[daemon]\nother = 1\n"} {
+		if l, err := net.Listen("tcp", "127.0.0.1:50051"); err == nil {
+			l.Close()
+			out, _ := pidScript(t, c, nil, "listener")
+			assert.Empty(t, out)
+		}
+	}
+}
