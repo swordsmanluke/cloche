@@ -161,6 +161,8 @@ cloche logs <run-id>
 
 ## Troubleshooting
 
+For run and daemon logs, see [Where to find logs](USAGE.md#where-to-find-logs).
+
 **Claude Code not found in container**: Make sure your Dockerfile installs
 `@anthropic-ai/claude-code` via npm and that Node.js is available.
 

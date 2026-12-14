@@ -166,6 +166,8 @@ cloche logs <run-id>
 
 ## Troubleshooting
 
+For run and daemon logs, see [Where to find logs](USAGE.md#where-to-find-logs).
+
 **Codex not found in container**: Make sure your Dockerfile installs `@openai/codex`
 via npm and that Node.js is available.
 

@@ -1106,6 +1106,36 @@ for _, s := range resp.Summaries {
 }
 ```
 
+## Where to find logs
+
+**Run (task) logs**
+
+- `cloche logs <id> [--step <name>] [--type full|script|llm] [--follow|-f] [--limit|-l <n>]`
+  (see [`cloche logs`](#cloche-logs)). `<id>` is a run, task or attempt ID. `--follow`
+  streams over the daemon's gRPC connection; it does not need `CLOCHE_HTTP`.
+- On disk, per attempt: `<project>/.cloche/logs/<task-id>/<attempt-id>/` holds
+  `full.log` (all steps), one `<step>.log` per step (container steps are named
+  `<workflow>-<step>.log` / `<workflow>-llm-<step>.log`), and `<step>.log.latest`
+  (the output of the most recent invocation of a step that loops). See the layout
+  under [Project Layout](#project-layout) below.
+- Per-run working state: `<project>/.cloche/runs/<run-id>/` (for example the scoped
+  git repository under `git/`).
+- A failed run keeps its container and its `cloche/<run-id>` branch for inspection;
+  successful containers are removed unless `--keep-container` is set.
+- Host `run` script steps capture stdout and stderr together, and that combined
+  output is what lands in the step log.
+
+**System logs**
+
+- `cloched` (daemon): `~/.config/cloche/cloched.log` (override with `CLOCHE_LOG`).
+  Written when the daemon is launched by `cloche shutdown --restart`. Under systemd the
+  unit is `cloched.service`, so use `journalctl -u cloched` as well. A daemon started
+  by `make install INSTALL_LAUNCHER=1` without `sudo` logs to `/tmp/cloched.log`.
+- Web dashboard: `http://<host>:8080` when `CLOCHE_HTTP` (or `[daemon] http` in
+  `~/.config/cloche/config`) is set; see [web-dashboard.md](web-dashboard.md).
+- Other state under `~/.config/cloche/`: `cloche.db` (run store), `config`,
+  `budget.json`.
+
 ## CLI Reference
 
 Every subcommand supports `--help` (or `-h`) to show detailed usage, flags, and
