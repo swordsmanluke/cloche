@@ -74,3 +74,27 @@ func TestReleaseOrphanedTasks_ErrorIsLoggedAndSweepContinues(t *testing.T) {
 	assert.Len(t, rel.calls, 2)
 	assert.Contains(t, log.String(), "warning: startup: failed to release task alpha-1 (run r-100, project /work/alpha): boom")
 }
+
+func shutdownRun(id, project, taskID string, userInitiated bool) *domain.Run {
+	r := domain.NewRun(id, "develop")
+	r.ProjectDir, r.TaskID, r.UserInitiated = project, taskID, userInitiated
+	r.CancelForShutdown()
+	return r
+}
+
+func TestReleaseOrphanedTasks_ShutdownCancelledRuns(t *testing.T) {
+	runs := []*domain.Run{
+		shutdownRun("a", "/work/alpha", "alpha-1", false),
+		shutdownRun("b", "/work/alpha", "alpha-1", false), // duplicate
+		shutdownRun("c", "/work/alpha", "alpha-2", true),  // manual
+		shutdownRun("d", "/work/alpha", "", false),        // no task
+		shutdownRun("e", "/work/alpha", "alpha-3", false),
+	}
+	rel := &fakeReleaser{failOn: map[string]error{"alpha-1": errors.New("boom")}}
+	var log bytes.Buffer
+
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, &log)
+
+	assert.Equal(t, []string{"/work/alpha|alpha-1", "/work/alpha|alpha-3"}, rel.calls)
+	assert.Contains(t, log.String(), "failed to release task alpha-1")
+}

@@ -2473,3 +2473,42 @@ func TestNewStore_MigratesTaskDatabaseWithoutBaseBranch(t *testing.T) {
 	assert.Equal(t, "Old work", got.Title)
 	assert.Equal(t, "main", got.EffectiveBaseBranch())
 }
+
+func TestStore_TakeShutdownCancelledRuns(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	shut := domain.NewRun("shut-1", "develop")
+	shut.Start()
+	shut.ProjectDir, shut.TaskID, shut.UserInitiated = "/work/alpha", "alpha-1", false
+	shut.CancelForShutdown()
+	require.NoError(t, store.CreateRun(ctx, shut))
+
+	stopped := domain.NewRun("stopped-1", "develop")
+	stopped.Start()
+	stopped.Complete(domain.RunStateCancelled)
+	require.NoError(t, store.CreateRun(ctx, stopped))
+
+	ok := domain.NewRun("ok-1", "develop")
+	ok.Start()
+	ok.Complete(domain.RunStateSucceeded)
+	require.NoError(t, store.CreateRun(ctx, ok))
+
+	parked := domain.NewRun("parked-1", "develop")
+	parked.State = domain.RunStateParked
+	require.NoError(t, store.CreateRun(ctx, parked))
+
+	got, err := store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "shut-1", got[0].ID)
+	assert.Equal(t, "/work/alpha", got[0].ProjectDir)
+	assert.Equal(t, "alpha-1", got[0].TaskID)
+	assert.False(t, got[0].UserInitiated)
+
+	again, err := store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, again, "the marker is cleared, so a repeat startup does not release again")
+}

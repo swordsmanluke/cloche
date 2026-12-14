@@ -96,6 +96,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "startup: failed %d run(s) parked on a help thread (%s)\n", len(threadRuns), sqlite.ThreadParkedFailure)
 		staleRuns = append(staleRuns, threadRuns...)
 	}
+	// Runs the previous daemon's graceful shutdown cancelled never ran their
+	// unclaim step: release their tasks with the stale runs' below.
+	if shutRuns, err := store.TakeShutdownCancelledRuns(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to find runs cancelled by shutdown: %v\n", err)
+	} else if len(shutRuns) > 0 {
+		fmt.Fprintf(os.Stderr, "startup: found %d run(s) cancelled by the previous daemon's shutdown\n", len(shutRuns))
+		staleRuns = append(staleRuns, shutRuns...)
+	}
 	// Signals only need to live long enough to dedupe and audit; drop old rows
 	// (each can hold up to 64 KB of evidence).
 	if n, err := store.PruneSignalsOlderThan(context.Background(), time.Now().Add(-30*24*time.Hour)); err != nil {

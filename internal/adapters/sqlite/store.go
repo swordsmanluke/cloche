@@ -1570,6 +1570,24 @@ func (s *Store) FailStaleRuns(ctx context.Context) ([]*domain.Run, error) {
 	return scanRuns(rows)
 }
 
+// TakeShutdownCancelledRuns returns the runs the previous daemon's shutdown
+// cancelled (state cancelled, marker domain.ShutdownCancelMessage) and clears
+// the marker in the same statement, so a later startup does not release them
+// again. User-stopped cancelled runs carry no marker and are not returned.
+func (s *Store) TakeShutdownCancelledRuns(ctx context.Context) ([]*domain.Run, error) {
+	rows, err := s.write.QueryContext(ctx,
+		`UPDATE runs SET error_message = ''
+		 WHERE state = 'cancelled' AND error_message = ?
+		 RETURNING `+runSelectCols,
+		domain.ShutdownCancelMessage,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRuns(rows)
+}
+
 // ThreadParkedFailure is the error message of a run that an older version had
 // parked on a help thread and that the upgrade sweep failed.
 const ThreadParkedFailure = "this run was parked waiting on a help thread, and the help channel was removed; use an ask step to ask questions"

@@ -284,15 +284,7 @@ func (r *Runner) runWorkflow(ctx context.Context, projectDir string, wf *domain.
 		cleanupCtx := context.Background()
 		hostRun, _ := r.Store.GetRun(cleanupCtx, orchRunID)
 		if hostRun != nil {
-			if hostRun.State != domain.RunStateCancelled && hostRun.State != domain.RunStateParked {
-				if runErr != nil {
-					hostRun.Fail(runErr.Error())
-				} else if result.State == domain.RunStateFailed {
-					hostRun.Fail(r.describeFailure(ctx, run, orchRunID))
-				} else {
-					hostRun.Complete(result.State)
-				}
-			}
+			recordHostRunOutcome(hostRun, runErr, result.State, func() string { return r.describeFailure(ctx, run, orchRunID) })
 			hostRun.ActiveSteps = nil
 			_ = r.Store.UpdateRun(cleanupCtx, hostRun)
 		}
@@ -576,15 +568,7 @@ func (r *Runner) ResumeRun(ctx context.Context, run *domain.Run, resumeFrom stri
 		cleanupCtx := context.Background()
 		hostRun, _ := r.Store.GetRun(cleanupCtx, run.ID)
 		if hostRun != nil {
-			if hostRun.State != domain.RunStateCancelled && hostRun.State != domain.RunStateParked {
-				if runErr != nil {
-					hostRun.Fail(runErr.Error())
-				} else if result.State == domain.RunStateFailed {
-					hostRun.Fail(r.describeFailure(ctx, engRun, run.ID))
-				} else {
-					hostRun.Complete(result.State)
-				}
-			}
+			recordHostRunOutcome(hostRun, runErr, result.State, func() string { return r.describeFailure(ctx, engRun, run.ID) })
 			hostRun.ActiveSteps = nil
 			_ = r.Store.UpdateRun(cleanupCtx, hostRun)
 		}
@@ -781,15 +765,7 @@ func (r *Runner) ResumeRunAsNewAttempt(ctx context.Context, oldRun *domain.Run, 
 		cleanupCtx := context.Background()
 		hostRunFinal, _ := r.Store.GetRun(cleanupCtx, newRunID)
 		if hostRunFinal != nil {
-			if hostRunFinal.State != domain.RunStateCancelled && hostRunFinal.State != domain.RunStateParked {
-				if runErr != nil {
-					hostRunFinal.Fail(runErr.Error())
-				} else if result.State == domain.RunStateFailed {
-					hostRunFinal.Fail(r.describeFailure(ctx, engRun, newRunID))
-				} else {
-					hostRunFinal.Complete(result.State)
-				}
-			}
+			recordHostRunOutcome(hostRunFinal, runErr, result.State, func() string { return r.describeFailure(ctx, engRun, newRunID) })
 			hostRunFinal.ActiveSteps = nil
 			_ = r.Store.UpdateRun(cleanupCtx, hostRunFinal)
 		}
@@ -1474,4 +1450,25 @@ func (h *hostStatusHandler) OnStepSkipped(_ *domain.Run, step *domain.Step, wire
 
 func (h *hostStatusHandler) OnRunComplete(run *domain.Run) {
 	log.Printf("host workflow [%s]: run completed with state %s", h.orchRunID, run.State)
+}
+
+// recordHostRunOutcome sets the stored host run's final state. A run already
+// cancelled (by StopRun) or parked is left alone. A run the daemon's shutdown
+// stopped is cancelled with the shutdown marker, so the next daemon's startup
+// releases its task (the run's own unclaim step never ran). describeFailure
+// supplies the message for a failed run with no engine error.
+func recordHostRunOutcome(hostRun *domain.Run, runErr error, state domain.RunState, describeFailure func() string) {
+	if hostRun.State == domain.RunStateCancelled || hostRun.State == domain.RunStateParked {
+		return
+	}
+	switch {
+	case errors.Is(runErr, engine.ErrDaemonShutdown):
+		hostRun.CancelForShutdown()
+	case runErr != nil:
+		hostRun.Fail(runErr.Error())
+	case state == domain.RunStateFailed:
+		hostRun.Fail(describeFailure())
+	default:
+		hostRun.Complete(state)
+	}
 }
