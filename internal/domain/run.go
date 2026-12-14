@@ -251,6 +251,18 @@ func (r *Run) Complete(state RunState) {
 	r.CompletedAt = time.Now()
 }
 
+// ShutdownCancelMessage is the ErrorMessage of a run the daemon's shutdown
+// cancelled. The next daemon's startup sweep selects cancelled runs carrying
+// it to release their loop task claims.
+const ShutdownCancelMessage = "daemon shutting down"
+
+// CancelForShutdown ends the run as cancelled by daemon shutdown, recording
+// the marker the startup sweep looks for.
+func (r *Run) CancelForShutdown() {
+	r.Complete(RunStateCancelled)
+	r.ErrorMessage = ShutdownCancelMessage
+}
+
 func (r *Run) Fail(msg string) {
 	r.State = RunStateFailed
 	r.CompletedAt = time.Now()

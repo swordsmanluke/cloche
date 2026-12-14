@@ -87,3 +87,42 @@ func TestServer_ReleaseTask_RunsForAnOrphanedAutoRunAtStartup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "alpha-1\n", string(data))
 }
+
+// Startup: a loop run the previous daemon's shutdown cancelled has its task
+// released through the project's release-task phase.
+func TestServer_ReleaseTask_RunsForAShutdownCancelledRunAtStartup(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	released := filepath.Join(dir, "released.log")
+	wf := `workflow release-task {
+  host {}
+
+  step release {
+    run     = "echo $CLOCHE_TASK_ID >> ` + released + `"
+    results = [success, fail]
+  }
+
+  release:success -> done
+  release:fail    -> abort
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(wf), 0o644))
+	ctx := context.Background()
+	run := domain.NewRun("r-100", "main")
+	run.ProjectDir, run.TaskID, run.IsHost = dir, "alpha-1", true
+	run.Start()
+	run.CancelForShutdown()
+	require.NoError(t, store.CreateRun(ctx, run))
+
+	runs, err := store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	host.ReleaseOrphanedTasks(ctx, runs, server.NewClocheServerWithCaptures(store, store, nil, ""), io.Discard)
+
+	data, err := os.ReadFile(released)
+	require.NoError(t, err)
+	assert.Equal(t, "alpha-1\n", string(data))
+}

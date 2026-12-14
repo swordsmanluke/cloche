@@ -139,6 +139,7 @@ func TestEngine_ShutdownCancelsStepAndStartsNoFurtherStep(t *testing.T) {
 	require.ErrorIs(t, o.err, engine.ErrDaemonShutdown)
 	require.ErrorIs(t, o.err, context.Canceled, "callers testing for cancellation still match")
 	assert.Equal(t, domain.RunStateCancelled, o.run.State)
+	assert.Equal(t, domain.ShutdownCancelMessage, o.run.ErrorMessage, "hard-stop path carries the marker")
 	assert.Equal(t, []string{"develop"}, exec.startedSteps())
 	assert.ErrorIs(t, exec.stepErrs["develop"], context.Canceled, "develop's context was cancelled")
 }
@@ -215,5 +216,6 @@ func TestEngine_ShutdownBeforeStartRunsNothing(t *testing.T) {
 
 	require.True(t, errors.Is(err, engine.ErrDaemonShutdown), "err = %v", err)
 	assert.Equal(t, domain.RunStateCancelled, run.State)
+	assert.Equal(t, domain.ShutdownCancelMessage, run.ErrorMessage, "soft path carries the marker")
 	assert.Empty(t, exec.startedSteps())
 }

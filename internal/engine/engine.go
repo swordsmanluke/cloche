@@ -23,7 +23,7 @@ const (
 // ErrDaemonShutdown is returned (wrapped) by Run when the daemon's shutdown
 // signal (WithShutdownSignal) stopped the workflow. It wraps
 // context.Canceled so callers that test for cancellation still match.
-var ErrDaemonShutdown = fmt.Errorf("daemon shutting down: %w", context.Canceled)
+var ErrDaemonShutdown = fmt.Errorf("%s: %w", domain.ShutdownCancelMessage, context.Canceled)
 
 // StepExecutor executes a single step and returns the result.
 type StepExecutor interface {
@@ -343,7 +343,7 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 		return true
 	}
 	if checkShutdown() {
-		run.Complete(domain.RunStateCancelled)
+		run.CancelForShutdown()
 		return run, fmt.Errorf("workflow cancelled: %w", ErrDaemonShutdown)
 	}
 
@@ -544,7 +544,7 @@ func (e *Engine) Run(ctx context.Context, wf *domain.Workflow) (*domain.Run, err
 
 	// Determine final state.
 	if hardStop {
-		run.Complete(domain.RunStateCancelled)
+		run.CancelForShutdown()
 		e.status.OnRunComplete(run)
 		return run, fmt.Errorf("workflow cancelled: %w", ErrDaemonShutdown)
 	}
