@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,8 @@ type installHost struct {
 	before   map[string]string
 	out      string
 	exitCode int
+	port     int  // the daemon's gRPC port for this host: a free ephemeral one
+	noLookup bool // leave readlink out of PATH so no listener can be attributed
 }
 
 func (h *installHost) p(parts ...string) string {
@@ -61,7 +64,21 @@ func newInstallHost(t *testing.T, kind string) *installHost {
 	for _, d := range dirs {
 		require.NoError(t, os.MkdirAll(h.p(d), 0o755))
 	}
+	// Stand-in daemons run as a process named cloched, as the pid check needs.
+	sleepBin, err := exec.LookPath("sleep")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(h.p("fakeproc"), 0o755))
+	require.NoError(t, os.Symlink(sleepBin, h.p("fakeproc", "cloched")))
+	h.port = freePort(t)
 	return h
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }
 
 func (h *installHost) unitPath() string { return h.p("root/etc/systemd/system/cloched.service") }
@@ -88,12 +105,13 @@ echo "$who $(basename "$0") $*" >> %q/service.log
 	// A fake daemon is a real process (sleep) whose pid is in the pid file,
 	// like the one cloched writes; stopping it kills that pid.
 	startDaemon := func(label string) string {
-		return fmt.Sprintf("sleep 300 >/dev/null 2>&1 </dev/null &\necho $! >> %q/allpids\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", state, state, label, state)
+		return fmt.Sprintf("%q 300 >/dev/null 2>&1 </dev/null &\necho $! >> %q/allpids\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", h.p("fakeproc", "cloched"), state, state, label, state)
 	}
-	stopDaemon := fmt.Sprintf("kill $(cat %q/cloched.pid 2>/dev/null) 2>/dev/null\n: > %q/procs\n", state, state)
+	// The fake only stops a process that really is a cloched, like the real one.
+	stopDaemon := fmt.Sprintf("p=$(cat %q/cloched.pid 2>/dev/null)\n[ \"$(cat /proc/$p/comm 2>/dev/null)\" = cloched ] && kill $p 2>/dev/null\n: > %q/procs\n", state, state)
 	svcStartStop := "  start)\n" + startDaemon("service") + "  ;;\n  stop)\n" + stopDaemon + "  ;;\n"
 	fakes := map[string]string{
-		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\n", state) + startDaemon("nohup"),
+		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\n[ -e %q/old.exited ] && touch %q/old_gone_at_start\n", state, state, state) + startDaemon("nohup"),
 		"repo/bin/cloche":       "#!/bin/sh\nexit 0\n",
 		"repo/bin/cloche-agent": "#!/bin/sh\nexit 0\n",
 		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\necho \"pgrep $*\" >> %q/pgrep.log\ncat %q/procs %q/foreign 2>/dev/null\n", state, state, state),
@@ -141,6 +159,11 @@ FAKE_SUDO=1 exec "$@"
 			require.NoError(t, os.Symlink(real, h.p("toolbin", tool)))
 		}
 	}
+	if !h.noLookup {
+		if real, err := exec.LookPath("readlink"); err == nil {
+			require.NoError(t, os.Symlink(real, h.p("toolbin", "readlink")))
+		}
+	}
 	return h.p("fakebin") + ":" + h.p("toolbin")
 }
 
@@ -174,7 +197,8 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 	full = append(full, "PREFIX="+h.p("prefix"))
 	cmd := exec.Command(makeBin, full...)
 	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root"),
-		"CLOCHE_PID_FILE=" + h.p("state", "cloched.pid"), "CLOCHE_STOP_TIMEOUT=2", "CLOCHE_KILL_TIMEOUT=5"}
+		"CLOCHE_PID_FILE=" + h.p("state", "cloched.pid"), "CLOCHE_STOP_TIMEOUT=2", "CLOCHE_KILL_TIMEOUT=5",
+		"CLOCHE_GRPC_PORT=" + strconv.Itoa(h.port), "CLOCHE_PORT_TIMEOUT=10"}
 	if v := os.Getenv("CLOCHE_LOG"); v != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_LOG="+v)
 	}
@@ -191,9 +215,9 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 // pid is in the pid file, as cloched writes it.
 func (h *installHost) startDaemon(t *testing.T, label string, ignoreTerm bool) *exec.Cmd {
 	t.Helper()
-	script := "while :; do sleep 1; done"
+	script := "exec " + h.p("fakeproc", "cloched") + " 300"
 	if ignoreTerm {
-		script = "trap '' TERM; " + script
+		script = "trap '' TERM; " + script // ignored signals survive exec
 	}
 	cmd := exec.Command("sh", "-c", script)
 	require.NoError(t, cmd.Start())
@@ -537,4 +561,101 @@ func TestInstall_InitdSuFallbackQuotesLogPath(t *testing.T) {
 	assert.NotContains(t, script, ">> $LOG")
 	t.Cleanup(func() { time.Sleep(500 * time.Millisecond) })
 	assert.Eventually(t, func() bool { _, err := os.Stat(logPath); return err == nil }, 3*time.Second, 50*time.Millisecond, string(out))
+}
+
+// holder is a stand-in old daemon that listens on the install's gRPC port
+// and writes no pid file. It runs as a process named cloched. On SIGTERM it
+// takes exitDelay to exit (or never, if ignoreTerm); with selfExit > 0 it
+// exits on its own after that many seconds. It writes state/old.exited just
+// before it goes.
+func (h *installHost) holder(t *testing.T, exitDelay, selfExit float64, ignoreTerm bool) *exec.Cmd {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	// The daemon must be named cloched: a symlink gives it that comm.
+	require.NoError(t, os.MkdirAll(h.p("fakepy"), 0o755))
+	named := h.p("fakepy", "cloched")
+	require.NoError(t, os.Symlink(py, named))
+	code := fmt.Sprintf(`
+import os, signal, socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", %d)); s.listen(5)
+def bye(*a):
+    s.close(); open(%q, "w").close(); os._exit(0)
+def term(*a):
+    time.sleep(%f); bye()
+if %v: signal.signal(signal.SIGTERM, signal.SIG_IGN)
+else: signal.signal(signal.SIGTERM, term)
+print("ready", flush=True)
+end = time.time() + (%f or 1e9)
+while time.time() < end: time.sleep(0.05)
+bye()
+`, h.port, h.p("state", "old.exited"), exitDelay, map[bool]string{true: "True", false: "False"}[ignoreTerm], selfExit)
+	cmd := exec.Command(named, "-I", "-c", code)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	buf := make([]byte, 6)
+	_, err = stdout.Read(buf)
+	require.NoError(t, err)
+	return cmd
+}
+
+// A daemon from before the pid file existed: no cloched.pid, but it holds the
+// gRPC port. The install finds it by its listener, waits for it to exit and
+// only then starts the new daemon.
+func TestInstall_NoPidFileStillWaitsForOldDaemon(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	old := h.holder(t, 1.5, 0, false)
+
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.Contains(t, h.out, fmt.Sprintf("waiting on pid %d", old.Process.Pid))
+	assert.NotContains(t, h.out, "SIGKILL")
+	assert.False(t, pidAlive(old.Process.Pid), "the old daemon is gone")
+	assert.FileExists(t, h.p("state", "old_gone_at_start"), "the new daemon started before the old one exited:\n"+h.out)
+}
+
+func TestInstall_NoPidFileHungDaemonIsKilledByDiscoveredPid(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	old := h.holder(t, 0, 0, true)
+
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.Contains(t, h.out, fmt.Sprintf("cloched (pid %d) still running after 2s, sending SIGKILL", old.Process.Pid))
+	assert.False(t, pidAlive(old.Process.Pid), "the hung daemon was killed")
+}
+
+// With no way to attribute the listener, the install warns and still waits
+// for the port to be free before starting the new daemon.
+func TestInstall_NoPidFileAndUnknownListenerWarnsAndWaitsForPort(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	h.noLookup = true
+	old := h.holder(t, 0, 3, false)
+
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.Regexp(t, `(?m)^==> WARNING: no cloched pid found`, h.out)
+	assert.False(t, pidAlive(old.Process.Pid))
+	assert.FileExists(t, h.p("state", "old_gone_at_start"), "the new daemon started while the port was held:\n"+h.out)
+}
+
+// A pid file left behind whose pid is now an unrelated process must never get
+// that process killed.
+func TestInstall_StalePidFileNamingUnrelatedProcessIsNotKilled(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	other := exec.Command("sleep", "300")
+	require.NoError(t, other.Start())
+	go func() { _ = other.Wait() }()
+	t.Cleanup(func() { _ = other.Process.Kill() })
+	require.NoError(t, os.WriteFile(h.p("state", "cloched.pid"), []byte(fmt.Sprintf("%d\n", other.Process.Pid)), 0o644))
+
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.NotContains(t, h.out, "SIGKILL")
+	assert.True(t, pidAlive(other.Process.Pid), "the unrelated process must survive")
 }

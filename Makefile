@@ -63,12 +63,24 @@ install: build docker-build
 	@# listener to fail to bind (see serveWebWithRetry in cmd/cloched).
 	@echo "==> Stopping cloched..."
 	@pid=$$($(PID_SCRIPT) current); \
+	if [ -z "$$pid" ]; then \
+		pid=$$($(PID_SCRIPT) listener); \
+		if [ -n "$$pid" ]; then \
+			echo "==> No live pid file; waiting on pid $$pid, the listener on the gRPC port"; \
+		else \
+			echo "==> WARNING: no cloched pid found; will wait for the gRPC port to be free"; \
+		fi; \
+	fi; \
 	if $(INIT_SCRIPT) managed; then \
 		$(INIT_SCRIPT) stop || echo "==> WARNING: stopping cloched through the service manager failed"; \
 	fi; \
 	cloche shutdown 2>/dev/null || { [ -z "$$pid" ] || kill "$$pid" 2>/dev/null; } || true; \
 	if [ -n "$$pid" ] && ! $(PID_SCRIPT) wait "$$pid"; then \
 		echo "==> ERROR: cloched (pid $$pid) did not exit, aborting install"; \
+		exit 1; \
+	fi; \
+	if [ -z "$$pid" ] && ! $(PID_SCRIPT) wait-port; then \
+		echo "==> ERROR: the gRPC port is still in use, aborting install"; \
 		exit 1; \
 	fi
 	@# Install binaries

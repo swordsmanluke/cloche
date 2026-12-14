@@ -105,10 +105,18 @@ func installSetupHost(host string) error {
 		return err
 	}
 	installW.dir = dir
-	for _, d := range []string{"root/etc", "prefix", "home", "state", "fakebin", "toolbin"} {
+	for _, d := range []string{"root/etc", "prefix", "home", "state", "fakebin", "toolbin", "fakeproc"} {
 		if err := os.MkdirAll(installW.p(d), 0o755); err != nil {
 			return err
 		}
+	}
+	// The fake daemon runs as a process named cloched, which the pid check needs.
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		return err
+	}
+	if err := os.Symlink(sleepBin, installW.p("fakeproc", "cloched")); err != nil {
+		return err
 	}
 	if host == "systemd" {
 		for _, d := range []string{"root/run/systemd/system", "root/etc/systemd/system"} {
@@ -145,7 +153,7 @@ echo "$who $(basename "$0") $*" >> %q/service.log
 	// A started fake daemon is a real process (sleep) whose pid is in the pid
 	// file, as cloched writes it: make install waits for that.
 	startDaemon := func(label string) string {
-		return fmt.Sprintf("sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", state, label, state)
+		return fmt.Sprintf("%q 30 >/dev/null 2>&1 </dev/null &\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", w.p("fakeproc", "cloched"), state, label, state)
 	}
 	svcStartStop := "  start)\n" + startDaemon("service") + "  ;;\n" +
 		fmt.Sprintf("  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;\n", state, state)
@@ -319,6 +327,8 @@ func installUserRuns(cmdline string) error {
 		"USER=" + installUser,
 		"CLOCHE_INIT_ROOT=" + installW.p("root"),
 		"CLOCHE_PID_FILE=" + installW.p("state", "cloched.pid"),
+		"CLOCHE_GRPC_PORT=1", // never the host's real daemon port
+		"CLOCHE_PORT_TIMEOUT=2",
 	}
 	out, err := cmd.CombinedOutput()
 	installW.out = string(out)
