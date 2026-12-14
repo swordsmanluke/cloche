@@ -299,7 +299,7 @@ func main() {
 	// project's release-task phase (the Web UI's manual release) before the
 	// loops start, so their first pass sees the tasks open again. A failed
 	// release is logged and startup goes on.
-	host.ReleaseOrphanedTasks(context.Background(), staleRuns, srv, os.Stderr)
+	host.ReleaseOrphanedTasks(context.Background(), staleRuns, srv, store, os.Stderr)
 
 	// Auto-execute main workflow for active projects (after gRPC is serving).
 	autoRunActiveProjects(store, srv)

@@ -2510,5 +2510,44 @@ func TestStore_TakeShutdownCancelledRuns(t *testing.T) {
 
 	again, err := store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, again, "the marker is cleared, so a repeat startup does not release again")
+	require.Len(t, again, 1, "selecting does not clear the marker")
+	assert.Equal(t, "shut-1", again[0].ID)
+	assert.Equal(t, domain.ShutdownCancelMessage, again[0].ErrorMessage)
+}
+
+func TestStore_ClearShutdownMarker(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	for _, id := range []string{"shut-1", "shut-2"} {
+		r := domain.NewRun(id, "develop")
+		r.Start()
+		r.ProjectDir, r.TaskID = "/work/alpha", "alpha-"+id
+		r.CancelForShutdown()
+		require.NoError(t, store.CreateRun(ctx, r))
+	}
+	stopped := domain.NewRun("stopped-1", "develop")
+	stopped.Start()
+	stopped.Complete(domain.RunStateCancelled)
+	require.NoError(t, store.CreateRun(ctx, stopped))
+
+	require.NoError(t, store.ClearShutdownMarker(ctx, nil))
+	require.NoError(t, store.ClearShutdownMarker(ctx, []string{"stopped-1", "unknown"}))
+	got, err := store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	assert.Len(t, got, 2)
+
+	require.NoError(t, store.ClearShutdownMarker(ctx, []string{"shut-1"}))
+	got, err = store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "shut-2", got[0].ID)
+
+	r, err := store.GetRun(ctx, "shut-1")
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateCancelled, r.State)
+	assert.Equal(t, "alpha-shut-1", r.TaskID)
+	assert.Empty(t, r.ErrorMessage)
 }
