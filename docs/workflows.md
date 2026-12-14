@@ -185,7 +185,7 @@ token-limit -> handle-limit
 `parked` is a reserved result name, like `done`/`abort`: steps cannot declare or wire
 it. It is produced when the daily budget cap parks an in-flight run — the run suspends
 (state `parked`) instead of completing or failing, and `cloche resume` continues it from
-the interrupted step. If the task is started again as a new attempt instead of being
+the interrupted step. If the task is started again as a new attempt (by a client or by the orchestration loop) instead of being
 resumed, the budget-parked run is cancelled and stops counting as resumable. Runs parked
 by `cloche loop stop --hard` are not affected.
 

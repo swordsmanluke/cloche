@@ -1070,6 +1070,7 @@ func (l *Loop) saveAttemptForTask(attempt *domain.Attempt, taskTitle, projectDir
 		return attempt.ID, err
 	}
 	log.Printf("orchestration loop: created attempt %s for task %s", attempt.ID, taskID)
+	ports.SupersedeBudgetParkedRuns(ctx, l.store, taskID, attempt.ID)
 
 	if l.activityLog != nil {
 		_ = l.activityLog.Append(activitylog.Entry{

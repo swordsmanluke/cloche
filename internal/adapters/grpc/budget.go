@@ -11,11 +11,11 @@ import (
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 const (
-	// budgetParkTitle marks a run parked by the daily budget cap.
-	budgetParkTitle = "budget"
+	budgetParkTitle = ports.BudgetParkTitle
 	// kvBudgetParkStep records the step that was in flight when a run was
 	// parked, so `cloche resume` knows where to continue from.
 	kvBudgetParkStep = "_budget.park_step"
@@ -204,6 +204,4 @@ func (s *ClocheServer) budgetResumeStep(ctx context.Context, run *domain.Run) st
 }
 
 // isBudgetParked reports whether the run was parked by the budget cap.
-func isBudgetParked(run *domain.Run) bool {
-	return run.State == domain.RunStateParked && run.ParkedTitle == budgetParkTitle
-}
+func isBudgetParked(run *domain.Run) bool { return ports.IsBudgetParked(run) }
