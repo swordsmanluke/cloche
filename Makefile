@@ -65,6 +65,10 @@ install: build docker-build
 	@pid=$$($(PID_SCRIPT) current); \
 	if [ -z "$$pid" ]; then \
 		pid=$$($(PID_SCRIPT) listener); \
+		if [ -n "$$pid" ] && ! $(PID_SCRIPT) is-cloched "$$pid"; then \
+			echo "==> ERROR: pid $$pid listens on the gRPC port but is not cloched; not stopping it, aborting install"; \
+			exit 1; \
+		fi; \
 		if [ -n "$$pid" ]; then \
 			echo "==> No live pid file; waiting on pid $$pid, the listener on the gRPC port"; \
 		else \

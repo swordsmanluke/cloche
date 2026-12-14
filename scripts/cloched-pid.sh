@@ -10,6 +10,7 @@
 #                                 CLOCHE_ADDR, else 50051), found without a
 #                                 process-name match: for an old daemon that
 #                                 wrote no pid file (nothing if unknown)
+#   cloched-pid.sh is-cloched PID exit 0 if PID's executable is named cloched
 #   cloched-pid.sh wait-port      wait up to CLOCHE_PORT_TIMEOUT s (30) for the
 #                                 gRPC port to be free; exit 1 if it is not
 #   cloched-pid.sh wait PID       wait for PID to exit; after
@@ -98,6 +99,7 @@ wait_gone() { # pid seconds
 case "${1:-}" in
 current) current ;;
 listener) port_pid "$(grpc_port)" ;;
+is-cloched) is_cloched "${2:?usage: cloched-pid.sh is-cloched PID}" ;;
 wait-port)
 	port=$(grpc_port)
 	for ((i = 0; i < ${CLOCHE_PORT_TIMEOUT:-30}; i++)); do
@@ -121,5 +123,5 @@ started)
 	done
 	exit 1
 	;;
-*) echo "usage: cloched-pid.sh current|listener|wait-port|wait PID|started" >&2; exit 2 ;;
+*) echo "usage: cloched-pid.sh current|listener|is-cloched PID|wait-port|wait PID|started" >&2; exit 2 ;;
 esac
