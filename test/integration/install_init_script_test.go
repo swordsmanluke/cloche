@@ -599,13 +599,19 @@ func TestInstall_InitdSuFallbackQuotesLogPath(t *testing.T) {
 // before it goes.
 func (h *installHost) holder(t *testing.T, exitDelay, selfExit float64, ignoreTerm bool) *exec.Cmd {
 	t.Helper()
+	return h.namedHolder(t, "cloched", exitDelay, selfExit, ignoreTerm)
+}
+
+// namedHolder is holder with the listener's executable named name.
+func (h *installHost) namedHolder(t *testing.T, name string, exitDelay, selfExit float64, ignoreTerm bool) *exec.Cmd {
+	t.Helper()
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not available")
 	}
 	// The daemon must be named cloched: a symlink gives it that comm.
 	require.NoError(t, os.MkdirAll(h.p("fakepy"), 0o755))
-	named := h.p("fakepy", "cloched")
+	named := h.p("fakepy", name)
 	require.NoError(t, os.Symlink(py, named))
 	code := fmt.Sprintf(`
 import os, signal, socket, sys, time
@@ -647,6 +653,23 @@ func TestInstall_NoPidFileStillWaitsForOldDaemon(t *testing.T) {
 	assert.NotContains(t, h.out, "SIGKILL")
 	assert.False(t, pidAlive(old.Process.Pid), "the old daemon is gone")
 	assert.FileExists(t, h.p("state", "old_gone_at_start"), "the new daemon started before the old one exited:\n"+h.out)
+}
+
+// Whatever listens on the gRPC port is not necessarily cloched: it must be
+// left alone and the install must abort instead of waiting on it and
+// SIGKILLing it.
+func TestInstall_NoPidFileNonClochedListenerAbortsInstallAndSurvives(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	other := h.namedHolder(t, "otherservice", 0, 0, true)
+
+	h.makeInstall(t, "install")
+	assert.NotEqual(t, 0, h.exitCode, h.out)
+	assert.Regexp(t, fmt.Sprintf(`(?m)^==> ERROR: .*pid %d\b.*not cloched`, other.Process.Pid), h.out)
+	assert.NotContains(t, h.out, "SIGKILL")
+	assert.NotContains(t, h.out, "waiting on pid")
+	assert.True(t, pidAlive(other.Process.Pid), "the non-cloched listener must survive")
+	assert.NoFileExists(t, h.p("prefix", "bin", "cloched"), "nothing is installed over it")
+	assert.NoFileExists(t, h.p("state", "old_gone_at_start"), "no new daemon was started")
 }
 
 func TestInstall_NoPidFileHungDaemonIsKilledByDiscoveredPid(t *testing.T) {
