@@ -502,3 +502,39 @@ func TestNoTmpClochedLogPath(t *testing.T) {
 	require.NoError(t, err, string(out))
 	t.Errorf("stale /tmp/cloched.log references:\n%s", out)
 }
+
+func TestInstall_SystemdUnitHonorsClocheLogAtInstall(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	custom := h.p("state", "custom dir", "x.log")
+	t.Setenv("CLOCHE_LOG", custom)
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	unit := h.read(t, "root/etc/systemd/system/cloched.service")
+	assert.Equal(t, "append:"+custom, logLine(t, unit, "StandardOutput="))
+	assert.Equal(t, "append:"+custom, logLine(t, unit, "StandardError="))
+	assert.DirExists(t, filepath.Dir(custom))
+}
+
+func TestInstall_InitdSuFallbackQuotesLogPath(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	script := h.read(t, "root/etc/init.d/cloched")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log dir", "x.log")
+	// Stub su (executes its -c string) and hide start-stop-daemon and pgrep.
+	bin := filepath.Join(dir, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	writeExec(t, filepath.Join(bin, "su"), "#!/bin/sh\nwhile [ \"$1\" != -c ]; do shift; done\nsh -c \"$2\"\n")
+	writeExec(t, filepath.Join(bin, "pgrep"), "#!/bin/sh\nexit 1\n")
+	writeExec(t, filepath.Join(bin, "nohup"), "#!/bin/sh\nexec \"$@\"\n")
+	sp := filepath.Join(dir, "cloched.init")
+	require.NoError(t, os.WriteFile(sp, []byte(script), 0o755))
+	run := exec.Command("/bin/sh", sp, "start")
+	run.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "CLOCHE_LOG=" + logPath}
+	out, err := run.CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.NotContains(t, script, ">> $LOG")
+	t.Cleanup(func() { time.Sleep(500 * time.Millisecond) })
+	assert.Eventually(t, func() bool { _, err := os.Stat(logPath); return err == nil }, 3*time.Second, 50*time.Millisecond, string(out))
+}
