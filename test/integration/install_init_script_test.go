@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/config"
 )
 
 // These tests run the real Makefile `install` recipe and
@@ -118,7 +119,7 @@ FAKE_SUDO=1 exec "$@"
 	for rel, content := range fakes {
 		writeExec(t, h.p(rel), content)
 	}
-	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename"} {
+	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename", "dirname"} {
 		if real, err := exec.LookPath(tool); err == nil {
 			require.NoError(t, os.Symlink(real, h.p("toolbin", tool)))
 		}
@@ -156,6 +157,9 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 	full = append(full, "PREFIX="+h.p("prefix"))
 	cmd := exec.Command(makeBin, full...)
 	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root")}
+	if v := os.Getenv("CLOCHE_LOG"); v != "" {
+		cmd.Env = append(cmd.Env, "CLOCHE_LOG="+v)
+	}
 	out, err := cmd.CombinedOutput()
 	h.out = string(out)
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -321,4 +325,99 @@ func TestInstallScript_UnderSudoUsesTheInstallingUsersHome(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "\nEnvironmentFile=-"+dir+"/home/alice/.config/cloche/env\n")
 	assert.NotContains(t, string(b), "/root")
+}
+
+// logLine returns the value after prefix on the first line starting with it.
+func logLine(t *testing.T, text, prefix string) string {
+	t.Helper()
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimPrefix(line, prefix)
+		}
+	}
+	t.Fatalf("no line starting %q in:\n%s", prefix, text)
+	return ""
+}
+
+// initdLog evaluates the generated script's LOG assignment under sh, with
+// CLOCHE_LOG set to override (or unset when empty).
+func initdLog(t *testing.T, script, override string) string {
+	t.Helper()
+	assign := "LOG=" + logLine(t, script, "LOG=")
+	cmd := exec.Command("sh", "-c", `RUN_HOME=/nonexistent; `+assign+`; printf %s "$LOG"`)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if override != "" {
+		cmd.Env = append(cmd.Env, "CLOCHE_LOG="+override)
+	}
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return string(out)
+}
+
+func TestInstall_InitdScriptLogsToTheDefaultLogPath(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	script := h.read(t, "root/etc/init.d/cloched")
+	assert.NotContains(t, script, "/tmp/cloched.log")
+	want := h.p("home", ".config", "cloche", "cloched.log")
+	assert.Equal(t, want, initdLog(t, script, ""))
+	// CLOCHE_LOG wins when set.
+	assert.Equal(t, "/var/tmp/x.log", initdLog(t, script, "/var/tmp/x.log"))
+}
+
+func TestInstall_SystemdUnitAppendsToTheDefaultLogPath(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	unit := h.read(t, "root/etc/systemd/system/cloched.service")
+	want := "append:" + h.p("home", ".config", "cloche", "cloched.log")
+	assert.Equal(t, want, logLine(t, unit, "StandardOutput="))
+	assert.Equal(t, want, logLine(t, unit, "StandardError="))
+	assert.DirExists(t, h.p("home", ".config", "cloche"))
+	assert.Less(t, strings.Index(unit, "[Service]"), strings.Index(unit, "StandardOutput="))
+	assert.Less(t, strings.Index(unit, "StandardOutput="), strings.Index(unit, "[Install]"))
+}
+
+func TestInstall_LogPathMatchesConfigDefaultLogPath(t *testing.T) {
+	for _, kind := range []string{"systemd", "init.d"} {
+		h := newInstallHost(t, kind)
+		h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+		h.requireInstalled(t)
+		t.Setenv("HOME", h.p("home"))
+		t.Setenv("CLOCHE_LOG", "")
+		want := config.DefaultLogPath()
+		if kind == "systemd" {
+			unit := h.read(t, "root/etc/systemd/system/cloched.service")
+			assert.Equal(t, "append:"+want, logLine(t, unit, "StandardOutput="))
+		} else {
+			assert.Equal(t, want, initdLog(t, h.read(t, "root/etc/init.d/cloched"), ""))
+		}
+	}
+}
+
+func TestInstall_MakeFallbackLaunchLogsToTheDefaultLogPath(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.FileExists(t, h.p("home", ".config", "cloche", "cloched.log"))
+}
+
+func TestInstall_MakeFallbackLaunchHonorsClocheLog(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	custom := h.p("state", "custom", "x.log")
+	t.Setenv("CLOCHE_LOG", custom)
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.FileExists(t, custom)
+	assert.NoFileExists(t, h.p("home", ".config", "cloche", "cloched.log"))
+}
+
+func TestNoTmpClochedLogPath(t *testing.T) {
+	out, err := exec.Command("git", "-C", "../..", "grep", "-n", "/tmp/cloched.log", "--", "Makefile", "docs", "scripts", "cmd", "internal", ":!docs/CHANGELOG-DETAILED.md", ":!*_test.go").CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		return // no matches
+	}
+	require.NoError(t, err, string(out))
+	t.Errorf("stale /tmp/cloched.log references:\n%s", out)
 }

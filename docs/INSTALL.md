@@ -67,9 +67,16 @@ fails the install:
 - If `sudo` is not installed, the password is refused, or you press Ctrl-C at
   the prompt, it prints a `WARNING` naming the init script it did
   not install and carries on: the binaries are installed and the daemon is
-  started as usual (with `nohup`, logging to `/tmp/cloched.log`).
+  started as usual (with `nohup`, logging to `~/.config/cloche/cloched.log`, or `CLOCHE_LOG` if set).
 - If writing or enabling the service fails, the same `WARNING` is printed;
   a file written before a failed enable is removed again.
+
+The service logs to `~/.config/cloche/cloched.log` of the installing user, the
+same file the CLI uses. The systemd unit appends to it (`StandardOutput=` and
+`StandardError=`); the init.d script honors `CLOCHE_LOG` if set. The installer
+creates the directory. Units installed earlier are left untouched, so they keep
+their old log location (`/tmp/cloched.log` for init.d scripts) until you remove
+and reinstall them.
 
 #### Restarts when the service is installed
 

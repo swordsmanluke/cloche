@@ -306,9 +306,11 @@ func TestDefaultAddr(t *testing.T) {
 }
 
 func TestDefaultLogPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLOCHE_LOG", "")
 	path := DefaultLogPath()
-	assert.Contains(t, path, "cloched.log")
-	assert.Contains(t, path, ".config/cloche")
+	assert.Equal(t, filepath.Join(home, ".config", "cloche", "cloched.log"), path)
 	assert.True(t, filepath.IsAbs(path))
 }
 
