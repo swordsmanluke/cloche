@@ -1608,6 +1608,26 @@ func (s *Store) TakeShutdownCancelledRuns(ctx context.Context) ([]*domain.Run, e
 	return scanRuns(rows)
 }
 
+// HasActiveRunForTask reports whether a run for the project and task is in a
+// non-terminal state (pending, running, waiting or parked), ignoring the runs
+// in excludeRunIDs (the ones being swept). It satisfies host.ActiveRunChecker.
+func (s *Store) HasActiveRunForTask(ctx context.Context, projectDir, taskID string, excludeRunIDs []string) (bool, error) {
+	q := `SELECT EXISTS(SELECT 1 FROM runs
+		 WHERE project_dir = ? AND task_id = ?
+		 AND state IN ('pending', 'running', 'waiting', 'parked')`
+	args := []any{projectDir, taskID}
+	for _, id := range excludeRunIDs {
+		q += ` AND id != ?`
+		args = append(args, id)
+	}
+	q += `)`
+	var exists bool
+	if err := s.write.QueryRowContext(ctx, q, args...).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // ClearShutdownMarker clears the shutdown-cancel marker of the given runs so
 // TakeShutdownCancelledRuns no longer returns them. Only runs that still carry
 // the marker are touched; other IDs are ignored.

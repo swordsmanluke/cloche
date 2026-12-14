@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,7 +82,7 @@ func TestServer_ReleaseTask_RunsForAnOrphanedAutoRunAtStartup(t *testing.T) {
 
 	failed, err := store.FailStaleRuns(ctx)
 	require.NoError(t, err)
-	host.ReleaseOrphanedTasks(ctx, failed, server.NewClocheServerWithCaptures(store, store, nil, ""), store, io.Discard)
+	host.ReleaseOrphanedTasks(ctx, failed, server.NewClocheServerWithCaptures(store, store, nil, ""), store, store, time.Now(), io.Discard)
 
 	data, err := os.ReadFile(released)
 	require.NoError(t, err)
@@ -120,7 +121,7 @@ func TestServer_ReleaseTask_RunsForAShutdownCancelledRunAtStartup(t *testing.T) 
 
 	runs, err := store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)
-	host.ReleaseOrphanedTasks(ctx, runs, server.NewClocheServerWithCaptures(store, store, nil, ""), store, io.Discard)
+	host.ReleaseOrphanedTasks(ctx, runs, server.NewClocheServerWithCaptures(store, store, nil, ""), store, store, time.Now(), io.Discard)
 
 	data, err := os.ReadFile(released)
 	require.NoError(t, err)
@@ -163,14 +164,14 @@ func TestServer_ReleaseTask_FailedReleaseKeepsShutdownMarkerForNextSweep(t *test
 	runs, err := store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
-	host.ReleaseOrphanedTasks(ctx, runs, srv, store, io.Discard)
+	host.ReleaseOrphanedTasks(ctx, runs, srv, store, store, time.Now(), io.Discard)
 
 	runs, err = store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)
 	require.Len(t, runs, 1, "the failed release left the marker")
 
 	require.NoError(t, os.WriteFile(hostFile, []byte(wf("true")), 0o644))
-	host.ReleaseOrphanedTasks(ctx, runs, srv, store, io.Discard)
+	host.ReleaseOrphanedTasks(ctx, runs, srv, store, store, time.Now(), io.Discard)
 
 	runs, err = store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)

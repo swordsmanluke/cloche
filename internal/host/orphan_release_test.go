@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -51,7 +52,7 @@ func TestReleaseOrphanedTasks_ReleasesOnlyAutoRunsWithTask(t *testing.T) {
 	rel := &fakeReleaser{}
 	var log bytes.Buffer
 
-	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, &log)
+	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, nil, time.Now(), &log)
 
 	assert.Equal(t, []string{"/work/alpha|alpha-1"}, rel.calls)
 	assert.Contains(t, log.String(), "startup: releasing task alpha-1 (run r-100, project /work/alpha)")
@@ -67,7 +68,7 @@ func TestReleaseOrphanedTasks_OneReleasePerProjectTask(t *testing.T) {
 	}
 	rel := &fakeReleaser{}
 
-	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, &bytes.Buffer{})
+	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, nil, time.Now(), &bytes.Buffer{})
 
 	assert.Equal(t, []string{"/work/alpha|alpha-1", "/work/beta|alpha-1"}, rel.calls)
 }
@@ -80,7 +81,7 @@ func TestReleaseOrphanedTasks_ErrorIsLoggedAndSweepContinues(t *testing.T) {
 	rel := &fakeReleaser{failOn: map[string]error{"alpha-1": errors.New("boom")}}
 	var log bytes.Buffer
 
-	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, &log)
+	host.ReleaseOrphanedTasks(context.Background(), failed, rel, &fakeClearer{}, nil, time.Now(), &log)
 
 	assert.Len(t, rel.calls, 2)
 	assert.Contains(t, log.String(), "warning: startup: failed to release task alpha-1 (run r-100, project /work/alpha): boom")
@@ -104,7 +105,7 @@ func TestReleaseOrphanedTasks_ShutdownCancelledRuns(t *testing.T) {
 	rel := &fakeReleaser{failOn: map[string]error{"alpha-1": errors.New("boom")}}
 	var log bytes.Buffer
 
-	host.ReleaseOrphanedTasks(context.Background(), runs, rel, &fakeClearer{}, &log)
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, &fakeClearer{}, nil, time.Now(), &log)
 
 	assert.Equal(t, []string{"/work/alpha|alpha-1", "/work/alpha|alpha-3"}, rel.calls)
 	assert.Contains(t, log.String(), "failed to release task alpha-1")
@@ -120,7 +121,7 @@ func TestReleaseOrphanedTasks_ClearsMarkerOnlyAfterSuccessfulRelease(t *testing.
 	rel := &fakeReleaser{failOn: map[string]error{"alpha-1": errors.New("boom")}}
 	clr := &fakeClearer{}
 
-	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, &bytes.Buffer{})
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, nil, time.Now(), &bytes.Buffer{})
 
 	assert.Len(t, rel.calls, 2, "one release per pair")
 	assert.ElementsMatch(t, []string{"c", "d"}, clr.cleared)
@@ -135,7 +136,7 @@ func TestReleaseOrphanedTasks_ClearsMarkerOfRunsThatAreNeverReleased(t *testing.
 	rel := &fakeReleaser{}
 	clr := &fakeClearer{}
 
-	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, &bytes.Buffer{})
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, nil, time.Now(), &bytes.Buffer{})
 
 	assert.Empty(t, rel.calls)
 	assert.ElementsMatch(t, []string{"manual", "notask"}, clr.cleared)
@@ -145,7 +146,77 @@ func TestReleaseOrphanedTasks_ClearFailureIsOnlyLogged(t *testing.T) {
 	runs := []*domain.Run{shutdownRun("a", "/work/alpha", "alpha-1", false)}
 	var log bytes.Buffer
 
-	host.ReleaseOrphanedTasks(context.Background(), runs, &fakeReleaser{}, &fakeClearer{err: errors.New("db gone")}, &log)
+	host.ReleaseOrphanedTasks(context.Background(), runs, &fakeReleaser{}, &fakeClearer{err: errors.New("db gone")}, nil, time.Now(), &log)
 
 	assert.Contains(t, log.String(), "failed to clear shutdown marker")
+}
+
+type fakeActive struct {
+	live  map[string]bool // "projectDir|taskID"
+	err   error
+	calls [][]string // excludeRunIDs per call
+}
+
+func (f *fakeActive) HasActiveRunForTask(_ context.Context, projectDir, taskID string, exclude []string) (bool, error) {
+	f.calls = append(f.calls, exclude)
+	return f.live[projectDir+"|"+taskID], f.err
+}
+
+func TestReleaseOrphanedTasks_SkipsReclaimedTaskAndClearsMarkers(t *testing.T) {
+	runs := []*domain.Run{
+		shutdownRun("r-1", "/work/alpha", "alpha-1", false),
+		shutdownRun("r-2", "/work/alpha", "alpha-1", false),
+		shutdownRun("r-3", "/work/alpha", "alpha-2", false),
+	}
+	rel, clr := &fakeReleaser{}, &fakeClearer{}
+	act := &fakeActive{live: map[string]bool{"/work/alpha|alpha-1": true}}
+	var log bytes.Buffer
+
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, act, time.Now(), &log)
+
+	assert.Equal(t, []string{"/work/alpha|alpha-2"}, rel.calls)
+	assert.ElementsMatch(t, []string{"r-1", "r-2", "r-3"}, clr.cleared)
+	assert.Contains(t, log.String(), "skipping release of task alpha-1")
+	assert.Equal(t, []string{"r-1", "r-2"}, act.calls[0], "swept runs are excluded from the lookup")
+}
+
+func TestReleaseOrphanedTasks_LookupErrorFallsBackToRelease(t *testing.T) {
+	runs := []*domain.Run{shutdownRun("r-1", "/work/alpha", "alpha-1", false)}
+	rel, clr := &fakeReleaser{}, &fakeClearer{}
+	var log bytes.Buffer
+
+	host.ReleaseOrphanedTasks(context.Background(), runs, rel, clr, &fakeActive{err: errors.New("db gone")}, time.Now(), &log)
+
+	assert.Equal(t, []string{"/work/alpha|alpha-1"}, rel.calls)
+	assert.Equal(t, []string{"r-1"}, clr.cleared)
+	assert.Contains(t, log.String(), "warning")
+}
+
+func TestReleaseOrphanedTasks_OldMarkersAreGivenUp(t *testing.T) {
+	now := time.Now()
+	old := shutdownRun("r-old", "/work/alpha", "alpha-1", false)
+	old.CompletedAt = now.Add(-8 * 24 * time.Hour)
+	recent := shutdownRun("r-new", "/work/alpha", "alpha-2", false)
+	recent.CompletedAt = now.Add(-24 * time.Hour)
+	rel, clr := &fakeReleaser{}, &fakeClearer{}
+	var log bytes.Buffer
+
+	host.ReleaseOrphanedTasks(context.Background(), []*domain.Run{old, recent}, rel, clr, nil, now, &log)
+
+	assert.Equal(t, []string{"/work/alpha|alpha-2"}, rel.calls)
+	assert.Contains(t, clr.cleared, "r-old")
+	assert.Contains(t, log.String(), "warning: startup: giving up releasing task alpha-1")
+}
+
+func TestReleaseOrphanedTasks_OldFailingRunIsNotRetried(t *testing.T) {
+	now := time.Now()
+	old := shutdownRun("r-old", "/work/alpha", "alpha-1", false)
+	old.CompletedAt = now.Add(-8 * 24 * time.Hour)
+	rel := &fakeReleaser{failOn: map[string]error{"alpha-1": errors.New("no project dir")}}
+	clr := &fakeClearer{}
+
+	host.ReleaseOrphanedTasks(context.Background(), []*domain.Run{old}, rel, clr, nil, now, &bytes.Buffer{})
+
+	assert.Empty(t, rel.calls)
+	assert.Equal(t, []string{"r-old"}, clr.cleared)
 }

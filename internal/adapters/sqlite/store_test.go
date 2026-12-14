@@ -2584,3 +2584,38 @@ func TestListActiveRunsByProject(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"pending", "running", "waiting"}, ids)
 }
+
+func TestStore_HasActiveRunForTask(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	mk := func(id, project, task string, state domain.RunState) {
+		r := domain.NewRun(id, "develop")
+		r.ProjectDir, r.TaskID, r.State = project, task, state
+		require.NoError(t, store.CreateRun(ctx, r))
+	}
+	for i, st := range []domain.RunState{domain.RunStatePending, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStateParked} {
+		task := fmt.Sprintf("live-%d", i)
+		mk("done-"+task, "/work/alpha", task, domain.RunStateFailed)
+		mk("live-"+task, "/work/alpha", task, st)
+		got, err := store.HasActiveRunForTask(ctx, "/work/alpha", task, []string{"done-" + task})
+		require.NoError(t, err)
+		assert.True(t, got, string(st))
+		got, err = store.HasActiveRunForTask(ctx, "/work/alpha", task, []string{"done-" + task, "live-" + task})
+		require.NoError(t, err)
+		assert.False(t, got, "excluded by id: "+string(st))
+	}
+	for i, st := range []domain.RunState{domain.RunStateSucceeded, domain.RunStateFailed, domain.RunStateCancelled} {
+		task := fmt.Sprintf("dead-%d", i)
+		mk("dead-"+task, "/work/alpha", task, st)
+		got, err := store.HasActiveRunForTask(ctx, "/work/alpha", task, nil)
+		require.NoError(t, err)
+		assert.False(t, got, string(st))
+	}
+	mk("other-1", "/work/beta", "beta-1", domain.RunStateRunning)
+	got, err := store.HasActiveRunForTask(ctx, "/work/alpha", "beta-1", nil)
+	require.NoError(t, err)
+	assert.False(t, got, "same task id under another project does not count")
+}
