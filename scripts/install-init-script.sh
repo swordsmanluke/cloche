@@ -118,15 +118,27 @@ default_log_path() {
 }
 
 # The log the systemd unit appends to: CLOCHE_LOG at install time (empty counts
-# as unset), else the default.
+# as unset), else the default. systemd needs an absolute path, so a relative or
+# unexpanded "~" value warns on stderr and falls back to the default.
 resolve_log_path() {
 	# $1 = home
-	echo "${CLOCHE_LOG:-$(default_log_path "$1")}"
+	case "${CLOCHE_LOG:-}" in
+		"") ;;
+		/*) echo "$CLOCHE_LOG"; return 0 ;;
+		*) echo "install-init-script: ignoring CLOCHE_LOG='$CLOCHE_LOG': it must be an absolute path (systemd requires it; sudo may also strip it); using the default log" >&2 ;;
+	esac
+	default_log_path "$1"
+}
+
+# systemd expands % specifiers in unit values; escape them.
+escape_unit_percent() {
+	printf '%s' "${1//%/%%}"
 }
 
 render_systemd_unit() {
-	# $1 = user, $2 = home, $3 = path, $4 = group (may be empty)
-	local group_line=""
+	# $1 = user, $2 = home, $3 = path, $4 = group (may be empty), $5 = log path
+	local group_line="" unit_log
+	unit_log="$(escape_unit_percent "$5")"
 	[ -n "${4:-}" ] && group_line="Group=$4
 "
 	cat <<EOF
@@ -143,8 +155,8 @@ Environment="PATH=$3"
 EnvironmentFile=-$2/.config/cloche/env
 WorkingDirectory=$2
 ExecStart=$CLOCHED_BIN
-StandardOutput=append:$(resolve_log_path "$2")
-StandardError=append:$(resolve_log_path "$2")
+StandardOutput=append:$unit_log
+StandardError=append:$unit_log
 Restart=on-failure
 
 [Install]
@@ -349,20 +361,21 @@ main() {
 		return 0
 	fi
 
-	local user home spath group content
+	local user home spath group content logp
 	user="$(installing_user)"
 	home="$(user_home "$user")"
 	spath="$(service_path)"
 	group="$(id -gn "$user" 2>/dev/null || true)"
+	logp="$(resolve_log_path "$home")"
 	if [ "$mechanism" = systemd ]; then
-		content="$(render_systemd_unit "$user" "$home" "$spath" "$group")"
+		content="$(render_systemd_unit "$user" "$home" "$spath" "$group" "$logp")"
 	else
 		content="$(render_initd_script "$user" "$home" "$spath")"
 	fi
 
 	# systemd's StandardOutput=append: fails the unit start if the directory is
 	# missing, so create it now (as the installing user, not via sudo).
-	mkdir -p "$(dirname "$(resolve_log_path "$home")")" 2>/dev/null || true
+	mkdir -p "$(dirname "$logp")" 2>/dev/null || true
 
 	say "Registering cloched to start on boot as $user: $path"
 	if ! write_unit "$mechanism" "$path" "$content"; then
