@@ -85,7 +85,7 @@ func readySession(t *testing.T, pool *docker.ContainerPool, onExecute func(reqID
 func executeAsync(sess *docker.ContainerSession) <-chan domain.StepResult {
 	done := make(chan domain.StepResult, 1)
 	go func() {
-		res, _ := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeAgent}, docker.PrevStep{}, false, nil)
+		res, _ := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeAgent}, nil, false, nil)
 		done <- res
 	}()
 	return done

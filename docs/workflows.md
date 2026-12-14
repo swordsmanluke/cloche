@@ -314,7 +314,7 @@ File contents and shell stdout are **not** re-templated.
 | `$run_id` | Run identifier |
 | `$step_name` | Name of the current step |
 | `$workdir` | Working directory for the step |
-| `$prev_output` | Preceding step's output. For an agent predecessor this is only its final message, not the stream-json transcript; script output is passed verbatim. Both on the host and in containers; output longer than 64 KiB keeps its last 64 KiB, behind a truncation note |
+| `$prev_output` | Preceding step's output. For an agent predecessor this is only its final message, not the stream-json transcript; script output is passed verbatim. Both on the host and in containers; output longer than 64 KiB keeps its last 64 KiB, behind a truncation note. With several candidates (the `prompt_step` step first, then the source of each incoming wire in wiring order) the first one whose output log exists in this attempt is used |
 | `$task_description` | Content of the user prompt (`--prompt` flag) |
 | `$repos` | The `CLOCHE_REPOS` list: the repositories (or components) the container holds; empty when the run did not select any |
 | `$subset_paths` | The `CLOCHE_SUBSET_PATHS` list: the paths present, relative to their repository when the run selected [components](USAGE.md#components); empty otherwise |

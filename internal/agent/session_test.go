@@ -963,3 +963,35 @@ func TestSession_ParkedAgentStepPersistsPartialLLMOutput(t *testing.T) {
 func init() {
 	_ = grpc.WithTransportCredentials(insecure.NewCredentials())
 }
+
+// TestSession_ExecuteAgentStep_SetsPrevOutput: the prompt an agent step gets
+// carries the log of the first candidate predecessor that has one.
+func TestSession_ExecuteAgentStep_SetsPrevOutput(t *testing.T) {
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, ".cloche", "output")
+	require.NoError(t, os.MkdirAll(outDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "second.log"), []byte("SECOND-LOG\n"), 0644))
+
+	captured := filepath.Join(dir, "stdin.txt")
+	mockAgent := filepath.Join(dir, "mock-agent.sh")
+	require.NoError(t, os.WriteFile(mockAgent, []byte("#!/bin/sh\ncat > "+captured+"\necho CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:success\n"), 0755))
+
+	srv := newFakeServer([]*pb.ExecuteStep{{
+		StepName:     "fix",
+		StepType:     "agent",
+		Config:       map[string]string{"prompt": "Prev: {{ $prev_output }}", "agent_command": mockAgent},
+		RequestId:    "req-prev",
+		PrevStepName: "first,second",
+		PrevStepKind: "script,script",
+	}})
+	addr := startFakeServer(t, srv)
+	sess := agent.NewSession(agent.SessionConfig{Addr: addr, RunID: "run-prev", WorkDir: dir})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, sess.Run(ctx))
+
+	got, err := os.ReadFile(captured)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "SECOND-LOG")
+}

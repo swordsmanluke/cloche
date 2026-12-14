@@ -306,9 +306,9 @@ func (s *Session) executeStep(
 	}
 
 	// {{ $prev_output }}: the log of the predecessor the daemon named.
-	promptAdapter.PrevOutput = loadPrevOutput(
+	promptAdapter.PrevOutput = loadFirstPrevOutput(
 		filepath.Join(s.cfg.WorkDir, ".cloche", "output"),
-		cmd.PrevStepName, prompt.ParsePrevKind(cmd.PrevStepKind), prompt.MaxPrevOutputBytes)
+		prompt.DecodePrevCandidates(cmd.PrevStepName, cmd.PrevStepKind), prompt.MaxPrevOutputBytes)
 
 	// Handle conversation resume flag.
 	if cmd.Resume {
@@ -412,6 +412,26 @@ func (s *Session) executeStep(
 			},
 		},
 	})
+}
+
+// loadFirstPrevOutput returns the output of the first candidate whose log
+// exists in outputDir (see loadPrevOutput), or "" when none does.
+func loadFirstPrevOutput(outputDir string, cands []prompt.PrevCandidate, maxBytes int) string {
+	for _, c := range cands {
+		if !prevLogExists(outputDir, c.Name) {
+			continue
+		}
+		return loadPrevOutput(outputDir, c.Name, c.Kind, maxBytes)
+	}
+	return ""
+}
+
+func prevLogExists(outputDir, name string) bool {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(outputDir, name+".log"))
+	return err == nil
 }
 
 // loadPrevOutput returns the text of the named predecessor's log in outputDir,

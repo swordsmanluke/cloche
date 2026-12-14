@@ -138,3 +138,43 @@ func stripResultMarkers(s string) string {
 	_, clean, _ := protocol.ExtractResult([]byte(s))
 	return strings.TrimSpace(string(clean))
 }
+
+// PrevCandidate is a step whose output log may feed {{ $prev_output }}.
+type PrevCandidate struct {
+	Name string
+	Kind PrevKind
+}
+
+// EncodePrevCandidates packs candidates, in preference order, into the
+// ExecuteStep command's prev_step_name and prev_step_kind fields: both are
+// comma-separated and parallel. One candidate encodes exactly as the old
+// single name and kind, so an older agent still reads the first-listed one.
+func EncodePrevCandidates(cands []PrevCandidate) (names, kinds string) {
+	ns := make([]string, len(cands))
+	ks := make([]string, len(cands))
+	for i, c := range cands {
+		ns[i], ks[i] = c.Name, c.Kind.String()
+	}
+	return strings.Join(ns, ","), strings.Join(ks, ",")
+}
+
+// DecodePrevCandidates is the inverse of EncodePrevCandidates. A missing kind
+// is unknown; empty names are dropped.
+func DecodePrevCandidates(names, kinds string) []PrevCandidate {
+	if names == "" {
+		return nil
+	}
+	ks := strings.Split(kinds, ",")
+	var out []PrevCandidate
+	for i, n := range strings.Split(names, ",") {
+		if n == "" {
+			continue
+		}
+		var k PrevKind
+		if i < len(ks) {
+			k = ParsePrevKind(ks[i])
+		}
+		out = append(out, PrevCandidate{Name: n, Kind: k})
+	}
+	return out
+}
