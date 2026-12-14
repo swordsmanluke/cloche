@@ -131,6 +131,9 @@ func installBuildSandbox() error {
 	if err := installCopy("../scripts/install-init-script.sh", w.p("repo", "scripts", "install-init-script.sh")); err != nil {
 		return err
 	}
+	if err := installCopy("../scripts/cloched-pid.sh", w.p("repo", "scripts", "cloched-pid.sh")); err != nil {
+		return err
+	}
 	state := w.p("state")
 	// Service-manager fakes log "<root|user> <cmd> <args>" (root = run via
 	// the fake sudo) and refuse to change anything unless run as root.
@@ -139,13 +142,17 @@ who=user; [ "${FAKE_SUDO:-}" = 1 ] && who=root
 echo "$who $(basename "$0") $*" >> %q/service.log
 [ $who = root ] || { echo "$(basename "$0"): access denied" >&2; exit 1; }
 `, state)
-	svcStartStop := fmt.Sprintf(`  start) echo service >> %q/procs ;;
-  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;
-`, state, state, state)
+	// A started fake daemon is a real process (sleep) whose pid is in the pid
+	// file, as cloched writes it: make install waits for that.
+	startDaemon := func(label string) string {
+		return fmt.Sprintf("sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", state, label, state)
+	}
+	svcStartStop := "  start)\n" + startDaemon("service") + "  ;;\n" +
+		fmt.Sprintf("  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;\n", state, state)
 	fakes := map[string]string{
 		// Fake daemon: records that it was started and "runs" (one line in
 		// state/procs) until pkill/shutdown.
-		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\necho nohup >> %q/procs\n", state, state),
+		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\n", state) + startDaemon("nohup"),
 		"repo/bin/cloche":       "#!/bin/sh\nexit 0\n",
 		"repo/bin/cloche-agent": "#!/bin/sh\nexit 0\n",
 		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\nsed -n '=' %q/procs | sed 's/^/424/'\n", state, state),
@@ -311,6 +318,7 @@ func installUserRuns(cmdline string) error {
 		"HOME=" + installW.p("home"),
 		"USER=" + installUser,
 		"CLOCHE_INIT_ROOT=" + installW.p("root"),
+		"CLOCHE_PID_FILE=" + installW.p("state", "cloched.pid"),
 	}
 	out, err := cmd.CombinedOutput()
 	installW.out = string(out)
