@@ -2218,22 +2218,6 @@ my-project/
 | `stop_on_error` | `false` | Halt the orchestration loop on the first unrecovered error. |
 | `max_consecutive_failures` | `3` | Stop the loop after this many consecutive failed runs. Run `cloche loop` to restart. |
 
-### `[agent]`
-
-Controls how prompt steps are dispatched.
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `mode` | `"prompt"` | Dispatch mode for prompt (agent-type) steps. `"prompt"` launches a headless `claude -p` process inside the container. `"mcp"` parks prompt steps until an interactive MCP client calls `init`, `next`, and `submit-result` on the daemon's MCP server (`/mcp`). Script steps are unaffected by this setting. |
-
-```toml
-# .cloche/config.toml
-[agent]
-mode = "mcp"   # "prompt" (default) or "mcp"
-```
-
-See [`docs/plans/2026-05-28-mcp-mode.md`](plans/2026-05-28-mcp-mode.md) for the full design, including the MCP tool surface (`init`, `next`, `submit-result`), session lifecycle, and token reporting.
-
 ### `[budget]`
 
 The daemon-wide daily usage cap. It lives in the **global** daemon config
