@@ -68,6 +68,27 @@ func reportTo(saved io.Writer) func(error) {
 	}
 }
 
+// dupSavedStderr duplicates fd as a close-on-exec, non-blocking *os.File, so
+// children do not inherit it and a full original stderr cannot stall the
+// warning write. O_NONBLOCK lives on the open file description shared with
+// fd; that is acceptable because startLogRotation repoints fds 1 and 2 away
+// from it, leaving the saved dup as the only user in this process.
+func dupSavedStderr(fd int) (*os.File, error) {
+	n, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return nil, err
+	}
+	// Wrap before setting O_NONBLOCK: NewFile on an already non-blocking fd
+	// registers it with the runtime poller, which would park writes on a full
+	// pipe instead of returning EAGAIN.
+	f := os.NewFile(uintptr(n), "saved-stderr")
+	if err := unix.SetNonblock(n, true); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // fdOps are the fd syscalls redirectFds needs, injectable for tests.
 type fdOps struct {
 	dup   func(fd int) (int, error)
@@ -132,7 +153,7 @@ func startLogRotation() {
 		w.Close()
 		return
 	}
-	savedFd, err := realFdOps.dup(2)
+	saved, err := dupSavedStderr(2)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: log rotation disabled: %v\n", err)
 		pw.Close()
@@ -140,7 +161,6 @@ func startLogRotation() {
 		w.Close()
 		return
 	}
-	saved := os.NewFile(uintptr(savedFd), "saved-stderr")
 	if err := redirectFds(int(pw.Fd()), realFdOps); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: log rotation disabled: %v\n", err)
 		saved.Close()
