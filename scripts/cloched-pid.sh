@@ -5,6 +5,13 @@
 # processes (some of them zombies) that a name match also finds.
 #
 #   cloched-pid.sh current        print the live daemon's pid (nothing if none)
+#   cloched-pid.sh listener       print the pid listening on the daemon's gRPC
+#                                 port (CLOCHE_GRPC_PORT, else the port of
+#                                 CLOCHE_ADDR, else 50051), found without a
+#                                 process-name match: for an old daemon that
+#                                 wrote no pid file (nothing if unknown)
+#   cloched-pid.sh wait-port      wait up to CLOCHE_PORT_TIMEOUT s (30) for the
+#                                 gRPC port to be free; exit 1 if it is not
 #   cloched-pid.sh wait PID       wait for PID to exit; after
 #                                 CLOCHE_STOP_TIMEOUT s (30) kill -9 PID, then
 #                                 wait CLOCHE_KILL_TIMEOUT s (10); exit 1 if
@@ -23,12 +30,61 @@ alive() {
 	[ "${stat%% *}" != Z ]
 }
 
+# is_cloched PID: PID's executable is named cloched. A pid file can outlive
+# its daemon, and the pid can be recycled by an unrelated process, which must
+# never be reported, waited on or signalled.
+is_cloched() {
+	local comm arg0
+	comm=$(cat "/proc/$1/comm" 2>/dev/null) || return 1
+	[ "$comm" = cloched ] && return 0
+	arg0=$(tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null | { read -r l; echo "$l"; })
+	[ "${arg0##*/}" = cloched ]
+}
+
 current() {
 	local pid
 	pid=$({ tr -dc '0-9' < "$PID_FILE"; } 2>/dev/null) || return 0
-	if [ -n "$pid" ] && alive "$pid"; then echo "$pid"; fi
+	if [ -n "$pid" ] && alive "$pid" && is_cloched "$pid"; then echo "$pid"; fi
 	return 0
 }
+
+grpc_port() {
+	local a="${CLOCHE_ADDR:-}"
+	if [ -n "${CLOCHE_GRPC_PORT:-}" ]; then echo "$CLOCHE_GRPC_PORT"
+	elif [ -n "$a" ]; then echo "${a##*:}"
+	else echo 50051; fi
+}
+
+# port_pid PORT: pid of the process listening on TCP PORT, via ss, lsof, or
+# (no tools) /proc/net/tcp + the fd links. Prints nothing if unknown.
+port_pid() {
+	local port=$1 out pid hex inode f proto
+	if command -v ss >/dev/null 2>&1; then
+		out=$(ss -H -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | { read -r l; echo "$l"; })
+		if [ -n "$out" ]; then echo "$out"; return 0; fi
+	fi
+	if command -v lsof >/dev/null 2>&1; then
+		out=$(lsof -t -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | { read -r l; echo "$l"; })
+		if [ -n "$out" ]; then echo "$out"; return 0; fi
+	fi
+	command -v readlink >/dev/null 2>&1 || return 0
+	hex=$(printf '%04X' "$port")
+	inode=
+	for proto in tcp tcp6; do
+		while read -r _ addr _ st _ _ _ _ _ ino _; do
+			if [ "$st" = 0A ] && [ "${addr##*:}" = "$hex" ]; then inode=$ino; fi
+		done < "/proc/net/$proto" 2>/dev/null
+	done
+	[ -n "$inode" ] || return 0
+	for f in /proc/[0-9]*/fd/*; do
+		if [ "$(readlink "$f" 2>/dev/null)" = "socket:[$inode]" ]; then
+			pid=${f#/proc/}; echo "${pid%%/*}"; return 0
+		fi
+	done
+	return 0
+}
+
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 wait_gone() { # pid seconds
 	local i
@@ -41,6 +97,15 @@ wait_gone() { # pid seconds
 
 case "${1:-}" in
 current) current ;;
+listener) port_pid "$(grpc_port)" ;;
+wait-port)
+	port=$(grpc_port)
+	for ((i = 0; i < ${CLOCHE_PORT_TIMEOUT:-30}; i++)); do
+		port_in_use "$port" || exit 0
+		sleep 1
+	done
+	! port_in_use "$port"
+	;;
 wait)
 	pid="${2:?usage: cloched-pid.sh wait PID}"
 	wait_gone "$pid" "${CLOCHE_STOP_TIMEOUT:-30}" && exit 0
@@ -56,5 +121,5 @@ started)
 	done
 	exit 1
 	;;
-*) echo "usage: cloched-pid.sh current|wait PID|started" >&2; exit 2 ;;
+*) echo "usage: cloched-pid.sh current|listener|wait-port|wait PID|started" >&2; exit 2 ;;
 esac
