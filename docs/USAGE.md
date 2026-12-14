@@ -1568,7 +1568,7 @@ With a single ID, prints step-level progress. With multiple IDs, displays a comp
 cloche stop <task-id>
 ```
 
-Stop all active runs for a task. Container runs have their container terminated; host runs (including user-initiated runs) have their execution cancelled gracefully — if the active step declares a `fail` result, the engine walks the fail-branch wires (e.g. cleanup or unclaim steps) before the run transitions to `cancelled`.
+Stop all active runs for a task. Container runs have their container terminated; host runs (including user-initiated runs) have their execution cancelled gracefully — if the active step declares a `fail` result, the engine walks the fail-branch wires (e.g. cleanup or unclaim steps) before the run transitions to `cancelled`. A host script step (`run`, a `poll` script, the skip command or a task-listing script) runs in its own process group, and cancelling it kills that whole group with SIGKILL, so child processes the script started (e.g. `go test` under `bash land-test.sh`) do not outlive the stop. Not applied on Windows.
 
 The run and its attempt are marked `cancelled` before the container is stopped or the host run cancelled. If either write fails, the daemon logs the failure, the command returns an error, nothing is stopped or cancelled for that run (its container keeps running), and the run is restored to its previous active state so the stop can be retried (a retry does not report "no active runs").
 
