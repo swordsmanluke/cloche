@@ -1502,7 +1502,8 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 
 // checkUnselectedRootEdits refuses a result whose container changed paths no
 // selected repo's branch will hold (the wrapper root is not selected). When the
-// changes cannot be listed it logs and lets the result through.
+// changes cannot be listed it refuses too: passing would let an edit be dropped
+// silently.
 func (d *DaemonExecutor) checkUnselectedRootEdits(ctx context.Context, containerID string) error {
 	sel, err := d.repoSelectionFor(ctx)
 	if err != nil || sel == nil {
@@ -1515,8 +1516,7 @@ func (d *DaemonExecutor) checkUnselectedRootEdits(ctx context.Context, container
 	}
 	changed, err := d.changedPaths(ctx, containerID)
 	if err != nil {
-		log.Printf("daemon executor: cannot check for edits outside the selected repos: %v", err)
-		return nil
+		return fmt.Errorf("cannot check container %s for edits outside the selected repos: %w", containerID, err)
 	}
 	return unselectedRootEditsError(containerID, unselectedRootEdits(changed, sel))
 }

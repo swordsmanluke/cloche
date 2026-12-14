@@ -226,9 +226,11 @@ What happens to an edit of a root file:
 - **Trimmed wrapper root, host-dispatched run.** The unselected root is never extracted,
   so no branch can hold an edit to any of its files, including those under `.cloche/` and
   `.claude/`. The run fails instead of dropping it: at extraction the daemon lists the
-  paths changed in the container (`git status`) and, for any outside the selected repos,
-  fails the step naming them (CLOCHE-Q367). If the container's changes can't be listed,
-  the daemon logs it and doesn't refuse.
+  paths changed in the container, both uncommitted (`git status`) and committed since the
+  seeded base (`git diff <base> HEAD`, the base being the shallow boundary the seed
+  leaves, or `refs/cloche/base` once `git_history = "full"` deepened the workspace), and,
+  for any outside the selected repos, fails the step naming them (CLOCHE-Q367). If the container's changes can't be listed, the step fails too instead
+  of passing unchecked.
 - **Trimmed wrapper root, direct run.** The project root's `cloche/<run-id>` branch is
   published whether or not the root is listed, so the edit lands there, with no
   landable-set check.

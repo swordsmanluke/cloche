@@ -2394,8 +2394,10 @@ What happens to an edit in that trimmed root depends on how the container run st
 - **Host-dispatched runs** (a host workflow step starts the container workflow) never
   extract an unselected root, so no branch can hold an edit to any of its files, including
   those under `.cloche/` and `.claude/`. The step fails instead of dropping it, with an
-  error naming the changed paths (CLOCHE-Q367). Edits are not expected outside the
-  selected repos.
+  error naming the changed paths (CLOCHE-Q367). The check covers uncommitted changes and
+  commits made in the container since the seeded base. If the container's changes can't be
+  listed, the step fails too rather than passing unchecked. Edits are not expected outside
+  the selected repos.
 - **Direct runs** (`cloche run` of a container workflow) publish the project root's
   `cloche/<run-id>` branch whether or not the root is listed. An edit to one of these files
   lands there, with no landable-set check.

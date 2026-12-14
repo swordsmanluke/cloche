@@ -67,7 +67,102 @@ func TestCheckUnselectedRootEdits_RootSelectedIsUnchanged(t *testing.T) {
 	assert.NoError(t, checkWith(t, sel, []string{"README.md"}, nil))
 }
 
-func TestCheckUnselectedRootEdits_ListingFailureDoesNotRefuse(t *testing.T) {
+func TestCheckUnselectedRootEdits_ListingFailureRefuses(t *testing.T) {
 	sel := &config.RepoSelection{Extract: []config.ResolvedRepo{appRepo}}
-	assert.NoError(t, checkWith(t, sel, nil, errors.New("not a git repo")))
+	err := checkWith(t, sel, nil, errors.New("not a git repo"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not a git repo")
+	assert.Contains(t, err.Error(), "c1")
+}
+
+func TestCheckUnselectedRootEdits_ListingFailureIgnoredWhenRootSelectedOrNoSelection(t *testing.T) {
+	called := false
+	d := &DaemonExecutor{changedPaths: func(context.Context, string) ([]string, error) {
+		called = true
+		return nil, errors.New("boom")
+	}}
+	for _, sel := range []*config.RepoSelection{nil, {Extract: []config.ResolvedRepo{rootRepo, appRepo}}} {
+		ctx := withStepScope(context.Background(), &stepScope{sel: sel})
+		assert.NoError(t, d.checkUnselectedRootEdits(ctx, "c1"))
+	}
+	assert.False(t, called)
+}
+
+// fakeRunner answers by the git subcommand (or "cat").
+func fakeRunner(answers map[string]struct {
+	out string
+	err error
+}) containerRunner {
+	return func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		key := args[0]
+		if key == "git" {
+			key = args[5]
+		}
+		a, ok := answers[key]
+		if !ok && key == "rev-parse" {
+			a.err = errors.New("no base ref") // a shallow workspace has none
+		}
+		return []byte(a.out), a.err
+	}
+}
+
+type ans = struct {
+	out string
+	err error
+}
+
+func TestChangedPathsWith_IncludesCommittedEdits(t *testing.T) {
+	run := fakeRunner(map[string]ans{
+		"status": {out: ""},
+		"cat":    {out: "abc123\n"},
+		"diff":   {out: "README.md\x00app/x.go\x00"},
+	})
+	got, err := changedPathsWith(context.Background(), "c1", run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"README.md", "app/x.go"}, got)
+	sel := &config.RepoSelection{Extract: []config.ResolvedRepo{appRepo}}
+	assert.Equal(t, []string{"README.md"}, unselectedRootEdits(got, sel))
+}
+
+func TestChangedPathsWith_DeepenedWorkspaceUsesBaseRef(t *testing.T) {
+	// No shallow file (cat fails): the base comes from the ref deepening left.
+	run := fakeRunner(map[string]ans{
+		"rev-parse": {out: "def456\n"},
+		"status":    {out: ""},
+		"cat":       {err: errors.New("no such file")},
+		"diff":      {out: "README.md\x00"},
+	})
+	got, err := changedPathsWith(context.Background(), "c1", run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"README.md"}, got)
+}
+
+func TestChangedPathsWith_MergesWithoutDuplicates(t *testing.T) {
+	run := fakeRunner(map[string]ans{
+		"status": {out: " M README.md\x00?? new.txt\x00R  b.txt\x00a.txt\x00"},
+		"cat":    {out: "abc123\n"},
+		"diff":   {out: "README.md\x00c.txt\x00"},
+	})
+	got, err := changedPathsWith(context.Background(), "c1", run)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"README.md", "new.txt", "b.txt", "c.txt"}, got)
+}
+
+func TestChangedPathsWith_FailuresAreErrors(t *testing.T) {
+	ok := map[string]ans{"status": {}, "cat": {out: "abc\n"}, "diff": {}}
+	for _, failing := range []string{"status", "cat", "diff"} {
+		t.Run(failing, func(t *testing.T) {
+			m := map[string]ans{}
+			for k, v := range ok {
+				m[k] = v
+			}
+			m[failing] = ans{err: errors.New("exploded")}
+			_, err := changedPathsWith(context.Background(), "c1", fakeRunner(m))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "exploded")
+		})
+	}
+	m := map[string]ans{"status": {}, "cat": {out: "\n"}, "diff": {}}
+	_, err := changedPathsWith(context.Background(), "c1", fakeRunner(m))
+	require.Error(t, err, "no recorded base is an error, not 'no committed edits'")
 }
