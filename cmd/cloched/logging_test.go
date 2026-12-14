@@ -187,14 +187,32 @@ func TestRedirectFds_RestoresOnSecondDup2Failure(t *testing.T) {
 	}
 }
 
-func TestDupSavedStderr_CloexecNonblock(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
+func rawPipe(t *testing.T, flags int) (r, w int) {
+	t.Helper()
+	var p [2]int
+	if err := unix.Pipe2(p[:], flags); err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
-	defer w.Close()
-	saved, err := dupSavedStderr(int(w.Fd()))
+	t.Cleanup(func() { unix.Close(p[0]); unix.Close(p[1]) })
+	return p[0], p[1]
+}
+
+func fillPipe(t *testing.T, w int) {
+	t.Helper()
+	chunk := make([]byte, 4096)
+	for {
+		if _, err := unix.Write(w, chunk); err != nil {
+			if err != unix.EAGAIN {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+}
+
+func TestDupSavedStderr_Cloexec(t *testing.T) {
+	_, w := rawPipe(t, 0)
+	saved, err := dupSavedStderr(w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,36 +224,73 @@ func TestDupSavedStderr_CloexecNonblock(t *testing.T) {
 	if fl, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); fl&unix.FD_CLOEXEC == 0 {
 		t.Error("saved fd is not CLOEXEC")
 	}
-	if fl, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0); fl&unix.O_NONBLOCK == 0 {
-		t.Error("saved fd is blocking")
+}
+
+func TestDupSavedStderr_DoesNotChangeOriginalNonblock(t *testing.T) {
+	for _, flags := range []int{0, unix.O_NONBLOCK} {
+		_, w := rawPipe(t, flags)
+		before, _ := unix.FcntlInt(uintptr(w), unix.F_GETFL, 0)
+		saved, err := dupSavedStderr(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved.Close()
+		after, _ := unix.FcntlInt(uintptr(w), unix.F_GETFL, 0)
+		if after != before {
+			t.Errorf("flags %#x: F_GETFL changed %#x -> %#x", flags, before, after)
+		}
+		if (after&unix.O_NONBLOCK != 0) != (flags != 0) {
+			t.Errorf("flags %#x: O_NONBLOCK now %#x", flags, after)
+		}
 	}
 }
 
-func TestCopyLog_FullSavedStderrDoesNotBlock(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	defer w.Close()
-	saved, err := dupSavedStderr(int(w.Fd()))
+func TestDropWriter_DropsWhenFullDeliversWhenDrained(t *testing.T) {
+	r, w := rawPipe(t, unix.O_NONBLOCK)
+	saved, err := dupSavedStderr(w)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer saved.Close()
-	chunk := make([]byte, 4096)
+	dw := newDropWriter(saved)
+	fillPipe(t, w)
+	start := time.Now()
+	if _, err := dw.Write([]byte("lost\n")); err == nil {
+		t.Error("write to full pipe succeeded")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("write to full pipe stalled")
+	}
+	buf := make([]byte, 1<<20)
 	for {
-		if _, err := saved.Write(chunk); err != nil {
+		if _, err := unix.Read(r, buf); err != nil {
 			break
 		}
 	}
+	if _, err := dw.Write([]byte("hi\n")); err != nil {
+		t.Fatalf("write to drained pipe: %v", err)
+	}
+	n, _ := unix.Read(r, buf)
+	if string(buf[:n]) != "hi\n" {
+		t.Errorf("got %q", buf[:n])
+	}
+}
+
+func TestCopyLog_FullSavedStderrDoesNotBlock(t *testing.T) {
+	_, w := rawPipe(t, unix.O_NONBLOCK)
+	saved, err := dupSavedStderr(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Close()
+	fillPipe(t, w)
 	srcR, srcW, _ := os.Pipe()
 	defer srcR.Close()
 	srcW.Write([]byte("hello\n"))
 	srcW.Close()
 	done := make(chan struct{})
 	go func() {
-		copyLog(&failWriter{err: errors.New("disk full")}, srcR, reportTo(saved))
+		copyLog(&failWriter{err: errors.New("disk full")}, srcR, reportTo(newDropWriter(saved)))
 		close(done)
 	}()
 	select {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,25 +69,55 @@ func reportTo(saved io.Writer) func(error) {
 	}
 }
 
-// dupSavedStderr duplicates fd as a close-on-exec, non-blocking *os.File, so
-// children do not inherit it and a full original stderr cannot stall the
-// warning write. O_NONBLOCK lives on the open file description shared with
-// fd; that is acceptable because startLogRotation repoints fds 1 and 2 away
-// from it, leaving the saved dup as the only user in this process.
+// dupSavedStderr duplicates fd as a close-on-exec *os.File, so children do
+// not inherit it. The dup shares its open file description with fd, and with
+// the parent shell/tty, journal stream or supervisor pipe and any other
+// process holding the original stderr, so the description is never modified
+// here: no O_NONBLOCK or other F_SETFL. Wrap the result in newDropWriter to
+// write to it without risk of blocking.
 func dupSavedStderr(fd int) (*os.File, error) {
 	n, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
 	if err != nil {
 		return nil, err
 	}
-	// Wrap before setting O_NONBLOCK: NewFile on an already non-blocking fd
-	// registers it with the runtime poller, which would park writes on a full
-	// pipe instead of returning EAGAIN.
-	f := os.NewFile(uintptr(n), "saved-stderr")
-	if err := unix.SetNonblock(n, true); err != nil {
-		f.Close()
-		return nil, err
+	return os.NewFile(uintptr(n), "saved-stderr"), nil
+}
+
+// pipeBuf is PIPE_BUF on Linux: writes up to this size are atomic.
+const pipeBuf = 4096
+
+// errDropped is returned by dropWriter when the output is not writable.
+var errDropped = errors.New("output not writable, dropped")
+
+// dropWriter writes to a blocking fd without ever stalling: before each write
+// it polls for POLLOUT with zero timeout and drops the write if the fd is not
+// ready. Writes are capped at PIPE_BUF so a pipe that reports writable (room
+// for one atomic write) accepts the whole write without blocking.
+type dropWriter struct {
+	f  *os.File
+	fd int
+}
+
+func newDropWriter(f *os.File) *dropWriter { return &dropWriter{f: f, fd: int(f.Fd())} }
+
+func (d *dropWriter) Write(p []byte) (int, error) {
+	if len(p) > pipeBuf {
+		p = p[:pipeBuf]
 	}
-	return f, nil
+	for {
+		fds := []unix.PollFd{{Fd: int32(d.fd), Events: unix.POLLOUT}}
+		n, err := unix.Poll(fds, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 || fds[0].Revents&unix.POLLOUT == 0 {
+			return 0, errDropped
+		}
+		return unix.Write(d.fd, p)
+	}
 }
 
 // fdOps are the fd syscalls redirectFds needs, injectable for tests.
@@ -172,6 +203,6 @@ func startLogRotation() {
 	pw.Close()
 	go func() {
 		defer saved.Close()
-		copyLog(w, r, reportTo(saved))
+		copyLog(w, r, reportTo(newDropWriter(saved)))
 	}()
 }
