@@ -862,6 +862,17 @@ func (l *Loop) Occupancy(ctx context.Context) Occupancy {
 	}
 }
 
+// hasActiveRun reports whether any run belongs to taskID in an active state.
+// It matches on task only: any attempt of the task counts.
+func hasActiveRun(runs []*domain.Run, taskID string) bool {
+	for _, r := range runs {
+		if r.TaskID == taskID && domain.IsActiveRunState(r.State) {
+			return true
+		}
+	}
+	return false
+}
+
 // pickTaskFromPhase runs the list-tasks function and picks the first open,
 // non-deduped task. Returns the task ID, title, and whether a task was found.
 // With urgentOnly set only urgent tasks are eligible; urgent tasks are always
@@ -894,6 +905,15 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 	l.observeTasksLocked(tasks, now)
 	l.pickedSince = time.Time{}
 
+	// A task the daemon already has an active run for is never dispatched
+	// again, whatever list-tasks says about its ticket.
+	var projectRuns []*domain.Run
+	if runs, err := l.store.ListRunsByProject(ctx, l.config.ProjectDir, time.Time{}); err != nil {
+		log.Printf("orchestration loop: list runs failed for %s: %v", l.config.ProjectDir, err)
+	} else {
+		projectRuns = runs
+	}
+
 	ordered := make([]Task, 0, len(tasks))
 	for _, task := range tasks {
 		if task.IsUrgent() {
@@ -918,6 +938,9 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 			continue
 		}
 		if !task.IsOpen() {
+			continue
+		}
+		if hasActiveRun(projectRuns, task.ID) {
 			continue
 		}
 		if ts, ok := l.dedup[task.ID]; ok && now.Sub(ts) < l.config.DedupTimeout {

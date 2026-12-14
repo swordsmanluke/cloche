@@ -2054,3 +2054,51 @@ func TestLoop_StartLogShowsRaisedCap(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Contains(t, buf.String(), "max_concurrent=6,")
 }
+
+func pickWithRuns(t *testing.T, tasks []Task, runs []*domain.Run) (string, bool) {
+	t.Helper()
+	store := &occupancyStore{fakeStore: &fakeStore{runs: map[string]*domain.Run{}},
+		projectRuns: map[string][]*domain.Run{"/tmp/test": runs}}
+	l := NewPhaseLoop(LoopConfig{ProjectDir: "/tmp/test"}, store,
+		func(_ context.Context, _ string) ([]Task, error) { return tasks, nil }, nil)
+	id, _, _, ok := l.pickTaskFromPhase(false)
+	return id, ok
+}
+
+func TestPickTaskFromPhase_SkipsTaskWithActiveRun(t *testing.T) {
+	cases := map[domain.RunState]bool{
+		domain.RunStatePending:   false,
+		domain.RunStateRunning:   false,
+		domain.RunStateWaiting:   false,
+		domain.RunStateParked:    true,
+		domain.RunStateSucceeded: true,
+		domain.RunStateFailed:    true,
+		domain.RunStateCancelled: true,
+	}
+	for state, dispatched := range cases {
+		t.Run(string(state), func(t *testing.T) {
+			id, ok := pickWithRuns(t, []Task{{ID: "T", Status: "open"}},
+				[]*domain.Run{{ID: "r1", TaskID: "T", AttemptID: "k4fj", State: state}})
+			assert.Equal(t, dispatched, ok)
+			if dispatched {
+				assert.Equal(t, "T", id)
+			}
+		})
+	}
+}
+
+func TestPickTaskFromPhase_ActiveRunOfOtherAttemptBlocks(t *testing.T) {
+	_, ok := pickWithRuns(t, []Task{{ID: "T", Status: "open"}}, []*domain.Run{
+		{ID: "r1", TaskID: "T", AttemptID: "qdhg", State: domain.RunStateCancelled},
+		{ID: "r2", TaskID: "T", AttemptID: "k4fj", State: domain.RunStateRunning},
+	})
+	assert.False(t, ok)
+}
+
+func TestPickTaskFromPhase_ActiveRunBlocksOnlyItsTask(t *testing.T) {
+	id, ok := pickWithRuns(t,
+		[]Task{{ID: "T1", Status: "open"}, {ID: "T2", Status: "open"}},
+		[]*domain.Run{{ID: "r1", TaskID: "T1", AttemptID: "a", State: domain.RunStateRunning}})
+	assert.True(t, ok)
+	assert.Equal(t, "T2", id)
+}
