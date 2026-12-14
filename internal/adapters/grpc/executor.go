@@ -117,6 +117,9 @@ type DaemonExecutor struct {
 	// extractResults extracts a container's workspace to a branch;
 	// docker.ExtractResults unless the config substitutes one.
 	extractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
+	// changedPaths lists the paths changed in a container's /workspace;
+	// containerChangedPaths unless the config substitutes one.
+	changedPaths func(ctx context.Context, containerID string) ([]string, error)
 
 	// imageKV, when non-nil, is the KV a templated container { image }
 	// resolves against instead of this run's own (see imageKVReader).
@@ -273,6 +276,11 @@ type DaemonExecutorConfig struct {
 	// worktree branch. Nil uses docker.ExtractResults; tests without Docker
 	// substitute their own.
 	ExtractResults func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error)
+
+	// ChangedPaths lists the paths changed in a container's /workspace, to
+	// catch edits outside the selected repos. Nil uses git status in the
+	// container.
+	ChangedPaths func(ctx context.Context, containerID string) ([]string, error)
 	// ImageKV overrides the KV a templated container { image } resolves
 	// `{{ $key }}` against. Nil reads this run's KV (Store, TaskID,
 	// AttemptID and the host run). A resume sets it to the resumed run's
@@ -297,6 +305,10 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		extract = func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
 			return extractResultsFn(ctx, opts)
 		}
+	}
+	changedPaths := cfg.ChangedPaths
+	if changedPaths == nil {
+		changedPaths = containerChangedPaths
 	}
 	deepener := cfg.Deepener
 	if deepener == nil {
@@ -331,6 +343,7 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		workspaceSyncer:       syncer,
 		workspaceOwners:       make(map[string]string),
 		extractResults:        extract,
+		changedPaths:          changedPaths,
 		imageKV:               cfg.ImageKV,
 		keepContainer:         cfg.KeepContainer,
 	}
@@ -1302,6 +1315,10 @@ func (d *DaemonExecutor) executeWorkflowStep(ctx context.Context, step *domain.S
 					}
 				}
 			}
+			if err := d.checkUnselectedRootEdits(ctx, session.ContainerID); err != nil {
+				log.Printf("ERROR daemon executor: %v", err)
+				refusals = append(refusals, err.Error())
+			}
 			// Rule (c) of domain.ResolveRunRepositories: a successfully
 			// extracted repo is proof the enclosing host run touched it,
 			// even when the sub-workflow declares no repos of its own.
@@ -1481,6 +1498,27 @@ func (d *DaemonExecutor) prepareExtractWorktrees(ctx context.Context, key string
 		d.writeRepoBranchKV(ctx, prepared)
 	}
 	return nil
+}
+
+// checkUnselectedRootEdits refuses a result whose container changed paths no
+// selected repo's branch will hold (the wrapper root is not selected). When the
+// changes cannot be listed it logs and lets the result through.
+func (d *DaemonExecutor) checkUnselectedRootEdits(ctx context.Context, containerID string) error {
+	sel, err := d.repoSelectionFor(ctx)
+	if err != nil || sel == nil {
+		return nil
+	}
+	for _, r := range sel.Extract {
+		if r.SubPath == "" {
+			return nil
+		}
+	}
+	changed, err := d.changedPaths(ctx, containerID)
+	if err != nil {
+		log.Printf("daemon executor: cannot check for edits outside the selected repos: %v", err)
+		return nil
+	}
+	return unselectedRootEditsError(containerID, unselectedRootEdits(changed, sel))
 }
 
 // rollbackBranches deletes the branches created for earlier repos of a
