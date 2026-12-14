@@ -72,7 +72,8 @@ git commit -m "$(cat <<EOF
 $title
 
 Implements feature $feature_id via the vertical workflow:
-${stack_lines}EOF
+${stack_lines}
+EOF
 )"
 
 git push origin "$base"
