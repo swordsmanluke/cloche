@@ -39,6 +39,7 @@ func TestDeepenWorkspace_AttachesHistoryAndKeepsWork(t *testing.T) {
 	require.NoError(t, DeepenWorkspace(context.Background(), tr, ports.PushSeed{RepoDir: repo, BaseSHA: tip}))
 
 	assert.NoFileExists(t, filepath.Join(root, ".git", "shallow"))
+	assert.Equal(t, tip, git(t, root, "rev-parse", BaseRef), "the seeded base survives the shallow file")
 	assert.Equal(t, "4", git(t, root, "rev-list", "--count", "HEAD"))
 	assert.Equal(t, devHead, git(t, root, "rev-parse", "HEAD"))
 	assert.Equal(t, git(t, repo, "rev-list", "--max-parents=0", "HEAD"), git(t, root, "rev-list", "--max-parents=0", "HEAD"))

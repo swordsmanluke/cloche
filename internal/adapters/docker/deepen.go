@@ -31,6 +31,10 @@ import (
 // file and a directory, so they are not nested under historyRef).
 const historyRef = "refs/cloche/history"
 
+// BaseRef names the seeded base commit in a deepened repository, whose
+// .git/shallow (the base marker of a shallow one) is gone.
+const BaseRef = "refs/cloche/base"
+
 // Deepener is the production ports.Deepener: it deepens /workspace of a
 // running container through docker exec.
 type Deepener struct{}
@@ -115,6 +119,11 @@ func deepenOneRepo(ctx context.Context, t SeedTransport, r ports.PushSeedRepo, f
 		if _, err := gitOutput(ctx, scoped, env, args...); err != nil {
 			return fmt.Errorf("deepening workspace: pushing the history of %s into the container failed: %w", label, err)
 		}
+	}
+	// Removing the shallow file loses the base commit it names; keep it in a ref
+	// so the daemon can still tell what the container committed since the seed.
+	if o, err := t.Exec(ctx, "agent", "git", "-C", dir, "update-ref", BaseRef, r.BaseSHA); err != nil {
+		return seedErr("recording the base of "+label, o, err)
 	}
 	if o, err := t.Exec(ctx, "agent", "rm", "-f", dir+"/.git/shallow"); err != nil {
 		return seedErr("removing .git/shallow of "+label, o, err)
