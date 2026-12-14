@@ -48,8 +48,8 @@ func (t localSeedTransport) ExecStdin(ctx context.Context, user string, stdin io
 	return cmd.CombinedOutput()
 }
 
-func (t localSeedTransport) PushURL(string) string {
-	return "ext::git -c receive.denyCurrentBranch=ignore -c receive.shallowUpdate=true %s " + t.dir
+func (t localSeedTransport) PushURL(dir string) string {
+	return "ext::git -c receive.denyCurrentBranch=ignore -c receive.shallowUpdate=true %s " + strings.Replace(dir, "/workspace", t.dir, 1)
 }
 
 func seedGit(t *testing.T, dir string, args ...string) string {
