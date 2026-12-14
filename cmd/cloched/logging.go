@@ -38,24 +38,33 @@ func resolveFdPath(fd int) (string, error) {
 	return p, nil
 }
 
-// copyLog copies src to dst. After the first write error it reports the
-// error once and keeps draining src (discarding), so the writer of the pipe
-// never blocks.
+// copyLog copies src to dst until src ends. A failed write discards that
+// chunk but later chunks are still tried, so a transient error (ENOSPC) does
+// not lose output forever; only the first failure is reported. src is always
+// drained, so the writer of the pipe never blocks.
 func copyLog(dst io.Writer, src io.Reader, report func(error)) {
 	buf := make([]byte, 32*1024)
+	reported := false
 	for {
 		n, rerr := src.Read(buf)
 		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+			if _, werr := dst.Write(buf[:n]); werr != nil && !reported {
+				reported = true
 				report(werr)
-				// Draining only; a read error just ends the drain and there is nowhere to report it.
-				_, _ = io.Copy(io.Discard, src)
-				return
 			}
 		}
 		if rerr != nil {
 			return
 		}
+	}
+}
+
+// reportTo returns a report callback that writes the warning to saved, the
+// original stderr. It must never target fd 2 itself: after redirectFds that
+// is the pipe copyLog reads, so the warning would be swallowed or deadlock.
+func reportTo(saved io.Writer) func(error) {
+	return func(err error) {
+		fmt.Fprintf(saved, "warning: log rotation write failed, output may be lost: %v\n", err)
 	}
 }
 
@@ -123,15 +132,26 @@ func startLogRotation() {
 		w.Close()
 		return
 	}
-	if err := redirectFds(int(pw.Fd()), realFdOps); err != nil {
+	savedFd, err := realFdOps.dup(2)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: log rotation disabled: %v\n", err)
 		pw.Close()
 		r.Close()
 		w.Close()
 		return
 	}
+	saved := os.NewFile(uintptr(savedFd), "saved-stderr")
+	if err := redirectFds(int(pw.Fd()), realFdOps); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: log rotation disabled: %v\n", err)
+		saved.Close()
+		pw.Close()
+		r.Close()
+		w.Close()
+		return
+	}
 	pw.Close()
-	go copyLog(w, r, func(err error) {
-		fmt.Fprintf(os.Stderr, "warning: log rotation write failed, discarding further output: %v\n", err)
-	})
+	go func() {
+		defer saved.Close()
+		copyLog(w, r, reportTo(saved))
+	}()
 }
