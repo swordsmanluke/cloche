@@ -81,7 +81,7 @@ func TestServer_ReleaseTask_RunsForAnOrphanedAutoRunAtStartup(t *testing.T) {
 
 	failed, err := store.FailStaleRuns(ctx)
 	require.NoError(t, err)
-	host.ReleaseOrphanedTasks(ctx, failed, server.NewClocheServerWithCaptures(store, store, nil, ""), io.Discard)
+	host.ReleaseOrphanedTasks(ctx, failed, server.NewClocheServerWithCaptures(store, store, nil, ""), store, io.Discard)
 
 	data, err := os.ReadFile(released)
 	require.NoError(t, err)
@@ -120,9 +120,59 @@ func TestServer_ReleaseTask_RunsForAShutdownCancelledRunAtStartup(t *testing.T) 
 
 	runs, err := store.TakeShutdownCancelledRuns(ctx)
 	require.NoError(t, err)
-	host.ReleaseOrphanedTasks(ctx, runs, server.NewClocheServerWithCaptures(store, store, nil, ""), io.Discard)
+	host.ReleaseOrphanedTasks(ctx, runs, server.NewClocheServerWithCaptures(store, store, nil, ""), store, io.Discard)
 
 	data, err := os.ReadFile(released)
 	require.NoError(t, err)
 	assert.Equal(t, "alpha-1\n", string(data))
+}
+
+// A failed release leaves the shutdown marker, so the next startup finds the
+// run again; once a release succeeds the marker is cleared.
+func TestServer_ReleaseTask_FailedReleaseKeepsShutdownMarkerForNextSweep(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	hostFile := filepath.Join(dir, ".cloche", "host.cloche")
+	wf := func(cmd string) string {
+		return `workflow release-task {
+  host {}
+
+  step release {
+    run     = "` + cmd + `"
+    results = [success, fail]
+  }
+
+  release:success -> done
+  release:fail    -> abort
+}
+`
+	}
+	ctx := context.Background()
+	run := domain.NewRun("r-100", "main")
+	run.ProjectDir, run.TaskID, run.IsHost = dir, "alpha-1", true
+	run.Start()
+	run.CancelForShutdown()
+	require.NoError(t, store.CreateRun(ctx, run))
+	srv := server.NewClocheServerWithCaptures(store, store, nil, "")
+
+	require.NoError(t, os.WriteFile(hostFile, []byte(wf("exit 1")), 0o644))
+	runs, err := store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	host.ReleaseOrphanedTasks(ctx, runs, srv, store, io.Discard)
+
+	runs, err = store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	require.Len(t, runs, 1, "the failed release left the marker")
+
+	require.NoError(t, os.WriteFile(hostFile, []byte(wf("true")), 0o644))
+	host.ReleaseOrphanedTasks(ctx, runs, srv, store, io.Discard)
+
+	runs, err = store.TakeShutdownCancelledRuns(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, runs, "a successful release cleared the marker")
 }

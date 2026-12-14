@@ -752,9 +752,9 @@ hand) with a task id, it runs `release-task` once per (project, task) before the
 start, so their first pass sees the task open again. Runs the previous daemon's graceful
 shutdown (`cloche shutdown`) cancelled are released the same way: they are stored as
 `cancelled` with the error message `daemon shutting down`, and the startup sweep picks them
-up once (the marker is cleared as they are read). A user stop carries no marker, so its
-claim is kept. A failed release is logged as a
-warning and startup continues. Parked runs (`cloche loop stop --hard`, the daily budget) are left alone, except a run an older version parked on a help thread, which is failed (see [`[help]`](#help-removed)).
+up (the marker is cleared only after the task's release succeeds, so a failed release is
+retried at the next startup). A user stop carries no marker, so its claim is kept. A failed
+release is logged as a warning and startup continues. Parked runs (`cloche loop stop --hard`, the daily budget) are left alone, except a run an older version parked on a help thread, which is failed (see [`[help]`](#help-removed)).
 The daemon sets `CLOCHE_TASK_ID` to the task being released.
 
 **How to configure:**

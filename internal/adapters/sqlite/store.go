@@ -1571,14 +1571,14 @@ func (s *Store) FailStaleRuns(ctx context.Context) ([]*domain.Run, error) {
 }
 
 // TakeShutdownCancelledRuns returns the runs the previous daemon's shutdown
-// cancelled (state cancelled, marker domain.ShutdownCancelMessage) and clears
-// the marker in the same statement, so a later startup does not release them
-// again. User-stopped cancelled runs carry no marker and are not returned.
+// cancelled (state cancelled, marker domain.ShutdownCancelMessage). It leaves
+// the marker in place: the caller clears it with ClearShutdownMarker once the
+// run's task release succeeded, so a failed release is retried at the next
+// startup. User-stopped cancelled runs carry no marker and are not returned.
 func (s *Store) TakeShutdownCancelledRuns(ctx context.Context) ([]*domain.Run, error) {
 	rows, err := s.write.QueryContext(ctx,
-		`UPDATE runs SET error_message = ''
-		 WHERE state = 'cancelled' AND error_message = ?
-		 RETURNING `+runSelectCols,
+		`SELECT `+runSelectCols+` FROM runs
+		 WHERE state = 'cancelled' AND error_message = ?`,
 		domain.ShutdownCancelMessage,
 	)
 	if err != nil {
@@ -1586,6 +1586,22 @@ func (s *Store) TakeShutdownCancelledRuns(ctx context.Context) ([]*domain.Run, e
 	}
 	defer rows.Close()
 	return scanRuns(rows)
+}
+
+// ClearShutdownMarker clears the shutdown-cancel marker of the given runs so
+// TakeShutdownCancelledRuns no longer returns them. Only runs that still carry
+// the marker are touched; other IDs are ignored.
+func (s *Store) ClearShutdownMarker(ctx context.Context, runIDs []string) error {
+	for _, id := range runIDs {
+		if _, err := s.write.ExecContext(ctx,
+			`UPDATE runs SET error_message = ''
+			 WHERE id = ? AND state = 'cancelled' AND error_message = ?`,
+			id, domain.ShutdownCancelMessage,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ThreadParkedFailure is the error message of a run that an older version had
