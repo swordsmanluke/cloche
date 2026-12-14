@@ -419,3 +419,24 @@ func TestLoadProjectAgentModeMCP(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mcp", cfg.Agent.Mode)
 }
+
+func TestPidFile_WriteAndRemoveOwn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := PidFilePath()
+	assert.Equal(t, filepath.Join(StateDir(), "cloched.pid"), path)
+
+	require.NoError(t, WritePidFile(4242))
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "4242\n", string(b))
+
+	RemovePidFile(4242)
+	assert.NoFileExists(t, path)
+}
+
+func TestRemovePidFile_LeavesAnotherDaemonsFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, WritePidFile(7))
+	RemovePidFile(4242) // an old daemon exiting after its successor started
+	assert.FileExists(t, PidFilePath())
+}

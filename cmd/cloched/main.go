@@ -204,6 +204,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "failed to listen on %s: %v\n", listenAddr, err)
 		os.Exit(1)
 	}
+	if err := config.WritePidFile(os.Getpid()); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to write pid file: %v\n", err)
+	}
+	defer config.RemovePidFile(os.Getpid())
 
 	var httpServer *http.Server
 	var webHandler *web.Handler

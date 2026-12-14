@@ -4,6 +4,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -420,4 +422,29 @@ func LoadGlobalFrom(path string) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// PidFilePath returns where the running daemon records its pid:
+// ~/.config/cloche/cloched.pid. `make install` waits on this pid, not on the
+// process name, which also matches cloched test processes in dev containers.
+func PidFilePath() string {
+	return filepath.Join(StateDir(), "cloched.pid")
+}
+
+// WritePidFile records pid in PidFilePath.
+func WritePidFile(pid int) error {
+	if _, err := EnsureStateDir(); err != nil {
+		return err
+	}
+	return os.WriteFile(PidFilePath(), []byte(strconv.Itoa(pid)+"\n"), 0o644)
+}
+
+// RemovePidFile deletes the pid file only if it still names pid, so a daemon
+// that exits late does not remove its successor's file.
+func RemovePidFile(pid int) {
+	b, err := os.ReadFile(PidFilePath())
+	if err != nil || strings.TrimSpace(string(b)) != strconv.Itoa(pid) {
+		return
+	}
+	_ = os.Remove(PidFilePath()) // best effort: a stale file is ignored, since readers check the pid is alive
 }
