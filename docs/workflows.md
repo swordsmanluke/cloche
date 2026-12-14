@@ -542,7 +542,9 @@ work so far, not from the result branch:
   (a large component is a large copy), the sparse checkout grows, and the container's
   landable set grows with it, so its extraction lands the fix. Steps that run afterwards
   get the widened list in `CLOCHE_SUBSET_PATHS` and `{{ $subset_paths }}`; processes
-  already running keep the old one. If widening fails the step fails with the error.
+  already running keep the old one. If widening fails the step fails with the error. Each
+  repository's widening is recorded as it succeeds, so a failure on a later repository
+  keeps the earlier ones.
 - `cloche resume` rebuilds the step's container with the same seed commit, restores the
   widened set, and does not copy a step's changes back twice.
 

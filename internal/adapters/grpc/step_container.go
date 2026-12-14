@@ -193,14 +193,13 @@ func diffPaths(ctx context.Context, repoDir, base, result string) (present, dele
 // container: changed and added files come from the host-side result commit,
 // never from the child's raw tree, and deleted files are removed. A path
 // outside the parent's set widens the parent by its whole unit first. The
-// marker for key and the widened set are recorded in one write.
+// widened set is recorded per repository as each widening succeeds; the marker for key once all apply.
 func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key string, child []repoWorktree) error {
 	cfg, err := config.Load(d.projectDir)
 	if err != nil {
 		return fmt.Errorf("loading config to widen the parent: %w", err)
 	}
 	t := d.transportFor(p.session.ContainerID)
-	added := config.PathSet{}
 	for _, c := range child {
 		var w *repoWorktree
 		for i := range p.prepared {
@@ -229,7 +228,10 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 			if err != nil {
 				return fmt.Errorf("widening the parent container for %s: %w", strings.Join(units, ", "), err)
 			}
-			added[w.Repo.Name] = units
+			// Recorded now: the container holds the units whatever fails later.
+			if err := d.recordWidening(ctx, p, w.Repo.Name, units); err != nil {
+				return err
+			}
 		}
 		rest := slices.DeleteFunc(slices.Clone(present), inUnit)
 		if err := docker.CopyIn(ctx, t, c.Repo.Path, w.Repo.SubPath, result, rest); err != nil {
@@ -239,20 +241,25 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 			return fmt.Errorf("copying the step's fixes into the parent container: %w", err)
 		}
 	}
-	d.growParent(p.slot, added)
 	return d.saveParentRecord(ctx, p.containerID, func(rec *parentRecord) {
-		for name, units := range added {
-			if rec.Widened == nil {
-				rec.Widened = map[string][]string{}
-			}
-			for _, u := range units {
-				if !slices.Contains(rec.Widened[name], u) {
-					rec.Widened[name] = append(rec.Widened[name], u)
-				}
-			}
-		}
 		if !slices.Contains(rec.CopiedBack, key) {
 			rec.CopiedBack = append(rec.CopiedBack, key)
+		}
+	})
+}
+
+// recordWidening grows the landable set by the units one repository's
+// widening added and stores them in the parent's record.
+func (d *DaemonExecutor) recordWidening(ctx context.Context, p *containerParent, repo string, units []string) error {
+	d.growParent(p.slot, config.PathSet{repo: units})
+	return d.saveParentRecord(ctx, p.containerID, func(rec *parentRecord) {
+		if rec.Widened == nil {
+			rec.Widened = map[string][]string{}
+		}
+		for _, u := range units {
+			if !slices.Contains(rec.Widened[repo], u) {
+				rec.Widened[repo] = append(rec.Widened[repo], u)
+			}
 		}
 	})
 }
@@ -352,10 +359,6 @@ func (d *DaemonExecutor) saveParentRecord(ctx context.Context, containerID strin
 func (d *DaemonExecutor) loadParentRecord(ctx context.Context, p *containerParent) error {
 	d.mapMu.Lock()
 	done := d.widenedLoaded[p.slot]
-	if d.widenedLoaded == nil {
-		d.widenedLoaded = map[string]bool{}
-	}
-	d.widenedLoaded[p.slot] = true
 	d.mapMu.Unlock()
 	if done {
 		return nil
@@ -365,6 +368,12 @@ func (d *DaemonExecutor) loadParentRecord(ctx context.Context, p *containerParen
 		return err
 	}
 	d.restoreWidened(p.slot, rec)
+	d.mapMu.Lock()
+	if d.widenedLoaded == nil {
+		d.widenedLoaded = map[string]bool{}
+	}
+	d.widenedLoaded[p.slot] = true
+	d.mapMu.Unlock()
 	return nil
 }
 
