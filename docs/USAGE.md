@@ -301,7 +301,7 @@ Rules:
 When an agent step runs, Cloche assembles a prompt from these sections (joined by blank lines):
 
 1. **Step template**: The step's `prompt` content (inline string or resolved `file("path")`), after `{{ }}` template expansion (see below).
-2. **User request**: Content of `.cloche/runs/<task-id>/prompt.txt` (set via `--prompt` flag), prefixed with `## User Request`. Skipped if the template consumed it via `{{ $task_description }}`.
+2. **User request**: The `--prompt` text (stored as `.cloche/runs/<task-id>/request.txt` for host workflows, `prompt.txt` for container workflows) followed, in host workflows, by the previous step's output (`prompt.txt`), prefixed with `## User Request`. Skipped if the template consumed it via `{{ $task_description }}`.
 3. **Result selection**: Lists the step's declared results with instructions to print exactly one `CLOCHE_RESULT:{{ $result_nonce }}:<name>` marker. Only added when the step declares `results`.
 4. **Marker protocol reminder**: If nothing assembled so far mentions `CLOCHE_RESULT:` (no declared `results`, and no manual mention in the template), a generic reminder is appended instructing the agent to print the nonced `CLOCHE_RESULT:{{ $result_nonce }}:success` or `...:fail` — since an exit-0 run without a marker is still treated as `fail` (see Result Protocol above).
 
@@ -1335,7 +1335,7 @@ cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--
 |-----------------|-------------|
 | `<workflow>` | Workflow name. Resolves to `.cloche/<name>.cloche`, or a built-in workflow (e.g. `handle-notification`) not overridden by a project file of the same name. |
 | `<workflow>:<step>` | Run starting at a specific step within the workflow. |
-| `--prompt "..."`, `-p` | Inline prompt written to `.cloche/runs/<task-id>/prompt.txt`. |
+| `--prompt "..."`, `-p` | Inline prompt written to `.cloche/runs/<task-id>/` (`request.txt` for host workflows, `prompt.txt` for container workflows); host agent steps, sub-workflows and later loop rounds all receive it. |
 | `--title "..."` | One-line summary for status display. Auto-generated if omitted. |
 | `--issue ID`, `-i` | Associate an existing task/issue ID with the run. Without this flag, a User-Initiated task is created automatically. |
 | `--repos a,b` | Comma-separated repository names (from `[[repositories]]`) the run touches. |
@@ -2165,7 +2165,8 @@ my-project/
 │   │   └── .claude/settings.merge.json  # Keys merged into .claude/settings.json (optional)
 │   ├── runs/
 │   │   └── <task-id>/        # Runtime state (gitignored)
-│   │       └── prompt.txt    # User prompt (path helpers: internal/runcontext; KV data lives in the daemon's SQLite store, not here)
+│   │       ├── request.txt   # --prompt text of a host workflow, kept for the whole run
+│   │       └── prompt.txt    # User prompt / previous step's output (path helpers: internal/runcontext; KV data lives in the daemon's SQLite store, not here)
 │   └── logs/
 │       └── <task-id>/        # Grouped by task (ticket or user-initiated run)
 │           └── <attempt-id>/ # One directory per attempt

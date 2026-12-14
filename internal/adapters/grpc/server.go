@@ -36,6 +36,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/project"
 	"github.com/swordsmanluke/cloche/internal/protocol"
+	"github.com/swordsmanluke/cloche/internal/runcontext"
 	"github.com/swordsmanluke/cloche/internal/signal"
 	"github.com/swordsmanluke/cloche/internal/version"
 	rpcgrpc "google.golang.org/grpc"
@@ -973,6 +974,12 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 		AttemptID:     attemptID,
 		UserInitiated: userInitiated,
 		SubRepo:       subRepoName,
+	}
+
+	// Store --prompt where the host agent steps (including those of
+	// sub-workflows, which share this task ID) read the user request.
+	if err := runcontext.WriteRequest(req.ProjectDir, taskID, req.Prompt); err != nil {
+		return nil, fmt.Errorf("writing request: %w", err)
 	}
 
 	runCtx, cancel := s.hostRunContext()
