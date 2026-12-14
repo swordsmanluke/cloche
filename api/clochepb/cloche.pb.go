@@ -4905,6 +4905,8 @@ type ExecuteStep struct {
 	Config        map[string]string      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // prompt, run, agent_command, etc.
 	RequestId     string                 `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                                                    // correlates with StepResult
 	Resume        bool                   `protobuf:"varint,6,opt,name=resume,proto3" json:"resume,omitempty"`                                                                          // continue existing conversation rather than starting fresh
+	PrevStepName  string                 `protobuf:"bytes,7,opt,name=prev_step_name,json=prevStepName,proto3" json:"prev_step_name,omitempty"`                                         // step whose output log feeds {{ $prev_output }}; empty when none
+	PrevStepKind  string                 `protobuf:"bytes,8,opt,name=prev_step_kind,json=prevStepKind,proto3" json:"prev_step_kind,omitempty"`                                         // "agent", "script", or empty when unknown/none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4972,6 +4974,20 @@ func (x *ExecuteStep) GetResume() bool {
 		return x.Resume
 	}
 	return false
+}
+
+func (x *ExecuteStep) GetPrevStepName() string {
+	if x != nil {
+		return x.PrevStepName
+	}
+	return ""
+}
+
+func (x *ExecuteStep) GetPrevStepKind() string {
+	if x != nil {
+		return x.PrevStepKind
+	}
+	return ""
 }
 
 // StepResult reports that a step completed.
@@ -6288,14 +6304,16 @@ const file_cloche_proto_rawDesc = "" +
 	"AgentReady\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xf5\x01\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xc1\x02\n" +
 	"\vExecuteStep\x12\x1b\n" +
 	"\tstep_name\x18\x01 \x01(\tR\bstepName\x12\x1b\n" +
 	"\tstep_type\x18\x02 \x01(\tR\bstepType\x12:\n" +
 	"\x06config\x18\x03 \x03(\v2\".cloche.v1.ExecuteStep.ConfigEntryR\x06config\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x05 \x01(\tR\trequestId\x12\x16\n" +
-	"\x06resume\x18\x06 \x01(\bR\x06resume\x1a9\n" +
+	"\x06resume\x18\x06 \x01(\bR\x06resume\x12$\n" +
+	"\x0eprev_step_name\x18\a \x01(\tR\fprevStepName\x12$\n" +
+	"\x0eprev_step_kind\x18\b \x01(\tR\fprevStepKind\x1a9\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xad\x01\n" +

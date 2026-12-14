@@ -669,6 +669,8 @@ message ExecuteStep {
   map<string, string> config     = 3; // prompt, run, agent_command, etc.
   string              request_id = 5; // correlates with StepResult
   bool                resume     = 6; // continue existing conversation rather than starting fresh
+  string              prev_step_name = 7; // step whose output log feeds {{ $prev_output }}; empty when none
+  string              prev_step_kind = 8; // "agent", "script", or empty when unknown/none
 }
 
 // StepResult reports that a step completed.

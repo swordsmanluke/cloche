@@ -476,14 +476,9 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	// predecessor's log is a raw stream-json transcript; only its final text
 	// is forwarded (see prompt.CondensePrevOutput).
 	var promptContent string
-	promptSource := step.Config["prompt_step"]
-	if promptSource != "" {
-		if data, err := os.ReadFile(e.prevOutputFile(ctx, promptSource)); err == nil {
-			promptContent = prompt.CondensePrevOutput(data)
-		}
-	} else if prev := e.findPrevOutput(ctx, step); prev != "" {
+	if prev, name := e.prevSource(ctx, step); prev != "" {
 		if data, err := os.ReadFile(prev); err == nil {
-			promptContent = prompt.CondensePrevOutput(data)
+			promptContent = prompt.CondensePrevOutput(data, e.prevKind(ctx, name), prompt.MaxPrevOutputBytes)
 		}
 	}
 
@@ -589,11 +584,17 @@ func isCodexCommand(commands []string) bool {
 // and its steps would otherwise never find their own predecessors — a
 // repair step got an empty validator report that way.
 func (e *Executor) findPrevOutput(ctx context.Context, step *domain.Step) string {
+	path, _ := e.prevSource(ctx, step)
+	return path
+}
+
+// prevSource is findPrevOutput's lookup, also naming the step it found.
+func (e *Executor) prevSource(ctx context.Context, step *domain.Step) (path, name string) {
 	// Explicit prompt_step config takes priority
 	if ps := step.Config["prompt_step"]; ps != "" {
 		path := e.prevOutputFile(ctx, ps)
 		if _, err := os.Stat(path); err == nil {
-			return path
+			return path, ps
 		}
 	}
 
@@ -606,11 +607,22 @@ func (e *Executor) findPrevOutput(ctx context.Context, step *domain.Step) string
 		if w.To == step.Name {
 			path := e.prevOutputFile(ctx, w.From)
 			if _, err := os.Stat(path); err == nil {
-				return path
+				return path, w.From
 			}
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// prevKind is the kind of the step named name in the running workflow (from
+// ctx); unknown when the workflow or step is not known, which reads as a
+// script log: nothing is condensed by guesswork.
+func (e *Executor) prevKind(ctx context.Context, name string) prompt.PrevKind {
+	wf, ok := engine.WorkflowFromContext(ctx)
+	if !ok || wf == nil || wf.Steps[name] == nil {
+		return prompt.PrevKindUnknown
+	}
+	return prompt.PrevKindOf(wf.Steps[name].Type)
 }
 
 // executePollStep handles a poll step. When a PollCoordinator is configured

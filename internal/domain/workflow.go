@@ -573,3 +573,28 @@ func (w *Workflow) NextStep(stepName, result string) (string, error) {
 	}
 	return targets[0], nil
 }
+
+// PrevStepFor names the step whose output log feeds step's {{ $prev_output }}
+// and gives its type: the step named by step's prompt_step config when the
+// workflow has it, else the source of the first wire into step. The name is
+// empty when there is none (a first step). The type is empty when the
+// predecessor is not a step of this workflow.
+func (w *Workflow) PrevStepFor(step *Step) (string, StepType) {
+	if w == nil || step == nil {
+		return "", ""
+	}
+	if ps := step.Config["prompt_step"]; ps != "" {
+		if s, ok := w.Steps[ps]; ok && s != nil {
+			return ps, s.Type
+		}
+	}
+	for _, wire := range w.Wiring {
+		if wire.To == step.Name {
+			if s, ok := w.Steps[wire.From]; ok && s != nil {
+				return wire.From, s.Type
+			}
+			return wire.From, ""
+		}
+	}
+	return "", ""
+}

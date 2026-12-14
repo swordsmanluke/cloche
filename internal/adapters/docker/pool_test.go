@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/agents/prompt"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -499,7 +500,7 @@ func TestContainerPool_FailPendingRequests_UnblocksCallers(t *testing.T) {
 	// Start an ExecuteStep in a goroutine — it will block waiting for a result.
 	done := make(chan error, 1)
 	go func() {
-		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, false, nil)
+		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, docker.PrevStep{}, false, nil)
 		done <- execErr
 	}()
 
@@ -1102,4 +1103,39 @@ func TestContainerPool_DirResetter(t *testing.T) {
 	plain := docker.NewContainerPool(&fakeRuntime{})
 	assert.Error(t, plain.EmptyDir(context.Background(), "c1", "/workspace"), "a runtime without the capability fails the sync")
 	assert.Error(t, plain.MatchDirOwner(context.Background(), "c1", "/workspace"))
+}
+
+// The predecessor the host picked travels with the ExecuteStep message.
+func TestContainerSession_ExecuteStep_CarriesPrevStep(t *testing.T) {
+	rt := &fakeRuntime{}
+	pool := docker.NewContainerPool(rt)
+	ctx := context.Background()
+
+	sent := make(chan *pb.ExecuteStep, 1)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		pool.NotifyReadyWithStream(rt.lastStarted(), func(m *pb.DaemonMessage) error {
+			if es := m.GetExecuteStep(); es != nil {
+				sent <- es
+			}
+			return nil
+		})
+	}()
+	sess, err := pool.SessionFor(ctx, "att-prev", ports.ContainerConfig{Image: "img"})
+	require.NoError(t, err)
+
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		_, _ = sess.ExecuteStep(cctx, &domain.Step{Name: "fix", Type: domain.StepTypeAgent},
+			docker.PrevStep{Name: "test", Kind: prompt.PrevKindScript}, false, nil)
+	}()
+
+	select {
+	case es := <-sent:
+		assert.Equal(t, "test", es.PrevStepName)
+		assert.Equal(t, "script", es.PrevStepKind)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no ExecuteStep sent")
+	}
 }

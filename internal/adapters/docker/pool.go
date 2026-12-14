@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/agents/prompt"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -108,6 +109,13 @@ func (cs *ContainerSession) ExitErr() error {
 	}
 }
 
+// PrevStep names the step whose output log feeds a step's {{ $prev_output }},
+// and the kind of log it is. The zero value means there is none.
+type PrevStep struct {
+	Name string
+	Kind prompt.PrevKind
+}
+
 // ExecuteStep sends an ExecuteStep command to the in-container agent and blocks
 // until the StepResult is received or the context is cancelled. When resume is
 // true, the ExecuteStep message carries the resume flag so the agent continues
@@ -116,7 +124,7 @@ func (cs *ContainerSession) ExitErr() error {
 // onPolling, if not nil, is called at most once, on this goroutine, when the
 // agent reports that a poll step has begun polling: its skip command, if any,
 // is over by then.
-func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, resume bool, onPolling func()) (domain.StepResult, error) {
+func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, prev PrevStep, resume bool, onPolling func()) (domain.StepResult, error) {
 	reqID := generateRequestID()
 	ch := make(chan *pb.StepResult, 1)
 
@@ -177,6 +185,9 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 				Config:    step.Config,
 				RequestId: reqID,
 				Resume:    resume,
+
+				PrevStepName: prev.Name,
+				PrevStepKind: prev.Kind.String(),
 			},
 		},
 	}); err != nil {
