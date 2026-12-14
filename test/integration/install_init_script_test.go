@@ -6,8 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,6 +70,7 @@ func (h *installHost) buildSandbox(t *testing.T) string {
 	for src, dst := range map[string]string{
 		"../../Makefile":                       "repo/Makefile",
 		"../../scripts/install-init-script.sh": "repo/scripts/install-init-script.sh",
+		"../../scripts/cloched-pid.sh":         "repo/scripts/cloched-pid.sh",
 	} {
 		b, err := os.ReadFile(src)
 		require.NoError(t, err)
@@ -80,16 +84,22 @@ who=user; [ "${FAKE_SUDO:-}" = 1 ] && who=root
 echo "$who $(basename "$0") $*" >> %q/service.log
 [ $who = root ] || { echo "$(basename "$0"): access denied" >&2; exit 1; }
 `, state)
-	svcStartStop := fmt.Sprintf(`  start) echo service >> %q/procs ;;
-  stop) if [ -f %q/procs ]; then sed -i '/^service$/d' %q/procs; fi ;;
-`, state, state, state)
+	// A fake daemon is a real process (sleep) whose pid is in the pid file,
+	// like the one cloched writes; stopping it kills that pid.
+	startDaemon := func(label string) string {
+		return fmt.Sprintf("sleep 300 >/dev/null 2>&1 </dev/null &\necho $! >> %q/allpids\necho $! > %q/cloched.pid\necho %s >> %q/procs\n", state, state, label, state)
+	}
+	stopDaemon := fmt.Sprintf("kill $(cat %q/cloched.pid 2>/dev/null) 2>/dev/null\n: > %q/procs\n", state, state)
+	svcStartStop := "  start)\n" + startDaemon("service") + "  ;;\n  stop)\n" + stopDaemon + "  ;;\n"
 	fakes := map[string]string{
-		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\necho nohup >> %q/procs\n", state, state),
+		"repo/bin/cloched":      fmt.Sprintf("#!/bin/sh\ntouch %q/cloched.started\n", state) + startDaemon("nohup"),
 		"repo/bin/cloche":       "#!/bin/sh\nexit 0\n",
 		"repo/bin/cloche-agent": "#!/bin/sh\nexit 0\n",
-		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\nsed -n '=' %q/procs | sed 's/^/424/'\n", state, state),
-		"fakebin/pkill":         fmt.Sprintf("#!/bin/sh\n[ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
-		"fakebin/cloche":        fmt.Sprintf("#!/bin/sh\n[ \"$1\" = shutdown ] && [ -s %q/procs ] || exit 1\n: > %q/procs\n", state, state),
+		"fakebin/pgrep":         fmt.Sprintf("#!/bin/sh\necho \"pgrep $*\" >> %q/pgrep.log\ncat %q/procs %q/foreign 2>/dev/null\n", state, state, state),
+		// The install must never kill by name.
+		"fakebin/pkill": fmt.Sprintf("#!/bin/sh\necho \"pkill $*\" >> %q/pkill.log\nexit 1\n", state),
+		// shutdown stops the daemon, unless a "hung" marker says it ignores it.
+		"fakebin/cloche": fmt.Sprintf("#!/bin/sh\n[ \"$1\" = shutdown ] || exit 1\n[ -f %q/hung ] && exit 1\n[ -s %q/cloched.pid ] || exit 1\n", state, state) + stopDaemon,
 		"fakebin/id": "#!/bin/sh\ncase \"$1\" in\n  -u) echo 1000 ;;\n  -un|-nu) echo " + installUser +
 			" ;;\n  -gn|-ng) echo " + installUser + " ;;\n  *) echo 'uid=1000(" + installUser + ")' ;;\nesac\n",
 		"fakebin/systemctl":   svcPrelude + "case \"$1\" in\n" + svcStartStop + "esac\n",
@@ -118,7 +128,14 @@ FAKE_SUDO=1 exec "$@"
 	for rel, content := range fakes {
 		writeExec(t, h.p(rel), content)
 	}
-	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename"} {
+	t.Cleanup(func() {
+		for _, pid := range strings.Fields(h.readOptional("state", "allpids")) {
+			if n, err := strconv.Atoi(pid); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+	for _, tool := range []string{"bash", "sh", "env", "install", "mkdir", "seq", "sleep", "nohup", "cat", "printf", "rm", "touch", "cut", "sed", "tr", "chmod", "basename", "kill"} {
 		if real, err := exec.LookPath(tool); err == nil {
 			require.NoError(t, os.Symlink(real, h.p("toolbin", tool)))
 		}
@@ -155,7 +172,8 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 	full := append([]string{"-C", h.p("repo"), "-o", "build", "-o", "docker-build"}, args...)
 	full = append(full, "PREFIX="+h.p("prefix"))
 	cmd := exec.Command(makeBin, full...)
-	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root")}
+	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root"),
+		"CLOCHE_PID_FILE=" + h.p("state", "cloched.pid"), "CLOCHE_STOP_TIMEOUT=2", "CLOCHE_KILL_TIMEOUT=5"}
 	out, err := cmd.CombinedOutput()
 	h.out = string(out)
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -163,6 +181,23 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 	} else {
 		require.NoError(t, err)
 	}
+}
+
+// startDaemon runs a stand-in for the installed daemon: a real process whose
+// pid is in the pid file, as cloched writes it.
+func (h *installHost) startDaemon(t *testing.T, label string, ignoreTerm bool) *exec.Cmd {
+	t.Helper()
+	script := "while :; do sleep 1; done"
+	if ignoreTerm {
+		script = "trap '' TERM; " + script
+	}
+	cmd := exec.Command("sh", "-c", script)
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }() // reap, so a killed daemon is gone, not a zombie
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	require.NoError(t, os.WriteFile(h.p("state", "cloched.pid"), []byte(fmt.Sprintf("%d\n", cmd.Process.Pid)), 0o644))
+	require.NoError(t, os.WriteFile(h.p("state", "procs"), []byte(label+"\n"), 0o644))
+	return cmd
 }
 
 func (h *installHost) read(t *testing.T, parts ...string) string {
@@ -297,7 +332,7 @@ func TestInstall_WithAnInstalledUnitClochedRestartsThroughTheServiceManager(t *t
 	h := newInstallHost(t, "systemd")
 	unit := "[Service]\nUser=" + installUser + "\nExecStart=" + h.p("prefix", "bin", "cloched") + "\n"
 	require.NoError(t, os.WriteFile(h.unitPath(), []byte(unit), 0o644))
-	require.NoError(t, os.WriteFile(h.p("state", "procs"), []byte("service\n"), 0o644))
+	h.startDaemon(t, "service", false)
 
 	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
 	h.requireInstalled(t)
@@ -321,4 +356,50 @@ func TestInstallScript_UnderSudoUsesTheInstallingUsersHome(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "\nEnvironmentFile=-"+dir+"/home/alice/.config/cloche/env\n")
 	assert.NotContains(t, string(b), "/root")
+}
+
+func pidAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+// Dev containers hold cloched/fakecloched processes (zombies, live test
+// daemons) that a name match finds too. The install waits on the stopped
+// daemon's pid only: it finishes at once, kills nothing by name, and leaves
+// the foreign process alone.
+func TestInstall_ForeignClochedProcessesDoNotBlockTheInstall(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	daemon := h.startDaemon(t, "old", false)
+	foreign := exec.Command("sleep", "300")
+	require.NoError(t, foreign.Start())
+	go func() { _ = foreign.Wait() }()
+	t.Cleanup(func() { _ = foreign.Process.Kill() })
+	require.NoError(t, os.WriteFile(h.p("state", "foreign"), []byte(fmt.Sprintf("%d\n", foreign.Process.Pid)), 0o644))
+
+	start := time.Now()
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.Less(t, time.Since(start), 8*time.Second, "must not wait out the timeouts")
+	assert.NotContains(t, h.out, "SIGKILL")
+	assert.Empty(t, h.readOptional("state", "pkill.log"), "never pkill by name")
+	assert.Eventually(t, func() bool { return !pidAlive(daemon.Process.Pid) }, 2*time.Second, 50*time.Millisecond, "the old daemon was stopped")
+	assert.True(t, pidAlive(foreign.Process.Pid), "the foreign process must survive")
+	assert.Regexp(t, `(?m)^==> cloched running \(pid \d+\)$`, h.out)
+}
+
+// A daemon that ignores shutdown and SIGTERM is killed by its pid after the
+// timeout; the foreign process is still left alone.
+func TestInstall_HungDaemonIsKilledByPidNotByName(t *testing.T) {
+	h := newInstallHost(t, "init.d")
+	daemon := h.startDaemon(t, "old", true)
+	foreign := exec.Command("sleep", "300")
+	require.NoError(t, foreign.Start())
+	go func() { _ = foreign.Wait() }()
+	t.Cleanup(func() { _ = foreign.Process.Kill() })
+	require.NoError(t, os.WriteFile(h.p("state", "foreign"), []byte(fmt.Sprintf("%d\n", foreign.Process.Pid)), 0o644))
+	require.NoError(t, os.WriteFile(h.p("state", "hung"), nil, 0o644))
+
+	h.makeInstall(t, "install")
+	h.requireInstalled(t)
+	assert.Contains(t, h.out, fmt.Sprintf("cloched (pid %d) still running after 2s, sending SIGKILL", daemon.Process.Pid))
+	assert.False(t, pidAlive(daemon.Process.Pid), "the hung daemon was killed")
+	assert.Empty(t, h.readOptional("state", "pkill.log"), "never pkill by name")
+	assert.True(t, pidAlive(foreign.Process.Pid), "the foreign process must survive")
 }

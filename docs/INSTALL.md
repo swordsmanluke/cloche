@@ -261,7 +261,11 @@ The `make install` target stops the running daemon, installs the new binaries,
 and restarts the daemon automatically (through the service manager if a
 `cloched` service is installed; see above). It waits (up to 30s, then escalates to
 `SIGKILL` and waits up to another 10s) for the old daemon to fully exit before
-installing, and aborts the install if it never does.
+installing, and aborts the install if it never does. It waits on the pid of the
+daemon it stopped, read from `~/.config/cloche/cloched.pid` (written by `cloched`
+at startup, removed on exit), and only ever signals that pid, never processes
+matched by name. `cloched` or `fakecloched` test processes in running dev
+containers therefore do not delay or abort the install.
 
 ## Next Steps
 
