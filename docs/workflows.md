@@ -65,6 +65,9 @@ object with the following fields:
 The daemon picks the first task with status `open` (or empty, for backward
 compatibility) and runs `main` with that task ID. Tasks are deduplicated within a
 configurable timeout window to prevent rapid reassignment.
+A task is also skipped while the daemon has an active run for it (pending, running or
+waiting at a poll step), whatever attempt started it and whatever `list-tasks` reports.
+Parked and finished runs do not block it.
 
 Workflow names are **project-unique identifiers**. The daemon scans all `.cloche` files
 via `FindAllWorkflows()` and returns an error if the same workflow name appears in more
