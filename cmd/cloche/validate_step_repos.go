@@ -5,11 +5,10 @@ import (
 	"slices"
 
 	"github.com/swordsmanluke/cloche/internal/config"
-	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // validateStepRepos checks every workflow step that carries a `repos` list: it
-// must sit in a host workflow, and each name must be a repository or component
+// each name must be a repository or component
 // in config.toml. A config that does not load is reported by validateConfig.
 func validateStepRepos(projectDir string, workflows map[string]*workflowFileInfo) []string {
 	cfg, cfgErr := config.Load(projectDir)
@@ -21,11 +20,6 @@ func validateStepRepos(projectDir string, workflows map[string]*workflowFileInfo
 				continue
 			}
 			where := fmt.Sprintf("%s: workflow %q: step %q", wfi.file, wf.Name, name)
-			// TODO(wrapped_cloche-0hi): allow container workflows (stage 2).
-			if wf.Location != domain.LocationHost {
-				errs = append(errs, where+": repos is only supported on a workflow step in a host workflow")
-				continue
-			}
 			if cfgErr != nil {
 				continue
 			}

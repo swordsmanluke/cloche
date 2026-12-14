@@ -117,6 +117,7 @@ func (w *stepReposWorld) Start(ctx context.Context, cfg ports.ContainerConfig) (
 }
 
 func (w *stepReposWorld) monorepo(_, _, _, _, _ string) error {
+	activeCheckFixes = w.checkFixes
 	var err error
 	if w.tmp, err = os.MkdirTemp("", "steprepos-"); err != nil {
 		return err

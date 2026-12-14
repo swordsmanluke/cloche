@@ -988,6 +988,17 @@ func toolInputSummary(input json.RawMessage) string {
 
 // AssemblePrompt returns the full prompt Execute would send for step: template
 // resolved, scope notices and result protocol added. It runs no agent.
+// subsetPaths is the paths the step's container holds: the list the daemon
+// widened it to for this step ("env.CLOCHE_SUBSET_PATHS" in the step config:
+// the container's own environment is fixed when it starts), else the
+// container's.
+func subsetPaths(step *domain.Step) string {
+	if v, ok := step.Config["env."+domain.SubsetPathsEnvVar]; ok {
+		return v
+	}
+	return os.Getenv(domain.SubsetPathsEnvVar)
+}
+
 func (a *Adapter) AssemblePrompt(ctx context.Context, step *domain.Step, workDir, nonce string) (string, error) {
 	return a.assemblePrompt(ctx, step, workDir, nonce)
 }
@@ -1015,7 +1026,7 @@ func (a *Adapter) assemblePrompt(ctx context.Context, step *domain.Step, workDir
 				"task_description": userPrompt,
 				"result_nonce":     nonce,
 				"repos":            os.Getenv(domain.ReposEnvVar),
-				"subset_paths":     os.Getenv(domain.SubsetPathsEnvVar),
+				"subset_paths":     subsetPaths(step),
 			},
 			KV:      a.KV,
 			WorkDir: workDir,
@@ -1071,7 +1082,7 @@ func (a *Adapter) assemblePrompt(ctx context.Context, step *domain.Step, workDir
 	if repos := os.Getenv(domain.ReposEnvVar); repos != "" {
 		parts = append(parts, repoScopeNotice(repos))
 	}
-	if paths := os.Getenv(domain.SubsetPathsEnvVar); paths != "" {
+	if paths := subsetPaths(step); paths != "" {
 		parts = append(parts, subsetScopeNotice(paths))
 	}
 

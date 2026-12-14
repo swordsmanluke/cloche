@@ -87,6 +87,8 @@ type stepReposFixture struct {
 	started  []startedContainer
 	logsDir  string
 	workflow map[string]*domain.Workflow
+	// parentTransport wraps the transport that reaches a parent container.
+	parentTransport func(docker.SeedTransport) docker.SeedTransport
 }
 
 // newStepReposFixture builds the monorepo and an executor for an attempt that
@@ -171,6 +173,13 @@ func (f *stepReposFixture) newExecutor(hostRunID, resumeStep string) {
 		ExtractResults: func(ctx context.Context, opts docker.ExtractOptions) (docker.ExtractResult, error) {
 			return docker.ExtractFromLocalWorkspace(ctx, opts, f.rt.workspaces[opts.ContainerID])
 		},
+		ParentTransport: func(id string) docker.SeedTransport {
+			var t docker.SeedTransport = localSeedTransport{f.rt.workspaces[id]}
+			if f.parentTransport != nil {
+				t = f.parentTransport(t)
+			}
+			return t
+		},
 	})
 	f.exec.SetHostExecutor(&host.Executor{HostRunID: hostRunID, ResumeStep: resumeStep})
 	exec := f.exec
@@ -179,9 +188,14 @@ func (f *stepReposFixture) newExecutor(hostRunID, resumeStep string) {
 
 // dispatch runs a workflow step of a host workflow with the given repos list.
 func (f *stepReposFixture) dispatch(name string, repos []string) (domain.StepResult, error) {
+	return f.dispatchWorkflow(name, "check", repos)
+}
+
+// dispatchWorkflow runs a workflow step calling target from a host workflow.
+func (f *stepReposFixture) dispatchWorkflow(name, target string, repos []string) (domain.StepResult, error) {
 	step := &domain.Step{
 		Name: name, Type: domain.StepTypeWorkflow, Results: []string{"success", "fail"},
-		Config: map[string]string{"workflow_name": "check"}, Repos: repos,
+		Config: map[string]string{"workflow_name": target}, Repos: repos,
 	}
 	host := &domain.Workflow{Name: "main", Location: domain.LocationHost}
 	return f.exec.Execute(engine.WithWorkflow(context.Background(), host), step)
@@ -243,10 +257,6 @@ func TestStepRepos_UnservableStepTakesItsFailWiring(t *testing.T) {
 		return "workflow probe {\n  host {}\n  step check {\n    workflow_name = \"check\"\n    repos = [" + repos + "]\n" +
 			"    results = [success, fail]\n  }\n  check:success -> abort\n  check:fail -> done\n}\n"
 	}
-	// The container workflow's own step with repos, which only a host workflow may have.
-	nested := "workflow nested {\n  step inner {\n    workflow_name = \"check\"\n    repos = [\"billing\"]\n" +
-		"    results = [success, fail]\n  }\n  inner:success -> abort\n  inner:fail -> done\n}\n"
-
 	for _, tc := range []struct {
 		name, workflow, failedStep, message string
 		omit                                []string
@@ -255,7 +265,6 @@ func TestStepRepos_UnservableStepTakesItsFailWiring(t *testing.T) {
 		{name: "unknown repository", workflow: "probe", failedStep: "check", message: "billng", src: probe(`"billng"`)},
 		{name: "base lacks a component's path", workflow: "probe", failedStep: "check", message: "services/ledger", src: probe(`"ledger"`),
 			omit: []string{"services/ledger/ledger.go", "services/ledger/old.go"}},
-		{name: "inside a container workflow", workflow: "nested", failedStep: "inner", message: "host workflow", src: nested},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStepReposFixture(t, nil, tc.omit, tc.src)

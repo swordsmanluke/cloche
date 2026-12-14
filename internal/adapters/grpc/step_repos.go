@@ -27,6 +27,11 @@ type stepScope struct {
 	seed      stepSeed
 	recordKey string
 	record    stepRecord
+	// resumed is set when the seed is the one a resumed run recorded.
+	resumed bool
+	// parent is the container workflow that dispatched the step; nil for a
+	// host workflow (step_container.go).
+	parent *containerParent
 }
 
 // stepSeed is the commits a scope's containers are seeded with.
