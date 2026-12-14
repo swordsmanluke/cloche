@@ -2588,6 +2588,14 @@ func TestExecutor_PollStep_OverlappingInvocation(t *testing.T) {
 	result, err := executor.Execute(ctx, step)
 	require.NoError(t, err)
 	assert.Equal(t, "fail", result.Result)
+
+	// Execute leaves the overdue invocation running. Stop it and wait for the
+	// last file it writes, so it is not still writing when tmpDir is removed.
+	cancel()
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(filepath.Join(outputDir, "review.log"+latestSuffix))
+		return statErr == nil
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 // TestExecutor_PollStep_InvalidInterval verifies that a missing/invalid
