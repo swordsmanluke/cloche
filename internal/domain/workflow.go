@@ -574,27 +574,44 @@ func (w *Workflow) NextStep(stepName, result string) (string, error) {
 	return targets[0], nil
 }
 
-// PrevStepFor names the step whose output log feeds step's {{ $prev_output }}
-// and gives its type: the step named by step's prompt_step config when the
-// workflow has it, else the source of the first wire into step. The name is
-// empty when there is none (a first step). The type is empty when the
-// predecessor is not a step of this workflow.
-func (w *Workflow) PrevStepFor(step *Step) (string, StepType) {
+// PrevCandidate is a step whose output log may feed {{ $prev_output }}, with
+// its type (empty when it is not a step of this workflow).
+type PrevCandidate struct {
+	Name string
+	Type StepType
+}
+
+// PrevCandidates lists, in preference order, the steps whose output log may
+// feed step's {{ $prev_output }}: the step named by its prompt_step config
+// when the workflow has it, then the source of every wire into step in wiring
+// order (without repeats). Whether a log exists is for the executor to check:
+// it takes the first candidate that has one. Empty for a first step.
+func (w *Workflow) PrevCandidates(step *Step) []PrevCandidate {
 	if w == nil || step == nil {
-		return "", ""
+		return nil
+	}
+	var out []PrevCandidate
+	seen := map[string]bool{}
+	add := func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		c := PrevCandidate{Name: name}
+		if s, ok := w.Steps[name]; ok && s != nil {
+			c.Type = s.Type
+		}
+		out = append(out, c)
 	}
 	if ps := step.Config["prompt_step"]; ps != "" {
 		if s, ok := w.Steps[ps]; ok && s != nil {
-			return ps, s.Type
+			add(ps)
 		}
 	}
 	for _, wire := range w.Wiring {
 		if wire.To == step.Name {
-			if s, ok := w.Steps[wire.From]; ok && s != nil {
-				return wire.From, s.Type
-			}
-			return wire.From, ""
+			add(wire.From)
 		}
 	}
-	return "", ""
+	return out
 }

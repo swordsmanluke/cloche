@@ -67,3 +67,18 @@ func TestParsePrevKind(t *testing.T) {
 	assert.Equal(t, PrevKindUnknown, ParsePrevKind(""))
 	assert.Equal(t, PrevKindUnknown, ParsePrevKind("poll"))
 }
+
+func TestPrevCandidatesRoundTrip(t *testing.T) {
+	in := []PrevCandidate{{"a", PrevKindScript}, {"b", PrevKindAgent}, {"c", 0}}
+	n, k := EncodePrevCandidates(in)
+	out := DecodePrevCandidates(n, k)
+	if len(out) != 3 || out[0] != in[0] || out[1] != in[1] || out[2].Name != "c" {
+		t.Fatalf("round trip: %q %q -> %v", n, k, out)
+	}
+	if got := DecodePrevCandidates("only", "script"); len(got) != 1 || got[0].Name != "only" || got[0].Kind != PrevKindScript {
+		t.Fatalf("single name: %v", got)
+	}
+	if DecodePrevCandidates("", "") != nil {
+		t.Fatal("empty should decode to none")
+	}
+}

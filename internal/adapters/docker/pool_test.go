@@ -500,7 +500,7 @@ func TestContainerPool_FailPendingRequests_UnblocksCallers(t *testing.T) {
 	// Start an ExecuteStep in a goroutine — it will block waiting for a result.
 	done := make(chan error, 1)
 	go func() {
-		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, docker.PrevStep{}, false, nil)
+		_, execErr := sess.ExecuteStep(context.Background(), &domain.Step{Name: "s1", Type: domain.StepTypeScript}, nil, false, nil)
 		done <- execErr
 	}()
 
@@ -1128,13 +1128,13 @@ func TestContainerSession_ExecuteStep_CarriesPrevStep(t *testing.T) {
 	defer cancel()
 	go func() {
 		_, _ = sess.ExecuteStep(cctx, &domain.Step{Name: "fix", Type: domain.StepTypeAgent},
-			docker.PrevStep{Name: "test", Kind: prompt.PrevKindScript}, false, nil)
+			[]docker.PrevStep{{Name: "test", Kind: prompt.PrevKindScript}, {Name: "lint", Kind: prompt.PrevKindAgent}}, false, nil)
 	}()
 
 	select {
 	case es := <-sent:
-		assert.Equal(t, "test", es.PrevStepName)
-		assert.Equal(t, "script", es.PrevStepKind)
+		assert.Equal(t, "test,lint", es.PrevStepName)
+		assert.Equal(t, "script,agent", es.PrevStepKind)
 	case <-time.After(2 * time.Second):
 		t.Fatal("no ExecuteStep sent")
 	}

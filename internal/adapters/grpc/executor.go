@@ -1785,8 +1785,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 			onPolling = func() { pause(); skipDone() }
 		}
 	}
-	prevName, prevType := wf.PrevStepFor(step)
-	prev := docker.PrevStep{Name: prevName, Kind: prompt.PrevKindOf(prevType)}
+	var prev []docker.PrevStep
+	for _, c := range wf.PrevCandidates(step) {
+		prev = append(prev, docker.PrevStep{Name: c.Name, Kind: prompt.PrevKindOf(c.Type)})
+	}
 	result, err := session.ExecuteStep(ctx, &sent, prev, d.resumeMode && !switched, onPolling)
 	if err != nil {
 		return result, err

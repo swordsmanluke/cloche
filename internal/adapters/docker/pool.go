@@ -109,12 +109,9 @@ func (cs *ContainerSession) ExitErr() error {
 	}
 }
 
-// PrevStep names the step whose output log feeds a step's {{ $prev_output }},
-// and the kind of log it is. The zero value means there is none.
-type PrevStep struct {
-	Name string
-	Kind prompt.PrevKind
-}
+// PrevStep names a step whose output log may feed a step's {{ $prev_output }},
+// and the kind of log it is.
+type PrevStep = prompt.PrevCandidate
 
 // ExecuteStep sends an ExecuteStep command to the in-container agent and blocks
 // until the StepResult is received or the context is cancelled. When resume is
@@ -124,7 +121,7 @@ type PrevStep struct {
 // onPolling, if not nil, is called at most once, on this goroutine, when the
 // agent reports that a poll step has begun polling: its skip command, if any,
 // is over by then.
-func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, prev PrevStep, resume bool, onPolling func()) (domain.StepResult, error) {
+func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, prev []PrevStep, resume bool, onPolling func()) (domain.StepResult, error) {
 	reqID := generateRequestID()
 	ch := make(chan *pb.StepResult, 1)
 
@@ -177,6 +174,7 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 		return domain.StepResult{}, fmt.Errorf("container session %s: send function not registered (agent not ready)", cs.ContainerID)
 	}
 
+	prevNames, prevKinds := prompt.EncodePrevCandidates(prev)
 	if err := sendFn(&pb.DaemonMessage{
 		Payload: &pb.DaemonMessage_ExecuteStep{
 			ExecuteStep: &pb.ExecuteStep{
@@ -186,8 +184,8 @@ func (cs *ContainerSession) ExecuteStep(ctx context.Context, step *domain.Step, 
 				RequestId: reqID,
 				Resume:    resume,
 
-				PrevStepName: prev.Name,
-				PrevStepKind: prev.Kind.String(),
+				PrevStepName: prevNames,
+				PrevStepKind: prevKinds,
 			},
 		},
 	}); err != nil {
