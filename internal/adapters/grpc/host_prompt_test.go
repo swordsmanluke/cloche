@@ -86,9 +86,14 @@ func TestServer_RunWorkflow_HostWorkflowRerunWithoutPromptClearsRequest(t *testi
 // ID. Without --prompt it must leave the parent's request.txt alone; with one it
 // still overwrites it.
 func TestServer_RunWorkflow_NestedHostRunKeepsParentRequest(t *testing.T) {
-	for _, tc := range []struct{ name, prompt, want string }{
-		{"empty prompt keeps request", "", "parent request"},
-		{"prompt overwrites request", "new", "new"},
+	for _, tc := range []struct {
+		name, prompt, want string
+		nested             bool
+		keeps              bool
+	}{
+		{"nested empty prompt keeps request", "", "parent request", true, true},
+		{"nested prompt overwrites request", "new", "new", true, true},
+		{"top-level run cleans up on success", "", "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, err := sqlite.NewStore(":memory:")
@@ -102,19 +107,30 @@ func TestServer_RunWorkflow_NestedHostRunKeepsParentRequest(t *testing.T) {
 			require.NoError(t, runcontext.WriteRequest(dir, "task-1", "parent request"))
 
 			srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
-			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(host.AttemptIDMetadataKey, "att-parent"))
+			ctx := context.Background()
+			if tc.nested {
+				ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(host.AttemptIDMetadataKey, "att-parent"))
+			}
 			resp, err := srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{
 				WorkflowName: "hostwf", ProjectDir: dir, IssueId: "task-1", Prompt: tc.prompt,
 			})
 			require.NoError(t, err)
-			// Read before the run ends: finishing the run cleans up its task dir.
-			got, err := os.ReadFile(runcontext.RequestPath(dir, "task-1"))
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(got))
 			require.Eventually(t, func() bool {
 				r, err := store.GetRun(context.Background(), resp.RunId)
-				return err == nil && r.State != domain.RunStatePending && r.State != domain.RunStateRunning
+				return err == nil && r.State == domain.RunStateSucceeded
 			}, 10*time.Second, 20*time.Millisecond)
+			// The run state is recorded before cleanup; wait for the runner
+			// goroutine itself to finish.
+			require.Eventually(t, func() bool { return !srv.HasActiveHostRun(resp.RunId) },
+				10*time.Second, 20*time.Millisecond)
+
+			got, err := os.ReadFile(runcontext.RequestPath(dir, "task-1"))
+			if tc.keeps {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, string(got))
+			} else {
+				assert.True(t, os.IsNotExist(err), "request.txt should be cleaned up, err=%v", err)
+			}
 		})
 	}
 }
