@@ -1335,7 +1335,7 @@ cloche run <workflow>[:<step>] [--prompt "..."] [--title "..."] [--issue ID] [--
 |-----------------|-------------|
 | `<workflow>` | Workflow name. Resolves to `.cloche/<name>.cloche`, or a built-in workflow (e.g. `handle-notification`) not overridden by a project file of the same name. |
 | `<workflow>:<step>` | Run starting at a specific step within the workflow. |
-| `--prompt "..."`, `-p` | Inline prompt written to `.cloche/runs/<task-id>/` (`request.txt` for host workflows, `prompt.txt` for container workflows); host agent steps, sub-workflows and later loop rounds all receive it. |
+| `--prompt "..."`, `-p` | Inline prompt written to `.cloche/runs/<task-id>/` (`request.txt` for host workflows, `prompt.txt` for container workflows); host agent steps, sub-workflows and later loop rounds all receive it. A host rerun of the same task ID without `--prompt` removes the earlier `request.txt`, so it never sees the old prompt. |
 | `--title "..."` | One-line summary for status display. Auto-generated if omitted. |
 | `--issue ID`, `-i` | Associate an existing task/issue ID with the run. Without this flag, a User-Initiated task is created automatically. |
 | `--repos a,b` | Comma-separated repository names (from `[[repositories]]`) the run touches. |

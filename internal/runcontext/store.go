@@ -33,9 +33,15 @@ func RequestPath(projectDir, taskID string) string {
 }
 
 // WriteRequest stores the user's request for a task. An empty request writes
-// nothing.
+// nothing and removes any request left by an earlier run of the same task ID.
 func WriteRequest(projectDir, taskID, request string) error {
-	if request == "" || taskID == "" {
+	if taskID == "" {
+		return nil
+	}
+	if request == "" {
+		if err := os.Remove(RequestPath(projectDir, taskID)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		return nil
 	}
 	path := RequestPath(projectDir, taskID)

@@ -52,3 +52,30 @@ func TestServer_RunWorkflow_HostWorkflowStoresPrompt(t *testing.T) {
 		})
 	}
 }
+
+// A rerun of the same task ID without --prompt must not inherit the earlier
+// run's request.
+func TestServer_RunWorkflow_HostWorkflowRerunWithoutPromptClearsRequest(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+	wf := "workflow hostwf {\n  host {}\n  step go {\n    run = \"echo hi\"\n    results = [success]\n  }\n  go:success -> done\n}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(wf), 0644))
+
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	for _, prompt := range []string{"first prompt", ""} {
+		resp, err := srv.RunWorkflow(context.Background(), &pb.RunWorkflowRequest{
+			WorkflowName: "hostwf", ProjectDir: dir, IssueId: "task-1", Prompt: prompt,
+		})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			r, err := store.GetRun(context.Background(), resp.RunId)
+			return err == nil && r.State != domain.RunStatePending && r.State != domain.RunStateRunning
+		}, 10*time.Second, 20*time.Millisecond)
+	}
+	_, readErr := os.ReadFile(runcontext.RequestPath(dir, "task-1"))
+	assert.True(t, os.IsNotExist(readErr), "stale request.txt must be removed")
+}
