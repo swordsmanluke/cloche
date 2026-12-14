@@ -870,8 +870,10 @@ commit range since the last green check. Start it once with `cloche run check-ma
 loops. It is not auto-dispatched by `cloche loop`, and nothing pauses on red.
 
 `check-main-suite` runs `go test ./...`, then the Chromium layout tests
-(`npm run test:e2e` in `internal/adapters/web`) when `npm` is present. The JS tests skip
-where Chromium isn't installed. The dev check runs only `npm test`.
+(`npm run test:e2e` in `internal/adapters/web`) when `npm` is present. It installs Chromium
+first (`npx playwright install chromium`), because the JS tests skip, and exit 0, where
+Chromium can't launch. The step fails if `test:e2e` reports zero passing tests
+(`require-e2e-pass.sh`). The dev check runs only `npm test`.
 
 - *Timer.* Cloche has no time trigger yet (CLOCHE-A114), so the `wait` poll step compares
   the clock with a target timestamp that the `schedule` step sets after each round.
