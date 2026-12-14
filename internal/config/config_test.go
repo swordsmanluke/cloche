@@ -268,7 +268,6 @@ func TestLoadGlobalFromMissing(t *testing.T) {
 	cfg, err := LoadGlobalFrom("/nonexistent/path/config")
 	require.NoError(t, err)
 	// Returns defaults, no error
-	assert.Equal(t, "prompt", cfg.Agent.Mode)
 	assert.Equal(t, "", cfg.Daemon.HTTP)
 }
 
@@ -412,14 +411,13 @@ func TestEmergencyDefaultsOff(t *testing.T) {
 	assert.Equal(t, 0, defaults().Orchestration.Emergency)
 }
 
-func TestLoadProjectAgentModeMCP(t *testing.T) {
+func TestLoadProjectLeftoverAgentTableStillLoads(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"), []byte("[agent]\nmode = \"mcp\"\n"), 0644))
 
-	cfg, err := Load(dir)
+	_, err := Load(dir)
 	require.NoError(t, err)
-	assert.Equal(t, "mcp", cfg.Agent.Mode)
 }
 
 func TestPidFile_WriteAndRemoveOwn(t *testing.T) {

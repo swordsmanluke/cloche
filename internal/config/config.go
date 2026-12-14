@@ -50,13 +50,6 @@ type AgentsConfig struct {
 	Codex AgentCodexConfig `toml:"codex"`
 }
 
-// AgentConfig controls how prompt steps are dispatched.
-// Mode "prompt" (default) launches a headless claude -p process;
-// mode "mcp" parks prompt steps until an MCP client claims and completes them.
-type AgentConfig struct {
-	Mode string `toml:"mode"` // "prompt" (default) or "mcp"
-}
-
 // GitConfig controls the git identity used for cloche-authored commits
 // (extraction commits and scaffolded merge scripts). When unset, commits
 // fall back to the built-in "cloche <cloche@local>" identity. SSHKey is a
@@ -146,7 +139,6 @@ type Config struct {
 	Daemon        DaemonConfig        `toml:"daemon"`
 	Orchestration OrchestrationConfig `toml:"orchestration"`
 	Agents        AgentsConfig        `toml:"agents"`
-	Agent         AgentConfig         `toml:"agent"`
 	Git           GitConfig           `toml:"git"`
 	Attention     AttentionConfig     `toml:"attention"`
 	Budget        BudgetConfig        `toml:"budget"`
@@ -157,9 +149,6 @@ type Config struct {
 func defaults() Config {
 	return Config{
 		Daemon: DaemonConfig{DiskAlertPercent: 90, WaitAlert: "5m", CPUAlertPercent: 90, MemoryAlertPercent: 90},
-		Agent: AgentConfig{
-			Mode: "prompt",
-		},
 		Orchestration: OrchestrationConfig{
 			Concurrency:            1,
 			StaggerSeconds:         1.0,
