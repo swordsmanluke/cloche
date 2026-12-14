@@ -1148,7 +1148,8 @@ for _, s := range resp.Summaries {
   set by a systemd `StandardOutput=append:` or a shell redirect), not necessarily the
   default path. If that path can't be determined (stdout is a pipe, or the file was
   deleted), rotation is skipped with a warning. If writing the log fails, the daemon
-  warns once (on its original stderr, e.g. the journal) and discards that output rather
+  warns once (on its original stderr, e.g. the journal; best-effort, dropped if that
+  stderr is full, and not inherited by child processes) and discards that output rather
   than blocking; later output is still written, so a transient error such as a full disk
   does not lose the log for good.
   If a log from an older daemon contains NUL bytes, plain `grep` reports

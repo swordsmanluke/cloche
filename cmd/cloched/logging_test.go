@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/config"
+	"golang.org/x/sys/unix"
 )
 
 func TestStdoutPath_ResolvesRedirectTarget(t *testing.T) {
@@ -183,5 +184,63 @@ func TestRedirectFds_RestoresOnSecondDup2Failure(t *testing.T) {
 	}
 	if len(closed) != 2 {
 		t.Fatalf("closed = %v", closed)
+	}
+}
+
+func TestDupSavedStderr_CloexecNonblock(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	saved, err := dupSavedStderr(int(w.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Close()
+	fd := int(saved.Fd())
+	if fd < 3 {
+		t.Errorf("fd = %d, want >= 3", fd)
+	}
+	if fl, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); fl&unix.FD_CLOEXEC == 0 {
+		t.Error("saved fd is not CLOEXEC")
+	}
+	if fl, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0); fl&unix.O_NONBLOCK == 0 {
+		t.Error("saved fd is blocking")
+	}
+}
+
+func TestCopyLog_FullSavedStderrDoesNotBlock(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	saved, err := dupSavedStderr(int(w.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Close()
+	chunk := make([]byte, 4096)
+	for {
+		if _, err := saved.Write(chunk); err != nil {
+			break
+		}
+	}
+	srcR, srcW, _ := os.Pipe()
+	defer srcR.Close()
+	srcW.Write([]byte("hello\n"))
+	srcW.Close()
+	done := make(chan struct{})
+	go func() {
+		copyLog(&failWriter{err: errors.New("disk full")}, srcR, reportTo(saved))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("copyLog blocked on full saved stderr")
 	}
 }
