@@ -318,3 +318,70 @@ func TestBudgetPark_LiveHostRunParksAndResumes(t *testing.T) {
 		return err == nil && g.State == domain.RunStateSucceeded
 	}, 10*time.Second, 20*time.Millisecond, "the resumed run finishes the parked step")
 }
+
+// parkedHostRun stores a parked run for taskID; title is its ParkedTitle.
+func parkedHostRun(t *testing.T, store *sqlite.Store, dir, taskID, attemptID, title string) *domain.Run {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, store.SaveTask(ctx, &domain.Task{ID: taskID, Title: "t", ProjectDir: dir, CreatedAt: time.Now()}))
+	require.NoError(t, store.SaveAttempt(ctx, &domain.Attempt{ID: attemptID, TaskID: taskID, StartedAt: time.Now().Add(-time.Hour), Result: domain.AttemptResultRunning}))
+	run := domain.NewRun(domain.GenerateRunID("main", attemptID), "main")
+	run.TaskID, run.AttemptID, run.IsHost, run.ProjectDir = taskID, attemptID, true, dir
+	run.State = domain.RunStateParked
+	run.ParkedTitle = title
+	require.NoError(t, store.CreateRun(ctx, run))
+	require.NoError(t, store.UpdateRun(ctx, run))
+	return run
+}
+
+// A new attempt of a task (not a resume) ends the task's budget-parked run;
+// quiesce-parked runs and other tasks' budget-parked runs are left alone.
+func TestNewAttempt_SupersedesBudgetParkedRunOfSameTask(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+	srv := server.NewClocheServerWithCaptures(store, store, nil, "")
+	srv.SetTaskStore(store)
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(`workflow main {
+  host {}
+  step work {
+    run     = "true"
+    results = [success, fail]
+  }
+  work:success -> done
+  work:fail    -> abort
+}
+`), 0644))
+
+	budgetRun := parkedHostRun(t, store, dir, "task-a", "aa01", "budget")
+	otherTask := parkedHostRun(t, store, dir, "task-b", "bb01", "budget")
+	quiesced := parkedHostRun(t, store, dir, "task-c", "cc01", "quiesce")
+	// Quiesce-parked run of a task that gets a new attempt below.
+	sameTaskQuiesced := parkedHostRun(t, store, dir, "task-a2", "dd01", "quiesce")
+
+	n, err := store.CountParkedRunsByProject(ctx, dir)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, n)
+
+	_, err = srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{ProjectDir: dir, WorkflowName: "main", IssueId: "task-a"})
+	require.NoError(t, err)
+	_, err = srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{ProjectDir: dir, WorkflowName: "main", IssueId: "task-a2"})
+	require.NoError(t, err)
+
+	got, _ := store.GetRun(ctx, budgetRun.ID)
+	assert.Equal(t, domain.RunStateCancelled, got.State, "budget-parked run of the restarted task ends")
+	got, _ = store.GetRun(ctx, otherTask.ID)
+	assert.Equal(t, domain.RunStateParked, got.State, "another task's parked run stays")
+	got, _ = store.GetRun(ctx, sameTaskQuiesced.ID)
+	assert.Equal(t, domain.RunStateParked, got.State, "quiesce-parked runs are not touched")
+	got, _ = store.GetRun(ctx, quiesced.ID)
+	assert.Equal(t, domain.RunStateParked, got.State)
+
+	n, err = store.CountParkedRunsByProject(ctx, dir)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, n)
+}
