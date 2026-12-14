@@ -77,7 +77,9 @@ same file the CLI uses. The systemd unit appends to it (`StandardOutput=` and
 `StandardError=`); the path is fixed in the unit when it is rendered, so set
 `CLOCHE_LOG` in the environment of the install to use another file (an empty
 value counts as unset). It must be an absolute path: a relative or `~`
-value is ignored with a warning and the default is used. `sudo` may strip
+value, or one containing a newline or carriage return, is ignored with a
+warning and the default is used (systemd installs only; the init.d install
+does not warn). `sudo` may strip
 `CLOCHE_LOG` from the environment, so use `sudo CLOCHE_LOG=... make install` or
 `sudo -E`. The init.d script honors `CLOCHE_LOG` at run time. The
 installer creates the log's directory. Units installed earlier are left untouched, so they keep

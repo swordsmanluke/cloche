@@ -124,6 +124,7 @@ resolve_log_path() {
 	# $1 = home
 	case "${CLOCHE_LOG:-}" in
 		"") ;;
+		*$'\n'* | *$'\r'*) echo "install-init-script: ignoring CLOCHE_LOG: it contains a newline or carriage return; using the default log" >&2 ;;
 		/*) echo "$CLOCHE_LOG"; return 0 ;;
 		*) echo "install-init-script: ignoring CLOCHE_LOG='$CLOCHE_LOG': it must be an absolute path (systemd requires it; sudo may also strip it); using the default log" >&2 ;;
 	esac
@@ -366,10 +367,13 @@ main() {
 	home="$(user_home "$user")"
 	spath="$(service_path)"
 	group="$(id -gn "$user" 2>/dev/null || true)"
-	logp="$(resolve_log_path "$home")"
 	if [ "$mechanism" = systemd ]; then
+		logp="$(resolve_log_path "$home")"
 		content="$(render_systemd_unit "$user" "$home" "$spath" "$group" "$logp")"
 	else
+		# init.d reads CLOCHE_LOG at run time, so nothing is validated or warned
+		# about here; this only picks a sensible directory to create.
+		logp="$(resolve_log_path "$home" 2>/dev/null)"
 		content="$(render_initd_script "$user" "$home" "$spath")"
 	fi
 
