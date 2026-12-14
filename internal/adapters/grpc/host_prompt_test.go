@@ -14,7 +14,9 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/local"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/runcontext"
+	"google.golang.org/grpc/metadata"
 )
 
 // `cloche run <host workflow> --prompt` stores the text where host agent steps
@@ -78,4 +80,41 @@ func TestServer_RunWorkflow_HostWorkflowRerunWithoutPromptClearsRequest(t *testi
 	}
 	_, readErr := os.ReadFile(runcontext.RequestPath(dir, "task-1"))
 	assert.True(t, os.IsNotExist(readErr), "stale request.txt must be removed")
+}
+
+// A host run started from inside another host step carries the parent's attempt
+// ID. Without --prompt it must leave the parent's request.txt alone; with one it
+// still overwrites it.
+func TestServer_RunWorkflow_NestedHostRunKeepsParentRequest(t *testing.T) {
+	for _, tc := range []struct{ name, prompt, want string }{
+		{"empty prompt keeps request", "", "parent request"},
+		{"prompt overwrites request", "new", "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := sqlite.NewStore(":memory:")
+			require.NoError(t, err)
+			defer store.Close()
+
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+			wf := "workflow hostwf {\n  host {}\n  step go {\n    run = \"echo hi\"\n    results = [success]\n  }\n  go:success -> done\n}\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "host.cloche"), []byte(wf), 0644))
+			require.NoError(t, runcontext.WriteRequest(dir, "task-1", "parent request"))
+
+			srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(host.AttemptIDMetadataKey, "att-parent"))
+			resp, err := srv.RunWorkflow(ctx, &pb.RunWorkflowRequest{
+				WorkflowName: "hostwf", ProjectDir: dir, IssueId: "task-1", Prompt: tc.prompt,
+			})
+			require.NoError(t, err)
+			// Read before the run ends: finishing the run cleans up its task dir.
+			got, err := os.ReadFile(runcontext.RequestPath(dir, "task-1"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+			require.Eventually(t, func() bool {
+				r, err := store.GetRun(context.Background(), resp.RunId)
+				return err == nil && r.State != domain.RunStatePending && r.State != domain.RunStateRunning
+			}, 10*time.Second, 20*time.Millisecond)
+		})
+	}
 }

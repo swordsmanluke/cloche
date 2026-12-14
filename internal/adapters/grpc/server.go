@@ -978,8 +978,13 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 
 	// Store --prompt where the host agent steps (including those of
 	// sub-workflows, which share this task ID) read the user request.
-	if err := runcontext.WriteRequest(req.ProjectDir, taskID, req.Prompt); err != nil {
-		return nil, fmt.Errorf("writing request: %w", err)
+	// An empty prompt clears a stale request only for a fresh top-level run; a
+	// run nested in another host step (propagated attempt) shares the parent's
+	// request.txt and must not wipe it.
+	if req.Prompt != "" || attemptIDFromContext(ctx) == "" {
+		if err := runcontext.WriteRequest(req.ProjectDir, taskID, req.Prompt); err != nil {
+			return nil, fmt.Errorf("writing request: %w", err)
+		}
 	}
 
 	runCtx, cancel := s.hostRunContext()
