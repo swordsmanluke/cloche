@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/config"
 )
@@ -68,8 +70,77 @@ func TestCopyLog_DrainsAfterWriteError(t *testing.T) {
 	if len(reports) != 1 {
 		t.Fatalf("reports = %d, want 1", len(reports))
 	}
-	if fw.calls != 1 {
-		t.Fatalf("writes after failure: calls = %d", fw.calls)
+}
+
+type flakyWriter struct {
+	calls int
+	got   bytes.Buffer
+}
+
+func (f *flakyWriter) Write(p []byte) (int, error) {
+	f.calls++
+	if f.calls == 1 {
+		return 0, errors.New("ENOSPC")
+	}
+	return f.got.Write(p)
+}
+
+func TestCopyLog_RecoversAfterTransientError(t *testing.T) {
+	fw := &flakyWriter{}
+	reports := 0
+	copyLog(fw, bytes.NewReader(make([]byte, 100*1024)), func(error) { reports++ })
+	if reports != 1 {
+		t.Fatalf("reports = %d, want 1", reports)
+	}
+	if fw.got.Len() == 0 {
+		t.Fatal("later chunks never reached dst")
+	}
+}
+
+func TestReportTo_WritesToSavedStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	reportTo(w)(errors.New("boom"))
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if !strings.Contains(string(out), "log rotation write failed") || !strings.Contains(string(out), "boom") {
+		t.Fatalf("saved stderr got %q", out)
+	}
+}
+
+// With a failing dst and more input than a pipe buffer holds, copyLog must
+// finish and the writer must not block: the report goes to the saved pipe,
+// not back into src.
+func TestCopyLog_NoDeadlockWithFailingDst(t *testing.T) {
+	srcR, srcW, _ := os.Pipe()
+	savedR, savedW, _ := os.Pipe()
+	defer srcR.Close()
+	defer savedR.Close()
+	done := make(chan struct{})
+	go func() {
+		copyLog(&failWriter{err: errors.New("disk full")}, srcR, reportTo(savedW))
+		close(done)
+	}()
+	wrote := make(chan struct{})
+	go func() {
+		srcW.Write(make([]byte, 256*1024))
+		srcW.Close()
+		close(wrote)
+	}()
+	for _, c := range []chan struct{}{wrote, done} {
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			t.Fatal("deadlock")
+		}
+	}
+	savedW.Close()
+	out, _ := io.ReadAll(savedR)
+	if !strings.Contains(string(out), "disk full") {
+		t.Fatalf("saved stderr got %q", out)
 	}
 }
 
