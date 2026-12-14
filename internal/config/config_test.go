@@ -442,3 +442,20 @@ func TestRemovePidFile_LeavesAnotherDaemonsFile(t *testing.T) {
 	RemovePidFile(4242) // an old daemon exiting after its successor started
 	assert.FileExists(t, PidFilePath())
 }
+
+func TestLogMaxBytes(t *testing.T) {
+	cases := map[string]int64{"": 0, "abc": 0, "-5": 0, "0": 0, "1048576": 1048576, " 100 ": 100}
+	for in, want := range cases {
+		if got := ParseLogMaxBytes(in); got != want {
+			t.Errorf("ParseLogMaxBytes(%q) = %d, want %d", in, got, want)
+		}
+	}
+	t.Setenv("CLOCHE_LOG_MAX_BYTES", "2048")
+	if LogMaxBytes() != 2048 {
+		t.Error("env not read")
+	}
+	t.Setenv("CLOCHE_LOG_MAX_BYTES", "")
+	if LogMaxBytes() != 0 {
+		t.Error("unset should disable rotation")
+	}
+}

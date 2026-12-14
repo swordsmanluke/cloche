@@ -100,10 +100,10 @@ install: build docker-build
 	if $(INIT_SCRIPT) managed; then \
 		$(INIT_SCRIPT) start || { \
 			echo "==> WARNING: starting cloched through the service manager failed, starting it directly"; \
-			nohup $(PREFIX)/bin/cloched > "$$log" 2>&1 & \
+			nohup $(PREFIX)/bin/cloched >> "$$log" 2>&1 & \
 		}; \
 	else \
-		nohup $(PREFIX)/bin/cloched > "$$log" 2>&1 & \
+		nohup $(PREFIX)/bin/cloched >> "$$log" 2>&1 & \
 	fi
 	@pid=$$($(PID_SCRIPT) started) && echo "==> cloched running (pid $$pid)" || (echo "==> ERROR: cloched failed to start, check $${CLOCHE_LOG:-$$HOME/.config/cloche/cloched.log}" && exit 1)
 	@echo "==> Done"
