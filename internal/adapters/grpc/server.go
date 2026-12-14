@@ -974,6 +974,9 @@ func (s *ClocheServer) runHostWorkflow(ctx context.Context, req *pb.RunWorkflowR
 		AttemptID:     attemptID,
 		UserInitiated: userInitiated,
 		SubRepo:       subRepoName,
+		// A run nested in another host step (propagated attempt) shares the
+		// parent's task dir and KV: its success must not clean them up.
+		KeepContext: attemptIDFromContext(ctx) != "",
 	}
 
 	// Store --prompt where the host agent steps (including those of

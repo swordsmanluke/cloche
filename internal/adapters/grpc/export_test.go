@@ -54,6 +54,14 @@ func (s *ClocheServer) AddActiveHostRun(runID string, cancelFn context.CancelFun
 	s.mu.Unlock()
 }
 
+// HasActiveHostRun reports whether a host run's goroutine is still registered.
+func (s *ClocheServer) HasActiveHostRun(runID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.hostCancels[runID]
+	return ok
+}
+
 // ResolveRunIDFromID exposes resolveRunIDFromID for testing.
 func (s *ClocheServer) ResolveRunIDFromID(ctx context.Context, id string) (string, string, error) {
 	return s.resolveRunIDFromID(ctx, id)
