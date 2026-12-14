@@ -17,6 +17,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/ports"
+	"github.com/swordsmanluke/cloche/internal/runcontext"
 )
 
 func TestGitIdentityEnv(t *testing.T) {
@@ -2933,3 +2934,31 @@ func TestRunListTasksWorkflow_FailurePersistsRun(t *testing.T) {
 }
 
 func (f *fakeStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }
+
+// A sub-workflow's agent step runs on the parent's executor and task ID, so the
+// request stored for the task reaches it even though prompt.txt holds only the
+// predecessor's output.
+func TestExecutor_AgentStep_SubWorkflowGetsStoredRequest(t *testing.T) {
+	tmpDir := t.TempDir()
+	outputDir := filepath.Join(tmpDir, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0755))
+	require.NoError(t, runcontext.WriteRequest(tmpDir, "test-task-id", "design the landing page"))
+	require.NoError(t, os.WriteFile(filepath.Join(outputDir, "wait.log"), []byte("human approved"), 0644))
+
+	mockAgent := filepath.Join(tmpDir, "mock-agent.sh")
+	require.NoError(t, os.WriteFile(mockAgent, []byte("#!/bin/sh\ncat > captured_prompt.txt\necho CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:success\n"), 0755))
+
+	executor := &Executor{ProjectDir: tmpDir, OutputDir: outputDir, HostRunID: "r", TaskID: "test-task-id"}
+	sub := &domain.Workflow{Name: "sub", Wiring: []domain.Wire{{From: "wait", Result: "success", To: "design"}}}
+	ctx := engine.WithWorkflow(context.Background(), sub)
+	step := &domain.Step{Name: "design", Type: domain.StepTypeAgent, Results: []string{"success", "fail"},
+		Config: map[string]string{"prompt": "You design.", "agent_command": mockAgent}}
+
+	res, err := executor.Execute(ctx, step)
+	require.NoError(t, err)
+	require.Equal(t, "success", res.Result)
+	got, err := os.ReadFile(filepath.Join(tmpDir, "captured_prompt.txt"))
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "design the landing page")
+	assert.Contains(t, string(got), "human approved")
+}

@@ -1382,3 +1382,42 @@ func TestPromptAdapter_RecoveryUndeclaredResultTakesFail(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "fail", sr.Result)
 }
+
+func TestComposeUserPrompt(t *testing.T) {
+	both := prompt.ComposeUserPrompt("design X", "wait output")
+	assert.Contains(t, both, "wait output")
+	assert.True(t, strings.HasPrefix(both, "design X"), "request comes first: %q", both)
+	assert.Equal(t, "design X", prompt.ComposeUserPrompt("design X", ""))
+	assert.Equal(t, "design X", prompt.ComposeUserPrompt("design X", "design X"), "same text is not repeated")
+	assert.Equal(t, "wait output", prompt.ComposeUserPrompt("", "wait output"))
+	assert.Equal(t, "", prompt.ComposeUserPrompt("", ""))
+}
+
+// The stored request survives prompt.txt being rewritten with a predecessor's
+// output (round 2 of design -> wait -> design), and reaches both the appended
+// "User Request" section and a {{ $task_description }} substitution.
+func TestAssemblePrompt_StoredRequestSurvivesPredecessorOutput(t *testing.T) {
+	dir := t.TempDir()
+	runDir := filepath.Join(dir, ".cloche", "runs", "user-1")
+	require.NoError(t, os.MkdirAll(runDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(runDir, "request.txt"), []byte("design the landing page"), 0644))
+
+	adapter := &prompt.Adapter{TaskID: "user-1"}
+	appended := &domain.Step{Name: "design", Type: domain.StepTypeAgent, Config: map[string]string{"prompt": "You design."}}
+	templated := &domain.Step{Name: "design", Type: domain.StepTypeAgent, Config: map[string]string{"prompt": "Task: {{ $task_description }}"}}
+
+	for _, prev := range []string{"", "approved by human"} {
+		if prev != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prev), 0644))
+		}
+		got, err := adapter.AssemblePrompt(context.Background(), appended, dir, "n")
+		require.NoError(t, err)
+		assert.Contains(t, got, "design the landing page")
+		if prev != "" {
+			assert.Contains(t, got, prev)
+		}
+		got, err = adapter.AssemblePrompt(context.Background(), templated, dir, "n")
+		require.NoError(t, err)
+		assert.Contains(t, got, "Task: design the landing page")
+	}
+}

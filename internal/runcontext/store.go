@@ -25,6 +25,26 @@ func PromptPath(projectDir, taskID string) string {
 	return filepath.Join(projectDir, ".cloche", "runs", taskID, "prompt.txt")
 }
 
+// RequestPath returns the path to request.txt: the user's original request
+// (cloche run --prompt) for a task. Unlike prompt.txt, which host executors
+// overwrite with the previous step's output, it is never rewritten mid-run.
+func RequestPath(projectDir, taskID string) string {
+	return filepath.Join(projectDir, ".cloche", "runs", taskID, "request.txt")
+}
+
+// WriteRequest stores the user's request for a task. An empty request writes
+// nothing.
+func WriteRequest(projectDir, taskID, request string) error {
+	if request == "" || taskID == "" {
+		return nil
+	}
+	path := RequestPath(projectDir, taskID)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(request), 0644)
+}
+
 // Cleanup removes the .cloche/runs/<taskID> directory and all its contents.
 // Deprecated: use store.DeleteContextKeys + os.RemoveAll(RunDir(...)) directly.
 func Cleanup(projectDir, taskID string) error {

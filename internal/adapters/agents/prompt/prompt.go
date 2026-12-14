@@ -16,6 +16,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/agents/spill"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/protocol"
+	"github.com/swordsmanluke/cloche/internal/runcontext"
 )
 
 // defaultAgentArgs maps known agent commands to their default arguments.
@@ -1155,16 +1156,29 @@ func readAttemptCount(workDir, taskID, stepName string) int {
 	return n
 }
 
-// readUserPrompt reads the user prompt from .cloche/runs/<task-id>/prompt.txt.
+// ComposeUserPrompt joins the user's original request with the previous
+// step's output (prompt.txt). The request comes first. When both are the same
+// text (the container path stores the request in prompt.txt too) it appears once.
+func ComposeUserPrompt(request, prevOutput string) string {
+	switch {
+	case request == "":
+		return prevOutput
+	case prevOutput == "" || prevOutput == request:
+		return request
+	}
+	return request + "\n\n" + prevOutput
+}
+
+// readUserPrompt composes the task's stored request (request.txt) with
+// prompt.txt, which holds the previous step's output.
 func readUserPrompt(workDir, taskID string) string {
 	if taskID == "" {
 		return ""
 	}
-	path := filepath.Join(workDir, ".cloche", "runs", taskID, "prompt.txt")
-	if data, err := os.ReadFile(path); err == nil {
-		return string(data)
-	}
-	return ""
+	// Either file may legitimately be absent (no --prompt, or no predecessor yet).
+	request, _ := os.ReadFile(runcontext.RequestPath(workDir, taskID))
+	prev, _ := os.ReadFile(runcontext.PromptPath(workDir, taskID))
+	return ComposeUserPrompt(string(request), string(prev))
 }
 
 func resetAttemptCount(workDir, taskID, stepName string) {
