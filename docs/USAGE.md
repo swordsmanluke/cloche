@@ -1144,6 +1144,11 @@ for _, s := range resp.Summaries {
   The daemon forces its stdout/stderr to append mode at startup, so truncating
   the log while it runs no longer leaves a hole. Set `CLOCHE_LOG_MAX_BYTES` to
   rotate by size (the old file becomes `cloched.log.1`; default: no rotation).
+  Rotation applies to the file the daemon's stdout actually points to (for example one
+  set by a systemd `StandardOutput=append:` or a shell redirect), not necessarily the
+  default path. If that path can't be determined (stdout is a pipe, or the file was
+  deleted), rotation is skipped with a warning. If writing the log fails, the daemon
+  warns once and discards further output rather than blocking.
   If a log from an older daemon contains NUL bytes, plain `grep` reports
   "binary file matches" or prints nothing: use `grep -a`.
 - Web dashboard: `http://<host>:8080` when `CLOCHE_HTTP` (or `[daemon] http` in

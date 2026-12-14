@@ -116,3 +116,26 @@ func TestRotatingWriterContinuesExistingFile(t *testing.T) {
 		t.Fatalf(".1 = %q", got)
 	}
 }
+
+func TestRotatingWriterRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "log")
+	blocker := p + ".1"
+	if err := os.MkdirAll(filepath.Join(blocker, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewRotatingWriter(p, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for _, s := range []string{"123456\n", "abcdefg\n", "tail\n"} {
+		if _, err := w.Write([]byte(s)); err != nil {
+			t.Fatalf("write %q: %v", s, err)
+		}
+	}
+	got, _ := os.ReadFile(p)
+	if string(got) != "123456\nabcdefg\ntail\n" {
+		t.Fatalf("got %q", got)
+	}
+}
