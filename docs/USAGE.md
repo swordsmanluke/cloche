@@ -869,6 +869,10 @@ posts an urgent signal: source `ci-main`, key `main-red`, with the failing tests
 commit range since the last green check. Start it once with `cloche run check-main`; it
 loops. It is not auto-dispatched by `cloche loop`, and nothing pauses on red.
 
+`check-main-suite` runs `go test ./...`, then the Chromium layout tests
+(`npm run test:e2e` in `internal/adapters/web`) when `npm` is present. The JS tests skip
+where Chromium isn't installed. The dev check runs only `npm test`.
+
 - *Timer.* Cloche has no time trigger yet (CLOCHE-A114), so the `wait` poll step compares
   the clock with a target timestamp that the `schedule` step sets after each round.
   `CLOCHE_CHECK_MAIN_INTERVAL` (seconds, default `21600`) is the period; it is approximate.

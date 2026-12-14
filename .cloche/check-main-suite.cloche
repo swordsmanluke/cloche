@@ -2,7 +2,7 @@
 // HEAD, as check-main only dispatches it from a clean checkout of main).
 workflow check-main-suite {
   step test {
-    run     = "go test ./... 2>&1"
+    run     = "go test ./... 2>&1 && if command -v npm >/dev/null 2>&1; then (cd internal/adapters/web && { [ -d node_modules/playwright ] || npm ci; } && npm run test:e2e) 2>&1; fi"
     results = [success, fail]
   }
 
