@@ -1,5 +1,312 @@
 # Cloche Detailed Changelog
 
+## v4.0.0 — 2026-12-14
+
+### Breaking
+
+- `97d7a56` The init script and `make install` log to `~/.config/cloche/cloched.log`, the CLI's default, instead of `/tmp/cloched.log`. Migration: update anything that reads the old path; reinstall older init scripts.
+- `7e5c8d5` `make install` registers `cloched` to start on boot only with `INSTALL_LAUNCHER=1`, and `NO_INIT_SCRIPT` is removed. Migration: add `INSTALL_LAUNCHER=1` to keep the service behaviour.
+- `7762673` Removes Intent Continuity: `cloche intent`, `intent-scan`, prompt requirement injection and `{{ $intent }}`. Migration: remove `{{ $intent }}` and `cloche intent` calls; `[intent]` and `intent_tracking` are ignored.
+- `9697bcc` Removes the run `branch`, `diff` and `console` APIs and `/api/activity`. Migration: stop calling them.
+- `08418e0` Removes the `tasks/stack` and task `attempts` JSON APIs. Migration: stop calling them; `GET /api/projects/{name}/tasks` and `/api/recent-runs` remain.
+- `bc25cbb` Removes unused console JSON APIs. Migration: stop calling them.
+- `8b89628` Removes the old web console and adds Tasks tab states and repository sub-tabs. Migration: use the new project, Task and Run pages.
+- `be02e0f` Removes DRAs, the Ledger, the engine's `qa` contract and judge/question shims, and the `profile`, `notes` and `dra` container keys; `container { locked = true }` replaces the DRA lock-down. Migration: see the existing v3.49.0 entry.
+- `f86cea7` Removes the old console's container, intent and ledger HTTP routes and their page code. Migration: stop calling them.
+- `7dafc6e` Restores the 3.48.0 tree in one commit: host `~/.claude` credentials are no longer copied into containers, `cloche questions` and the help channel are removed, modules declare interfaces, and monorepo components are added (see the existing v3.48.0 entry). Migration: follow the Breaking changes under v3.48.0.
+
+### Features
+
+- `25b2f39` A `workflow` step inside a container workflow can set `repos`, checkpointing and copying changes back.
+- `d57dbc2` Adds a "Show changes" toggle that marks commits on Trends charts.
+- `1419fd7` Adds Trends detail pages for engine capacity (including poll wait) and host measures.
+- `6f43699` Adds Trends detail pages for work measures, broken down by workflow and step.
+- `2ecfc34` Lays out the Trends overview as cards with daily series.
+- `53a77da` Adds a Trends graph and detail page for each measure.
+- `27fed21` Adds container cleanup settings to the System page and a sweeper for old stopped containers.
+- `d607bcc` Shows the selected workflow's graph inline on the Modules tab.
+- `9dfb844` Adds `cloche failure-summary` and includes a failed step's output in the repeat-failure signal and unclaim comment.
+- `82be5a9` Adds controls to raise or lower a project's concurrency from its page.
+- `cb2aaeb` The Status page and project Tasks tab update live.
+- `0072b36` Adds a "Logs" link to every task view.
+- `1e98f97` Adds follow-tail, live streaming and Stop to the Logs tab.
+- `4c338b8` Adds pagination and jump-to-step to the Logs tab.
+- `67383f0` Adds a Stop control to the Run page.
+- `83e1b2e` `cloche init` can have an agent build the first workflow from existing agent prompts and skills, and adds `cloche init-workflow`; `--agent-command` is renamed to `--agent`. Migration: update scripts that pass `--agent-command`.
+- `a27fefa` Adds Steps and Logs tabs to the Run page.
+- `f2781de` Adds step start indexes and live step output to the logs API.
+- `2834f85` The `saga` module accepts `docs` and `attach` in the question file.
+- `c537627` Adds the project Workflows and Modules tabs.
+- `b5f2cf7` Adds per-project pages under `/{project}`.
+- `5e7151b` Adds retained containers (with deletion) and a host panel to the System page.
+- `0dd3f0e` Adds the Trends page and the daemon's history sampling of slots and host resources.
+- `04ab90d` Adds the System page with its Projects table and loop start/stop.
+- `f425a35` Adds the steps table and step detail to the Run page.
+- `0d2bb25` Adds the Run page with its outcome banner and attempts table.
+- `bbac34e` Adds the Task page.
+- `226b8c4` Adds a "Recent" section to the Status page.
+- `e386077` Adds a "Needs attention" section to the Status page.
+- `9bfaccf` Adds the redesigned Status page with an engine strip, running table and queued rows.
+
+### Fixes
+
+- `1cf7a37` Stops a partial copy-back into the parent container before failing on a repository the parent does not hold.
+- `4da6ea2` Stops the daemon's saved stderr from leaving the shared file description non-blocking.
+- `1b98e74` The daemon's saved stderr is not inherited by child processes and does not block on write.
+- `baf09bd` A container `repos` step now fails, instead of silently dropping changes, when they are in a repository the parent does not extract.
+- `abd5bc6` Keeps already-recorded widening of a container's paths when a later repository or record read fails.
+- `717ecbf` A nested host run's success cleanup no longer deletes the parent's `request.txt`.
+- `67106b2` Reports daemon log rotation write errors without deadlocking.
+- `097ecba` Stops retrying a shutdown-cancelled task release forever and skips tasks that were re-claimed.
+- `b3e0e0b` Container `{{ $prev_output }}` uses the predecessor that actually ran.
+- `554eec3` The init install script warns about a bad `CLOCHE_LOG` and rejects values with newlines.
+- `ab4dcf9` Log rotation rotates the file the daemon's stdout actually points to.
+- `4b56bbe` A nested host run without `--prompt` no longer deletes the parent's `request.txt`.
+- `8168a04` The install's port lookup honours `daemon.listen`.
+- `1b254c5` The loop's duplicate-run check no longer fails open or rescans all run history.
+- `af52f3f` `make install` no longer kills a non-`cloched` process holding the gRPC port.
+- `052d0f0` The unselected-root edit check also catches committed edits and listing failures.
+- `5d4d091` The unselected-root edit check ignores files the daemon itself creates.
+- `63e266a` A rerun of a task without `--prompt` no longer sees the earlier prompt.
+- `71929d0` Container prompt steps now receive `{{ $prev_output }}`.
+- `d100f93` Validates `CLOCHE_LOG` when rendering the systemd unit.
+- `41f5e58` The daemon appends to its log so truncation leaves no NUL gap, and supports size rotation with `CLOCHE_LOG_MAX_BYTES`.
+- `3779852` Keeps the shutdown-cancel marker until the task release succeeds.
+- `2bae3fb` `make install` waits for an old daemon that has no pid file.
+- `4165931` The systemd unit honours `CLOCHE_LOG`, and the init script quotes the log path.
+- `c9597a4` `cloche run --prompt` now reaches host workflow steps.
+- `5bb7e8e` A host-dispatched run that edits an unselected wrapper root now fails instead of dropping the edits.
+- `156bcbc` The loop no longer starts a second attempt for a task with a running one.
+- `dcd512d` Tasks claimed by the loop are released after a graceful daemon shutdown.
+- `4a9353c` `make install` no longer aborts because dev containers hold `cloched` test processes.
+- `6701327` `cloche stop` kills the whole process group of a host script step.
+- `4d1a952` Fixes a bash syntax error in `vertical-finalize.sh`.
+- `4911766` Fixes a doubled edge inset on poll steps in the workflow graph.
+- `3cc2f0a` Restores hover and selection styling on workflow-step stacked cards.
+- `e1c5536` Fixes edges floating off poll step outlines in left-to-right graphs.
+- `2e21d96` The Trends pass-rate card no longer says "up from 0%" when there was no previous data.
+- `f1f17a3` Stops workflow-step stacked cards hiding edge arrowheads.
+- `39959cb` "Show changes" lists a multi-file commit once.
+- `b171e20` History sampling no longer records zero busy slots when reading slot counts fails.
+- `e3b929b` The Trends pass-rate detail no longer shows a point change when there was no previous data.
+- `4ea5932` Trends attempts and tokens cards show a message when no task passed.
+- `8330902` Releasing a kept container no longer overwrites the whole run record.
+- `6291b56` The sweeper replaces out-of-range stored settings with defaults.
+- `f2c9500` The sweeper measures Docker's disk and checks fullness every 15 minutes.
+- `7b6c905` Fixes sweeper handling of stale run writes, zero timestamps and bad settings.
+- `6e74f54` The Logs tab no longer drops new lines when the live stream is shorter than the API log.
+- `d9511db` Corrects the loop completion leak tests so they exercise the bug.
+- `f06605a` Adds a test for the Task page Tracker fact when a task has no tracker URL.
+- `77ec429` Fixes Logs tab de-duplication when the stream replay is tail-limited.
+- `d2a7680` Fixes Logs tab de-duplication of lines sharing the first timestamp.
+- `0900ed6` `cloche failure-summary` finds the failing step in child runs.
+- `ada0886` Stops a goroutine leak after concurrency is raised at runtime.
+- `6a2aa8e` The Logs tab's final attempt row shows the correct outcome.
+- `fcbe225` Live updates no longer re-enable in-flight action buttons or mix up duplicate rows.
+- `aa56821` The Logs tab no longer swallows new lines identical to earlier ones.
+- `6c2faf9` The Workflows tab refreshes when module files change.
+- `0c19e0a` A stale container scan can no longer overwrite the result of a rescan after deletion.
+- `7f4f152` The Logs tab step jump works while older lines are loading.
+- `e9301ea` Queued task rows link to the Task page.
+- `2a4258f` `cloche init-workflow` detects changes outside `.cloche/` when the project is a git subdirectory.
+- `0fb2252` Run containers start with Docker's init so orphaned step processes are reaped.
+- `8077039` Repeat-failure signals name the step when the run error does.
+- `d35b814` `cloche stop` no longer leaves a run marked cancelled with a live container when a write fails, and continues with other runs.
+- `ee36e78` The logs API no longer duplicates live child-run lines.
+- `a8f4d22` `cloche init` no longer overwrites an agent-built workflow that has no placeholders.
+- `1180cbe` `cloche init-workflow` no longer overwrites existing `.cloche` files and checks for changes outside `.cloche/`.
+- `e13931e` `cloche init` still fills placeholders after the agent builds the workflow.
+- `73b3235` The logs API no longer duplicates child-run lines already in the full log.
+- `feba0de` Live step output stays split by try after history is evicted.
+- `e0f0073` The Logs tab shows a divider between back-to-back retries.
+- `04fee2c` Repeat-failure signals load step data so the failed step is not "unknown".
+- `cf153ff` A malformed `#step=` link no longer shows the Logs error state.
+- `73b5bd5` A failed write while marking a run cancelled is now reported.
+- `6bd4836` Fixes the order and per-try split of live step output on the Run page.
+- `88f1baa` Fixes merging of live log lines for child runs and trimmed history.
+- `4fdc375` `saga ask` reuse takes doc and attachment contents into account.
+- `3ec86f4` Closes a symlink race when copying included files on Windows.
+- `f524e46` Unknown disk readings are left out of history and trends.
+- `a835ed4` The `saga` ask script works with a relative `SAGA_BIN`.
+- `311fa60` Fixes the error when stopping from the Task page.
+- `7f3f3c9` The Run page shows step output while an attempt is running.
+- `64913b2` Closes another include-copy symlink race on Windows and shows disk usage there as unknown.
+- `c45e390` Elapsed time in the Running table counts from the attempt start.
+- `8c39a3e` Fixes a daemon crash when one host run starts several container steps at once.
+- `7b1f8b3` Repeat-failure signals name a failing step that is not a direct child.
+- `d72136f` Fixes the non-Unix build broken by process-group kill.
+- `29a7850` Recent rows for runs without a task link to a working Run page.
+- `f451423` Scoped Recent rows for task-less runs link to the run.
+
+### UI/UX
+
+- `c94f326` Orders workflow graph edge attachment points to avoid crossings.
+- `8f240fc` Gives each workflow step type its own tint and shape.
+- `f48f9ee` Colours start and done nodes green and abort red in workflow graphs.
+- `1ca8fe5` Removes the "open in console" link from the Task page.
+- `bf6b8bb` Stops event names overlapping on the Trends pass-rate graph.
+- `b2d0f58` The Status page shows every running run on the server.
+- `01aabf0` Lays out large workflow graphs top to bottom.
+- `71190e7` Keeps run history bars on the Status page within the screen.
+- `f7bce16` Clicking a graph node keeps it and its edges highlighted.
+- `7a6894d` The Workflows tab caches its view and shows a "Building..." state.
+- `3c63958` The System page shows progress while deleting containers.
+- `06ddbc2` Status page task titles link to the Task page.
+- `533f80b` The System page loads retained containers in the background.
+- `72ce3e3` Names the attempts table column "Status" on Task and Run pages.
+- `a05bc48` Shows titles for queued tasks on the project Tasks tab.
+- `d893982` Tasks tables drop the progress bar and show total elapsed time.
+- `288c1ba` Adds project-scoped Needs attention, Running and Recent sections to the Tasks tab.
+- `002dfc5` Simplifies the project Tasks tab.
+
+### Internal
+
+- `f813e15` Merges `wrapped_cloche-8dvn` (changes listed under their own commits).
+- `49e7338` Merges `wrapped_cloche-ezc1` (changes listed under their own commits).
+- `b8d694d` Merges `wrapped_cloche-vvzu` (changes listed under their own commits).
+- `6faed54` Merges `wrapped_cloche-fmsk` (changes listed under their own commits).
+- `58e3196` Merges `wrapped_cloche-3ozd` (changes listed under their own commits).
+- `a1ef677` Merges `wrapped_cloche-mr9l` (changes listed under their own commits).
+- `5ea7481` Test waits for an overdue poll before cleaning up its temp directory.
+- `0ffc624` Merges `wrapped_cloche-weud` (changes listed under their own commits).
+- `1c37a3f` Merges `wrapped_cloche-ifyn` (changes listed under their own commits).
+- `d4f43e6` Merges `wrapped_cloche-p5k8` (changes listed under their own commits).
+- `ebc2b36` Adds a test that unselected-root edits are recorded as refused.
+- `1510364` Merges `wrapped_cloche-0hi` (changes listed under their own commits).
+- `c657adf` Merges `wrapped_cloche-3gu6` (changes listed under their own commits).
+- `e235056` Merges `wrapped_cloche-z74v` (changes listed under their own commits).
+- `8f7db7f` Merges `wrapped_cloche-jqro` (changes listed under their own commits).
+- `f6213f3` Merges `wrapped_cloche-4k72` (changes listed under their own commits).
+- `920bd66` The repository's own main check fails if all browser tests are skipped.
+- `594b38a` Merges `wrapped_cloche-2swl` (changes listed under their own commits).
+- `d9c3408` Merges `wrapped_cloche-7q39` (changes listed under their own commits).
+- `2811e92` Merges `wrapped_cloche-kmvo` (changes listed under their own commits).
+- `30c5937` Merges `wrapped_cloche-3gf5` (changes listed under their own commits).
+- `e603596` Merges `wrapped_cloche-61yh` (changes listed under their own commits).
+- `ac788b0` Merges `wrapped_cloche-ob5y` (changes listed under their own commits).
+- `46a4b5b` Merges `wrapped_cloche-ueur` (changes listed under their own commits).
+- `7dfd14f` Merges `wrapped_cloche-65z` (changes listed under their own commits).
+- `0aa3004` Merges `wrapped_cloche-1ls8` (changes listed under their own commits).
+- `0c0cd46` Merges `wrapped_cloche-bpj` (changes listed under their own commits).
+- `7b72ee3` Merges `wrapped_cloche-mi5s` (changes listed under their own commits).
+- `5fe6e60` Merges `wrapped_cloche-tve7` (changes listed under their own commits).
+- `091f651` Merges `wrapped_cloche-s25g` (changes listed under their own commits).
+- `adfd599` Merges `wrapped_cloche-2g1` (changes listed under their own commits).
+- `20f68b7` Merges `wrapped_cloche-9kxa` (changes listed under their own commits).
+- `4b58150` The repository's own main check runs the browser layout tests.
+- `8e13e79` Merges `wrapped_cloche-bhd` (changes listed under their own commits).
+- `00545cb` Merges `wrapped_cloche-cv1` (changes listed under their own commits).
+- `8d90321` Merges `wrapped_cloche-yk3` (changes listed under their own commits).
+- `90d9af4` Test sandbox gets the pid script and a live daemon pid.
+- `f790fb9` Merges `wrapped_cloche-8207` (changes listed under their own commits).
+- `807c3ee` Merges `wrapped_cloche-3wo` (changes listed under their own commits).
+- `0f819a7` Documents where to find run and daemon logs.
+- `88dea77` Merges `wrapped_cloche-outv` (changes listed under their own commits).
+- `94ae5cf` Merges `wrapped_cloche-0rhg` (changes listed under their own commits).
+- `efd1ade` Merges `wrapped_cloche-50jn` (changes listed under their own commits).
+- `7f4dd20` Merges `wrapped_cloche-p4q0` (changes listed under their own commits).
+- `f22a7f6` Merges `wrapped_cloche-gnvc` (changes listed under their own commits).
+- `3184dc2` Merges `wrapped_cloche-7sxd` (changes listed under their own commits).
+- `a9654a6` Merges `wrapped_cloche-xve0` (changes listed under their own commits).
+- `f047f1d` Merges `wrapped_cloche-k98u` (changes listed under their own commits).
+- `13bb78f` Merges `wrapped_cloche-hvre` (changes listed under their own commits).
+- `0fa0ced` Merges `wrapped_cloche-8zlr` (changes listed under their own commits).
+- `60e8f23` Merges `wrapped_cloche-puee` (changes listed under their own commits).
+- `baadf60` Merges `wrapped_cloche-jlmn` (changes listed under their own commits).
+- `136d415` Merges `wrapped_cloche-36kp` (changes listed under their own commits).
+- `6b482a3` Merges `wrapped_cloche-0plj` (changes listed under their own commits).
+- `076f10d` Merges `wrapped_cloche-5gkl` (changes listed under their own commits).
+- `61fe25c` Merges `wrapped_cloche-k69i` (changes listed under their own commits).
+- `4a92d84` Merges `wrapped_cloche-id8k` (changes listed under their own commits).
+- `b5d199c` Merges `wrapped_cloche-pq8w` (changes listed under their own commits).
+- `081546c` Removes layout tests for deleted Trends sections.
+- `1b079ae` Removes duplicate feature scenarios and unused step code.
+- `0c83531` Removes tests of the deleted Trends overview sections.
+- `fd3b1d5` Merges `wrapped_cloche-z46d` (changes listed under their own commits).
+- `dd14850` Runs gofmt.
+- `1da8f41` Merges `suite-md-04` (changes listed under their own commits).
+- `39269e0` `npm test` scripts list every test file.
+- `71025c6` Merges `suite-md-05` (changes listed under their own commits).
+- `34f26dd` Merges `suite-md-09` (changes listed under their own commits).
+- `eab2746` Merges `suite-md-08` (changes listed under their own commits).
+- `c28304a` Merges `suite-md-07` (changes listed under their own commits).
+- `0c62cbd` Merges `suite-md-06` (changes listed under their own commits).
+- `a24d122` Merges `suite-md-03` (changes listed under their own commits).
+- `a274a77` Merges `suite-md-00` (changes listed under their own commits).
+- `e8a2875` Merges `suite-md-02` (changes listed under their own commits).
+- `f218863` Merges `suite-md-01` (changes listed under their own commits).
+- `bf2ec99` Moves extraction, KV image, land, loop, poll and monorepo scenarios to unit and integration tests.
+- `5609f73` Moves stop, base-branch and step-image scenarios to unit and integration tests.
+- `dbc3a55` Moves web dashboard and logs scenarios to unit and integration tests.
+- `8367701` Moves install, init, sweeper, failure-summary and lock-down scenarios to unit and integration tests.
+- `8084ea4` Moves another batch of feature scenarios to unit and integration tests.
+- `26c6e2d` Moves web and loop scenarios to unit and integration tests.
+- `f8e635c` Moves web dashboard scenarios to unit and integration tests.
+- `9586dbd` Moves merge and module scenarios to unit and integration tests.
+- `aa7f934` Moves run page and status scenarios to unit and integration tests.
+- `6cb7ebb` Moves module reference and saga ask scenarios to unit and integration tests.
+- `b6d3230` Removes unused feature step definitions.
+- `58c480a` Deletes duplicate and text-check feature scenarios.
+- `3ac4582` Investigates whether task ids could use the repository name.
+- `9ccf648` Gives the repository's vertical self-review agent a context file with repo path, base branch and diff stat. (uncertain — please review)
+- `bf77aa0` Renames a feature test step that collided with other steps.
+- `5067496` Deletes a redundant feature test.
+- `470c230` Investigates a task repeatedly failing at step "unknown".
+- `5ef768a` Deletes a meta-test feature and its steps.
+- `ff0cd6f` Removes shared step wording between features.
+- `31917b4` Fixes a test that failed just after UTC midnight.
+- `2db35b5` Investigates a task repeatedly failing at step "unknown".
+- `4706952` Removes a meta-test and moves cancel test steps.
+- `461bfce` Removes a repository-structure test.
+- `e69899a` Drops nested `go test` and vacuous scenarios.
+- `466ad9b` Removes brittle meta-tests.
+- `42aa86f` Investigates a failing dev step.
+- `d37e529` Investigates a task repeatedly failing at step "unknown".
+- `41b3cc0` Removes a test wrapper that shelled out to `go test`.
+- `20604dd` Fixes a test that depended on a missing git ref.
+- `e7d6727` Layout test asserts Recent rows stay within a 375px viewport; includes a style fix.
+- `623f92b` Deflakes a cancel test.
+- `f01db0d` Documents unused JSON APIs as deprecation candidates.
+- `d80894c` Adds design mockups and notes for a Logs-tab Run page.
+- `aa8df79` Makes the feature tests vet on Windows.
+- `c5555bb` Restores unit tests for remaining web helpers.
+- `61a0f3c` Loosens the 44px layout check to ignore selector wrapping.
+- `a0773d4` Deletes the repository's intent data and the intent A/B experiment.
+- `7104c2e` `CLOCHE_FEATURES` runs only the named feature files.
+- `459f313` Makes the feature package vet for Windows.
+- `4dcfb17` Removes unsupported advice from the Claude setup guide.
+- `75a552a` Fixes a layout test selector.
+- `0b71b39` Documents that `claude.env` is baked by the Dockerfile and how to create it.
+- `8107f1b` Decides the scope for removing unused log APIs.
+- `3c5f77f` Makes the Tasks layout test use real templates.
+- `7af18b6` Adds a cancel test to the generic adapter.
+- `8bbed01` Fixes a fragile DRA intent feature step.
+- `cd63036` Investigates a task repeatedly failing at step "unknown".
+- `6980c7d` Removes dead console CSS.
+- `3350d59` Investigates a task repeatedly failing at step "unknown".
+- `6ff1813` Adds a Playwright layout test for the Tasks tab.
+- `97e6eb8` Makes a comparison test independent of git history.
+- `8a27388` Retires stale DRA intent requirements.
+- `82b1fc7` Removes the `dras` intent domain.
+- `eedcfb3` Rewords intent requirements to drop DRA references.
+- `b98c174` Retires DRA-era intent requirements.
+- `24d97c0` Adds the v3.49.0 changelog entry.
+- `9ec56c5` Retires a duplicate intent requirement.
+- `2ad7d37` Renames a clashing test type.
+- `71c9bde` Retires intent requirements about removed DRAs.
+- `69bb459` Shortens waits in the feature suite.
+- `8fe6048` Corrects docs that said `network_allow` is never enforced.
+- `bd13317` Retires DRA intent requirements.
+- `ee0405d` Audits intent requirements for DRA references.
+- `2c892a2` Checks intent requirements that mention the removed DRA image.
+- `11ef5a6` Updates a DRA image task note.
+- `9d08294` Feature tests stop expecting the host `~/.claude` copy.
+- `36ea486` Corrects the v3.48.0 changelog.
+- `199e1fe` Merges the web UI redesign branch (changes listed under their own commits).
+- `154480a` Adds the v3.48.0 changelog.
+- `01e25d7` Merges main (3.48.0) into the web redesign branch.
+- `9b35968` Rebuilds the web redesign design spec.
+
 ## v3.48.0 — 2026-12-11
 
 ### Breaking

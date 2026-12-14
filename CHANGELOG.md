@@ -1,5 +1,48 @@
 # Cloche Changelog
 
+## v4.0.0 — 2026-12-14
+
+### Breaking changes
+
+- Containers and interactive consoles no longer receive anything from the host's `~/.claude`, neither session credentials nor `settings.json` keys. Claude Code now uses a `CLAUDE_CODE_OAUTH_TOKEN` baked into the project image, or `ANTHROPIC_API_KEY` from the daemon's environment. Migration: run `claude setup-token`, save the token in `.cloche/credentials/claude.env` (mode 600, gitignored), add the [Dockerfile steps](docs/agent-setup-claude.md) and rebuild the image.
+- Questions are now asked from workflow steps: `cloche questions`, the built-in `judge` workflow, `[questions] judge`, and the help channel (`clo ask`, `cloche threads`, `ask_user`, `[help]`) are removed, and runs parked on a help thread are failed when the new daemon starts. Migration: use `workflow_name = "ask"` or `"ask-async"` steps, replace `--no-judge` with `env.SAGA_JUDGE = "off"`, and remove `cloche questions` calls from prompts and scripts.
+- Modules now declare their own interfaces and the engine has no built-in `qa` contract. `bind qa` and `bind tasks` require `interface` in the module's `module.toml`, `cloche validate` rejects more name collisions and unresolved calls, and `workflow_name = "a:b"` is a parse error. Migration: update vendored `saga`, `beads-tasks` and `github-tasks` modules, add `interface` to custom modules (see the [migration table](docs/modules.md#migrating-from-cloche-questions)), write `module::workflow`, and run `cloche validate`.
+- Domain Responsible Agents are removed, including `cloche dra`, its API routes, the `cloche-dra` image and the signal `domain` field. The `profile`, `notes` and `dra` keys of `container { }` are now rejected by `cloche validate`. Migration: delete `.cloche/dras/` and those keys, move scheduled DRA work into ordinary workflows, and use `container { locked = true, network_allow = [...] }` to restrict a container.
+- Intent Continuity (standing project requirements) is removed: `cloche intent`, the `intent-scan` built-in workflow, requirement injection into prompts, and the dashboard's Requirements view. A leftover `[intent]` table or `intent_tracking` key is ignored, but a prompt that still uses `{{ $intent }}` now fails with an undefined-variable error. Migration: remove `{{ $intent }}` from prompts and `cloche intent` calls from scripts, and delete `.cloche/intent/`.
+- The dashboard has been rebuilt and the single-page console, the Ledger view and the APIs that only served them are gone, including `/api/activity`, the ledger, intent, usage, containers, task-stack and task-attempts routes, loop status, occupancy and stop routes, and run branch, diff and console routes. Old page URLs redirect for one release, and a project directory named `trends`, `system` or `_system` gets a new URL slug. Migration: stop calling the removed routes; use the dashboard pages, `cloche status` and `cloche logs`.
+- `make install` no longer registers `cloched` to start on boot or asks for `sudo`, and `NO_INIT_SCRIPT` is gone. Daemons started by `make install` or a new service unit now log to `~/.config/cloche/cloched.log` instead of `/tmp/cloched.log`. Migration: run `make install INSTALL_LAUNCHER=1` to install or restart through the service, and remove and reinstall an older init script to move its log.
+- `cloche init --agent-command` is renamed to `--agent`, and the old flag is rejected. Migration: update scripts that pass `--agent-command`.
+- Runs that select only part of a repository are now seeded with a sparse checkout that includes every tracked file in the repository root, and `git ls-files` lists the names of hidden paths. `depends_on` repositories start from the run's base branch, and logs of called workflows moved under `.cloche/logs/<task>/<attempt>/<calling-step>/`. Migration: move sensitive files out of the repository root, use git 2.27 or newer in images, create the base branch in dependencies, and update log-reading scripts.
+
+### Features
+
+- Monitoring runs took one dense console screen. The dashboard now has Status, Trends and System pages, per-project Tasks, Workflows and Modules tabs, and Task and Run pages with per-step output, a live Logs tab and Stop buttons; concurrency can be raised or lowered from a project page. ([design](docs/design/web-redesign.md))
+- It was hard to see whether work or the host was getting slower or running out of room. `/trends` graphs pass rate, duration, attempts, tokens, engine capacity, disk, CPU, memory and load, with detail pages per measure and an optional commit overlay; alert thresholds are set under `[daemon]` in the global config. ([dashboard guide](docs/web-dashboard.md#trends-overview))
+- Old stopped containers accumulated until removed by hand. The System page now lists and deletes retained containers, and a sweeper removes old failed containers daily, checking more often when the disk is nearly full. ([dashboard guide](docs/web-dashboard.md#container-cleanup))
+- A new project's scaffold ignored the prompts and skills it already had. `cloche init --new` can have an agent build the first workflow from them, and `cloche init-workflow` does the same for an already initialised project. ([usage](docs/USAGE.md#cloche-init-workflow))
+- A failed task gave little to go on. `cloche failure-summary <task-id>` prints the failing step and the end of its output, and the repeat-failure attention item now carries the same evidence.
+- Calling a module's workflow required a bind. A step can now call `workflow_name = "module::workflow"` directly, and `module <name> { env.X = "..." }` blocks load a module and set its environment. ([design](docs/plans/2026-12-06-module-workflows-design.md))
+- Asking a question needed a CLI call and a separate poll step. `ask` steps post questions through the bound `qa` module and wait, including from container workflows, and the `saga` module accepts documents and attachments in the question file. ([design](docs/plans/2026-12-06-module-workflows-design.md))
+- Tasks in a monorepo had to copy the whole repository, and a check could need more of it than the task selected. `[[components]]` name path subsets for a task or `cloche run --repos`, and a `workflow_name` step in a host or container workflow can set its own `repos`. ([design](docs/plans/2026-11-30-monorepo-subset-design.md))
+- A container workflow started with `cloche run` could not call host workflows. The daemon now runs it step by step so that it can, and a failed run keeps its container.
+- A long-running daemon's log could grow without limit. Set `CLOCHE_LOG_MAX_BYTES` to rotate it by size. ([usage](docs/USAGE.md#where-to-find-logs))
+
+### Notable fixes
+
+- The task loop could start a second attempt for a task that already had a running one. Tasks with an active run are now skipped.
+- `cloche stop` could leave a host script's child processes running, and could report a run cancelled while its container was still live. Stopping now kills the script's process group (not on Windows) and fails with an error if the cancellation cannot be recorded.
+- Shutting down the daemon could leave the loop's tasks claimed in the tracker. They are now released at the next start.
+- `cloche run --prompt` was ignored by host workflows, so their agent steps never saw the request. Host steps, sub-workflows and later loop rounds now receive it, and a rerun without `--prompt` no longer picks up the old text.
+- `{{ $prev_output }}` was empty in container prompt steps, or could come from a step that had not run. It now holds the preceding step's output, up to the last 64 KiB.
+- The daemon could crash when one host run started several container steps at once. Parallel calls of the same container workflow now each get their own container and branch.
+- Processes orphaned inside run containers piled up as zombies. Containers now start with Docker's init process.
+- `make install` could abort because of `cloched` test processes in dev containers, or kill an unrelated program holding the daemon's port. It now signals only the daemon's own process.
+- Truncating the daemon log while `cloched` ran left a NUL-filled gap that broke `grep`. The daemon now appends to its log.
+- Edits a run made in an unselected wrapper repository were silently dropped. The step now fails and names the changed paths.
+- Successful `list-tasks` polls grew the daemon database. They are no longer recorded, and on first start past successful `list-tasks` runs and all `list-tasks` activity entries are **permanently deleted** and the database is vacuumed.
+- With `git_history = "full"`, contents of paths hidden from a run could reach the container through older commits. History is now filtered like the initial seed.
+- Calling a workflow could hit a single step's default timeout, and `cloche resume` could not restart cleanly after a failure inside a called workflow. Timeouts now sum the called steps, and resume restarts at the calling step with its outputs and logs.
+
 ## v3.49.0 — 2026-12-12
 
 ### Breaking changes
