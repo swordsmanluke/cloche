@@ -51,7 +51,8 @@ The output names the mechanism it chose. The service runs `cloched` as the
 user who ran `make install INSTALL_LAUNCHER=1` (not root), with that user's `HOME` and `PATH`
 (`$PREFIX/bin` is added to the front if missing). The systemd unit sets
 `User=`/`Group=` and `Restart=on-failure` and is wanted by
-`multi-user.target`; check it with `systemctl status cloched`.
+`multi-user.target`; check it with `systemctl status cloched`. Its logs are in `journalctl -u cloched`; see
+[Where to find logs](USAGE.md#where-to-find-logs).
 
 When the script runs under `sudo` (e.g. `sudo bash scripts/install-init-script.sh`),
 `PREFIX` defaults to the invoking user's `~/.local`, not `/root/.local`, so the

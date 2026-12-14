@@ -125,6 +125,8 @@ cloche status <run-id>
 cloche logs <run-id> -f
 ```
 
+See [Where to find logs](docs/USAGE.md#where-to-find-logs) for log files and daemon logs.
+
 ### Let your LLM do the setup
 
 Your LLM client of choice (Claude Code, Cursor, etc.) can likely handle the
