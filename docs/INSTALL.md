@@ -283,7 +283,7 @@ unrelated process is ignored and that process is never signalled. If there is
 no usable pid file (for example the first upgrade from a daemon that never wrote
 one, or a different `HOME` under `sudo`), the install waits on the pid listening
 on the daemon's gRPC port (`CLOCHE_GRPC_PORT`, else the port of `CLOCHE_ADDR`,
-else 50051). If that pid cannot be found either, it prints a warning and waits
+else `daemon.listen` in `~/.config/cloche/config`, else 50051). If that pid cannot be found either, it prints a warning and waits
 up to `CLOCHE_PORT_TIMEOUT` seconds (30) for the port to be free, aborting if it
 is not.
 
