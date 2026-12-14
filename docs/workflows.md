@@ -36,8 +36,10 @@ interface, the loop reports the error and does not run `main`.
 Additionally, a **`release-task`** host workflow may be defined. This is not part of the
 automatic orchestration loop — it is invoked on demand (e.g. from the web dashboard) to
 release a stale claimed task back to `open` status. The daemon also runs it at startup
-for each task whose loop run the restart left orphaned. Receives `CLOCHE_TASK_ID` for
-the task to release.
+for each task whose loop run the restart left orphaned, except a task another active
+run has since re-claimed. A shutdown-cancelled run is given up on (no release, a logged
+warning) once it is more than 7 days old, so a release that can never succeed is not
+retried at every startup. Receives `CLOCHE_TASK_ID` for the task to release.
 
 Similarly, a **`close-task`** (or **`cancel-task`**) host workflow may be defined for
 the dashboard's "Close in tracker" needs-you action, marking a task done/cancelled from
