@@ -111,6 +111,12 @@ service_path() {
 	esac
 }
 
+# The daemon log; must match config.DefaultLogPath() (~/.config/cloche/cloched.log).
+default_log_path() {
+	# $1 = home
+	echo "$1/.config/cloche/cloched.log"
+}
+
 render_systemd_unit() {
 	# $1 = user, $2 = home, $3 = path, $4 = group (may be empty)
 	local group_line=""
@@ -130,6 +136,8 @@ Environment="PATH=$3"
 EnvironmentFile=-$2/.config/cloche/env
 WorkingDirectory=$2
 ExecStart=$CLOCHED_BIN
+StandardOutput=append:$(default_log_path "$2")
+StandardError=append:$(default_log_path "$2")
 Restart=on-failure
 
 [Install]
@@ -155,7 +163,7 @@ RUN_AS="$1"
 RUN_HOME="$2"
 RUN_PATH="$3"
 DAEMON="$CLOCHED_BIN"
-LOG=/tmp/cloched.log
+LOG="\${CLOCHE_LOG:-$(default_log_path "$2")}"
 
 is_running() {
   pgrep -x -u "\$RUN_AS" cloched >/dev/null 2>&1
@@ -169,9 +177,9 @@ do_start() {
   if command -v start-stop-daemon >/dev/null 2>&1; then
     start-stop-daemon --start --background --chuid "\$RUN_AS" --name cloched --chdir "\$RUN_HOME" \\
       --startas /usr/bin/env -- HOME="\$RUN_HOME" PATH="\$RUN_PATH" \\
-      sh -c 'exec "\$0" >> "\$1" 2>&1' "\$DAEMON" "\$LOG"
+      sh -c 'mkdir -p "\$(dirname "\$1")"; exec "\$0" >> "\$1" 2>&1' "\$DAEMON" "\$LOG"
   else
-    su -s /bin/sh "\$RUN_AS" -c "cd \\"\$RUN_HOME\\" && HOME=\\"\$RUN_HOME\\" PATH=\\"\$RUN_PATH\\" nohup \\"\$DAEMON\\" >> \$LOG 2>&1 &"
+    su -s /bin/sh "\$RUN_AS" -c "mkdir -p \\"\\\$(dirname \\"\$LOG\\")\\" && cd \\"\$RUN_HOME\\" && HOME=\\"\$RUN_HOME\\" PATH=\\"\$RUN_PATH\\" nohup \\"\$DAEMON\\" >> \$LOG 2>&1 &"
   fi
 }
 
@@ -344,6 +352,10 @@ main() {
 	else
 		content="$(render_initd_script "$user" "$home" "$spath")"
 	fi
+
+	# systemd's StandardOutput=append: fails the unit start if the directory is
+	# missing, so create it now (as the installing user, not via sudo).
+	mkdir -p "$(dirname "$(default_log_path "$home")")" 2>/dev/null || true
 
 	say "Registering cloched to start on boot as $user: $path"
 	if ! write_unit "$mechanism" "$path" "$content"; then

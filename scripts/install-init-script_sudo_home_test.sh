@@ -85,6 +85,8 @@ grep -qx "ExecStart=$home/.local/bin/cloched" <<<"$unit" ||
 grep -q '^Environment="PATH='"$home"'/.local/bin' <<<"$unit" ||
 	fail "sudo: PATH should start with $home/.local/bin, got: $(grep PATH= <<<"$unit")"
 grep -q '/root' <<<"$unit" && fail "sudo: unit mentions /root: $(grep /root <<<"$unit")"
+grep -qx "StandardOutput=append:$home/.config/cloche/cloched.log" <<<"$unit" ||
+	fail "sudo: want StandardOutput under $home/.config/cloche, got: $(grep StandardOutput <<<"$unit")"
 
 # --- direct (no sudo), no PREFIX ---
 d="$tmp/direct"; sandbox "$d" direct

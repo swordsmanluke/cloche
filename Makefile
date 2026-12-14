@@ -83,15 +83,17 @@ install: build docker-build
 	@# Restart daemon: through the service manager when a unit is installed
 	@# and INSTALL_LAUNCHER=1 is set, otherwise (or if that fails) directly with nohup.
 	@echo "==> Starting cloched..."
-	@if $(INIT_SCRIPT) managed; then \
+	@log="$${CLOCHE_LOG:-$$HOME/.config/cloche/cloched.log}"; \
+	mkdir -p "$$(dirname "$$log")"; \
+	if $(INIT_SCRIPT) managed; then \
 		$(INIT_SCRIPT) start || { \
 			echo "==> WARNING: starting cloched through the service manager failed, starting it directly"; \
-			nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 & \
+			nohup $(PREFIX)/bin/cloched > "$$log" 2>&1 & \
 		}; \
 	else \
-		nohup $(PREFIX)/bin/cloched > /tmp/cloched.log 2>&1 & \
+		nohup $(PREFIX)/bin/cloched > "$$log" 2>&1 & \
 	fi
-	@pid=$$($(PID_SCRIPT) started) && echo "==> cloched running (pid $$pid)" || (echo "==> ERROR: cloched failed to start, check /tmp/cloched.log" && exit 1)
+	@pid=$$($(PID_SCRIPT) started) && echo "==> cloched running (pid $$pid)" || (echo "==> ERROR: cloched failed to start, check $${CLOCHE_LOG:-$$HOME/.config/cloche/cloched.log}" && exit 1)
 	@echo "==> Done"
 
 clean:

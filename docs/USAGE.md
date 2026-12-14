@@ -1134,7 +1134,7 @@ for _, s := range resp.Summaries {
 - `cloched` (daemon): `~/.config/cloche/cloched.log` (override with `CLOCHE_LOG`).
   Written when the daemon is launched by `cloche shutdown --restart`. Under systemd the
   unit is `cloched.service`, so use `journalctl -u cloched` as well. A daemon started
-  by `make install INSTALL_LAUNCHER=1` without `sudo` logs to `/tmp/cloched.log`.
+  by `make install` writes to the same file.
 - Web dashboard: `http://<host>:8080` when `CLOCHE_HTTP` (or `[daemon] http` in
   `~/.config/cloche/config`) is set; see [web-dashboard.md](web-dashboard.md).
 - Other state under `~/.config/cloche/`: `cloche.db` (run store), `config`,
