@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/swordsmanluke/cloche/internal/adapters/agents/prompt"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
@@ -1746,7 +1747,9 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 			onPolling = func() { pause(); skipDone() }
 		}
 	}
-	result, err := session.ExecuteStep(ctx, &sent, d.resumeMode && !switched, onPolling)
+	prevName, prevType := wf.PrevStepFor(step)
+	prev := docker.PrevStep{Name: prevName, Kind: prompt.PrevKindOf(prevType)}
+	result, err := session.ExecuteStep(ctx, &sent, prev, d.resumeMode && !switched, onPolling)
 	if err != nil {
 		return result, err
 	}

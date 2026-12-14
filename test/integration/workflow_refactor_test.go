@@ -871,7 +871,7 @@ func TestWorkflowRefactor_AgentDisconnect(t *testing.T) {
 	}
 	ch := make(chan stepOutcome, 1)
 	go func() {
-		result, err := sess.ExecuteStep(ctx, step, false, nil)
+		result, err := sess.ExecuteStep(ctx, step, docker.PrevStep{}, false, nil)
 		ch <- stepOutcome{result, err}
 	}()
 

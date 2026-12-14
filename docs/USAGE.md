@@ -315,7 +315,7 @@ Prompt files support `{{ }}` directives that are evaluated before the agent is i
 
 | Form | Meaning |
 |------|---------|
-| `{{ $name }}` | Variable lookup: built-in (`$task_id`, `$run_id`, `$step_name`, `$workdir`, `$prev_output`, `$task_description`, `$result_nonce`, `$repos`, `$subset_paths`), then KV store |
+| `{{ $name }}` | Variable lookup: built-in (`$task_id`, `$run_id`, `$step_name`, `$workdir`, `$prev_output` (preceding step's output, last 64 KiB; host and container), `$task_description`, `$result_nonce`, `$repos`, `$subset_paths`), then KV store |
 | `{{! cmd }}` | Run `cmd` via `sh -c`; substitute stdout (30 s timeout) |
 | `{{@ path }}` | Read file at `path`; substitute its contents verbatim |
 | `$$` | Literal `$` inside `{{! ... }}` only |

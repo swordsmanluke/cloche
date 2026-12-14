@@ -18,7 +18,7 @@ func TestCondensePrevOutput_StreamJSONKeepsOnlyFinalResult(t *testing.T) {
 		``,
 	}, "\n")
 
-	assert.Equal(t, "Wrote 4 candidates to candidates.json", CondensePrevOutput([]byte(log)))
+	assert.Equal(t, "Wrote 4 candidates to candidates.json", CondensePrevOutput([]byte(log), PrevKindAgent, 1<<20))
 }
 
 func TestCondensePrevOutput_NoResultEventFallsBackToText(t *testing.T) {
@@ -28,14 +28,42 @@ func TestCondensePrevOutput_NoResultEventFallsBackToText(t *testing.T) {
 		`{"type":"text","part":{"text":"done"}}`,
 	}, "\n")
 
-	assert.Equal(t, "all done", CondensePrevOutput([]byte(log)))
+	assert.Equal(t, "all done", CondensePrevOutput([]byte(log), PrevKindAgent, 1<<20))
 }
 
 func TestCondensePrevOutput_PlainLogPassesThrough(t *testing.T) {
 	log := "created 1, superseded 0, merged 0, dropped 0\n"
-	assert.Equal(t, log, CondensePrevOutput([]byte(log)))
+	assert.Equal(t, log, CondensePrevOutput([]byte(log), PrevKindScript, 1<<20))
 
 	// JSON that isn't a stream event (no "type") is still plain output.
 	jsonLog := `{"actions":[]}` + "\n"
-	assert.Equal(t, jsonLog, CondensePrevOutput([]byte(jsonLog)))
+	assert.Equal(t, jsonLog, CondensePrevOutput([]byte(jsonLog), PrevKindAgent, 1<<20))
+}
+
+func TestCondensePrevOutput_ScriptLogWithTypeLinesIsNotReduced(t *testing.T) {
+	log := "start\n" + `{"type":"x","result":"y"}` + "\nend\n"
+	assert.Equal(t, log, CondensePrevOutput([]byte(log), PrevKindScript, 1<<20))
+	// Unknown kind is treated as a script: no guessing.
+	assert.Equal(t, log, CondensePrevOutput([]byte(log), PrevKindUnknown, 1<<20))
+	// Same log read as an agent transcript is reduced.
+	tr := `{"type":"assistant","message":{}}` + "\n" + `{"type":"result","subtype":"success","result":"y"}` + "\n"
+	assert.Equal(t, "y", CondensePrevOutput([]byte(tr), PrevKindAgent, 1<<20))
+}
+
+func TestCondensePrevOutput_CapKeepsTail(t *testing.T) {
+	big := strings.Repeat("line of output\n", 90000) + "FAILURE: the end\n" // ~1.3 MB
+	got := CondensePrevOutput([]byte(big), PrevKindScript, 1000)
+	assert.LessOrEqual(t, len(got), 1000)
+	assert.True(t, strings.HasSuffix(got, "FAILURE: the end\n"))
+	assert.Contains(t, got[:200], "truncated")
+
+	small := "short\n"
+	assert.Equal(t, small, CondensePrevOutput([]byte(small), PrevKindScript, 1000))
+}
+
+func TestParsePrevKind(t *testing.T) {
+	assert.Equal(t, PrevKindAgent, ParsePrevKind("agent"))
+	assert.Equal(t, PrevKindScript, ParsePrevKind("script"))
+	assert.Equal(t, PrevKindUnknown, ParsePrevKind(""))
+	assert.Equal(t, PrevKindUnknown, ParsePrevKind("poll"))
 }

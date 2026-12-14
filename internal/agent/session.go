@@ -305,6 +305,11 @@ func (s *Session) executeStep(
 		promptAdapter.ExplicitArgs = strings.Fields(agentArgs)
 	}
 
+	// {{ $prev_output }}: the log of the predecessor the daemon named.
+	promptAdapter.PrevOutput = loadPrevOutput(
+		filepath.Join(s.cfg.WorkDir, ".cloche", "output"),
+		cmd.PrevStepName, prompt.ParsePrevKind(cmd.PrevStepKind), prompt.MaxPrevOutputBytes)
+
 	// Handle conversation resume flag.
 	if cmd.Resume {
 		promptAdapter.ResumeConversation = true
@@ -407,6 +412,21 @@ func (s *Session) executeStep(
 			},
 		},
 	})
+}
+
+// loadPrevOutput returns the text of the named predecessor's log in outputDir,
+// condensed and capped for a prompt (see prompt.CondensePrevOutput). It is
+// empty when there is no predecessor, the log is missing, or name is not a
+// plain step name (it must not reach outside outputDir).
+func loadPrevOutput(outputDir, name string, kind prompt.PrevKind, maxBytes int) string {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(outputDir, name+".log"))
+	if err != nil {
+		return ""
+	}
+	return prompt.CondensePrevOutput(data, kind, maxBytes)
 }
 
 // sessionLogStepOutput reads the per-step log file and writes only new bytes
