@@ -1228,8 +1228,32 @@ func (s *ClocheServer) ensureTaskAndAttempt(ctx context.Context, issueID, title,
 		}
 		log.Printf("server: failed to save attempt %s for task %s: %v", attemptID, taskID, err)
 	}
+	if issueID != "" {
+		s.supersedeBudgetParkedRuns(ctx, taskID, attemptID)
+	}
 
 	return attemptID, nil
+}
+
+// supersedeBudgetParkedRuns ends the budget-parked runs of taskID that belong
+// to an attempt other than newAttemptID, the way resumeRun ends the run it
+// resumes: a later attempt of the task replaces them, so they no longer count
+// as resumable. Runs parked for any other reason are left alone.
+func (s *ClocheServer) supersedeBudgetParkedRuns(ctx context.Context, taskID, newAttemptID string) {
+	runs, err := s.store.ListRunsFiltered(ctx, domain.RunListFilter{State: domain.RunStateParked, TaskID: taskID})
+	if err != nil {
+		log.Printf("server: listing parked runs of task %s: %v", taskID, err)
+		return
+	}
+	for _, r := range runs {
+		if !isBudgetParked(r) || r.AttemptID == newAttemptID {
+			continue
+		}
+		r.Complete(domain.RunStateCancelled)
+		if err := s.store.UpdateRun(ctx, r); err != nil {
+			log.Printf("server: superseding budget-parked run %s: %v", r.ID, err)
+		}
+	}
 }
 
 // completeAttemptRecord marks an attempt as finished with the result derived
