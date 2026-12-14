@@ -2400,7 +2400,9 @@ What happens to an edit in that trimmed root depends on how the container run st
   extract an unselected root, so no branch can hold an edit to any of its files, including
   those under `.cloche/` and `.claude/`. The step fails instead of dropping it, with an
   error naming the changed paths (CLOCHE-Q367). Edits are not expected outside the
-  selected repos.
+  selected repos. Files the daemon itself creates, under `.cloche/output` and
+  `.cloche/runs`, are not counted, even when the project's `.gitignore` doesn't ignore
+  them; other `.cloche/` paths still are.
 - **Direct runs** (`cloche run` of a container workflow) publish the project root's
   `cloche/<run-id>` branch whether or not the root is listed. An edit to one of these files
   lands there, with no landable-set check.

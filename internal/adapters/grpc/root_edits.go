@@ -12,6 +12,20 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 )
 
+// daemonGeneratedPaths are created in the container's /workspace by the daemon
+// itself, so they are never the agent's edits even when the project does not
+// gitignore them.
+var daemonGeneratedPaths = []string{".cloche/output", ".cloche/runs"}
+
+func underAny(p string, dirs []string) bool {
+	for _, s := range dirs {
+		if p == s || strings.HasPrefix(p, s+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // unselectedRootEdits returns the changed container paths (relative to
 // /workspace) that no extraction will publish: those outside every selected
 // repo when the wrapper root is not itself selected. Direct runs and runs that
@@ -31,14 +45,7 @@ func unselectedRootEdits(changed []string, sel *config.RepoSelection) []string {
 	var out []string
 	for _, p := range changed {
 		p = path.Clean(p)
-		inRepo := false
-		for _, s := range subs {
-			if p == s || strings.HasPrefix(p, s+"/") {
-				inRepo = true
-				break
-			}
-		}
-		if !inRepo && !seen[p] {
+		if !underAny(p, subs) && !underAny(p, daemonGeneratedPaths) && !seen[p] {
 			seen[p] = true
 			out = append(out, p)
 		}
@@ -66,8 +73,15 @@ func containerChangedPaths(ctx context.Context, containerID string) ([]string, e
 	if err != nil {
 		return nil, fmt.Errorf("git status in container %s: %v: %s", containerID, err, bytes.TrimSpace(stderr.Bytes()))
 	}
+	return parsePorcelainZ(string(out)), nil
+}
+
+// parsePorcelainZ extracts the paths from `git status --porcelain -z` output.
+// A rename or copy entry is followed by a field holding its source, which is
+// consumed. Fields too short to hold "XY path" are skipped.
+func parsePorcelainZ(out string) []string {
 	var paths []string
-	fields := strings.Split(string(out), "\x00")
+	fields := strings.Split(out, "\x00")
 	for i := 0; i < len(fields); i++ {
 		f := fields[i]
 		if len(f) < 4 {
@@ -78,5 +92,5 @@ func containerChangedPaths(ctx context.Context, containerID string) ([]string, e
 			i++
 		}
 	}
-	return paths, nil
+	return paths
 }
