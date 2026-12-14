@@ -688,3 +688,42 @@ func TestInstall_StalePidFileNamingUnrelatedProcessIsNotKilled(t *testing.T) {
 	assert.NotContains(t, h.out, "SIGKILL")
 	assert.True(t, pidAlive(other.Process.Pid), "the unrelated process must survive")
 }
+
+func TestInstall_InitdIgnoresRelativeClocheLogWithoutWarning(t *testing.T) {
+	for _, rel := range []string{"logs/x.log", "~/x.log"} {
+		t.Run(rel, func(t *testing.T) {
+			h := newInstallHost(t, "initd")
+			t.Setenv("CLOCHE_LOG", rel)
+			h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+			h.requireInstalled(t)
+			assert.NotContains(t, h.out, "ignoring CLOCHE_LOG")
+		})
+	}
+}
+
+func TestInstall_InitdCreatesAbsoluteClocheLogDir(t *testing.T) {
+	h := newInstallHost(t, "initd")
+	custom := h.p("state", "newdir", "x.log")
+	t.Setenv("CLOCHE_LOG", custom)
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	assert.DirExists(t, filepath.Dir(custom))
+}
+
+func TestInstall_SystemdUnitRejectsClocheLogWithNewline(t *testing.T) {
+	for _, sep := range []string{"\n", "\r"} {
+		t.Run(fmt.Sprintf("%q", sep), func(t *testing.T) {
+			h := newInstallHost(t, "systemd")
+			t.Setenv("CLOCHE_LOG", "/tmp/a.log"+sep+"ExecStart=/bin/evil")
+			h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+			h.requireInstalled(t)
+			unit := h.read(t, "root/etc/systemd/system/cloched.service")
+			def := "append:" + h.p("home", ".config", "cloche", "cloched.log")
+			assert.Equal(t, def, logLine(t, unit, "StandardOutput="))
+			assert.Equal(t, def, logLine(t, unit, "StandardError="))
+			assert.NotContains(t, unit, "/bin/evil")
+			assert.Equal(t, 1, strings.Count(unit, "ExecStart="))
+			assert.Contains(t, h.out, "ignoring CLOCHE_LOG")
+		})
+	}
+}
