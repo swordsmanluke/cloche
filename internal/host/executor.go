@@ -211,6 +211,7 @@ func (e *Executor) recordTouchedRepository(ctx context.Context, repoName string)
 func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string, error) {
 	cmdStr := step.Config["run"]
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdStr)
+	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 	nonce := protocol.GenerateNonce()
 	// Build env from parent, filtering out CLOCHE_* vars so they don't
@@ -315,6 +316,7 @@ func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd
 	defer engine.CountWork(ctx)()
 
 	cmd := exec.CommandContext(skipCtx, "sh", "-c", skipCmd)
+	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 
 	var baseEnv []string
@@ -811,6 +813,7 @@ func PollStandalone(
 func (e *Executor) runPollScript(ctx context.Context, step *domain.Step) (string, error) {
 	scriptCmd := step.Config["poll"]
 	cmd := exec.CommandContext(ctx, "sh", "-c", scriptCmd)
+	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 
 	var baseEnv []string

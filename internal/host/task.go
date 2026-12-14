@@ -75,6 +75,7 @@ type ScriptTaskAssigner struct {
 // parses its stdout as a JSON array of Task objects.
 func (s *ScriptTaskAssigner) ListTasks(ctx context.Context, projectDir string) ([]Task, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", s.Command)
+	configureProcessGroup(cmd)
 	cmd.Dir = MainWorktreeDir(projectDir)
 
 	out, err := cmd.Output()
