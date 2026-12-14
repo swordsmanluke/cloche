@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -137,4 +139,21 @@ func TestServeWebWithRetry_RecoversFromBindFailure(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("serveWebWithRetry did not return after ctx cancellation")
 	}
+}
+
+func TestSecureLogOutputAppliesToAllFiles(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	out, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE, 0o644)
+	require.NoError(t, err)
+	defer out.Close()
+	errf, err := os.OpenFile(p, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	defer errf.Close()
+	secureLogOutput(out, errf)
+	out.WriteString("0123456789")
+	require.NoError(t, os.Truncate(p, 0))
+	errf.WriteString("e")
+	out.WriteString("o")
+	got, _ := os.ReadFile(p)
+	assert.Equal(t, "eo", string(got))
 }

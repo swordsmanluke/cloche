@@ -341,6 +341,21 @@ func DefaultLogPath() string {
 	return filepath.Join(StateDir(), "cloched.log")
 }
 
+// LogMaxBytes returns the daemon log's size limit from CLOCHE_LOG_MAX_BYTES.
+// Unset, empty, non-numeric or non-positive means 0: no rotation.
+func LogMaxBytes() int64 {
+	return ParseLogMaxBytes(os.Getenv("CLOCHE_LOG_MAX_BYTES"))
+}
+
+// ParseLogMaxBytes parses a byte count; invalid or non-positive gives 0.
+func ParseLogMaxBytes(s string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // defaultGlobalConfigContent is written to ~/.config/cloche/config on first init.
 var defaultGlobalConfigContent = `# Cloche global daemon configuration
 # This file is read by cloched on startup.

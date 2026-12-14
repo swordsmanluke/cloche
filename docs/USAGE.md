@@ -1135,6 +1135,11 @@ for _, s := range resp.Summaries {
   Written when the daemon is launched by `cloche shutdown --restart`. Under systemd the
   unit is `cloched.service`, so use `journalctl -u cloched` as well. A daemon started
   by `make install` writes to the same file.
+  The daemon forces its stdout/stderr to append mode at startup, so truncating
+  the log while it runs no longer leaves a hole. Set `CLOCHE_LOG_MAX_BYTES` to
+  rotate by size (the old file becomes `cloched.log.1`; default: no rotation).
+  If a log from an older daemon contains NUL bytes, plain `grep` reports
+  "binary file matches" or prints nothing: use `grep -a`.
 - Web dashboard: `http://<host>:8080` when `CLOCHE_HTTP` (or `[daemon] http` in
   `~/.config/cloche/config`) is set; see [web-dashboard.md](web-dashboard.md).
 - Other state under `~/.config/cloche/`: `cloche.db` (run store), `config`,

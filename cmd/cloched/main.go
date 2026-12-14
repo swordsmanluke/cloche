@@ -48,6 +48,11 @@ func main() {
 	flag.StringVar(&debugAddrFlag, "debug-addr", "", "enable pprof debug HTTP server on this address (e.g. localhost:7778)")
 	flag.Parse()
 
+	// Open stdout/stderr append-only regardless of the launcher, then
+	// optionally rotate by size (CLOCHE_LOG_MAX_BYTES).
+	secureLogOutput(os.Stdout, os.Stderr)
+	startLogRotation()
+
 	// Load global config file (~/.config/cloche/config)
 	globalCfg, err := config.LoadGlobal()
 	if err != nil {
