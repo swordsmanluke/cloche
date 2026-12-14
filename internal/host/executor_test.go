@@ -101,6 +101,9 @@ func (f *fakeStore) ListRuns(_ context.Context, _ time.Time) ([]*domain.Run, err
 func (f *fakeStore) ListRunsByProject(_ context.Context, _ string, _ time.Time) ([]*domain.Run, error) {
 	return nil, nil
 }
+func (f *fakeStore) ListActiveRunsByProject(_ context.Context, _ string) ([]*domain.Run, error) {
+	return nil, nil
+}
 func (f *fakeStore) ListRecentRunsByProject(_ context.Context, _ string, _ int) ([]*domain.Run, error) {
 	return nil, nil
 }

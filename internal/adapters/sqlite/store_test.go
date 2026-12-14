@@ -2512,3 +2512,36 @@ func TestStore_TakeShutdownCancelledRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, again, "the marker is cleared, so a repeat startup does not release again")
 }
+
+func TestListActiveRunsByProject(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+
+	mk := func(id, dir string, st domain.RunState) {
+		r := domain.NewRun(id, "develop")
+		r.ProjectDir = dir
+		r.StartedAt = time.Now()
+		r.State = st
+		require.NoError(t, store.CreateRun(ctx, r))
+	}
+	for i := 0; i < 50; i++ {
+		mk(fmt.Sprintf("done-%d", i), "/p/a", domain.RunStateSucceeded)
+	}
+	mk("failed", "/p/a", domain.RunStateFailed)
+	mk("parked", "/p/a", domain.RunStateParked)
+	mk("pending", "/p/a", domain.RunStatePending)
+	mk("running", "/p/a", domain.RunStateRunning)
+	mk("waiting", "/p/a", domain.RunStateWaiting)
+	mk("other-running", "/p/b", domain.RunStateRunning)
+
+	runs, err := store.ListActiveRunsByProject(ctx, "/p/a")
+	require.NoError(t, err)
+	var ids []string
+	for _, r := range runs {
+		assert.True(t, domain.IsActiveRunState(r.State))
+		ids = append(ids, r.ID)
+	}
+	assert.ElementsMatch(t, []string{"pending", "running", "waiting"}, ids)
+}

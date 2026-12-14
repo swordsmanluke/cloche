@@ -16,10 +16,24 @@ import (
 type occupancyStore struct {
 	*fakeStore
 	projectRuns map[string][]*domain.Run
+	activeErr   error
 }
 
 func (s *occupancyStore) ListRunsByProject(_ context.Context, projectDir string, _ time.Time) ([]*domain.Run, error) {
 	return s.projectRuns[projectDir], nil
+}
+
+func (s *occupancyStore) ListActiveRunsByProject(_ context.Context, projectDir string) ([]*domain.Run, error) {
+	if s.activeErr != nil {
+		return nil, s.activeErr
+	}
+	var out []*domain.Run
+	for _, r := range s.projectRuns[projectDir] {
+		if domain.IsActiveRunState(r.State) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // fakePollStore is a minimal in-memory ports.PollStore for tests.

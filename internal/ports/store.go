@@ -40,6 +40,10 @@ type RunStore interface {
 	// input for domain.CalculateHealth, unlike ListRunsByProject which
 	// scans the project's entire run history.
 	ListRecentRunsByProject(ctx context.Context, projectDir string, limit int) ([]*domain.Run, error)
+	// ListActiveRunsByProject returns only the project's runs in a
+	// domain.ActiveRunStates state. Cost scales with the number of active
+	// runs, not the project's history; the dispatch guard uses it.
+	ListActiveRunsByProject(ctx context.Context, projectDir string) ([]*domain.Run, error)
 	// CountActiveRunsByProject returns the number of pending/running runs
 	// for a project. hostOnly restricts the count to host-orchestration
 	// runs (used by the occupancy summary's no-loop-registered fallback).

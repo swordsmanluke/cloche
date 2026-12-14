@@ -907,11 +907,12 @@ func (l *Loop) pickTaskFromPhase(urgentOnly bool) (string, string, []string, boo
 
 	// A task the daemon already has an active run for is never dispatched
 	// again, whatever list-tasks says about its ticket.
-	var projectRuns []*domain.Run
-	if runs, err := l.store.ListRunsByProject(ctx, l.config.ProjectDir, time.Time{}); err != nil {
-		log.Printf("orchestration loop: list runs failed for %s: %v", l.config.ProjectDir, err)
-	} else {
-		projectRuns = runs
+	// If the lookup fails the guard cannot be evaluated, so fail closed:
+	// dispatch nothing this poll rather than risk a double attempt.
+	projectRuns, err := l.store.ListActiveRunsByProject(ctx, l.config.ProjectDir)
+	if err != nil {
+		log.Printf("orchestration loop: list active runs failed for %s: %v", l.config.ProjectDir, err)
+		return "", "", nil, false
 	}
 
 	ordered := make([]Task, 0, len(tasks))

@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -2101,4 +2102,25 @@ func TestPickTaskFromPhase_ActiveRunBlocksOnlyItsTask(t *testing.T) {
 		[]*domain.Run{{ID: "r1", TaskID: "T1", AttemptID: "a", State: domain.RunStateRunning}})
 	assert.True(t, ok)
 	assert.Equal(t, "T2", id)
+}
+
+func TestPickTaskFromPhase_ActiveRunLookupErrorFailsClosedForOnePoll(t *testing.T) {
+	store := &occupancyStore{fakeStore: &fakeStore{runs: map[string]*domain.Run{}},
+		projectRuns: map[string][]*domain.Run{}, activeErr: errors.New("db down")}
+	l := NewPhaseLoop(LoopConfig{ProjectDir: "/tmp/test"}, store,
+		func(_ context.Context, _ string) ([]Task, error) {
+			return []Task{{ID: "T", Status: "open"}}, nil
+		}, nil)
+
+	id, _, _, ok := l.pickTaskFromPhase(false)
+	assert.False(t, ok)
+	assert.Empty(t, id)
+	l.dedupMu.Lock()
+	assert.NotContains(t, l.dedup, "T")
+	l.dedupMu.Unlock()
+
+	store.activeErr = nil
+	id, _, _, ok = l.pickTaskFromPhase(false)
+	assert.True(t, ok)
+	assert.Equal(t, "T", id)
 }
