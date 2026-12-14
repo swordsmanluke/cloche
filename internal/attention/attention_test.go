@@ -39,6 +39,9 @@ func (f *fakeRunStore) ListRunsByProject(_ context.Context, projectDir string, _
 	}
 	return out, nil
 }
+func (f *fakeRunStore) ListActiveRunsByProject(_ context.Context, _ string) ([]*domain.Run, error) {
+	return nil, nil
+}
 func (f *fakeRunStore) ListRecentRunsByProject(_ context.Context, _ string, _ int) ([]*domain.Run, error) {
 	return nil, nil
 }

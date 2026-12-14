@@ -661,6 +661,26 @@ func (s *Store) ListRecentRunsByProject(ctx context.Context, projectDir string, 
 	return scanRuns(rows)
 }
 
+// ListActiveRunsByProject returns the project's runs whose state is in
+// domain.ActiveRunStates, newest first. The state filter is served by the
+// runs_state index, so cost doesn't grow with terminal run history.
+func (s *Store) ListActiveRunsByProject(ctx context.Context, projectDir string) ([]*domain.Run, error) {
+	args := []any{projectDir}
+	marks := make([]string, 0, len(domain.ActiveRunStates))
+	for _, st := range domain.ActiveRunStates {
+		marks = append(marks, "?")
+		args = append(args, string(st))
+	}
+	rows, err := s.read.QueryContext(ctx,
+		`SELECT `+runSelectCols+` FROM runs WHERE state IN (`+strings.Join(marks, ",")+`) AND project_dir = ? ORDER BY started_at DESC`,
+		append(args[1:], args[0])...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRuns(rows)
+}
+
 // ListDoneRunsByProject implements ports.RunStore. It restricts the scan to
 // top-level (no parent run), non-list-tasks, terminal-state runs so the
 // task-stack Done group can page through completion history without ever
