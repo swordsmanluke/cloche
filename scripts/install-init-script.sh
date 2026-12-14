@@ -117,6 +117,13 @@ default_log_path() {
 	echo "$1/.config/cloche/cloched.log"
 }
 
+# The log the systemd unit appends to: CLOCHE_LOG at install time (empty counts
+# as unset), else the default.
+resolve_log_path() {
+	# $1 = home
+	echo "${CLOCHE_LOG:-$(default_log_path "$1")}"
+}
+
 render_systemd_unit() {
 	# $1 = user, $2 = home, $3 = path, $4 = group (may be empty)
 	local group_line=""
@@ -136,8 +143,8 @@ Environment="PATH=$3"
 EnvironmentFile=-$2/.config/cloche/env
 WorkingDirectory=$2
 ExecStart=$CLOCHED_BIN
-StandardOutput=append:$(default_log_path "$2")
-StandardError=append:$(default_log_path "$2")
+StandardOutput=append:$(resolve_log_path "$2")
+StandardError=append:$(resolve_log_path "$2")
 Restart=on-failure
 
 [Install]
@@ -179,7 +186,7 @@ do_start() {
       --startas /usr/bin/env -- HOME="\$RUN_HOME" PATH="\$RUN_PATH" \\
       sh -c 'mkdir -p "\$(dirname "\$1")"; exec "\$0" >> "\$1" 2>&1' "\$DAEMON" "\$LOG"
   else
-    su -s /bin/sh "\$RUN_AS" -c "mkdir -p \\"\\\$(dirname \\"\$LOG\\")\\" && cd \\"\$RUN_HOME\\" && HOME=\\"\$RUN_HOME\\" PATH=\\"\$RUN_PATH\\" nohup \\"\$DAEMON\\" >> \$LOG 2>&1 &"
+    su -s /bin/sh "\$RUN_AS" -c "mkdir -p \\"\\\$(dirname \\"\$LOG\\")\\" && cd \\"\$RUN_HOME\\" && HOME=\\"\$RUN_HOME\\" PATH=\\"\$RUN_PATH\\" nohup \\"\$DAEMON\\" >> \\"\$LOG\\" 2>&1 &"
   fi
 }
 
@@ -355,7 +362,7 @@ main() {
 
 	# systemd's StandardOutput=append: fails the unit start if the directory is
 	# missing, so create it now (as the installing user, not via sudo).
-	mkdir -p "$(dirname "$(default_log_path "$home")")" 2>/dev/null || true
+	mkdir -p "$(dirname "$(resolve_log_path "$home")")" 2>/dev/null || true
 
 	say "Registering cloched to start on boot as $user: $path"
 	if ! write_unit "$mechanism" "$path" "$content"; then

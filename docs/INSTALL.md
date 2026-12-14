@@ -74,8 +74,10 @@ fails the install:
 
 The service logs to `~/.config/cloche/cloched.log` of the installing user, the
 same file the CLI uses. The systemd unit appends to it (`StandardOutput=` and
-`StandardError=`); the init.d script honors `CLOCHE_LOG` if set. The installer
-creates the directory. Units installed earlier are left untouched, so they keep
+`StandardError=`); the path is fixed in the unit when it is rendered, so set
+`CLOCHE_LOG` in the environment of the install to use another file (an empty
+value counts as unset). The init.d script honors `CLOCHE_LOG` at run time. The
+installer creates the log's directory. Units installed earlier are left untouched, so they keep
 their old log location (under `/tmp` for init.d scripts) until you remove
 and reinstall them.
 
