@@ -461,6 +461,12 @@ func TestContainerStepRepos_ParentExtractionUsesTheWidenedSet(t *testing.T) {
 // extract. The container workflow's child step selects "app" and changes the
 // files in appFix.
 func twoRepoParentFixture(t *testing.T, appFix map[string]string) *stepReposFixture {
+	return twoRepoParentFixtureRepos(t, appFix, `"app"`)
+}
+
+// twoRepoParentFixtureRepos is twoRepoParentFixture with the child step
+// selecting the given repos (a DSL list body, e.g. `"mono", "app"`).
+func twoRepoParentFixtureRepos(t *testing.T, appFix map[string]string, repos string) *stepReposFixture {
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "project")
 	seedGit(t, tmp, "init", "-q", "-b", "main", repo)
@@ -483,7 +489,7 @@ func twoRepoParentFixture(t *testing.T, appFix map[string]string) *stepReposFixt
 	seedGit(t, repo, "add", "-A")
 	seedGit(t, repo, "commit", "-q", "-m", "base")
 
-	f := finishStepReposFixture(t, tmp, repo, []string{"core"}, stepReposParent(`"app"`, "abort"))
+	f := finishStepReposFixture(t, tmp, repo, []string{"core"}, stepReposParent(repos, "abort"))
 	f.seedChildren = []server.ChildRepoSeed{
 		{Name: "app", Path: "app", Seed: server.RepoSeed{SHA: seedGit(t, app, "rev-parse", "HEAD"), Branch: "main"}},
 	}
@@ -538,4 +544,26 @@ func TestContainerStepRepos_UnchangedRepoTheParentDoesNotHoldIsSkipped(t *testin
 	res, err := f.dispatchWorkflow("develop", "billing-task", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "success", res.Result, f.stepLogs())
+}
+
+// A child that changed a repository the parent holds and one it does not must
+// not leave the held repository's changes in the parent: validation of every
+// repository runs before anything is copied.
+func TestContainerStepRepos_ChangeInHeldAndUnheldRepoCopiesNothing(t *testing.T) {
+	f := twoRepoParentFixtureRepos(t, map[string]string{"app/main.go": "package main // fixed\n", "README.md": "child edit\n"}, `"mono", "app"`)
+
+	res, err := f.dispatchWorkflow("develop", "billing-task", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "fail", res.Result, "the fail wiring is followed")
+	assert.Contains(t, f.stepLogs(), `repository "app"`)
+
+	parent := f.rt.workspaces["keep-work-1"]
+	assert.Equal(t, "mono edit\n", mustReadFile(t, filepath.Join(parent, "README.md")), "nothing was copied back")
+	data, found, err := f.store.GetStepSeed(context.Background(), "host1", "parent:billing")
+	require.NoError(t, err)
+	if found {
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(data, &rec))
+		assert.Empty(t, rec["CopiedBack"], "no copy-back was recorded")
+	}
 }

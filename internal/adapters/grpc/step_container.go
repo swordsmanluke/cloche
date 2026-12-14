@@ -199,7 +199,15 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 	if err != nil {
 		return fmt.Errorf("loading config to widen the parent: %w", err)
 	}
-	t := d.transportFor(p.session.ContainerID)
+	// First pass, free of side effects: work out every repository's diff and
+	// reject a change the parent cannot carry, so a failure copies nothing.
+	type plan struct {
+		c                repoWorktree
+		w                *repoWorktree
+		result           string
+		present, deleted []string
+	}
+	var plans []plan
 	for _, c := range child {
 		var w *repoWorktree
 		for i := range p.prepared {
@@ -223,6 +231,11 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 			// drop the work when the step branch is deleted.
 			return fmt.Errorf("the step changed repository %q, which the parent container does not extract: its changes cannot be carried back", c.Repo.Name)
 		}
+		plans = append(plans, plan{c, w, result, present, deleted})
+	}
+	t := d.transportFor(p.session.ContainerID)
+	for _, pl := range plans {
+		c, w, result, present, deleted := pl.c, pl.w, pl.result, pl.present, pl.deleted
 		units := cfg.WideningUnits(w.Repo.Name, w.LandablePaths, slices.Concat(present, deleted))
 		inUnit := func(f string) bool { return config.InPathSet(units, f) && len(units) > 0 }
 		if len(units) > 0 {
