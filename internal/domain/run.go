@@ -156,6 +156,14 @@ type Run struct {
 	ParkedThreadID string
 }
 
+// ParkedTitleBudget is the ParkedTitle of a run parked by the daily budget cap.
+const ParkedTitleBudget = "budget"
+
+// IsBudgetParked reports whether the run was parked by the budget cap.
+func (r *Run) IsBudgetParked() bool {
+	return r.State == RunStateParked && r.ParkedTitle == ParkedTitleBudget
+}
+
 func NewRun(id, workflowName string) *Run {
 	return &Run{
 		ID:           id,

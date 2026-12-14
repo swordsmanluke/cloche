@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	// budgetParkTitle marks a run parked by the daily budget cap.
-	budgetParkTitle = "budget"
 	// kvBudgetParkStep records the step that was in flight when a run was
 	// parked, so `cloche resume` knows where to continue from.
 	kvBudgetParkStep = "_budget.park_step"
@@ -114,7 +112,7 @@ func (s *ClocheServer) budgetParkedRunIDs(ctx context.Context) []string {
 	}
 	var ids []string
 	for _, r := range runs {
-		if isBudgetParked(r) && r.ParentRunID == "" {
+		if r.IsBudgetParked() && r.ParentRunID == "" {
 			ids = append(ids, r.ID)
 		}
 	}
@@ -155,7 +153,7 @@ func (s *ClocheServer) parkRunForBudget(ctx context.Context, run *domain.Run) {
 	}
 
 	run.State = domain.RunStateParked
-	run.ParkedTitle = budgetParkTitle
+	run.ParkedTitle = domain.ParkedTitleBudget
 	if err := s.store.UpdateRun(ctx, run); err != nil {
 		log.Printf("budget: parking run %s: %v", run.ID, err)
 		return
@@ -201,9 +199,4 @@ func (s *ClocheServer) wasBudgetParked(attemptID string) bool {
 func (s *ClocheServer) budgetResumeStep(ctx context.Context, run *domain.Run) string {
 	step, _, _ := s.store.GetContextKey(ctx, run.TaskID, run.AttemptID, run.ID, kvBudgetParkStep)
 	return step
-}
-
-// isBudgetParked reports whether the run was parked by the budget cap.
-func isBudgetParked(run *domain.Run) bool {
-	return run.State == domain.RunStateParked && run.ParkedTitle == budgetParkTitle
 }
