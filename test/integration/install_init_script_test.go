@@ -539,6 +539,35 @@ func TestInstall_SystemdUnitHonorsClocheLogAtInstall(t *testing.T) {
 	assert.DirExists(t, filepath.Dir(custom))
 }
 
+func TestInstall_SystemdUnitRejectsNonAbsoluteClocheLog(t *testing.T) {
+	for _, bad := range []string{"logs/x.log", "~/x.log"} {
+		t.Run(bad, func(t *testing.T) {
+			h := newInstallHost(t, "systemd")
+			t.Setenv("CLOCHE_LOG", bad)
+			h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+			h.requireInstalled(t)
+			unit := h.read(t, "root/etc/systemd/system/cloched.service")
+			def := "append:" + h.p("home", ".config", "cloche", "cloched.log")
+			assert.Equal(t, def, logLine(t, unit, "StandardOutput="))
+			assert.Equal(t, def, logLine(t, unit, "StandardError="))
+			assert.NotContains(t, unit, bad)
+			assert.Contains(t, h.out, "ignoring CLOCHE_LOG")
+		})
+	}
+}
+
+func TestInstall_SystemdUnitEscapesPercentInClocheLog(t *testing.T) {
+	h := newInstallHost(t, "systemd")
+	custom := h.p("state", "a%h.log")
+	t.Setenv("CLOCHE_LOG", custom)
+	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
+	h.requireInstalled(t)
+	unit := h.read(t, "root/etc/systemd/system/cloched.service")
+	want := "append:" + h.p("state", "a%%h.log")
+	assert.Equal(t, want, logLine(t, unit, "StandardOutput="))
+	assert.Equal(t, want, logLine(t, unit, "StandardError="))
+}
+
 func TestInstall_InitdSuFallbackQuotesLogPath(t *testing.T) {
 	h := newInstallHost(t, "init.d")
 	h.makeInstall(t, "install", "INSTALL_LAUNCHER=1")
