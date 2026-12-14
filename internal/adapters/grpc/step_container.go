@@ -207,9 +207,6 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 				w = &p.prepared[i]
 			}
 		}
-		if w == nil {
-			continue
-		}
 		result := gitRev(ctx, c.Repo.Path, "refs/heads/"+c.Worktree.Branch+"^{commit}")
 		if result == "" || result == c.BaseSHA {
 			continue
@@ -217,6 +214,14 @@ func (d *DaemonExecutor) copyBack(ctx context.Context, p *containerParent, key s
 		present, deleted, err := diffPaths(ctx, c.Repo.Path, c.BaseSHA, result)
 		if err != nil {
 			return err
+		}
+		if w == nil {
+			if len(present)+len(deleted) == 0 {
+				continue
+			}
+			// The parent does not extract this repo: copying back would
+			// drop the work when the step branch is deleted.
+			return fmt.Errorf("the step changed repository %q, which the parent container does not extract: its changes cannot be carried back", c.Repo.Name)
 		}
 		units := cfg.WideningUnits(w.Repo.Name, w.LandablePaths, slices.Concat(present, deleted))
 		inUnit := func(f string) bool { return config.InPathSet(units, f) && len(units) > 0 }

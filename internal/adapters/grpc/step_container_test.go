@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	server "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
@@ -453,4 +454,88 @@ func TestContainerStepRepos_ParentExtractionUsesTheWidenedSet(t *testing.T) {
 			}
 		})
 	}
+}
+
+// twoRepoParentFixture is a host-less attempt on the "mono" repository only,
+// next to a nested repository "app" that the parent container does not
+// extract. The container workflow's child step selects "app" and changes the
+// files in appFix.
+func twoRepoParentFixture(t *testing.T, appFix map[string]string) *stepReposFixture {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "project")
+	seedGit(t, tmp, "init", "-q", "-b", "main", repo)
+	seedGit(t, repo, "config", "commit.gpgsign", "false")
+	for rel, content := range map[string]string{
+		".gitignore":          "/app/\n.cloche/\n",
+		"README.md":           "mono\n",
+		".cloche/config.toml": "[[repositories]]\nname = \"mono\"\npath = \".\"\n\n[[repositories]]\nname = \"app\"\npath = \"app\"\n\n[[components]]\nname = \"core\"\nrepo = \"mono\"\npaths = [\"README.md\"]\n",
+		"app/main.go":         "package main\n",
+	} {
+		p := filepath.Join(repo, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+	app := filepath.Join(repo, "app")
+	seedGit(t, tmp, "init", "-q", "-b", "main", app)
+	seedGit(t, app, "config", "commit.gpgsign", "false")
+	seedGit(t, app, "add", "-A")
+	seedGit(t, app, "commit", "-q", "-m", "app")
+	seedGit(t, repo, "add", "-A")
+	seedGit(t, repo, "commit", "-q", "-m", "base")
+
+	f := finishStepReposFixture(t, tmp, repo, []string{"core"}, stepReposParent(`"app"`, "abort"))
+	f.seedChildren = []server.ChildRepoSeed{
+		{Name: "app", Path: "app", Seed: server.RepoSeed{SHA: seedGit(t, app, "rev-parse", "HEAD"), Branch: "main"}},
+	}
+	f.newExecutor("host1", "")
+	f.rt.stepActs = map[string]func(string) string{
+		"implement": func(ws string) string { writeFiles(ws, map[string]string{"README.md": "mono edit\n"}); return "" },
+		"work":      func(ws string) string { writeFiles(ws, appFix); return "" },
+	}
+	return f
+}
+
+// stepLogs is everything written to the run's step logs.
+func (f *stepReposFixture) stepLogs() string {
+	var sb strings.Builder
+	filepath.WalkDir(filepath.Join(f.repo, ".cloche", "logs"), func(p string, e os.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			b, _ := os.ReadFile(p)
+			sb.Write(b)
+		}
+		return nil
+	})
+	return sb.String()
+}
+
+// A child that changed a repository the parent does not extract would lose
+// the work when the step branch is deleted: the step fails, naming the repo,
+// and the parent keeps its state.
+func TestContainerStepRepos_ChangeInARepoTheParentDoesNotHoldFailsTheStep(t *testing.T) {
+	f := twoRepoParentFixture(t, map[string]string{"app/main.go": "package main // fixed\n"})
+
+	res, err := f.dispatchWorkflow("develop", "billing-task", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "fail", res.Result, "the fail wiring is followed")
+	assert.Contains(t, f.stepLogs(), `repository "app"`)
+
+	parent := f.rt.workspaces["keep-work-1"]
+	assert.Equal(t, "mono edit\n", mustReadFile(t, filepath.Join(parent, "README.md")), "the parent keeps its work")
+	data, found, err := f.store.GetStepSeed(context.Background(), "host1", "parent:billing")
+	require.NoError(t, err)
+	if found {
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(data, &rec))
+		assert.Empty(t, rec["CopiedBack"], "no copy-back was recorded")
+	}
+}
+
+// A repository the parent does not extract that the child left alone is not
+// an error.
+func TestContainerStepRepos_UnchangedRepoTheParentDoesNotHoldIsSkipped(t *testing.T) {
+	f := twoRepoParentFixture(t, nil)
+
+	res, err := f.dispatchWorkflow("develop", "billing-task", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "success", res.Result, f.stepLogs())
 }

@@ -532,7 +532,7 @@ work so far, not from the result branch:
   step's container is seeded with that commit and the step's own paths.
 - If the step succeeds, its changes (files changed, added and deleted since the
   checkpoint) are copied into the dispatching container from the host-side result commit,
-  never from the step's container. On failure nothing is copied back. The checkpoint and
+  never from the step's container. On failure nothing is copied back. If the step's container changed a repository the dispatching container does not extract, the step fails with an error naming that repository, since those changes could not be carried back; a repository it left unchanged is ignored. The checkpoint and
   the step's branch are deleted when the step ends; `child_branch` is not touched. The
   workflow's own extraction lands its work and the copied-back fixes on its one branch.
 - A change outside the dispatching container's paths widens it first. For each such path
