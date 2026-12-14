@@ -44,11 +44,15 @@ func TestWriteTasksLayoutPages(t *testing.T) {
 			ProjectDir: dir, CreatedAt: time.Now(),
 		}))
 		h.taskStore = store
-		h.attentionProvider = &mockAttentionProvider{items: map[string][]attention.Item{dir: {{
-			Kind: attention.KindRepeatFailure, ProjectDir: dir, TaskID: "cloche-usjb", RunID: "r1",
-			Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-22 * time.Minute),
-			Actions: []string{"release", "close", "run-once"}, Key: "repeat-failure:cloche-usjb",
-		}}}}
+		// An attention row is a live row: the "empty" state must have none, or
+		// the page renders "ready" and the empty panel is never measured.
+		if state != "empty" {
+			h.attentionProvider = &mockAttentionProvider{items: map[string][]attention.Item{dir: {{
+				Kind: attention.KindRepeatFailure, ProjectDir: dir, TaskID: "cloche-usjb", RunID: "r1",
+				Reason: "3 consecutive failed attempts, task still open in tracker", Since: time.Now().Add(-22 * time.Minute),
+				Actions: []string{"release", "close", "run-once"}, Key: "repeat-failure:cloche-usjb",
+			}}}}
+		}
 		body := tasksPage(t, h, "/cloche")
 		require.NoError(t, os.WriteFile(filepath.Join(out, state+".html"), []byte(body), 0o644))
 	}
