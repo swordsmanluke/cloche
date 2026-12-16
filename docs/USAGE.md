@@ -1137,8 +1137,12 @@ for _, s := range resp.Summaries {
 - Host `run` script steps capture stdout and stderr together, and that combined
   output is what lands in the step log.
 - A prompt step that fails before the agent produces output (prompt template assembly
-  error, agent failing to start) writes the error to the step log and the run's log
-  stream, so the step is not left without a log.
+  error, agent failing to start) writes the error to the step log. In a container the
+  error is also sent to the run's log stream. On host runs the adapter has no status
+  writer, so the step log is the only run-level destination; the host executor
+  additionally logs any step that returns an error (step name, run id, error) to the
+  system log of the process running it (`cloched`). A script step that cannot
+  be started writes the error to its step log as well.
 
 **System logs**
 
