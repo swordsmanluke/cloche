@@ -171,7 +171,11 @@ func (e *Executor) Execute(ctx context.Context, step *domain.Step) (domain.StepR
 		r, e2 := e.executePollStep(ctx, step)
 		result, err = domain.StepResult{Result: r}, e2
 	default:
-		return domain.StepResult{}, fmt.Errorf("unsupported step type %q in host workflow", step.Type)
+		err = fmt.Errorf("unsupported step type %q in host workflow", step.Type)
+	}
+
+	if err != nil {
+		log.Printf("host executor: step %q (run %s) failed to run: %v", step.Name, e.HostRunID, err)
 	}
 
 	// Record the step result after execution.
@@ -289,6 +293,11 @@ func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string
 				result = markerResult
 			}
 			return result, nil
+		}
+		// The command could not be started (e.g. missing working directory):
+		// there is no process output, so record the error in the step log.
+		if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+			appendStepLog(e.stepOutputFile(ctx, step.Name), []byte("error starting script: "+err.Error()+"\n"))
 		}
 		return "", err
 	}

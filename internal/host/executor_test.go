@@ -1,8 +1,10 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -3041,4 +3043,65 @@ func TestExecutor_AgentStep_PromptAssemblyErrorIsLogged(t *testing.T) {
 	data, rerr := os.ReadFile(filepath.Join(outputDir, "implement.log"))
 	require.NoError(t, rerr)
 	assert.Contains(t, string(data), "assembling prompt")
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+func TestExecutor_Execute_LogsUnsupportedStepTypeError(t *testing.T) {
+	buf := captureLog(t)
+	executor := &Executor{ProjectDir: t.TempDir(), OutputDir: t.TempDir(), HostRunID: "run-abc"}
+	step := &domain.Step{Name: "weird", Type: domain.StepType("bogus"), Results: []string{"success"}}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+	out := buf.String()
+	assert.Contains(t, out, "weird")
+	assert.Contains(t, out, "run-abc")
+	assert.Contains(t, out, `unsupported step type "bogus"`)
+}
+
+func TestExecutor_Execute_LogsScriptStartError(t *testing.T) {
+	buf := captureLog(t)
+	outputDir := filepath.Join(t.TempDir(), "output")
+	executor := &Executor{
+		ProjectDir: t.TempDir(),
+		MainDir:    filepath.Join(t.TempDir(), "does-not-exist"),
+		OutputDir:  outputDir,
+		HostRunID:  "run-xyz",
+	}
+	step := &domain.Step{
+		Name:    "boom",
+		Type:    domain.StepTypeScript,
+		Results: []string{"success", "fail"},
+		Config:  map[string]string{"run": "echo hi"},
+	}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+	out := buf.String()
+	assert.Contains(t, out, "boom")
+	assert.Contains(t, out, "run-xyz")
+	assert.Contains(t, out, err.Error())
+
+	stepLog, rerr := os.ReadFile(filepath.Join(outputDir, "boom.log"))
+	require.NoError(t, rerr)
+	assert.Contains(t, string(stepLog), err.Error())
+}
+
+func TestExecutor_Execute_ScriptNonZeroExitNotLogged(t *testing.T) {
+	buf := captureLog(t)
+	executor := &Executor{ProjectDir: t.TempDir(), OutputDir: t.TempDir(), HostRunID: "run-q"}
+	step := &domain.Step{Name: "bad", Type: domain.StepTypeScript, Results: []string{"success", "fail"},
+		Config: map[string]string{"run": "exit 1"}}
+
+	result, err := executor.Execute(context.Background(), step)
+	require.NoError(t, err)
+	assert.Equal(t, "fail", result.Result)
+	assert.NotContains(t, buf.String(), "failed to run")
 }
