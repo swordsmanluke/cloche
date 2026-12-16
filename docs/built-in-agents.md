@@ -140,6 +140,9 @@ parser can extract results and token usage.
 
 ## Unknown Agents
 
+An `agent_command` given as an absolute path (e.g. `/usr/bin/claude`) is matched on its
+basename, so it gets the same default args, required flags and session-id capture as the bare name.
+
 Any `agent_command` value not listed in the table above is treated as an unknown agent.
 Unknown agents:
 
