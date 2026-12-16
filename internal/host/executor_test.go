@@ -3105,3 +3105,82 @@ func TestExecutor_Execute_ScriptNonZeroExitNotLogged(t *testing.T) {
 	assert.Equal(t, "fail", result.Result)
 	assert.NotContains(t, buf.String(), "failed to run")
 }
+
+func TestExecutor_PollStep_InvalidIntervalWritesStepAndSystemLog(t *testing.T) {
+	buf := captureLog(t)
+	outputDir := filepath.Join(t.TempDir(), "output")
+	executor := &Executor{ProjectDir: t.TempDir(), OutputDir: outputDir, HostRunID: "run-poll"}
+	step := &domain.Step{
+		Name:    "review",
+		Type:    domain.StepTypePoll,
+		Results: []string{"approved", "fail", "timeout"},
+		Config:  map[string]string{"poll": "scripts/check.sh", "interval": "not-a-duration"},
+	}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+
+	stepLog, rerr := os.ReadFile(filepath.Join(outputDir, "review.log"))
+	require.NoError(t, rerr)
+	assert.Contains(t, string(stepLog), "invalid interval")
+
+	out := buf.String()
+	assert.Contains(t, out, "review")
+	assert.Contains(t, out, "run-poll")
+	assert.Contains(t, out, "invalid interval")
+}
+
+func TestExecutor_PollStep_StartErrorWritesStepLog(t *testing.T) {
+	captureLog(t)
+	outputDir := filepath.Join(t.TempDir(), "output")
+	executor := &Executor{
+		ProjectDir: t.TempDir(),
+		MainDir:    filepath.Join(t.TempDir(), "does-not-exist"),
+		OutputDir:  outputDir,
+		HostRunID:  "run-poll2",
+	}
+	step := &domain.Step{
+		Name:    "review",
+		Type:    domain.StepTypePoll,
+		Results: []string{"approved", "fail", "timeout"},
+		Config:  map[string]string{"poll": "echo hi", "interval": "1s"},
+	}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+
+	stepLog, rerr := os.ReadFile(filepath.Join(outputDir, "review.log"))
+	require.NoError(t, rerr)
+	assert.Contains(t, string(stepLog), err.Error())
+}
+
+func TestExecutor_Execute_CancelledContextSkipsFailedToRunLog(t *testing.T) {
+	buf := captureLog(t)
+	executor := &Executor{ProjectDir: t.TempDir(), OutputDir: t.TempDir(), HostRunID: "run-c"}
+	step := &domain.Step{Name: "weird", Type: domain.StepType("bogus"), Results: []string{"success"}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := executor.Execute(ctx, step)
+	require.Error(t, err)
+	assert.NotContains(t, buf.String(), "failed to run")
+}
+
+func TestExecutor_Execute_AgentStepErrorIsLogged(t *testing.T) {
+	buf := captureLog(t)
+	tmpDir := t.TempDir()
+	executor := &Executor{ProjectDir: tmpDir, OutputDir: filepath.Join(tmpDir, "output"), HostRunID: "run-agent"}
+	step := &domain.Step{
+		Name:    "implement",
+		Type:    domain.StepTypeAgent,
+		Results: []string{"success", "fail"},
+		Config:  map[string]string{"prompt": `file("prompts/missing.md")`, "agent_command": "sh"},
+	}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+	out := buf.String()
+	assert.Contains(t, out, "implement")
+	assert.Contains(t, out, "run-agent")
+	assert.Contains(t, out, "assembling prompt")
+}

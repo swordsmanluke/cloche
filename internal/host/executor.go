@@ -169,12 +169,19 @@ func (e *Executor) Execute(ctx context.Context, step *domain.Step) (domain.StepR
 		result, err = e.executeAgent(ctx, step)
 	case domain.StepTypePoll:
 		r, e2 := e.executePollStep(ctx, step)
+		if e2 != nil && ctx.Err() == nil {
+			// Poll errors (invalid interval, script start failure) produce no
+			// process output; record them in the step log.
+			if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+				appendStepLog(e.stepOutputFile(ctx, step.Name), []byte("error: "+e2.Error()+"\n"))
+			}
+		}
 		result, err = domain.StepResult{Result: r}, e2
 	default:
 		err = fmt.Errorf("unsupported step type %q in host workflow", step.Type)
 	}
 
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		log.Printf("host executor: step %q (run %s) failed to run: %v", step.Name, e.HostRunID, err)
 	}
 

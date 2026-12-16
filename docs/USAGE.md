@@ -1141,8 +1141,9 @@ for _, s := range resp.Summaries {
   error is also sent to the run's log stream. On host runs the adapter has no status
   writer, so the step log is the only run-level destination; the host executor
   additionally logs any step that returns an error (step name, run id, error) to the
-  system log of the process running it (`cloched`). A script step that cannot
-  be started writes the error to its step log as well.
+  system log of the process running it (`cloched`), except when the run was cancelled. A script or poll step that
+  cannot be started (or a poll step with an invalid interval) writes the error to
+  its step log as well.
 
 **System logs**
 
