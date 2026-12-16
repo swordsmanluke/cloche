@@ -10,7 +10,6 @@ import (
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
-	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // runPageData is the view model of templates/run.html (the Run page, top half:
@@ -334,8 +333,9 @@ func (h *Handler) containerFact(ctx context.Context, run *domain.Run) string {
 		kept = "kept"
 	}
 	size := runUnknown
-	if sizer, ok := h.container.(ports.ContainerSizer); ok && run.ContainerKept {
-		if n, err := sizer.ContainerSize(ctx, run.ContainerID); err == nil {
+	if run.ContainerKept {
+		// Never asks Docker: the scanner measures, the page shows what it stored.
+		if n, ok := h.sizes.forContainer(run.ContainerID); ok {
 			size = formatBytes(n)
 		}
 	}

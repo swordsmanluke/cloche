@@ -7,7 +7,6 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -15,9 +14,6 @@ import (
 )
 
 const (
-	// retainedSizeWorkers bounds the concurrent size lookups, each of which
-	// makes Docker walk a container's writable layer.
-	retainedSizeWorkers = 8
 	// retainedSizeTimeout bounds them all, so a hung Docker cannot hang the page.
 	retainedSizeTimeout = 20 * time.Second
 )
@@ -92,27 +88,43 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 		return nil, err
 	}
 
-	sizes := make([]int64, len(kept))
-	errs := make([]error, len(kept))
 	sizer, _ := s.h.container.(ports.ContainerSizer)
+	mgr, _ := s.h.container.(ContainerManager)
 	sizeCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
 	defer cancel()
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, retainedSizeWorkers)
+	s.h.sizes.measuring.Lock()
+	defer s.h.sizes.measuring.Unlock()
+	sizes := make([]int64, len(kept))
+	errs := make([]error, len(kept))
+	live := map[string]bool{}
+	// One container at a time: each size lookup makes Docker walk a writable
+	// layer, and reporting must not compete with running workflows.
 	for i, c := range kept {
+		id := c.runs[0].ContainerID
+		// A plain inspect tells whether the container still exists, without
+		// computing its size.
+		if mgr != nil {
+			if _, err := mgr.Inspect(sizeCtx, id); errors.Is(err, ports.ErrContainerNotFound) {
+				errs[i] = err
+				continue
+			}
+		}
+		live[id] = true
+		key := sizeKey{id, c.runs[0].ID}
+		if n, ok := s.h.sizes.get(key); ok {
+			sizes[i] = n
+			continue
+		}
 		if sizer == nil {
 			errs[i] = errors.New("the container runtime cannot report sizes")
 			continue
 		}
-		wg.Add(1)
-		slots <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			sizes[i], errs[i] = sizer.ContainerSize(sizeCtx, c.runs[0].ContainerID)
-		}()
+		sizes[i], errs[i] = sizer.ContainerSize(sizeCtx, id)
+		if errs[i] == nil {
+			s.h.sizes.put(key, sizes[i])
+		}
 	}
-	wg.Wait()
+	s.h.sizes.keepOnly(live)
 
 	var list []RetainedContainer
 	for i, c := range kept {

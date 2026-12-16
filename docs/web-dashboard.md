@@ -469,6 +469,8 @@ it in, so no reload is needed. Later loads show the latest finished scan, even w
 scan is running. Deleting a container, or all of a project's, rescans before it redraws the
 section.
 
+A container's size is measured once, one container at a time, and kept in memory; it is measured again only when a later run reuses the container (or after a daemon restart). Scans only check that each container still exists. The run page shows the stored size, or `unknown` until the first scan has measured it.
+
 Scans can overlap, for example a background scan that started before a delete. A scan never
 replaces the result of one that started later, so a deleted container does not come back. The
 delete's rescan runs independently of the request, so it is stored even if the browser
