@@ -169,13 +169,6 @@ func (e *Executor) Execute(ctx context.Context, step *domain.Step) (domain.StepR
 		result, err = e.executeAgent(ctx, step)
 	case domain.StepTypePoll:
 		r, e2 := e.executePollStep(ctx, step)
-		if e2 != nil && ctx.Err() == nil {
-			// Poll errors (invalid interval, script start failure) produce no
-			// process output; record them in the step log.
-			if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
-				appendStepLog(e.stepOutputFile(ctx, step.Name), []byte("error: "+e2.Error()+"\n"))
-			}
-		}
 		result, err = domain.StepResult{Result: r}, e2
 	default:
 		err = fmt.Errorf("unsupported step type %q in host workflow", step.Type)
@@ -654,7 +647,9 @@ func (e *Executor) executePollStep(ctx context.Context, step *domain.Step) (stri
 	intervalStr := step.Config["interval"]
 	interval, err := time.ParseDuration(intervalStr)
 	if err != nil {
-		return "", fmt.Errorf("poll step %q: invalid interval %q: %w", step.Name, intervalStr, err)
+		err = fmt.Errorf("poll step %q: invalid interval %q: %w", step.Name, intervalStr, err)
+		e.logPollError(ctx, step, err)
+		return "", err
 	}
 	e.recordStepInput(ctx, step.Name, domain.StepInputPoll, stepinput.Poll(intervalStr, step.Config["poll"]))
 
@@ -835,6 +830,17 @@ func PollStandalone(
 	}
 }
 
+// logPollError records a poll error that produced no process output in the
+// step log. It is a no-op once the run is cancelled.
+func (e *Executor) logPollError(ctx context.Context, step *domain.Step, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if mkErr := os.MkdirAll(e.stepDir(ctx), 0755); mkErr == nil {
+		appendStepLog(e.stepOutputFile(ctx, step.Name), []byte("error: "+err.Error()+"\n"))
+	}
+}
+
 // runPollScript runs a single invocation of the poll step's polling script.
 // It returns the wire name if a result marker was found, an empty string when the
 // script exited 0 with no marker (pending), or "fail" on non-zero exit with no marker.
@@ -888,6 +894,9 @@ func (e *Executor) runPollScript(ctx context.Context, step *domain.Step) (string
 			}
 			return "fail", nil
 		}
+		// The script could not be started: no process output exists, so
+		// record the error here, which covers coordinator and standalone modes.
+		e.logPollError(ctx, step, err)
 		return "", err
 	}
 
