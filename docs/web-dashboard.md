@@ -138,7 +138,7 @@ load this measure" with **Try again**.
 **Disk, CPU, Memory and Load** each show a chart with the alert threshold dotted (Load's default is
 the CPU core count), a "Now" value with how it compares with the threshold and with the first day
 of the period, and the daily average and peak. Disk samples the host could not read are left out.
-Disk adds **Now, by use** (Docker images, retained containers, run logs, `cloche.db`, as on System)
+Disk adds **Now, by use** (Docker images, run logs, `cloche.db`, as on System)
 with a link to Retained containers on System.
 
 Each chart is an image with a text alternative stating its value and change; the poll line is
@@ -469,7 +469,7 @@ it in, so no reload is needed. Later loads show the latest finished scan, even w
 scan is running. Deleting a container, or all of a project's, rescans before it redraws the
 section.
 
-A container's size is measured once, one container at a time, and kept in memory. Each Docker call (the existence check and the size lookup) has its own 20-second limit, so a long scan does not make later containers `unknown`; only a call that hangs does. A size is measured again only when a later run reuses the container (or after a daemon restart). Scans only check that each container still exists. The run page shows the stored size, or `unknown` until the first scan has measured it.
+Container sizes are not measured. Scans only check, one container at a time with a 20-second limit per Docker call, that each container still exists, so one removed outside Cloche leaves the list on the next scan. The section heading shows the count only. Rows are listed oldest first (longest kept), ties by container id, and "Delete all for <project>" says how many containers it removes. The run page's Container fact reads `id · kept` or `id · removed`.
 
 Scans can overlap, for example a background scan that started before a delete. A scan never
 replaces the result of one that started later, so a deleted container does not come back. The

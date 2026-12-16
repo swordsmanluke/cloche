@@ -157,7 +157,7 @@ func (w *rsoWorld) waitFor(what string, cond func() bool) error {
 
 func container(name string) web.RetainedContainer {
 	return web.RetainedContainer{ContainerID: "cont-" + name, Project: name, TaskID: "t-" + name, RunID: "r-" + name,
-		KeptBecause: "failed", SizeBytes: 1 << 30}
+		KeptBecause: "failed"}
 }
 
 func (w *rsoWorld) listsTwo(a, b string, opts ...web.HandlerOption) error {

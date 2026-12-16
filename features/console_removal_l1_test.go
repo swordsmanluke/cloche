@@ -171,7 +171,7 @@ func (w *sweptWorld) dashboard(project string) error {
 
 func (w *sweptWorld) keep(container string) error {
 	run := "kept-" + container
-	w.docker.Add(container, 1<<30)
+	w.docker.Add(container)
 	w.kept[container] = run
 	return systemtest.SeedRun(context.Background(), w.d.Store, systemtest.Run{ID: run, ProjectDir: w.d.Dir(w.project),
 		TaskID: "task-" + container, Container: container, State: domain.RunStateFailed, Kept: true, Ended: time.Now()})

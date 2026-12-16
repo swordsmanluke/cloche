@@ -323,7 +323,7 @@ func (h *Handler) promptUsed(ctx context.Context, tr *domain.Run, failStep strin
 	return get(":prompt_file") + " @ " + get(":prompt_rev")
 }
 
-// containerFact is "id · kept · size", each part unknown when not recorded.
+// containerFact is "id · kept" or "id · removed".
 func (h *Handler) containerFact(ctx context.Context, run *domain.Run) string {
 	if run.ContainerID == "" {
 		return "none recorded"
@@ -332,14 +332,7 @@ func (h *Handler) containerFact(ctx context.Context, run *domain.Run) string {
 	if run.ContainerKept {
 		kept = "kept"
 	}
-	size := runUnknown
-	if run.ContainerKept {
-		// Never asks Docker: the scanner measures, the page shows what it stored.
-		if n, ok := h.sizes.forContainer(run.ContainerID); ok {
-			size = formatBytes(n)
-		}
-	}
-	return run.ContainerID + " · " + kept + " · " + size
+	return run.ContainerID + " · " + kept
 }
 
 func formatBytes(n int64) string {

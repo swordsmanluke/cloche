@@ -358,7 +358,6 @@ func (h *Handler) fillBreakdown(ctx context.Context, v *samplesDetailView) {
 	}
 	v.Breakdown = []detailBreakdownRow{
 		{"Docker images", formatSize(res.ImagesBytes)},
-		{"Retained containers", formatSize(res.ContainersBytes)},
 		{"Run logs", formatSize(res.RunLogsBytes)},
 		{"cloche.db", formatSize(res.DatabaseBytes)},
 	}

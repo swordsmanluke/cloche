@@ -235,16 +235,9 @@ type TerminalResizer interface {
 	ResizeTerminal(ctx context.Context, containerID string, rows, cols int) error
 }
 
-// ErrContainerNotFound is wrapped by Inspect and ContainerSize errors when the
+// ErrContainerNotFound is wrapped by Inspect errors when the
 // container no longer exists, as opposed to the runtime failing to answer.
 var ErrContainerNotFound = errors.New("container not found")
-
-// ContainerSizer is an optional interface for querying the disk a container
-// takes up: its writable layer, which is what removing it frees. The image
-// underneath is shared and not counted.
-type ContainerSizer interface {
-	ContainerSize(ctx context.Context, containerID string) (sizeBytes int64, err error)
-}
 
 // StartTimingsRecorder persists the phase timings of one container start,
 // keyed by the run it belongs to.

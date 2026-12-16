@@ -125,7 +125,7 @@ func (w *sweepWorld) seed(label string, state domain.RunState, age time.Duration
 	}
 	id := "cl-" + strings.ReplaceAll(label, " ", "-")
 	w.ids[label] = id
-	w.docker.Add(id, 1<<20)
+	w.docker.Add(id)
 	return systemtest.SeedRun(context.Background(), w.store, systemtest.Run{ID: "run-" + id, ProjectDir: "/work/p", TaskID: "t-" + id,
 		Container: id, State: state, Kept: true, Ended: w.now.Add(-age)})
 }
@@ -166,7 +166,7 @@ func (w *sweepWorld) foreign30d() error {
 		return err
 	}
 	w.ids["foreign"] = "someone-elses-db"
-	w.docker.Add("someone-elses-db", 1<<20) // stopped 30 days ago, in no run
+	w.docker.Add("someone-elses-db") // stopped 30 days ago, in no run
 	return nil
 }
 

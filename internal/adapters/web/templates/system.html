@@ -73,7 +73,7 @@
 {{define "retained"}}
 <section class="panel" id="retained" aria-labelledby="retained-h">
     <div class="sys-head sys-bar">
-        <h2 id="retained-h" tabindex="-1">Retained containers{{if not (or .Error .Loading)}} <span class="mono sys-figure">{{.Count}}{{if .Count}} · {{.Total}}{{end}}</span>{{end}}</h2>
+        <h2 id="retained-h" tabindex="-1">Retained containers{{if not (or .Error .Loading)}} <span class="mono sys-figure">{{.Count}}</span>{{end}}</h2>
         {{if .Projects}}
         <div class="sys-actions">
             {{range .Projects}}<button type="button" class="btn" data-delete-all="{{.Name}}" data-url="/system/projects/{{.Name}}/containers" data-confirm="{{.Confirm}}">Delete all for {{.Name}}…</button>{{end}}
@@ -106,7 +106,6 @@
             <span role="columnheader">Task</span>
             <span role="columnheader">Run</span>
             <span role="columnheader">Kept because</span>
-            <span role="columnheader" class="num">Size</span>
             <span role="columnheader" class="num">Age</span>
             <span role="columnheader" aria-label="Action"></span>
         </div>
@@ -115,13 +114,11 @@
             <span role="cell"><span class="mono">{{.TaskID}}</span><br><span class="sys-dir">{{.Project}}</span></span>
             <span role="cell" class="mono">{{.RunID}}</span>
             <span role="cell">{{.KeptBecause}}</span>
-            <span role="cell" class="num">{{.Size}}</span>
             <span role="cell" class="num">{{.Age}}</span>
             <span role="cell"><button type="button" class="btn" data-delete="{{.ContainerID}}" data-url="/system/containers/{{.ContainerID}}" data-confirm="Delete container {{.Name}}? This cannot be undone." aria-label="Delete container {{.Name}}">Delete…</button></span>
         </div>
         {{end}}
     </div>
-    {{if .Unsized}}<p class="sys-foot sys-hint">Docker could not report every size. Check it with <code>cloche doctor</code>, then <a href="/system">reload this page</a>.</p>{{end}}
     {{if .More}}
     <form method="get" action="/system" class="sys-foot">
         <input type="hidden" name="more" value="{{if .ShowMore}}0{{else}}1{{end}}">

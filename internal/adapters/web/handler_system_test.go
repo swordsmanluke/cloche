@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -178,7 +178,7 @@ func retainedHandler(t *testing.T, d *systemtest.Daemon, docker *systemtest.Dock
 
 func seedKept(t *testing.T, d *systemtest.Daemon, docker *systemtest.Docker, run systemtest.Run) {
 	t.Helper()
-	docker.Add(run.Container, 1<<30)
+	docker.Add(run.Container)
 	if run.State == "" {
 		run.State = domain.RunStateFailed
 	}
@@ -198,7 +198,7 @@ func TestSystemDeleteContainers_ReplyWithRedrawnSection(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.True(t, strings.HasPrefix(strings.TrimSpace(w.Body.String()), `<section class="panel" id="retained"`), "only the section")
 	assert.NotContains(t, w.Body.String(), "cl-usjb-a3")
-	assert.Contains(t, w.Body.String(), "13 · 32 GB")
+	assert.Equal(t, "Retained containers 13", pageText(regexp.MustCompile(`(?s)<h2.*?</h2>`).FindString(w.Body.String())))
 	assert.Contains(t, w.Body.String(), ">Show 9 more</button>")
 
 	w = serve(h, "DELETE", "/system/projects/weave/containers?more=1")
@@ -223,7 +223,7 @@ func TestSystemRetainedContainers_OneRowPerContainerNoneInUse(t *testing.T) {
 	h := retainedHandler(t, d, docker)
 
 	body := serve(h, "GET", "/system").Body.String()
-	assert.Contains(t, body, "1 · 1.0 GB")
+	assert.Equal(t, "Retained containers 1", pageText(regexp.MustCompile(`(?s)<h2.*?</h2>`).FindString(panel(t, body, "retained"))))
 	assert.Contains(t, body, `data-container="`+full+`"`)
 	assert.Contains(t, body, "Delete container "+full[:12]+"?", "named as docker ps does")
 	assert.Contains(t, body, ">new</span>")
@@ -241,13 +241,11 @@ func TestSystemRetainedContainers_OneRowPerContainerNoneInUse(t *testing.T) {
 func TestSystemRetainedContainers_DockerNotAnswering(t *testing.T) {
 	d, docker := systemDaemon(t), systemtest.NewDocker()
 	seedKept(t, d, docker, systemtest.Run{ID: "r1", Container: "c1", Ended: time.Now()})
-	docker.SizeErr["c1"], docker.InspectErr["c1"] = errNoDocker, errNoDocker
+	docker.InspectErr["c1"] = errNoDocker
 	h := retainedHandler(t, d, docker)
 
 	body := serve(h, "GET", "/system").Body.String()
-	assert.Contains(t, body, "1 · size unknown")
-	assert.Contains(t, body, `class="num">unknown</span>`)
-	assert.Contains(t, body, "Docker could not report every size.")
+	assert.NotContains(t, body, "could not report every size")
 
 	// Not answering is not the same as gone: the row stays.
 	w := serve(h, "DELETE", "/system/containers/c1")
@@ -325,8 +323,8 @@ func retainedPair(t *testing.T) (*heldScans, *web.Handler) {
 	t.Helper()
 	d := systemDaemon(t)
 	src := &heldScans{list: []web.RetainedContainer{
-		{ContainerID: "cont-alpha", Project: "alpha", KeptBecause: "failed", SizeBytes: 1 << 30},
-		{ContainerID: "cont-beta", Project: "beta", KeptBecause: "failed", SizeBytes: 1 << 30}}}
+		{ContainerID: "cont-alpha", Project: "alpha", KeptBecause: "failed"},
+		{ContainerID: "cont-beta", Project: "beta", KeptBecause: "failed"}}}
 	h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(src))
 	require.NoError(t, err)
 	t.Cleanup(h.Close)
@@ -458,17 +456,17 @@ func TestSystemRetainedSection_SummaryColumnsAndShowMore(t *testing.T) {
 	h := retainedHandler(t, d, docker)
 
 	section := panel(t, serve(h, "GET", "/system").Body.String(), "retained")
-	assert.Equal(t, "Retained containers 14 · 38 GB", pageText(regexp.MustCompile(`(?s)<h2.*?</h2>`).FindString(section)))
+	assert.Equal(t, "Retained containers 14", pageText(regexp.MustCompile(`(?s)<h2.*?</h2>`).FindString(section)))
 	var cols []string
 	for _, m := range regexp.MustCompile(`role="columnheader"[^>]*>([^<]+)<`).FindAllStringSubmatch(section, -1) {
 		cols = append(cols, m[1])
 	}
-	assert.Equal(t, []string{"Task", "Run", "Kept because", "Size", "Age"}, cols)
+	assert.Equal(t, []string{"Task", "Run", "Kept because", "Age"}, cols)
 	assert.Contains(t, section, `role="columnheader" aria-label="Action"`)
 	assert.Equal(t, 14, strings.Count(section, ">Delete…</button>"))
 	assert.Contains(t, section, ">Show 10 more</button>")
 
-	// Samples() is already largest first; the first four are shown, the rest hidden.
+	// Oldest first; the first four are shown, the rest hidden.
 	var shown, all []string
 	for _, m := range retainedRows.FindAllStringSubmatch(section, -1) {
 		all = append(all, m[1])
@@ -476,11 +474,15 @@ func TestSystemRetainedSection_SummaryColumnsAndShowMore(t *testing.T) {
 			shown = append(shown, m[1])
 		}
 	}
+	// Samples run in the order they were seeded, so a stable sort by days
+	// keeps the older of two from the same day first.
+	oldest := slices.Clone(samples)
+	slices.SortStableFunc(oldest, func(a, b systemtest.Sample) int { return b.Days - a.Days })
 	var want []string
-	for _, c := range samples {
+	for _, c := range oldest {
 		want = append(want, c.Container)
 	}
-	assert.Equal(t, want, all, "every container is in the markup, largest first")
+	assert.Equal(t, want, all, "every container is in the markup, oldest first")
 	assert.Equal(t, want[:4], shown)
 }
 
@@ -515,7 +517,7 @@ func TestSystemHostPanel_DiskCPUMemoryLoad(t *testing.T) {
 	d := systemDaemon(t)
 	res := web.HostResources{
 		DiskUsedBytes: 466 * gib, DiskTotalBytes: 512 * gib, DiskPercent: 91,
-		ImagesBytes: 61 * gib, ContainersBytes: 38 * gib, RunLogsBytes: int64(9.2 * float64(gib)), DatabaseBytes: 2 * gib,
+		ImagesBytes: 61 * gib, RunLogsBytes: int64(9.2 * float64(gib)), DatabaseBytes: 2 * gib,
 		CPUPercent: 34, MemoryUsedBytes: int64(19.5 * float64(gib)), MemoryTotalBytes: 32 * gib,
 		Load1: 2.4, Load5: 2.1, Load15: 1.9,
 	}
@@ -529,7 +531,7 @@ func TestSystemHostPanel_DiskCPUMemoryLoad(t *testing.T) {
 		">466 of 512 GB · 91%</span>",
 		`<span class="pill p-warn">above 90% alert</span>`,
 		`role="img" aria-label="Disk 91% used, above the alert threshold"`,
-		`<div class="host-breakdown">Docker images 61 GB · retained containers 38 GB · run logs 9.2 GB · cloche.db 2.0 GB</div>`,
+		`<div class="host-breakdown">Docker images 61 GB · run logs 9.2 GB · cloche.db 2.0 GB</div>`,
 		">34%</dd>", ">19.5 of 32 GB · 61%</dd>", ">2.4 · 2.1 · 1.9</span>",
 		`href="/trends#host">30-day history</a>`,
 	} {
@@ -578,8 +580,8 @@ func (*countingScan) DeleteProjectContainers(context.Context, string) error { re
 
 func TestSystemPage_RetainedScanRunsInTheBackground(t *testing.T) {
 	two := []web.RetainedContainer{
-		{ContainerID: "cont-alpha-1", Project: "alpha", TaskID: "t-1", RunID: "r-1", KeptBecause: "failed", SizeBytes: 3 << 30},
-		{ContainerID: "cont-beta-2", Project: "beta", TaskID: "t-2", RunID: "r-2", KeptBecause: "cancelled", SizeBytes: 1 << 30},
+		{ContainerID: "cont-alpha-1", Project: "alpha", TaskID: "t-1", RunID: "r-1", KeptBecause: "failed"},
+		{ContainerID: "cont-beta-2", Project: "beta", TaskID: "t-2", RunID: "r-2", KeptBecause: "cancelled"},
 	}
 	for _, tc := range []struct {
 		name    string
@@ -680,93 +682,43 @@ func TestSystemCleanupSettings_DefaultsThenSavedAndShownAfterReload(t *testing.T
 	assert.Equal(t, map[string]string{"keep_days": "3", "disk_percent": "80", "full_disk_hours": "2"}, page())
 }
 
-func TestSystemRetainedSizes_MeasuredOncePerContainerAndRun(t *testing.T) {
-	d, docker := systemDaemon(t), systemtest.NewDocker()
-	now := time.Now()
-	for _, id := range []string{"c1", "c2", "c3"} {
-		seedKept(t, d, docker, systemtest.Run{ID: "r-" + id, Container: id, Ended: now.Add(-time.Hour)})
-	}
-	h := retainedHandler(t, d, docker)
-	for range 3 {
-		h.RescanRetained(context.Background())
-	}
-	for _, id := range []string{"c1", "c2", "c3"} {
-		assert.Equal(t, 1, docker.SizeCalls(id), id)
-	}
-	assert.Contains(t, serve(h, "GET", "/system").Body.String(), "3 · 3.0 GB", "stored sizes still shown")
-
-	// A delete rescans without measuring what is left.
-	require.Equal(t, http.StatusOK, serve(h, "DELETE", "/system/containers/c1").Code)
-	h.RescanRetained(context.Background())
-	assert.Equal(t, 3, docker.TotalSizeCalls())
-	assert.NotContains(t, serve(h, "GET", "/system").Body.String(), `data-container="c1"`)
-
-	// A newer finished run on c2 measures it again, and only it.
-	docker.Add("c2", 2<<30)
-	require.NoError(t, systemtest.SeedRun(context.Background(), d.Store, systemtest.Run{
-		ID: "r-c2-newer", ProjectDir: "/work/cloche", Container: "c2", State: domain.RunStateFailed, Kept: true, Ended: now}))
-	h.RescanRetained(context.Background())
-	assert.Equal(t, 2, docker.SizeCalls("c2"))
-	assert.Equal(t, 1, docker.SizeCalls("c3"))
-	assert.Contains(t, serve(h, "GET", "/system").Body.String(), "2 · 3.0 GB")
-}
-
-func TestSystemRetainedSizes_OneLookupInFlight(t *testing.T) {
-	d, docker := systemDaemon(t), systemtest.NewDocker()
-	docker.SizeDelay = 5 * time.Millisecond
-	for i := range 10 {
-		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
-	}
-	retainedHandler(t, d, docker)
-	assert.Equal(t, 10, docker.TotalSizeCalls())
-	assert.Equal(t, 1, docker.MaxSizeCallsInFlight())
-}
-
-func TestSystemRetainedSizes_ContainerRemovedOutsideClocheLeavesTheList(t *testing.T) {
+func TestSystemRetained_ContainerRemovedOutsideClocheLeavesTheList(t *testing.T) {
 	d, docker := systemDaemon(t), systemtest.NewDocker()
 	seedKept(t, d, docker, systemtest.Run{ID: "r1", Container: "gone", Ended: time.Now()})
 	seedKept(t, d, docker, systemtest.Run{ID: "r2", Container: "stays", Ended: time.Now()})
 	h := retainedHandler(t, d, docker)
 	require.Contains(t, serve(h, "GET", "/system").Body.String(), `data-container="gone"`)
 
-	// Already measured, then removed behind Cloche's back: no size call is made, yet it goes.
+	// Removed behind Cloche's back: it goes on the next scan.
 	require.NoError(t, docker.Remove(context.Background(), "gone"))
 	h.RescanRetained(context.Background())
 	body := serve(h, "GET", "/system").Body.String()
 	assert.NotContains(t, body, `data-container="gone"`)
 	assert.Contains(t, body, `data-container="stays"`)
-	assert.Equal(t, 1, docker.SizeCalls("gone"))
 }
 
-func TestSystemRetainedSizes_EachLookupHasItsOwnTimeout(t *testing.T) {
-	t.Cleanup(web.SetRetainedSizeTimeout(100 * time.Millisecond))
-
-	d, docker := systemDaemon(t), systemtest.NewDocker()
-	docker.SizeDelay = 60 * time.Millisecond // 5 x 60ms is over one timeout; each call is under it
-	for i := range 5 {
-		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
-	}
-	list, err := web.MeasureRetained(context.Background(), retainedHandler(t, d, docker))
+func TestSystemRetainedSection_OldestFirstTiesByIDAndConfirmWithoutSize(t *testing.T) {
+	d := systemDaemon(t)
+	now := time.Now()
+	src := &heldScans{list: []web.RetainedContainer{
+		{ContainerID: "c-new", Project: "alpha", KeptBecause: "failed", KeptSince: now.Add(-time.Hour)},
+		{ContainerID: "c-b", Project: "alpha", KeptBecause: "failed", KeptSince: now.Add(-48 * time.Hour)},
+		{ContainerID: "c-a", Project: "alpha", KeptBecause: "failed", KeptSince: now.Add(-48 * time.Hour)},
+		{ContainerID: "c-old", Project: "beta", KeptBecause: "failed", KeptSince: now.Add(-72 * time.Hour)},
+	}}
+	h, err := web.NewHandler(d.Store, d.Store, web.WithRetainedContainerSource(src))
 	require.NoError(t, err)
-	require.Len(t, list, 5)
-	for _, c := range list {
-		assert.False(t, c.SizeUnknown, c.ContainerID)
-		assert.Equal(t, int64(1<<30), c.SizeBytes, c.ContainerID)
-	}
-}
+	t.Cleanup(h.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, h.WaitForRetainedScan(ctx))
 
-func TestSystemRetainedSizes_HungLookupStillTimesOut(t *testing.T) {
-	t.Cleanup(web.SetRetainedSizeTimeout(50 * time.Millisecond))
-
-	d, docker := systemDaemon(t), systemtest.NewDocker()
-	docker.SizeDelayFor = map[string]time.Duration{"c1": 5 * time.Second}
-	for i := range 3 {
-		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
+	section := retainedPage(h)
+	var ids []string
+	for _, m := range retainedRows.FindAllStringSubmatch(section, -1) {
+		ids = append(ids, m[1])
 	}
-	list, err := web.MeasureRetained(context.Background(), retainedHandler(t, d, docker))
-	require.NoError(t, err)
-	require.Len(t, list, 3)
-	for _, c := range list {
-		assert.Equal(t, c.ContainerID == "c1", c.SizeUnknown, c.ContainerID)
-	}
+	assert.Equal(t, []string{"c-old", "c-a", "c-b", "c-new"}, ids)
+	assert.Contains(t, section, "Delete all retained containers for alpha? This removes 3 containers and cannot be undone.")
+	assert.Contains(t, section, "This removes 1 container and cannot be undone.")
 }

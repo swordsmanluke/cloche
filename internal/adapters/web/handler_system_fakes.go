@@ -30,7 +30,7 @@ func (f fakeHostResources) HostResources(context.Context) (HostResources, error)
 func sampleHostResources() HostResources {
 	return HostResources{
 		DiskUsedBytes: fakeSizeGB(466), DiskTotalBytes: fakeSizeGB(512), DiskPercent: 91,
-		ImagesBytes: fakeSizeGB(61), ContainersBytes: fakeSizeGB(38), RunLogsBytes: fakeSizeGB(9.2), DatabaseBytes: fakeSizeGB(2),
+		ImagesBytes: fakeSizeGB(61), RunLogsBytes: fakeSizeGB(9.2), DatabaseBytes: fakeSizeGB(2),
 		CPUPercent: 34, MemoryUsedBytes: fakeSizeGB(19.5), MemoryTotalBytes: fakeSizeGB(32),
 		Load1: 2.4, Load5: 2.1, Load15: 1.9,
 	}
