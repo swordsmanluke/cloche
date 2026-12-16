@@ -758,7 +758,7 @@ h2 {
 .rd .sys-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rd .sys-figure { margin-left: 6px; color: var(--mu); font-weight: 400; }
 .rd .sys-inline-error { border-top: 1px solid var(--bad); }
-.rd .ret-cols { --cols: minmax(150px, 1.2fr) minmax(150px, 1.2fr) 130px 80px 80px 100px; --row-min: 760px; }
+.rd .ret-cols { --cols: minmax(150px, 1.2fr) minmax(150px, 1.2fr) 130px 80px 100px; --row-min: 680px; }
 .rd .ret-row .mono { overflow-wrap: anywhere; }
 .rd .host-list { margin: 0; }
 .rd .host-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); column-gap: 14px; padding: 12px 16px; border-top: 1px solid var(--ln); font-size: 13px; }

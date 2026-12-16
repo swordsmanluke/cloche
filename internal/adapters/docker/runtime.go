@@ -822,27 +822,6 @@ func inspectError(doing, stderr string, err error) error {
 	return fmt.Errorf("%s: %s: %w", doing, stderr, err)
 }
 
-// ContainerSize returns the size of the container's writable layer,
-// satisfying ports.ContainerSizer. Requires `docker inspect
-// --size`, which computes disk usage on demand and can be slow on hosts with
-// many containers.
-func (r *Runtime) ContainerSize(ctx context.Context, containerID string) (int64, error) {
-	cmd := exec.CommandContext(ctx, "docker", "inspect", "--size",
-		"--format", "{{.SizeRw}}", containerID)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return 0, inspectError("inspecting container size", stderr.String(), err)
-	}
-
-	size, err := strconv.ParseInt(strings.TrimSpace(stdout.String()), 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parsing container size %q: %w", stdout.String(), err)
-	}
-	return size, nil
-}
-
 func (r *Runtime) Commit(ctx context.Context, containerID string) (string, error) {
 	short := containerID
 	if len(short) > 12 {

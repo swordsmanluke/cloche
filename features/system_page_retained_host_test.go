@@ -148,19 +148,15 @@ func (w *retainedWorld) seed(samples ...systemtest.Sample) error {
 		return err
 	}
 	for _, c := range samples {
-		w.list = append(w.list, web.RetainedContainer{ContainerID: c.Container, SizeBytes: c.SizeBytes})
+		w.list = append(w.list, web.RetainedContainer{ContainerID: c.Container, KeptSince: time.Now().Add(-time.Duration(c.Days) * 24 * time.Hour)})
 	}
 	return systemtest.SeedSamples(context.Background(), w.store, w.docker, samples)
 }
 
-func (w *retainedWorld) sampleRetained(count, totalGB int) error {
+func (w *retainedWorld) sampleRetained(count int) error {
 	samples := systemtest.Samples()
-	var total int64
-	for _, c := range samples {
-		total += c.SizeBytes
-	}
-	if len(samples) != count || total != int64(totalGB)*gib {
-		return fmt.Errorf("sample is %d containers, %d bytes", len(samples), total)
+	if len(samples) != count {
+		return fmt.Errorf("sample is %d containers", len(samples))
 	}
 	return w.seed(samples...)
 }
@@ -226,10 +222,10 @@ func (w *retainedWorld) listed(visibleOnly bool) []string {
 	return ids
 }
 
-// bySize is the scenario's containers' ids, largest first.
-func (w *retainedWorld) bySize() []string {
+// oldestFirst is the scenario's containers' ids, longest kept first.
+func (w *retainedWorld) oldestFirst() []string {
 	list := slices.Clone(w.list)
-	slices.SortStableFunc(list, func(a, b web.RetainedContainer) int { return int(b.SizeBytes - a.SizeBytes) })
+	slices.SortStableFunc(list, func(a, b web.RetainedContainer) int { return a.KeptSince.Compare(b.KeptSince) })
 	var ids []string
 	for _, c := range list {
 		ids = append(ids, c.ContainerID)
@@ -244,13 +240,13 @@ func sameIDs(got, want []string) error {
 	return nil
 }
 
-func (w *retainedWorld) largestListed(n int) error { return sameIDs(w.listed(true), w.bySize()[:n]) }
+func (w *retainedWorld) firstListed(n int) error { return sameIDs(w.listed(true), w.oldestFirst()[:n]) }
 
 func (w *retainedWorld) allListed(n int) error {
 	if len(w.click.Visible) != n {
 		return fmt.Errorf("%d rows visible, want %d", len(w.click.Visible), n)
 	}
-	return sameIDs(w.click.Visible, w.bySize())
+	return sameIDs(w.click.Visible, w.oldestFirst())
 }
 
 func (w *retainedWorld) onlyTableScrolls() error {
@@ -357,8 +353,8 @@ func (w *retainedWorld) hostDisk(used, total, alert int) error {
 	return nil
 }
 
-func (w *retainedWorld) diskHolds(images, containers int, logs, db float64) error {
-	w.host.ImagesBytes, w.host.ContainersBytes = int64(images)*gib, int64(containers)*gib
+func (w *retainedWorld) diskHolds(images int, logs, db float64) error {
+	w.host.ImagesBytes = int64(images) * gib
 	w.host.RunLogsBytes, w.host.DatabaseBytes = int64(logs*gib), int64(db*gib)
 	return nil
 }
@@ -436,11 +432,11 @@ func (w *retainedWorld) retainedAreShown() error {
 }
 
 // run records one run whose container Docker still has.
-func (w *retainedWorld) run(container, project string, state domain.RunState, kept bool, size int64) error {
+func (w *retainedWorld) run(container, project string, state domain.RunState, kept bool) error {
 	if err := w.start(); err != nil {
 		return err
 	}
-	w.docker.Add(container, size)
+	w.docker.Add(container)
 	return systemtest.SeedRun(context.Background(), w.store, systemtest.Run{ID: "run-" + container,
 		ProjectDir: "/work/" + project, TaskID: "task-" + container, Container: container,
 		State: state, Kept: kept, Ended: time.Now().Add(-time.Hour)})
@@ -471,7 +467,7 @@ func (w *retainedWorld) deleteContainer(id string) error {
 }
 
 func (w *retainedWorld) removedOutside(id string) error {
-	if err := w.run(id, "cloche", domain.RunStateFailed, true, gib); err != nil {
+	if err := w.run(id, "cloche", domain.RunStateFailed, true); err != nil {
 		return err
 	}
 	return w.docker.Remove(context.Background(), id)

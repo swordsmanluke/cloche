@@ -81,14 +81,15 @@ func TestTrendsHostDetail_LoadHasTheCoreCountThresholdByDefault(t *testing.T) {
 }
 
 func TestTrendsHostDetail_DiskBreakdown(t *testing.T) {
-	res := HostResources{ImagesBytes: fakeSizeGB(61), ContainersBytes: fakeSizeGB(38), RunLogsBytes: fakeSizeGB(9.2), DatabaseBytes: fakeSizeGB(2)}
+	res := HostResources{ImagesBytes: fakeSizeGB(61), RunLogsBytes: fakeSizeGB(9.2), DatabaseBytes: fakeSizeGB(2)}
 	h := detailHandler(t, hostSamples(), WithHostResourcesSource(NewFakeHostResources(res, nil)))
 	_, body := samplesGet(t, h, "/trends/disk")
 	use := section(t, body, "by-use")
-	for _, want := range []string{"Now, by use", "Docker images", "61 GB", "Retained containers", "38 GB", "Run logs", "9.2 GB", "cloche.db", "2.0 GB"} {
+	for _, want := range []string{"Now, by use", "Docker images", "61 GB", "Run logs", "9.2 GB", "cloche.db", "2.0 GB"} {
 		assert.Contains(t, use, want)
 	}
 	assert.Contains(t, use, `href="/system#retained"`)
+	assert.NotContains(t, use, "Retained containers")
 
 	for _, slug := range []string{"cpu", "memory", "load"} {
 		_, body := samplesGet(t, h, "/trends/"+slug)

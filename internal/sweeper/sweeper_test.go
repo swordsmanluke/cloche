@@ -28,7 +28,7 @@ func TestSweepEdges(t *testing.T) {
 	d := systemtest.NewDocker()
 	now := time.Now()
 	seed := func(id string, state domain.RunState, age time.Duration) {
-		d.Add(id, 1)
+		d.Add(id)
 		if err := systemtest.SeedRun(ctx, st, systemtest.Run{ID: "r-" + id, ProjectDir: "/p", Container: id, State: state, Kept: true, Ended: now.Add(-age)}); err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func edgeEnv(t *testing.T) (*sqlite.Store, *systemtest.Docker, time.Time) {
 
 func seedOld(t *testing.T, st *sqlite.Store, d *systemtest.Docker, id, run string, ended time.Time) {
 	t.Helper()
-	d.Add(id, 1)
+	d.Add(id)
 	if err := systemtest.SeedRun(context.Background(), st, systemtest.Run{ID: run, ProjectDir: "/p", Container: id, State: domain.RunStateFailed, Kept: true, Ended: ended}); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestSweepLogsWhatItDeletedAndWhy(t *testing.T) {
 	st, d, now := edgeEnv(t)
 	logs := captureLog(t)
 	seedOld(t, st, d, "failed-9d", "r1", now.Add(-9*24*time.Hour))
-	d.Add("stopped-5h", 1)
+	d.Add("stopped-5h")
 	if err := systemtest.SeedRun(ctx, st, systemtest.Run{ID: "r2", ProjectDir: "/p", Container: "stopped-5h", State: domain.RunStateCancelled, Kept: true, Ended: now.Add(-5 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

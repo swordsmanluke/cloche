@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 const runErrLine = "FAIL internal/queue TestRetryBudget: expected 3 retries, got 0"
@@ -95,7 +93,7 @@ func TestRunPage_FailedMultiAttemptShowsTrueFactsAndAttempts(t *testing.T) {
 		`aria-current="page">Attempt 3<`, "<h1>Add retry budget</h1>",
 		`p-bad">Failed<`, "Stopped at develop &gt; test. The same step failed on all 3 attempts.",
 		"<dd>develop</dd>", `<dd class="mono">r3</dd>`, "Nov 19, 11:00", "10m",
-		"61.0k · claude", "c-83f1d2 · kept · unknown", `<dd class="mono">4b1c9aa</dd>`,
+		"61.0k · claude", "c-83f1d2 · kept", `<dd class="mono">4b1c9aa</dd>`,
 		"implement.md @ e0ad5d4", "The first error is identical on all 3 attempts.",
 	} {
 		assert.Contains(t, body, want)
@@ -152,7 +150,7 @@ func TestRunPage_MissingDataShowsUnknown(t *testing.T) {
 	require.NoError(t, e.store.UpdateRun(context.Background(), r))
 	code, body := e.get(e.runURL("r1"))
 	require.Equal(t, http.StatusOK, code)
-	assert.Contains(t, body, "c-1 · kept · unknown")
+	assert.Contains(t, body, "c-1 · kept")
 	assert.Contains(t, body, `<dd class="mono">unknown</dd>`) // base revision
 	assert.Contains(t, body, `<span class="mono">unknown</span>`)
 	assert.Contains(t, body, "Stopped at develop &gt; test.")
@@ -227,51 +225,24 @@ func TestRunPage_AttemptsTableHasStatusColumn(t *testing.T) {
 	assert.Contains(t, body, `p-bad">Failed</span> <span class="mono">develop &gt; test</span>`)
 }
 
-// sizedDocker counts ContainerSize calls.
-type sizedDocker struct {
-	mu    sync.Mutex
-	calls int
-	gate  chan struct{} // ContainerSize waits for it to close
-}
-
-func (d *sizedDocker) ContainerSize(context.Context, string) (int64, error) {
-	<-d.gate
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.calls++
-	return 3 << 20, nil
-}
-func (d *sizedDocker) Logs(context.Context, string) (string, error) { return "", nil }
-func (d *sizedDocker) Stop(context.Context, string) error           { return nil }
-func (d *sizedDocker) Remove(context.Context, string) error         { return nil }
-func (d *sizedDocker) Inspect(context.Context, string) (*ports.ContainerStatus, error) {
-	return &ports.ContainerStatus{}, nil
-}
-func (d *sizedDocker) count() int { d.mu.Lock(); defer d.mu.Unlock(); return d.calls }
-
-func TestRunPage_KeptContainerSizeIsStoredNotMeasuredOnView(t *testing.T) {
-	e := newRunPageEnv(t)
-	r := e.addRun("run-k", 1, domain.RunStateFailed, "")
-	r.ContainerID, r.ContainerKept = "c-kept", true
-	require.NoError(t, e.store.UpdateRun(context.Background(), r))
-	docker := &sizedDocker{gate: make(chan struct{})}
-	h, err := NewHandler(e.store, e.store, WithContainerManager(docker))
-	require.NoError(t, err)
-	t.Cleanup(h.Close)
-	get := func() string {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", e.runURL("run-k"), nil))
-		return w.Body.String()
+func TestRunPage_ContainerFactHasNoSize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kept bool
+		want string
+	}{{"kept", true, "c-1 · kept"}, {"removed", false, "c-1 · removed"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRunPageEnv(t)
+			r := e.addRun("run-k", 1, domain.RunStateFailed, "")
+			r.ContainerID, r.ContainerKept = "c-1", tc.kept
+			require.NoError(t, e.store.UpdateRun(context.Background(), r))
+			h, err := NewHandler(e.store, e.store)
+			require.NoError(t, err)
+			t.Cleanup(h.Close)
+			assert.Equal(t, tc.want, h.containerFact(context.Background(), r))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", e.runURL("run-k"), nil))
+			assert.Contains(t, w.Body.String(), tc.want+"<")
+		})
 	}
-
-	// The scanner is held up measuring: the page shows unknown and does not
-	// measure for itself.
-	assert.Contains(t, get(), "c-kept · kept · unknown")
-	assert.Contains(t, get(), "c-kept · kept · unknown")
-
-	close(docker.gate)
-	require.NoError(t, h.WaitForRetainedScan(context.Background()))
-	assert.Contains(t, get(), "c-kept · kept · 3.0 MB")
-	assert.Contains(t, get(), "c-kept · kept · 3.0 MB")
-	assert.Equal(t, 1, docker.count(), "only the scan measured")
 }

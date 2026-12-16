@@ -95,25 +95,6 @@ func TestDockerRuntime_Wait(t *testing.T) {
 	assert.Equal(t, 0, exitCode)
 }
 
-func TestDockerRuntime_ContainerSize(t *testing.T) {
-	cfg := seededConfig(t, "cloche-agent", "--version")
-
-	rt, err := docker.NewRuntime()
-	require.NoError(t, err)
-
-	ctx := context.Background()
-	containerID, err := rt.Start(ctx, cfg)
-	require.NoError(t, err)
-	defer rt.Remove(ctx, containerID)
-
-	_, err = rt.Wait(ctx, containerID)
-	require.NoError(t, err)
-
-	size, err := rt.ContainerSize(ctx, containerID)
-	require.NoError(t, err)
-	assert.Greater(t, size, int64(0))
-}
-
 func TestDockerRuntime_FilesPresent(t *testing.T) {
 	cfg := seededConfig(t, "cloche-agent", "--version")
 	// An uncommitted edit: the container must hold the committed content.
@@ -152,13 +133,6 @@ func fakeDockerCLI(t *testing.T, script string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func TestContainerSize_IsTheWritableLayer(t *testing.T) {
-	fakeDockerCLI(t, `case "$*" in *"{{.SizeRw}}"*) echo 4096 ;; *) echo 999999 ;; esac`)
-	size, err := (&docker.Runtime{}).ContainerSize(context.Background(), "c1")
-	require.NoError(t, err)
-	assert.Equal(t, int64(4096), size)
-}
-
 func TestContainerLookups_TellGoneFromUnanswered(t *testing.T) {
 	for stderr, gone := range map[string]bool{
 		"Error: No such object: c1":                true,
@@ -167,11 +141,8 @@ func TestContainerLookups_TellGoneFromUnanswered(t *testing.T) {
 	} {
 		fakeDockerCLI(t, "echo '"+stderr+"' >&2; exit 1")
 		rt := &docker.Runtime{}
-		_, sizeErr := rt.ContainerSize(context.Background(), "c1")
-		_, inspectErr := rt.Inspect(context.Background(), "c1")
-		for _, err := range []error{sizeErr, inspectErr} {
-			require.Error(t, err)
-			assert.Equal(t, gone, errors.Is(err, ports.ErrContainerNotFound), stderr)
-		}
+		_, err := rt.Inspect(context.Background(), "c1")
+		require.Error(t, err)
+		assert.Equal(t, gone, errors.Is(err, ports.ErrContainerNotFound), stderr)
 	}
 }

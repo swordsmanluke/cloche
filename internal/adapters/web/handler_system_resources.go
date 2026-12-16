@@ -28,8 +28,6 @@ type RetainedContainer struct {
 	TaskID      string
 	RunID       string
 	KeptBecause string // "failed", "cancelled" or "--keep-container"
-	SizeBytes   int64  // the writable layer
-	SizeUnknown bool   // Docker could not report the size
 	KeptSince   time.Time
 }
 
@@ -50,10 +48,9 @@ type HostResources struct {
 	DiskTotalBytes int64
 	DiskPercent    int // as df reports it, like the Status page's Disk
 	// What Cloche's share of the disk is made of.
-	ImagesBytes     int64
-	ContainersBytes int64 // retained containers
-	RunLogsBytes    int64
-	DatabaseBytes   int64 // cloche.db
+	ImagesBytes   int64
+	RunLogsBytes  int64
+	DatabaseBytes int64 // cloche.db
 
 	CPUPercent       int
 	MemoryUsedBytes  int64
@@ -80,8 +77,8 @@ func WithHostResourcesSource(s HostResourcesSource) HandlerOption {
 }
 
 type retainedRowView struct {
-	ContainerID, Name, Project, TaskID, RunID, KeptBecause, Size, Age string
-	Hidden                                                            bool
+	ContainerID, Name, Project, TaskID, RunID, KeptBecause, Age string
+	Hidden                                                      bool
 }
 
 type retainedProjectView struct {
@@ -92,7 +89,6 @@ type retainedProjectView struct {
 // retainedView is the "Retained containers" section.
 type retainedView struct {
 	Count     int
-	Total     string
 	Rows      []retainedRowView
 	Projects  []retainedProjectView // those with containers, for "Delete all"
 	More      int                   // rows behind "Show N more"
@@ -100,7 +96,6 @@ type retainedView struct {
 	ShowIdle  bool // carried through the "Show N more" form
 	Error     string
 	ScanError string // the latest scan failed; Rows are from the last good one
-	Unsized   bool   // some sizes could not be read
 	Loading   bool   // no scan has finished yet
 }
 
@@ -113,51 +108,34 @@ func shortContainerID(id string) string {
 	return id
 }
 
-// totalSize renders a sum of sizes of which unknown out of n are missing.
-func totalSize(sum int64, unknown, n int) string {
-	switch {
-	case unknown == 0:
-		return formatSize(sum)
-	case unknown == n:
-		return "size unknown"
-	}
-	return "at least " + formatSize(sum)
-}
-
-func newRetainedView(list []RetainedContainer, showMore bool, now time.Time) retainedView {
+// sortRetained orders containers oldest first (longest kept), ties by id.
+func sortRetained(list []RetainedContainer) []RetainedContainer {
 	sorted := append([]RetainedContainer(nil), list...)
 	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].SizeBytes != sorted[j].SizeBytes {
-			return sorted[i].SizeBytes > sorted[j].SizeBytes
+		if !sorted[i].KeptSince.Equal(sorted[j].KeptSince) {
+			return sorted[i].KeptSince.Before(sorted[j].KeptSince)
 		}
 		return sorted[i].ContainerID < sorted[j].ContainerID
 	})
+	return sorted
+}
 
+func newRetainedView(list []RetainedContainer, showMore bool, now time.Time) retainedView {
+	sorted := sortRetained(list)
 	v := retainedView{Count: len(sorted), More: max(len(sorted)-retainedShown, 0), ShowMore: showMore}
-	var total int64
-	unsized := 0
-	count, unknown, size := map[string]int{}, map[string]int{}, map[string]int64{}
+	count := map[string]int{}
 	for i, c := range sorted {
-		total += c.SizeBytes
 		count[c.Project]++
-		size[c.Project] += c.SizeBytes
-		rowSize := formatSize(c.SizeBytes)
-		if c.SizeUnknown {
-			rowSize = runUnknown
-			unsized++
-			unknown[c.Project]++
-		}
 		v.Rows = append(v.Rows, retainedRowView{
 			ContainerID: c.ContainerID, Name: shortContainerID(c.ContainerID), Project: c.Project, TaskID: c.TaskID, RunID: c.RunID,
-			KeptBecause: c.KeptBecause, Size: rowSize, Age: containerAge(c.KeptSince, now),
+			KeptBecause: c.KeptBecause, Age: containerAge(c.KeptSince, now),
 			Hidden: i >= retainedShown && !showMore,
 		})
 	}
-	v.Total, v.Unsized = totalSize(total, unsized, len(sorted)), unsized > 0
 	for name, n := range count {
 		v.Projects = append(v.Projects, retainedProjectView{Name: name, Confirm: fmt.Sprintf(
-			"Delete all retained containers for %s? This removes %s (%s) and cannot be undone.",
-			name, plural(n, "container", "containers"), totalSize(size[name], unknown[name], n))})
+			"Delete all retained containers for %s? This removes %s and cannot be undone.",
+			name, plural(n, "container", "containers"))})
 	}
 	sort.Slice(v.Projects, func(i, j int) bool { return v.Projects[i].Name < v.Projects[j].Name })
 	return v
@@ -190,8 +168,8 @@ func newHostView(r HostResources, diskAlert int) hostView {
 		Disk:    fmt.Sprintf("%.0f of %.0f GB · %d%%", float64(r.DiskUsedBytes)/gb, float64(r.DiskTotalBytes)/gb, r.DiskPercent),
 		DiskPct: clampPct(r.DiskPercent), DiskWarn: r.DiskPercent > diskAlert, DiskAlert: diskAlert,
 		DiskLabel: fmt.Sprintf("Disk %d%% used", r.DiskPercent),
-		Breakdown: fmt.Sprintf("Docker images %s · retained containers %s · run logs %s · cloche.db %s",
-			formatSize(r.ImagesBytes), formatSize(r.ContainersBytes), formatSize(r.RunLogsBytes), formatSize(r.DatabaseBytes)),
+		Breakdown: fmt.Sprintf("Docker images %s · run logs %s · cloche.db %s",
+			formatSize(r.ImagesBytes), formatSize(r.RunLogsBytes), formatSize(r.DatabaseBytes)),
 		CPU:    fmt.Sprintf("%d%%", r.CPUPercent),
 		Memory: fmt.Sprintf("%.1f of %.0f GB · %d%%", float64(r.MemoryUsedBytes)/gb, float64(r.MemoryTotalBytes)/gb, memPct),
 		Load:   fmt.Sprintf("%.1f · %.1f · %.1f", r.Load1, r.Load5, r.Load15),

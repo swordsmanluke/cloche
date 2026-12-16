@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,13 +12,13 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-// retainedSizeTimeout bounds each Inspect and each size lookup on its own, so
-// one hung Docker call cannot hang the page. The scan's own timeout bounds the
+// retainedInspectTimeout bounds each Inspect on its own, so one hung Docker
+// call cannot hang the page. The scan's own timeout bounds the
 // whole scan. A var so a test can shorten it.
-var retainedSizeTimeout = 20 * time.Second
+var retainedInspectTimeout = 20 * time.Second
 
 // storeRetainedContainers is the daemon's retained containers: those its run
-// store has flagged as kept, sized by the container runtime.
+// store has flagged as kept.
 type storeRetainedContainers struct{ h *Handler }
 
 // keptContainer is one container and the finished runs that kept it.
@@ -80,63 +79,25 @@ func projectSlugFor(dir string, slugs map[string]string) string {
 	return name
 }
 
-// RetainedContainers lists the kept containers that still exist. One whose
-// size cannot be read is listed with SizeUnknown.
+// RetainedContainers lists the kept containers that still exist: one removed
+// outside Cloche is left out.
 func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]RetainedContainer, error) {
 	kept, err := s.kept(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	sizer, _ := s.h.container.(ports.ContainerSizer)
 	mgr, _ := s.h.container.(ContainerManager)
-	s.h.sizes.measuring.Lock()
-	defer s.h.sizes.measuring.Unlock()
-	sizes := make([]int64, len(kept))
-	errs := make([]error, len(kept))
-	live := map[string]bool{}
-	// One container at a time: each size lookup makes Docker walk a writable
-	// layer, and reporting must not compete with running workflows.
-	for i, c := range kept {
-		id := c.runs[0].ContainerID
-		// A plain inspect tells whether the container still exists, without
-		// computing its size.
+	var list []RetainedContainer
+	for _, c := range kept {
+		run := c.runs[0]
 		if mgr != nil {
-			callCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
-			_, err := mgr.Inspect(callCtx, id)
+			callCtx, cancel := context.WithTimeout(ctx, retainedInspectTimeout)
+			_, err := mgr.Inspect(callCtx, run.ContainerID)
 			cancel()
 			if errors.Is(err, ports.ErrContainerNotFound) {
-				errs[i] = err
-				continue
+				continue // removed outside Cloche
 			}
-		}
-		live[id] = true
-		key := sizeKey{id, c.runs[0].ID}
-		if n, ok := s.h.sizes.get(key); ok {
-			sizes[i] = n
-			continue
-		}
-		if sizer == nil {
-			errs[i] = errors.New("the container runtime cannot report sizes")
-			continue
-		}
-		callCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
-		sizes[i], errs[i] = sizer.ContainerSize(callCtx, id)
-		cancel()
-		if errs[i] == nil {
-			s.h.sizes.put(key, sizes[i])
-		}
-	}
-	s.h.sizes.keepOnly(live)
-
-	var list []RetainedContainer
-	for i, c := range kept {
-		run := c.runs[0]
-		if errors.Is(errs[i], ports.ErrContainerNotFound) {
-			continue // removed outside Cloche
-		}
-		if errs[i] != nil && sizer != nil {
-			log.Printf("web: system page: size of container %s: %v", run.ContainerID, errs[i])
 		}
 		taskID := run.TaskID
 		if taskID == "" {
@@ -146,16 +107,10 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 		if since.IsZero() {
 			since = run.StartedAt
 		}
-		item := RetainedContainer{
+		list = append(list, RetainedContainer{
 			ContainerID: run.ContainerID, Project: c.project, TaskID: taskID, RunID: run.ID,
 			KeptBecause: keptBecause(run.State), KeptSince: since,
-		}
-		if errs[i] != nil {
-			item.SizeUnknown = true
-		} else {
-			item.SizeBytes = sizes[i]
-		}
-		list = append(list, item)
+		})
 	}
 	return list, nil
 }
