@@ -283,6 +283,7 @@ type Handler struct {
 	cleanup             sweeper.SettingsStore   // System page cleanup settings; see WithCleanupSettings
 	retained            RetainedContainerSource // System page; see WithRetainedContainerSource
 	retainedScanTimeout time.Duration           // 0 = retainedScanTimeout default
+	sizes               *containerSizes         // measured sizes of kept containers
 	scanner             *retainedScanner        // background scan of retained; see retained_scanner.go
 	hostResources       HostResourcesSource     // System page Host panel
 	pages               map[string]*template.Template
@@ -318,6 +319,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		store:    store,
 		captures: captures,
 		history:  promptrev.NewHistoryCache(),
+		sizes:    newContainerSizes(),
 		pages:    pages,
 		mux:      http.NewServeMux(),
 	}

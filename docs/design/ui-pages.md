@@ -132,7 +132,8 @@ The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is sca
 | Listed | One row per container id that a finished run is flagged as keeping. A container that a parked, waiting, pending or running run also refers to is left out, so it is never deleted |
 | Kept because | From the newest of those runs: failed → `failed`, cancelled → `cancelled`, succeeded → `--keep-container` |
 | Age | Since that run ended |
-| Already gone | Docker says there is no such container: not listed. Deleting it only clears the run's kept flag |
+| Already gone | A plain `Inspect` (no size) says there is no such container: not listed. Deleting it only clears the run's kept flag |
+| Size | Measured once and kept in memory, keyed by container id plus the id of its newest finished run, so a container a later run reused is measured again. Later scans reuse it; containers are measured one at a time. Sizes are lost on a daemon restart, so each is measured once more |
 | Size unreadable | Listed last with `unknown`; the totals read "at least N" (or "size unknown"), with a `cloche doctor` hint |
 | Delete fails | Including when Docker does not answer: the run stays flagged, the row stays and the error is shown |
 
@@ -482,7 +483,7 @@ from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`,
   `workflow > step`. First error is the first line mentioning fail/error/panic in that step's output (else its first
   line, else the run's error message), read through `readStepOutput`, the same lookup as the step output API. Tokens
   and agent come from the captures; prompt `file @ rev` from the `<workflow>:<step>:prompt_file` / `prompt_rev` context
-  keys (the failed step's, else the first recorded). Container size (the writable layer) needs a `ports.ContainerSizer` and a kept container.
+  keys (the failed step's, else the first recorded). Container size (the writable layer) is the one the retained scanner stored; the page never calls Docker for it, and shows `unknown` until the scanner has measured the container.
 - Anything the stores lack shows as `unknown` (prompt file/revision, container size, base revision, first error of a
   failed attempt with no output); no container shows `none recorded`. The page never errors for missing data.
 - **Steps** and **step detail** (lower half, `handler_run_steps.go`, `static/run-page.js`): two columns in `.run-cols`

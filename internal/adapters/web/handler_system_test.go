@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -677,4 +678,62 @@ func TestSystemCleanupSettings_DefaultsThenSavedAndShownAfterReload(t *testing.T
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	assert.Equal(t, map[string]string{"keep_days": "3", "disk_percent": "80", "full_disk_hours": "2"}, page())
+}
+
+func TestSystemRetainedSizes_MeasuredOncePerContainerAndRun(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	now := time.Now()
+	for _, id := range []string{"c1", "c2", "c3"} {
+		seedKept(t, d, docker, systemtest.Run{ID: "r-" + id, Container: id, Ended: now.Add(-time.Hour)})
+	}
+	h := retainedHandler(t, d, docker)
+	for range 3 {
+		h.RescanRetained(context.Background())
+	}
+	for _, id := range []string{"c1", "c2", "c3"} {
+		assert.Equal(t, 1, docker.SizeCalls(id), id)
+	}
+	assert.Contains(t, serve(h, "GET", "/system").Body.String(), "3 · 3.0 GB", "stored sizes still shown")
+
+	// A delete rescans without measuring what is left.
+	require.Equal(t, http.StatusOK, serve(h, "DELETE", "/system/containers/c1").Code)
+	h.RescanRetained(context.Background())
+	assert.Equal(t, 3, docker.TotalSizeCalls())
+	assert.NotContains(t, serve(h, "GET", "/system").Body.String(), `data-container="c1"`)
+
+	// A newer finished run on c2 measures it again, and only it.
+	docker.Add("c2", 2<<30)
+	require.NoError(t, systemtest.SeedRun(context.Background(), d.Store, systemtest.Run{
+		ID: "r-c2-newer", ProjectDir: "/work/cloche", Container: "c2", State: domain.RunStateFailed, Kept: true, Ended: now}))
+	h.RescanRetained(context.Background())
+	assert.Equal(t, 2, docker.SizeCalls("c2"))
+	assert.Equal(t, 1, docker.SizeCalls("c3"))
+	assert.Contains(t, serve(h, "GET", "/system").Body.String(), "2 · 3.0 GB")
+}
+
+func TestSystemRetainedSizes_OneLookupInFlight(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	docker.SizeDelay = 5 * time.Millisecond
+	for i := range 10 {
+		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
+	}
+	retainedHandler(t, d, docker)
+	assert.Equal(t, 10, docker.TotalSizeCalls())
+	assert.Equal(t, 1, docker.MaxSizeCallsInFlight())
+}
+
+func TestSystemRetainedSizes_ContainerRemovedOutsideClocheLeavesTheList(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	seedKept(t, d, docker, systemtest.Run{ID: "r1", Container: "gone", Ended: time.Now()})
+	seedKept(t, d, docker, systemtest.Run{ID: "r2", Container: "stays", Ended: time.Now()})
+	h := retainedHandler(t, d, docker)
+	require.Contains(t, serve(h, "GET", "/system").Body.String(), `data-container="gone"`)
+
+	// Already measured, then removed behind Cloche's back: no size call is made, yet it goes.
+	require.NoError(t, docker.Remove(context.Background(), "gone"))
+	h.RescanRetained(context.Background())
+	body := serve(h, "GET", "/system").Body.String()
+	assert.NotContains(t, body, `data-container="gone"`)
+	assert.Contains(t, body, `data-container="stays"`)
+	assert.Equal(t, 1, docker.SizeCalls("gone"))
 }

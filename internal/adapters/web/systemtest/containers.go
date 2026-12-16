@@ -20,15 +20,22 @@ type Docker struct {
 	removed []string
 	running map[string]bool
 
+	sizeCalls   map[string]int // ContainerSize calls by id
+	inFlight    int
+	maxInFlight int
+
 	// Failures by container id. Set them before serving.
 	InspectErr map[string]error
 	SizeErr    map[string]error
-	RemoveErr  map[string]error
+	// SizeDelay makes each ContainerSize call take this long, so overlapping
+	// calls can be seen. Set it before serving.
+	SizeDelay time.Duration
+	RemoveErr map[string]error
 }
 
 // NewDocker is a runtime with no containers.
 func NewDocker() *Docker {
-	return &Docker{sizes: map[string]int64{}, running: map[string]bool{}, InspectErr: map[string]error{}, SizeErr: map[string]error{}, RemoveErr: map[string]error{}}
+	return &Docker{sizes: map[string]int64{}, running: map[string]bool{}, sizeCalls: map[string]int{}, InspectErr: map[string]error{}, SizeErr: map[string]error{}, RemoveErr: map[string]error{}}
 }
 
 // Add creates a stopped container with a writable layer of size bytes.
@@ -62,6 +69,31 @@ func (d *Docker) Removed() []string {
 	return ids
 }
 
+// SizeCalls is how many times ContainerSize was called for the container.
+func (d *Docker) SizeCalls(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sizeCalls[id]
+}
+
+// TotalSizeCalls is the ContainerSize calls for all containers.
+func (d *Docker) TotalSizeCalls() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, c := range d.sizeCalls {
+		n += c
+	}
+	return n
+}
+
+// MaxSizeCallsInFlight is the most ContainerSize calls that ran at once.
+func (d *Docker) MaxSizeCallsInFlight() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.maxInFlight
+}
+
 func (d *Docker) lookup(id string, failure error) (int64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -76,6 +108,20 @@ func (d *Docker) lookup(id string, failure error) (int64, error) {
 }
 
 func (d *Docker) ContainerSize(_ context.Context, id string) (int64, error) {
+	d.mu.Lock()
+	d.sizeCalls[id]++
+	d.inFlight++
+	d.maxInFlight = max(d.maxInFlight, d.inFlight)
+	delay := d.SizeDelay
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.inFlight--
+		d.mu.Unlock()
+	}()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	return d.lookup(id, d.SizeErr[id])
 }
 
