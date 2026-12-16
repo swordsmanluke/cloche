@@ -30,7 +30,9 @@ type Docker struct {
 	// SizeDelay makes each ContainerSize call take this long, so overlapping
 	// calls can be seen. Set it before serving.
 	SizeDelay time.Duration
-	RemoveErr map[string]error
+	// SizeDelayFor overrides SizeDelay for one container.
+	SizeDelayFor map[string]time.Duration
+	RemoveErr    map[string]error
 }
 
 // NewDocker is a runtime with no containers.
@@ -107,12 +109,15 @@ func (d *Docker) lookup(id string, failure error) (int64, error) {
 	return size, nil
 }
 
-func (d *Docker) ContainerSize(_ context.Context, id string) (int64, error) {
+func (d *Docker) ContainerSize(ctx context.Context, id string) (int64, error) {
 	d.mu.Lock()
 	d.sizeCalls[id]++
 	d.inFlight++
 	d.maxInFlight = max(d.maxInFlight, d.inFlight)
 	delay := d.SizeDelay
+	if v, ok := d.SizeDelayFor[id]; ok {
+		delay = v
+	}
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
@@ -120,7 +125,11 @@ func (d *Docker) ContainerSize(_ context.Context, id string) (int64, error) {
 		d.mu.Unlock()
 	}()
 	if delay > 0 {
-		time.Sleep(delay)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
 	}
 	return d.lookup(id, d.SizeErr[id])
 }

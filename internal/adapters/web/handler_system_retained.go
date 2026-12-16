@@ -13,10 +13,10 @@ import (
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-const (
-	// retainedSizeTimeout bounds them all, so a hung Docker cannot hang the page.
-	retainedSizeTimeout = 20 * time.Second
-)
+// retainedSizeTimeout bounds each Inspect and each size lookup on its own, so
+// one hung Docker call cannot hang the page. The scan's own timeout bounds the
+// whole scan. A var so a test can shorten it.
+var retainedSizeTimeout = 20 * time.Second
 
 // storeRetainedContainers is the daemon's retained containers: those its run
 // store has flagged as kept, sized by the container runtime.
@@ -90,8 +90,6 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 
 	sizer, _ := s.h.container.(ports.ContainerSizer)
 	mgr, _ := s.h.container.(ContainerManager)
-	sizeCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
-	defer cancel()
 	s.h.sizes.measuring.Lock()
 	defer s.h.sizes.measuring.Unlock()
 	sizes := make([]int64, len(kept))
@@ -104,7 +102,10 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 		// A plain inspect tells whether the container still exists, without
 		// computing its size.
 		if mgr != nil {
-			if _, err := mgr.Inspect(sizeCtx, id); errors.Is(err, ports.ErrContainerNotFound) {
+			callCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
+			_, err := mgr.Inspect(callCtx, id)
+			cancel()
+			if errors.Is(err, ports.ErrContainerNotFound) {
 				errs[i] = err
 				continue
 			}
@@ -119,7 +120,9 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 			errs[i] = errors.New("the container runtime cannot report sizes")
 			continue
 		}
-		sizes[i], errs[i] = sizer.ContainerSize(sizeCtx, id)
+		callCtx, cancel := context.WithTimeout(ctx, retainedSizeTimeout)
+		sizes[i], errs[i] = sizer.ContainerSize(callCtx, id)
+		cancel()
 		if errs[i] == nil {
 			s.h.sizes.put(key, sizes[i])
 		}

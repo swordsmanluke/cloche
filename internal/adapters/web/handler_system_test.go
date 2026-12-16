@@ -737,3 +737,36 @@ func TestSystemRetainedSizes_ContainerRemovedOutsideClocheLeavesTheList(t *testi
 	assert.Contains(t, body, `data-container="stays"`)
 	assert.Equal(t, 1, docker.SizeCalls("gone"))
 }
+
+func TestSystemRetainedSizes_EachLookupHasItsOwnTimeout(t *testing.T) {
+	t.Cleanup(web.SetRetainedSizeTimeout(100 * time.Millisecond))
+
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	docker.SizeDelay = 60 * time.Millisecond // 5 x 60ms is over one timeout; each call is under it
+	for i := range 5 {
+		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
+	}
+	list, err := web.MeasureRetained(context.Background(), retainedHandler(t, d, docker))
+	require.NoError(t, err)
+	require.Len(t, list, 5)
+	for _, c := range list {
+		assert.False(t, c.SizeUnknown, c.ContainerID)
+		assert.Equal(t, int64(1<<30), c.SizeBytes, c.ContainerID)
+	}
+}
+
+func TestSystemRetainedSizes_HungLookupStillTimesOut(t *testing.T) {
+	t.Cleanup(web.SetRetainedSizeTimeout(50 * time.Millisecond))
+
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	docker.SizeDelayFor = map[string]time.Duration{"c1": 5 * time.Second}
+	for i := range 3 {
+		seedKept(t, d, docker, systemtest.Run{ID: fmt.Sprintf("r%d", i), Container: fmt.Sprintf("c%d", i), Ended: time.Now()})
+	}
+	list, err := web.MeasureRetained(context.Background(), retainedHandler(t, d, docker))
+	require.NoError(t, err)
+	require.Len(t, list, 3)
+	for _, c := range list {
+		assert.Equal(t, c.ContainerID == "c1", c.SizeUnknown, c.ContainerID)
+	}
+}
