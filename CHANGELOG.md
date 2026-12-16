@@ -1,5 +1,18 @@
 # Cloche Changelog
 
+## v4.0.15 — 2026-12-16
+
+### Features
+
+- Continuing a conversation used Claude's command-line syntax or a bare `-c`, which other agents may not accept. Prompt steps now accept `resume_args` (resume a specific session, with `{session}` replaced by the captured session id) and `continue_args` (continue the latest conversation) to set the arguments per step. ([usage](docs/USAGE.md))
+
+### Notable fixes
+
+- An `agent_command` given as an absolute path, such as `/usr/bin/claude`, was not recognized as `claude` (or `opencode`), so it missed that agent's default and required arguments and, for `claude`, session-id capture. Agents are now matched on the command's base name.
+- A step that failed to start, for example on a missing prompt template or working directory, could leave no log to debug from. The error is now written to the step log, and container prompt steps also send it to the run's log stream while host runs record it in the `cloched` log.
+- A run parked by the daily budget cap still counted as resumable after its task had been started again as a new attempt. Starting a new attempt, by a client or by the orchestration loop, now cancels the older budget-parked run.
+- The dashboard ran `docker inspect --size` for retained containers on System page scans and Run page views, which makes Docker walk each container's filesystem. Container sizes are no longer measured or shown: the retained list shows a count and is ordered oldest first instead of largest first.
+
 ## v4.0.0 — 2026-12-14
 
 ### Breaking changes

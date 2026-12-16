@@ -1,5 +1,50 @@
 # Cloche Detailed Changelog
 
+## v4.0.15 — 2026-12-16
+
+### Features
+
+- `e754c08` Add `resume_args` and `continue_args` step keys to set how an agent resumes or continues a conversation.
+
+### Fixes
+
+- `1aa67cb` Match `claude` and `opencode` on the command's base name, so an absolute path gets the same default and required arguments and session-id capture.
+- `bc4a116` Recognize `resume_args` and `continue_args` as known step config keys, and apply the built-in `claude` resume syntax to absolute paths. Follow-up to `e754c08`, within this release.
+- `78a2a4c` Write the error to the step log, and to the run's log stream where there is one, when a prompt step fails before the agent produces output.
+- `0974683` Log host step errors to the `cloched` log, and write script start errors to the step log.
+- `94b71ee` Write poll step start errors and invalid intervals to the step log, and stop logging "failed to run" for cancelled runs.
+- `f868bdb` Write poll script start errors to the step log when the shared poll coordinator is in use.
+- `96be6c3` Cancel a task's budget-parked run when a new attempt of the task is started by a client.
+- `c169293` Cancel a task's budget-parked run when the orchestration loop starts a new attempt of the task.
+- `23a1768` Rework the same loop-attempt handling as `c169293`, merged with conflicts, around a shared helper and `Run.IsBudgetParked` (uncertain — please review: both commits fix the same problem).
+- `cd0dc2d` Stop measuring retained container sizes on every scan and Run page view; measure once and cache. Superseded by `bd8e0e0`.
+- `d439497` Give each Docker call in the retained container scan its own 20-second timeout; the per-call limit on existence checks remains after `bd8e0e0`.
+
+### UI/UX
+
+- `bd8e0e0` Remove container sizes from the dashboard's System, Run and disk-use views; retained containers are listed oldest first instead of largest first.
+
+### Internal
+
+- `db53efe` Remove the unused `[agent] mode` config struct; a leftover `[agent]` table still loads.
+- `4cb2788` Remove the `[agent]` mode section from `docs/USAGE.md`, which described an unreleased experiment.
+- `b927fb0` Update `docs/design/ui-pages.md` to drop container sizes.
+- `c285a8a` Merge the `docs/design/ui-pages.md` update (`b927fb0`).
+- `3e45ff8` Merge the container size removal (`bd8e0e0`).
+- `f6a5f83` Merge the poll coordinator log fix (`f868bdb`).
+- `291d3a2` Merge the per-call scan timeout (`d439497`).
+- `41d8337` Merge the poll step log fix (`94b71ee`).
+- `ba47787` Merge the absolute-path agent command fix (`1aa67cb`).
+- `dc4ba69` Merge the container size caching change (`cd0dc2d`).
+- `2436a46` Merge the host step error logging fix (`0974683`).
+- `737bdcd` Merge the `resume_args` / `continue_args` follow-up (`bc4a116`).
+- `1a0044e` Merge per-step resume syntax (`e754c08`).
+- `59a60b4` Merge the failed-start logging fix (`78a2a4c`).
+- `775e5c3` Merge the `[agent]` config removal (`db53efe`).
+- `056e925` Merge the shared budget-park supersede helper (`23a1768`), resolving conflicts.
+- `0b67301` Merge loop-attempt superseding of budget-parked runs (`c169293`).
+- `450f1a8` Merge client-attempt superseding of budget-parked runs (`96be6c3`).
+
 ## v4.0.0 — 2026-12-14
 
 ### Breaking
