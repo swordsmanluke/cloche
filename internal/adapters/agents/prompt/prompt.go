@@ -39,6 +39,7 @@ type Adapter struct {
 	ExtraEnv           []string                      // additional KEY=VALUE env vars injected into the agent process
 	KV                 KVReader                      // optional: KV store for {{ $var }} lookups; nil disables non-builtin vars
 	OnInput            func(stepName, prompt string) // optional: receives the fully assembled prompt just before the agent is launched (see domain.StepInput)
+	Resume             ResumeConfig                  // per-agent resume syntax overrides (see resumeArgs); zero value = built-in defaults
 	KVWriter           KVWriter                      // optional: persists Claude's session_id so a later resume can `claude --resume`
 	OutputDir          string                        // directory for step output logs and history. Empty = derive <workDir>/.cloche/logs/<TaskID>/<AttemptID> when both IDs are set (the per-attempt layout every host-side reader uses), else <workDir>/.cloche/output. In-container callers MUST pin this to the workspace's .cloche/output: that path is the container's public surface (daemon extraction, feedback flag, session streaming), and the container adapter has task/attempt IDs set too, so the derived default would move logs where nothing looks.
 }
@@ -128,6 +129,11 @@ func (a *Adapter) Execute(ctx context.Context, step *domain.Step, workDir string
 		}
 	}
 	incrementAttemptCount(workDir, a.TaskID, step.Name)
+	if rc := resumeConfigFrom(step.Config); rc != (ResumeConfig{}) {
+		// Step config applies to this step only: the adapter is reused across steps.
+		defer func(prev ResumeConfig) { a.Resume = prev }(a.Resume)
+		a.Resume = rc
+	}
 
 	// A per-step nonce frames the CLOCHE_RESULT marker out-of-band so a
 	// transcript that merely quotes "CLOCHE_RESULT:success" (grepping code,
@@ -338,11 +344,7 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 	// (see buildResumePrompt); otherwise fall back to -c (resume whatever
 	// conversation is latest in workDir).
 	if a.ResumeConversation {
-		if command == "claude" && resumeSessionID != "" {
-			args = append([]string{"--resume", resumeSessionID}, args...)
-		} else {
-			args = append([]string{"-c"}, args...)
-		}
+		args = append(resumeArgs(command, resumeSessionID, a.Resume), args...)
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
@@ -601,11 +603,7 @@ func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepNam
 	}
 
 	args := a.argsFor(command)
-	if command == "claude" && sessionID != "" {
-		args = append([]string{"--resume", sessionID}, args...)
-	} else {
-		args = append([]string{"-c"}, args...)
-	}
+	args = append(resumeArgs(command, sessionID, a.Resume), args...)
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
