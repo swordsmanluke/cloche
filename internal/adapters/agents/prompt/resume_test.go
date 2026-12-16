@@ -82,3 +82,25 @@ func TestAdapter_OpencodeArgs_DefaultsHasFormatJSON(t *testing.T) {
 	assert.Contains(t, args, "--format")
 	assert.Contains(t, args, "json")
 }
+
+func TestArgsFor_AbsoluteClaudePath_AddsRequiredFlags(t *testing.T) {
+	a := New()
+	a.ExplicitArgs = []string{"-p"}
+	args := a.argsFor("/usr/bin/claude")
+	assert.Contains(t, args, "--verbose")
+	assert.Contains(t, args, "--output-format")
+	assert.Contains(t, args, "stream-json")
+}
+
+func TestArgsFor_AbsoluteOpencodePath_AddsFormatJSON(t *testing.T) {
+	a := New()
+	a.ExplicitArgs = []string{"run"}
+	args := a.argsFor("/usr/local/bin/opencode")
+	assert.Contains(t, args, "--format")
+	assert.Contains(t, args, "json")
+}
+
+func TestArgsFor_AbsoluteClaudePath_DefaultArgs(t *testing.T) {
+	a := New()
+	assert.Equal(t, defaultAgentArgs["claude"], a.argsFor("/usr/bin/claude"))
+}

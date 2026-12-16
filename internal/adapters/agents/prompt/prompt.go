@@ -68,7 +68,7 @@ func (a *Adapter) argsFor(command string) []string {
 	if a.ExplicitArgs != nil {
 		args := a.ExplicitArgs
 		// Ensure required flags for known agents are present.
-		if command == "claude" {
+		if filepath.Base(command) == "claude" {
 			if !containsArg(args, "--output-format") {
 				args = append(args, "--output-format", "stream-json")
 			}
@@ -76,7 +76,7 @@ func (a *Adapter) argsFor(command string) []string {
 				args = append(args, "--verbose")
 			}
 		}
-		if command == "opencode" {
+		if filepath.Base(command) == "opencode" {
 			// opencode emits its TUI on stderr by default and only the final
 			// model reply on stdout. --format json makes it emit structured
 			// events (text deltas, tool_use, step_finish with usage) on
@@ -87,7 +87,7 @@ func (a *Adapter) argsFor(command string) []string {
 		}
 		return args
 	}
-	if args, ok := defaultAgentArgs[command]; ok {
+	if args, ok := defaultAgentArgs[filepath.Base(command)]; ok {
 		return args
 	}
 	return nil
@@ -306,7 +306,7 @@ func (a *Adapter) buildResumePrompt(ctx context.Context) (sessionID, prompt stri
 // this exact conversation. No-op when no KVWriter is configured, the command
 // isn't claude, or no session_id is found.
 func (a *Adapter) captureSessionID(ctx context.Context, command string, output []byte) {
-	if a.KVWriter == nil || command != "claude" {
+	if a.KVWriter == nil || filepath.Base(command) != "claude" {
 		return
 	}
 	sid := findSessionID(output)

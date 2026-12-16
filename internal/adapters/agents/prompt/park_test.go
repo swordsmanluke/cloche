@@ -98,3 +98,29 @@ func TestBuildResumePrompt_NilKV_FallsBackToRetry(t *testing.T) {
 	assert.Equal(t, "", sessionID)
 	assert.Equal(t, "retry", prompt)
 }
+
+func TestCaptureSessionID_AbsoluteClaudePath_PersistsToKVWriter(t *testing.T) {
+	kv := newMapKV()
+	a := New()
+	a.KVWriter = kv
+
+	output := []byte(`{"type":"system","subtype":"init","session_id":"sess-abs"}` + "\n")
+	a.captureSessionID(context.Background(), "/usr/bin/claude", output)
+
+	v, found, err := kv.Get(context.Background(), kvAgentSessionID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "sess-abs", v)
+}
+
+func TestCaptureSessionID_AbsoluteNonClaudePath_NoOp(t *testing.T) {
+	kv := newMapKV()
+	a := New()
+	a.KVWriter = kv
+
+	output := []byte(`{"type":"system","subtype":"init","session_id":"sess-abs"}`)
+	a.captureSessionID(context.Background(), "/usr/bin/opencode", output)
+
+	_, found, _ := kv.Get(context.Background(), kvAgentSessionID)
+	assert.False(t, found)
+}
