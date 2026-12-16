@@ -1,6 +1,9 @@
 package prompt
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // ResumeConfig overrides how an agent is told to continue a prior
 // conversation. Each field is a whitespace-separated argument template.
@@ -35,7 +38,7 @@ func resumeConfigFrom(stepConfig map[string]string) ResumeConfig {
 // conversation: the by-id syntax when sessionID is known and a by-id syntax
 // exists, otherwise the continue-latest syntax ("-c" unless configured).
 func resumeArgs(command, sessionID string, cfg ResumeConfig) []string {
-	def := defaultResumeConfigs[command]
+	def := defaultResumeConfigs[filepath.Base(command)]
 	byID, latest := cfg.ByID, cfg.Latest
 	if byID == "" {
 		byID = def.ByID

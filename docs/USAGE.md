@@ -53,7 +53,7 @@ workflow develop {
 | `token-limit` | integer | Maximum **output** tokens for this step. Produces a `"token-limit"` result (implicitly wired to `abort`) when exceeded. Default: 500 000. `-1` disables enforcement; `0` aborts immediately without running the step. |
 | `agent_command` | string | Agent binary name(s), comma-separated for fallback chains, e.g. `"claude,gemini"`. |
 | `agent_args` | string | Override default agent arguments. |
-| `resume_args` | string | Whitespace-separated arguments that resume a specific session when a step continues a conversation; `{session}` is replaced by the captured session id. Default: `--resume {session}` for `claude`, none for other agents. |
+| `resume_args` | string | Whitespace-separated arguments that resume a specific session when a step continues a conversation; `{session}` is replaced by the captured session id. Default: `--resume {session}` for `claude` (matched on the command's base name, so `/usr/bin/claude` counts), none for other agents. |
 | `continue_args` | string | Arguments that continue the latest conversation when no session id is known (or no `resume_args` syntax exists). Default: `-c`. |
 | `agent` | identifier | Reference a named agent declared in the workflow's `agent` block. Expands into `agent_command` and `agent_args`. Step-level `agent_command`/`agent_args` still override it. |
 | `usage_command` | string | Shell command to run after an agent step completes to capture token usage. Output must be JSON: `{"input_tokens": N, "output_tokens": N}`. If absent or the command fails, usage is not tracked. Overrides any adapter-level default (e.g. from `[agents.codex]` in `config.toml`). |

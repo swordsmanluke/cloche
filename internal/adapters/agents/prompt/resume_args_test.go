@@ -14,6 +14,7 @@ func TestResumeArgs(t *testing.T) {
 		want                   []string
 	}{
 		{"claude with id", "claude", "abc", ResumeConfig{}, []string{"--resume", "abc"}},
+		{"claude absolute path", "/usr/bin/claude", "abc", ResumeConfig{}, []string{"--resume", "abc"}},
 		{"claude no id", "claude", "", ResumeConfig{}, []string{"-c"}},
 		{"unknown agent default", "codex", "abc", ResumeConfig{}, []string{"-c"}},
 		{"configured with id", "codex", "abc", custom, []string{"resume", "abc", "--yes"}},
