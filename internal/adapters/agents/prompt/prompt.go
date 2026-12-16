@@ -116,7 +116,30 @@ func ParseCommands(s string) []string {
 	return cmds
 }
 
+// Execute runs the step. Any error that stops the step before it produces a
+// result (prompt assembly, agent failing to start) is also recorded in the
+// status stream and the step log, so a failed start leaves something to debug.
 func (a *Adapter) Execute(ctx context.Context, step *domain.Step, workDir string) (domain.StepResult, error) {
+	res, err := a.execute(ctx, step, workDir)
+	if err != nil {
+		a.logStartError(step, workDir, err)
+	}
+	return res, err
+}
+
+// logStartError writes err to the StatusWriter (when set) and appends it to
+// the step log file.
+func (a *Adapter) logStartError(step *domain.Step, workDir string, err error) {
+	if a.StatusWriter != nil {
+		a.StatusWriter.Log(step.Name, err.Error())
+	}
+	dir, _ := a.resolveOutputDir(workDir)
+	if os.MkdirAll(dir, 0755) == nil {
+		appendStepLog(filepath.Join(dir, step.Name+".log"), []byte(err.Error()+"\n"))
+	}
+}
+
+func (a *Adapter) execute(ctx context.Context, step *domain.Step, workDir string) (domain.StepResult, error) {
 	// Check attempt count for retry limiting
 	if maxStr, ok := step.Config["max_attempts"]; ok {
 		max, err := strconv.Atoi(maxStr)

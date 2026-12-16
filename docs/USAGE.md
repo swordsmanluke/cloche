@@ -1134,6 +1134,9 @@ for _, s := range resp.Summaries {
   successful containers are removed unless `--keep-container` is set.
 - Host `run` script steps capture stdout and stderr together, and that combined
   output is what lands in the step log.
+- A prompt step that fails before the agent produces output (prompt template assembly
+  error, agent failing to start) writes the error to the step log and the run's log
+  stream, so the step is not left without a log.
 
 **System logs**
 

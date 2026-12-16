@@ -3021,3 +3021,24 @@ func TestExecutor_AgentStep_SubWorkflowGetsStoredRequest(t *testing.T) {
 	assert.Contains(t, string(got), "design the landing page")
 	assert.Contains(t, string(got), "human approved")
 }
+
+// A host agent step whose prompt template is missing still leaves a step log
+// with the error (gh-47).
+func TestExecutor_AgentStep_PromptAssemblyErrorIsLogged(t *testing.T) {
+	tmpDir := t.TempDir()
+	outputDir := filepath.Join(tmpDir, "output")
+	executor := &Executor{ProjectDir: tmpDir, OutputDir: outputDir, HostRunID: "test-host-run"}
+	step := &domain.Step{
+		Name:    "implement",
+		Type:    domain.StepTypeAgent,
+		Results: []string{"success", "fail"},
+		Config:  map[string]string{"prompt": `file("prompts/missing.md")`, "agent_command": "sh"},
+	}
+
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+
+	data, rerr := os.ReadFile(filepath.Join(outputDir, "implement.log"))
+	require.NoError(t, rerr)
+	assert.Contains(t, string(data), "assembling prompt")
+}
