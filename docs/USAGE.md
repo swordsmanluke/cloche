@@ -53,6 +53,8 @@ workflow develop {
 | `token-limit` | integer | Maximum **output** tokens for this step. Produces a `"token-limit"` result (implicitly wired to `abort`) when exceeded. Default: 500 000. `-1` disables enforcement; `0` aborts immediately without running the step. |
 | `agent_command` | string | Agent binary name(s), comma-separated for fallback chains, e.g. `"claude,gemini"`. |
 | `agent_args` | string | Override default agent arguments. |
+| `resume_args` | string | Whitespace-separated arguments that resume a specific session when a step continues a conversation; `{session}` is replaced by the captured session id. Default: `--resume {session}` for `claude`, none for other agents. |
+| `continue_args` | string | Arguments that continue the latest conversation when no session id is known (or no `resume_args` syntax exists). Default: `-c`. |
 | `agent` | identifier | Reference a named agent declared in the workflow's `agent` block. Expands into `agent_command` and `agent_args`. Step-level `agent_command`/`agent_args` still override it. |
 | `usage_command` | string | Shell command to run after an agent step completes to capture token usage. Output must be JSON: `{"input_tokens": N, "output_tokens": N}`. If absent or the command fails, usage is not tracked. Overrides any adapter-level default (e.g. from `[agents.codex]` in `config.toml`). |
 | `prompt_step` | string | For workflow steps: which preceding step's output to use as the prompt. |
@@ -340,7 +342,7 @@ agent_command = "claude,gemini,codex"
 ```
 
 - **Command not found / failed to start** — try next command
-- **Exit 0 with substantive output but no `CLOCHE_RESULT` marker** (and no `error_during_execution` report) — issue one recovery turn first: resume the same session (`--resume <session-id>` for `claude`, `-c` otherwise) and ask it to print only the marker; the prompt lists the step's declared results as the only valid names. If the recovery turn produces a declared result, use it (no fallback); if it answers with an undeclared name (e.g. `done`) it is treated like a missing marker (the step resolves to `fail` rather than aborting the run); otherwise, try next command as below.
+- **Exit 0 with substantive output but no `CLOCHE_RESULT` marker** (and no `error_during_execution` report) — issue one recovery turn first: resume the same session (`--resume <session-id>` for `claude`, `-c` otherwise; override per step with `resume_args` / `continue_args`) and ask it to print only the marker; the prompt lists the step's declared results as the only valid names. If the recovery turn produces a declared result, use it (no fallback); if it answers with an undeclared name (e.g. `done`) it is treated like a missing marker (the step resolves to `fail` rather than aborting the run); otherwise, try next command as below.
 - **Exit 0 or non-zero, without a `CLOCHE_RESULT` marker** (including no output at all, or an `error_during_execution` report) — try next command
 - **Exit 0 or non-zero, with a `CLOCHE_RESULT` marker** — use that result (no fallback)
 - **All commands fail to start** — step returns an error
