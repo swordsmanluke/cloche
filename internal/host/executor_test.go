@@ -3184,3 +3184,74 @@ func TestExecutor_Execute_AgentStepErrorIsLogged(t *testing.T) {
 	assert.Contains(t, out, "run-agent")
 	assert.Contains(t, out, "assembling prompt")
 }
+
+// pollStartErrorLog runs a poll step whose script cannot start (missing MainDir)
+// and returns the step log.
+func pollStartErrorLog(t *testing.T, coord *PollCoordinator) string {
+	t.Helper()
+	tmpDir := t.TempDir()
+	outputDir := filepath.Join(tmpDir, "output")
+	executor := &Executor{
+		ProjectDir: tmpDir,
+		MainDir:    filepath.Join(tmpDir, "does-not-exist"),
+		OutputDir:  outputDir,
+		HostRunID:  "run-1",
+		PollCoord:  coord,
+	}
+	step := &domain.Step{
+		Name:    "review",
+		Type:    domain.StepTypePoll,
+		Results: []string{"approved", "fail"},
+		Config:  map[string]string{"poll": "true", "interval": "10ms"},
+	}
+	if coord != nil {
+		defer coord.serveSlots(tmpDir)()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = executor.Execute(context.Background(), step)
+		}()
+		require.Eventually(t, func() bool {
+			coord.DrivePolls(context.Background(), nil)
+			coord.grantNextResume(tmpDir)
+			select {
+			case <-done:
+				return true
+			default:
+				return false
+			}
+		}, 5*time.Second, 5*time.Millisecond)
+	} else {
+		_, err := executor.Execute(context.Background(), step)
+		require.Error(t, err)
+	}
+	data, err := os.ReadFile(filepath.Join(outputDir, "review.log"))
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestExecutor_PollStep_StartErrorInLog_Coordinator(t *testing.T) {
+	log := pollStartErrorLog(t, NewPollCoordinator())
+	assert.Contains(t, log, "error: ")
+	assert.Contains(t, log, "no such file or directory")
+}
+
+func TestExecutor_PollStep_StartErrorInLog_StandaloneOnce(t *testing.T) {
+	log := pollStartErrorLog(t, nil)
+	assert.Equal(t, 1, strings.Count(log, "no such file or directory"), log)
+}
+
+func TestExecutor_PollStep_InvalidIntervalInLogOnce(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), "output")
+	executor := &Executor{ProjectDir: t.TempDir(), OutputDir: outputDir}
+	step := &domain.Step{
+		Name: "review", Type: domain.StepTypePoll,
+		Results: []string{"approved", "fail"},
+		Config:  map[string]string{"poll": "true", "interval": "bogus"},
+	}
+	_, err := executor.Execute(context.Background(), step)
+	require.Error(t, err)
+	data, err := os.ReadFile(filepath.Join(outputDir, "review.log"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(data), "invalid interval"))
+}

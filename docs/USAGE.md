@@ -1143,7 +1143,7 @@ for _, s := range resp.Summaries {
   additionally logs any step that returns an error (step name, run id, error) to the
   system log of the process running it (`cloched`), except when the run was cancelled. A script or poll step that
   cannot be started (or a poll step with an invalid interval) writes the error to
-  its step log as well.
+  its step log as well, whether the poll runs standalone or under the shared poll coordinator.
 
 **System logs**
 
