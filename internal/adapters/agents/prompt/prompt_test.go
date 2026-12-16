@@ -1421,3 +1421,49 @@ func TestAssemblePrompt_StoredRequestSurvivesPredecessorOutput(t *testing.T) {
 		assert.Contains(t, got, "Task: design the landing page")
 	}
 }
+
+// TestExecuteLogsStartErrors: a step that fails before the agent runs must
+// leave the error in the status stream and the step log (gh-47).
+func TestExecuteLogsStartErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		commands []string
+		config   map[string]string
+		want     string
+	}{
+		{"missing template", []string{"sh"}, map[string]string{"prompt": `file("prompts/missing.md")`}, "assembling prompt"},
+		{"command not found", []string{"no-such-agent-binary-xyz"}, map[string]string{"prompt": "hello"}, "failed to start"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			outDir := filepath.Join(dir, "out")
+			var buf bytes.Buffer
+			a := &prompt.Adapter{
+				Commands:     tc.commands,
+				ExplicitArgs: []string{"-c", "cat >/dev/null"},
+				OutputDir:    outDir,
+				StatusWriter: protocol.NewStatusWriter(&buf),
+			}
+			step := &domain.Step{Name: "implement", Type: domain.StepTypeAgent, Results: []string{"success", "fail"}, Config: tc.config}
+
+			_, err := a.Execute(context.Background(), step, dir)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Contains(t, buf.String(), tc.want)
+			assert.Contains(t, buf.String(), "implement")
+
+			data, rerr := os.ReadFile(filepath.Join(outDir, "implement.log"))
+			require.NoError(t, rerr)
+			assert.Contains(t, string(data), tc.want)
+		})
+	}
+}
+
+func TestExecuteStartErrorWithoutStatusWriter(t *testing.T) {
+	dir := t.TempDir()
+	a := &prompt.Adapter{Commands: []string{"sh"}, OutputDir: filepath.Join(dir, "out")}
+	step := &domain.Step{Name: "s", Type: domain.StepTypeAgent, Config: map[string]string{"prompt": `file("missing.md")`}}
+	_, err := a.Execute(context.Background(), step, dir)
+	require.Error(t, err)
+}
