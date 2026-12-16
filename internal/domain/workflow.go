@@ -413,6 +413,8 @@ func (w *Workflow) ValidateLocation() error {
 // Keys with a "container." prefix are also allowed.
 var knownStepConfigKeys = map[string]bool{
 	"prompt":        true,
+	"resume_args":   true,
+	"continue_args": true,
 	"run":           true,
 	"max_attempts":  true,
 	"timeout":       true,

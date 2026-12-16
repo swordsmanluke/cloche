@@ -247,6 +247,24 @@ func TestWorkflow_ValidateConfig_KnownKeys(t *testing.T) {
 	assert.Empty(t, warnings)
 }
 
+func TestWorkflow_ValidateConfig_ResumeAndContinueArgsKnown(t *testing.T) {
+	wf := &domain.Workflow{
+		Name: "resume-keys",
+		Steps: map[string]*domain.Step{
+			"code": {
+				Name:    "code",
+				Results: []string{"success"},
+				Config: map[string]string{
+					"prompt":        "do stuff",
+					"resume_args":   "--resume {session}",
+					"continue_args": "-c",
+				},
+			},
+		},
+	}
+	assert.Empty(t, wf.ValidateConfig())
+}
+
 func TestWorkflow_ValidateConfig_UnknownKey(t *testing.T) {
 	wf := &domain.Workflow{
 		Name: "unknown-key",
