@@ -114,10 +114,10 @@ reload link; with no projects the panel says how to add one (`cloche init`, then
 Below Projects (`handler_system_resources.go`). **Host still shows sample data**:
 `fakeHostResources` (`handler_system_fakes.go`), behind the `HostResourcesSource` interface.
 
-**Retained containers N · size** covers every project; sizes and the total are the writable layer
-(`docker inspect --size`, `SizeRw`). Columns Task (id, with its project under it), Run, Kept because
-(`failed`, `cancelled`, `--keep-container`), Size, Age, "Delete…". Rows are largest first; the 4
-largest show, then "Show N more" / "Show fewer" (`/system?more=1` without the script). There is one
+**Retained containers N** covers every project; the heading shows the count only. Columns Task (id,
+with its project under it), Run, Kept because (`failed`, `cancelled`, `--keep-container`), Age,
+"Delete…". Rows are oldest first (longest kept), ties by container id; the 4
+oldest show, then "Show N more" / "Show fewer" (`/system?more=1` without the script). There is one
 "Delete all for <project>…" button per project that has containers. Both deletes confirm first,
 naming the container (a Docker id is cut to 12 characters) or project, and need the script:
 `DELETE /system/containers/{container}` and `DELETE /system/projects/{slug}/containers` reply with
@@ -132,9 +132,7 @@ The list (`handler_system_retained.go`, behind `RetainedContainerSource`) is sca
 | Listed | One row per container id that a finished run is flagged as keeping. A container that a parked, waiting, pending or running run also refers to is left out, so it is never deleted |
 | Kept because | From the newest of those runs: failed → `failed`, cancelled → `cancelled`, succeeded → `--keep-container` |
 | Age | Since that run ended |
-| Already gone | A plain `Inspect` (no size) says there is no such container: not listed. Deleting it only clears the run's kept flag |
-| Size | Measured once and kept in memory, keyed by container id plus the id of its newest finished run, so a container a later run reused is measured again. Later scans reuse it; containers are measured one at a time. Sizes are lost on a daemon restart, so each is measured once more |
-| Size unreadable | Listed last with `unknown`; the totals read "at least N" (or "size unknown"), with a `cloche doctor` hint |
+| Already gone | A plain `Inspect` says there is no such container: not listed. Deleting it only clears the run's kept flag |
 | Delete fails | Including when Docker does not answer: the run stays flagged, the row stays and the error is shown |
 
 A run records one container id. A host run that kept several containers is listed with the last one
@@ -472,7 +470,7 @@ tasks in compare mode) and is disabled with a note while there is only one attem
 from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`, `row`).
 - Breadcrumb Status / project / task id / "Attempt N"; title (the task title); actions (Open task link, Run again,
   disabled for now); outcome banner (pill plus a plain sentence); facts (Workflow, Run id, Started, Duration, Tokens plus
-  agent, Container id/kept/size, Base revision).
+  agent, Container `id · kept` or `id · removed`, Base revision).
 - **Attempts** table in a panel that scrolls on its own (`.run-att`, 1040px minimum row): Attempt with its run id link,
   Status (pill plus `workflow > step`), First error (mono, red), Duration, Tokens, Prompt used (`file @ rev`).
   The attempt being shown has the selected-row style (`.row-sel`, `aria-current="true"`). When every attempt has the same
@@ -483,8 +481,8 @@ from the Task page's classes (`task-page`, `task-banner`, `task-facts`, `panel`,
   `workflow > step`. First error is the first line mentioning fail/error/panic in that step's output (else its first
   line, else the run's error message), read through `readStepOutput`, the same lookup as the step output API. Tokens
   and agent come from the captures; prompt `file @ rev` from the `<workflow>:<step>:prompt_file` / `prompt_rev` context
-  keys (the failed step's, else the first recorded). Container size (the writable layer) is the one the retained scanner stored; the page never calls Docker for it, and shows `unknown` until the scanner has measured the container.
-- Anything the stores lack shows as `unknown` (prompt file/revision, container size, base revision, first error of a
+  keys (the failed step's, else the first recorded).
+- Anything the stores lack shows as `unknown` (prompt file/revision, base revision, first error of a
   failed attempt with no output); no container shows `none recorded`. The page never errors for missing data.
 - **Steps** and **step detail** (lower half, `handler_run_steps.go`, `static/run-page.js`): two columns in `.run-cols`
   (`.run-steps` `flex: 1 1 600px`, `.run-detail` `flex: 1 1 400px`, both `min-width: 0`), stacked when the page is narrow.
