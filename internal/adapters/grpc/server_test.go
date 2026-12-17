@@ -6117,7 +6117,7 @@ func TestServer_StopRun_FailureOnOneRunStillStopsOthers(t *testing.T) {
 
 func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }
 
-func TestServer_GetProjectInfo_RegistersInitialisedProject(t *testing.T) {
+func TestServer_GetProjectInfo_RegisterFlagRegistersInitialisedProject(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
 	defer store.Close()
@@ -6129,10 +6129,10 @@ func TestServer_GetProjectInfo_RegistersInitialisedProject(t *testing.T) {
 	bare := t.TempDir() // no .cloche/: must not be registered
 
 	for i := 0; i < 2; i++ { // second call: idempotent
-		_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+		_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir, Register: true})
 		require.NoError(t, err)
 	}
-	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: bare})
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: bare, Register: true})
 	require.NoError(t, err)
 
 	projects, err := store.ListProjects(ctx)
@@ -6140,7 +6140,7 @@ func TestServer_GetProjectInfo_RegistersInitialisedProject(t *testing.T) {
 	assert.Equal(t, []string{dir}, projects)
 }
 
-func TestServer_GetProjectInfo_RegistersMainWorktreeNotLinked(t *testing.T) {
+func TestServer_GetProjectInfo_RegisterFlagRegistersMainWorktreeNotLinked(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
 	defer store.Close()
@@ -6159,7 +6159,7 @@ func TestServer_GetProjectInfo_RegistersMainWorktreeNotLinked(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(main, ".cloche"), 0755))
 	require.NoError(t, os.MkdirAll(filepath.Join(wt, ".cloche"), 0755))
 
-	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: wt})
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: wt, Register: true})
 	require.NoError(t, err)
 	projects, err := store.ListProjects(ctx)
 	require.NoError(t, err)
@@ -6169,7 +6169,7 @@ func TestServer_GetProjectInfo_RegistersMainWorktreeNotLinked(t *testing.T) {
 	assert.Equal(t, real, got)
 }
 
-func TestServer_GetProjectInfo_FoldsSubRepoWhenRegistering(t *testing.T) {
+func TestServer_GetProjectInfo_RegisterFlagFoldsSubRepoWhenRegistering(t *testing.T) {
 	store, err := sqlite.NewStore(":memory:")
 	require.NoError(t, err)
 	defer store.Close()
@@ -6184,9 +6184,53 @@ func TestServer_GetProjectInfo_FoldsSubRepoWhenRegistering(t *testing.T) {
 		[]byte("[[repositories]]\nname = \"cloche\"\npath = \"repos/cloche\"\n"), 0644))
 	require.NoError(t, store.RegisterProject(ctx, parent))
 
-	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: sub})
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: sub, Register: true})
 	require.NoError(t, err)
 	projects, err := store.ListProjects(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{parent}, projects)
+}
+
+func TestServer_GetProjectInfo_DoesNotRegister(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+	require.NoError(t, err)
+	projects, err := store.ListProjects(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, projects)
+}
+
+func TestServer_PurgeProject_NotReRegisteredByGetProjectInfo(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir, Register: true})
+	require.NoError(t, err)
+	projects, err := store.ListProjects(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{dir}, projects)
+
+	_, err = srv.PurgeProject(ctx, &pb.PurgeProjectRequest{ProjectDir: dir})
+	require.NoError(t, err)
+
+	// A read-only call (cloche status, loop poll) from the still-initialised
+	// directory must not bring the project back.
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+	require.NoError(t, err)
+	projects, err = store.ListProjects(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, projects)
 }

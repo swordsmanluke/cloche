@@ -239,8 +239,8 @@ A project appears in every project list (the Project picker, the System page's P
 `/{project}` pages, `cloche project`) as soon as `cloche init` has run in it, before any run: init registers the
 directory with the daemon, which stores the registration (it survives a restart). Projects with runs but no
 registration are listed too. Purging a project removes its registration. If the daemon is down during `cloche init`,
-the project is registered on the next `cloche init`, or the first `cloche` command run from the directory that
-reaches the daemon.
+the project is registered on the next `cloche init`. No other command registers a project, so a purged project
+stays purged.
 
 The System pseudo-project (`/_system`) groups tasks and runs with no owning project, e.g. a
 `cloche run` invoked outside a registered project. It has no loop, removal or tabs;

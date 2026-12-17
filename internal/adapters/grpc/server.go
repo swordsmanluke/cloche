@@ -207,8 +207,8 @@ func (s *ClocheServer) foldSubRepoProjectDir(ctx context.Context, dir string) (s
 }
 
 // registerProject records dir in the store's project registry so it is listed
-// before its first run. This is how `cloche init` (and the first `cloche`
-// command from an initialised directory) registers a project: dir is
+// before its first run. Only `cloche init` registers a project, via
+// GetProjectInfoRequest.Register: dir is
 // normalized to the main worktree, a declared sub-repo folds into its parent,
 // and nothing is registered unless the result has a .cloche/ directory.
 // Failures are logged, never returned.
@@ -4510,7 +4510,8 @@ func (s *ClocheServer) createPhaseLoop(loopCfg host.LoopConfig, projectDir strin
 }
 
 // PurgeProject deletes every daemon-held record for a project so it no longer
-// appears in the project list (which is derived from run history). It refuses
+// appears in the project list (the registered_projects table plus run
+// history). Nothing re-registers it except an explicit `cloche init`. It refuses
 // while the project's orchestration loop is running or any of its runs are
 // pending/running: the loop and the executors hold project state in memory
 // that would otherwise re-create rows behind the purge. The project's own
@@ -5030,7 +5031,12 @@ func (s *ClocheServer) GetProjectInfo(ctx context.Context, req *pb.GetProjectInf
 		return nil, fmt.Errorf("project_dir or name is required")
 	}
 
-	s.registerProject(ctx, projectDir)
+	// Registration is explicit: only a caller that sets req.Register (`cloche
+	// init`) records the project. Read-only callers (status, loop poll,
+	// project) must not, or they would undo a purge.
+	if req.Register {
+		s.registerProject(ctx, projectDir)
+	}
 
 	// Derive project label.
 	projects, _ := s.store.ListProjects(ctx)

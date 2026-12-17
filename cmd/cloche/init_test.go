@@ -1488,9 +1488,12 @@ func TestCmdInit_DaemonDown_StillSucceedsAndSaysHow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(".cloche", "develop.cloche")); err != nil {
 		t.Errorf("init should still scaffold files: %v", err)
 	}
-	for _, want := range []string{"not registered", "next 'cloche init'", "first 'cloche' command"} {
+	for _, want := range []string{"not registered", "next 'cloche init'"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "first 'cloche' command") {
+		t.Errorf("output must not claim other commands register the project:\n%s", out)
 	}
 }

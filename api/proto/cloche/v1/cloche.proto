@@ -312,6 +312,7 @@ message QuiesceRunsResponse {
 message GetProjectInfoRequest {
   string project_dir = 1;  // Resolve by absolute path (default: cwd)
   string name = 2;         // Resolve by project label (e.g. "cloche")
+  bool register = 3;       // Also record the project in the registry (only `cloche init` sets this)
 }
 
 message Repository {
