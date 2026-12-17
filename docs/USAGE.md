@@ -354,7 +354,7 @@ Known agents (e.g. `claude`) get default arguments automatically. Unknown agents
 
 For detailed container setup instructions per agent:
 
-- [How to set up Claude Code](agent-setup-claude.md) — OAuth token baked into the image (`claude setup-token`), no API key needed
+- [How to set up Claude Code](agent-setup-claude.md) — OAuth token from `.cloche/credentials/claude.env`, read at each container start (`claude setup-token`), no API key needed
 - [How to set up Codex](agent-setup-codex.md) — API key configuration
 
 ## Workflow Locations
@@ -1330,7 +1330,7 @@ contains a `.cloche/` subdirectory.
 | Docker | Runs `docker info` to verify the Docker daemon is reachable. |
 | Base image | Checks whether `cloche-base:latest` (or `cloche-agent:latest`) exists locally. |
 | Daemon | Calls `GetVersion` over gRPC to verify the daemon is reachable. Address from `CLOCHE_ADDR` or default `0.0.0.0:50051`. |
-| Agent auth | Checks `ANTHROPIC_API_KEY` or `~/.claude/` session data. Soft check (warning, not fatal). |
+| Agent auth | Checks that `.cloche/credentials/claude.env` exists, holds `CLAUDE_CODE_OAUTH_TOKEN` and is not group- or other-readable (the token is read at each container start, so no image rebuild is needed), or that `ANTHROPIC_API_KEY` is set. Soft check (warning, not fatal). |
 | Git SSH key | Loads the merged config and checks that the `[git] ssh_key` file (if configured) exists and is readable. Soft check (warning, not fatal). |
 | Beads CLI (bd) | Checks whether `bd` is on `PATH`. Soft check (warning, not fatal) — the generated task workflow reads tasks from beads. |
 | Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
