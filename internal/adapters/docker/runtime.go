@@ -114,6 +114,18 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		args = append(args, "--name", containerName)
 	}
 
+	// Every .cloche/credentials/*.env file, read from the live project dir at
+	// each start. Locked containers get them too. Passed by --env-file (values
+	// stay off the host process list); any -e below overrides a same-named one.
+	envFile, removeEnvFile, err := credentialEnvFile(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer removeEnvFile()
+	if envFile != "" {
+		args = append(args, "--env-file", envFile)
+	}
+
 	// Pass run ID, task ID, and attempt ID into container
 	if cfg.RunID != "" {
 		args = append(args, "-e", "CLOCHE_RUN_ID="+cfg.RunID)
@@ -254,7 +266,9 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	var stdout, stderr bytes.Buffer
 	createCmd.Stdout = &stdout
 	createCmd.Stderr = &stderr
-	if err := createCmd.Run(); err != nil {
+	createErr := createCmd.Run()
+	removeEnvFile() // the values live in the container's config now
+	if err := createErr; err != nil {
 		// The image may have been removed behind the daemon's back: drop its
 		// cached freshness so the next start checks it again.
 		imageFreshness.forget(cfg.Image)
