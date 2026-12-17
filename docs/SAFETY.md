@@ -187,11 +187,12 @@ containers. Other environment variables must be explicitly passed via `CLOCHE_EX
 Only pass what the agent needs.
 
 **Claude credentials.** Cloche copies nothing from the host's `~/.claude` into containers.
-Claude Code authenticates with a long-lived OAuth token (`claude setup-token`) that the
-image carries, baked from `.cloche/credentials/claude.env` like an SSH key or `gh` token
-(see [agent-setup-claude.md](agent-setup-claude.md)). That is the one deliberate
-exception to the rule below: keep such images local, never push or share them, and keep
-`claude.env` mode 600 and gitignored. The agent runs with the token in its environment, so
+Claude Code authenticates with a long-lived OAuth token (`claude setup-token`) that comes
+from the container environment: the daemon sets every variable of
+`.cloche/credentials/*.env`, `claude.env` included, on each container it starts, and the
+image carries none of it (see [agent-setup-claude.md](agent-setup-claude.md)). Keep
+`claude.env` mode 600 and gitignored. The values are visible to anyone who can run
+`docker inspect` on the container. The agent runs with the token in its environment, so
 a prompt-injected agent can read and exfiltrate it: scope the network (`locked` containers)
 and revoke the token if a run is compromised. Host hooks, permissions, model and plugin
 settings are never forwarded.

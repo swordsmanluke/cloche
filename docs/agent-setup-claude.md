@@ -12,8 +12,8 @@ This guide covers configuring Cloche containers to use
 ## How Authentication Works
 
 Cloche does **not** copy anything from the host's `~/.claude` into containers. Claude
-Code authenticates with `CLAUDE_CODE_OAUTH_TOKEN`, which your image carries like any
-other credential (an SSH key, a `gh` token). Containers therefore never share, rotate
+Code authenticates with `CLAUDE_CODE_OAUTH_TOKEN`, which the daemon puts in each
+container's environment from `.cloche/credentials/claude.env`. Containers therefore never share, rotate
 or invalidate your host login, and no host `settings.json` (hooks, model, permissions,
 plugins) reaches an agent: inside a workflow an agent is driven by its step prompt alone
 (plus `--model` and any flags in `agent_args`).
@@ -29,31 +29,24 @@ plugins) reaches an agent: inside a workflow an agent is driven by its step prom
 
    The file is a live credential: keep `.cloche/credentials/` gitignored.
 
-3. Bake it into the image. The image must export the variable to `claude` even though
-   agent steps run through `docker exec` (no login shell, no profile files), so install
-   a small `claude` shim ahead of the real binary, and a minimal `~/.claude.json` so
-   interactive consoles skip the first-run theme and trust prompts:
+3. That is all. At every container start the daemon reads each
+   `.cloche/credentials/*.env` file (see
+   [USAGE.md](USAGE.md#credentials-env-files)) and sets its variables in the
+   container's environment, so `claude` finds `CLAUDE_CODE_OAUTH_TOKEN` in agent
+   steps and interactive consoles alike. The image needs no `claude` shim and no copy
+   of the file. Optionally, to have interactive consoles skip the first-run theme and
+   trust prompts, add a minimal `~/.claude.json` to the image:
 
    ```dockerfile
-   COPY .cloche/credentials/claude.env /home/agent/.claude.env
-   RUN chown agent:agent /home/agent/.claude.env && chmod 600 /home/agent/.claude.env \
-    && real=$(readlink -f "$(command -v claude)") \
-    && printf '#!/bin/sh\nset -a\n. /home/agent/.claude.env\nset +a\nexec %s "$@"\n' "$real" > /usr/local/bin/claude \
-    && chmod 755 /usr/local/bin/claude \
-    && printf '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true}}}\n' > /home/agent/.claude.json \
+   RUN printf '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"/workspace":{"hasTrustDialogAccepted":true}}}\n' > /home/agent/.claude.json \
     && chown agent:agent /home/agent/.claude.json
    ```
 
-   Place it after the `npm install -g @anthropic-ai/claude-code` line. Nothing does
-   this step for you: the `.cloche/setup-credentials.sh` helper in Cloche's own
-   repository sets up only the git identity, SSH key and `gh` token, and ignores
-   `claude.env`.
-
-Rotate the token by editing `claude.env` and rebuilding the image. `cloche doctor`
+Rotate the token by editing `claude.env`; the next run uses it. `cloche doctor`
 checks that the file exists, holds a token and is not readable by others.
 
 Upgrading from session reuse: containers no longer receive `~/.claude/.credentials.json`,
-`settings.json`, `settings.local.json` or `~/.claude.json`. Add `claude.env` and rebuild
+`settings.json`, `settings.local.json` or `~/.claude.json`. Add `claude.env`
 before upgrading, or Claude steps fail to authenticate.
 
 ## Dockerfile
