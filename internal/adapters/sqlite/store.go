@@ -384,6 +384,9 @@ func migrate(db *sql.DB) error {
 	if err := migrateStartTimings(db); err != nil {
 		return err
 	}
+	if err := migrateRegisteredProjects(db); err != nil {
+		return err
+	}
 	if err := migrateHistory(db); err != nil {
 		return err
 	}
@@ -914,7 +917,11 @@ func (s *Store) IsBuiltinByTaskIDs(ctx context.Context, taskIDs []string) (map[s
 
 func (s *Store) ListProjects(ctx context.Context) ([]string, error) {
 	rows, err := s.read.QueryContext(ctx,
-		`SELECT DISTINCT project_dir FROM runs WHERE project_dir != '' AND project_dir NOT LIKE '%/.gitworktrees/%' ORDER BY project_dir`)
+		`SELECT project_dir FROM (
+			SELECT project_dir FROM runs
+			UNION
+			SELECT project_dir FROM registered_projects
+		) WHERE project_dir != '' AND project_dir NOT LIKE '%/.gitworktrees/%' ORDER BY project_dir`)
 	if err != nil {
 		return nil, err
 	}

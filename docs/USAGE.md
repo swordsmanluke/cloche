@@ -1196,7 +1196,10 @@ cloche init [-n | --new] [--install-shell-helpers]
 **Core behavior (always, no flags needed):** Creates the `.cloche/` directory
 structure if missing, creates or updates `.cloche/config.toml` (setting
 `active = true`), adds `.gitignore` entries for runtime state, and registers
-the project with the daemon.
+the project with the daemon, so it is listed before its first run. If the daemon
+is not running, init still succeeds and reports the project as not registered; it
+is registered on the next `cloche init` or the first `cloche` command run from
+this directory that reaches the daemon.
 
 | Flag | Default | Description |
 |------|---------|-------------|

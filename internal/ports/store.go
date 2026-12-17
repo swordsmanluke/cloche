@@ -223,6 +223,14 @@ type ProjectPurger interface {
 	PurgeProject(ctx context.Context, projectDir string) (int64, error)
 }
 
+// ProjectRegistrar is an optional interface a RunStore may implement to record
+// a project before it has any run (cloche init). Registered projects are
+// listed by RunStore.ListProjects together with projects that have runs.
+// Registering is idempotent; linked-worktree paths are ignored.
+type ProjectRegistrar interface {
+	RegisterProject(ctx context.Context, projectDir string) error
+}
+
 // FinishedRunQuery selects finished runs across every project for the Status
 // page's Recent panel.
 type FinishedRunQuery struct {

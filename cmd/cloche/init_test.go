@@ -18,6 +18,8 @@ import (
 func TestMain(m *testing.M) {
 	bdLookPathFunc = func() (string, error) { return "", fmt.Errorf("bd not found (test stub)") }
 	bdRunFunc = func(args ...string) (string, error) { return "", fmt.Errorf("bd disabled (test stub)") }
+	// Never reach a real daemon from tests.
+	registerProjectFunc = func(string) error { return fmt.Errorf("daemon disabled (test stub)") }
 	os.Exit(m.Run())
 }
 
@@ -1439,6 +1441,56 @@ func TestSanitizeProjectBasename(t *testing.T) {
 		got := sanitizeProjectBasename(c.input)
 		if got != c.want {
 			t.Errorf("sanitizeProjectBasename(%q) = %q, want %q", c.input, got, c.want)
+		}
+	}
+}
+
+func TestCmdInit_RegistersProjectAfterScaffolding(t *testing.T) {
+	dir := t.TempDir()
+	origDir, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(origDir)
+
+	var calls []string
+	scaffolded := false
+	orig := registerProjectFunc
+	registerProjectFunc = func(d string) error {
+		calls = append(calls, d)
+		_, err := os.Stat(filepath.Join(d, ".cloche", "config.toml"))
+		scaffolded = err == nil
+		return nil
+	}
+	defer func() { registerProjectFunc = orig }()
+
+	cmdInit([]string{"--new", "--no-llm", "--non-interactive"})
+
+	cwd, _ := os.Getwd()
+	if len(calls) != 1 || calls[0] != cwd {
+		t.Fatalf("registrar calls = %v, want one call with %q", calls, cwd)
+	}
+	if !scaffolded {
+		t.Error("registrar ran before .cloche/ was scaffolded")
+	}
+}
+
+func TestCmdInit_DaemonDown_StillSucceedsAndSaysHow(t *testing.T) {
+	dir := t.TempDir()
+	origDir, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(origDir)
+
+	orig := registerProjectFunc
+	registerProjectFunc = func(string) error { return fmt.Errorf("connection refused") }
+	defer func() { registerProjectFunc = orig }()
+
+	out := captureStderr(t, func() { cmdInit([]string{"--new", "--no-llm", "--non-interactive"}) })
+
+	if _, err := os.Stat(filepath.Join(".cloche", "develop.cloche")); err != nil {
+		t.Errorf("init should still scaffold files: %v", err)
+	}
+	for _, want := range []string{"not registered", "next 'cloche init'", "first 'cloche' command"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
 }

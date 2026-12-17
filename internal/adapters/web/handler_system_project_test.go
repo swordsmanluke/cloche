@@ -122,3 +122,30 @@ func TestSystemProjectTab_AbsentWithoutProjectlessRows(t *testing.T) {
 		assert.NotEqual(t, SystemProjectSlug, p.Slug)
 	}
 }
+
+// A project registered by `cloche init` is listed before it has any run.
+func TestRegisteredProjectWithZeroRunsIsListed(t *testing.T) {
+	h, store := setupHandler(t)
+	require.NoError(t, store.RegisterProject(context.Background(), "/home/u/fresh"))
+
+	req := httptest.NewRequest("GET", "/api/projects", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var projects []struct {
+		Dir  string `json:"dir"`
+		Slug string `json:"slug"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &projects))
+	var slug string
+	for _, p := range projects {
+		if p.Dir == "/home/u/fresh" {
+			slug = p.Slug
+		}
+	}
+	require.NotEmpty(t, slug, "registered project must be in the project list: %s", w.Body.String())
+
+	dir, _, ok := h.findProjectDir(context.Background(), slug)
+	assert.True(t, ok)
+	assert.Equal(t, "/home/u/fresh", dir)
+}

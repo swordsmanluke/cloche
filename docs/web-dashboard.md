@@ -235,6 +235,13 @@ Three tabs follow, each with a count and its own URL:
   tab; the graph is the one the Workflows tab draws (same cached build: while it is still
   building the slot says so and the page reloads when it is done), without the step inspector.
 
+A project appears in every project list (the Project picker, the System page's Projects table, its own
+`/{project}` pages, `cloche project`) as soon as `cloche init` has run in it, before any run: init registers the
+directory with the daemon, which stores the registration (it survives a restart). Projects with runs but no
+registration are listed too. Purging a project removes its registration. If the daemon is down during `cloche init`,
+the project is registered on the next `cloche init`, or the first `cloche` command run from the directory that
+reaches the daemon.
+
 The System pseudo-project (`/_system`) groups tasks and runs with no owning project, e.g. a
 `cloche run` invoked outside a registered project. It has no loop, removal or tabs;
 `/_system` redirects to the System page.

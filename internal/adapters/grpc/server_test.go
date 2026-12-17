@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -6115,3 +6116,77 @@ func TestServer_StopRun_FailureOnOneRunStillStopsOthers(t *testing.T) {
 }
 
 func (f *fakeRunStore) ClearContainerKept(_ context.Context, _, _ string) error { return nil }
+
+func TestServer_GetProjectInfo_RegistersInitialisedProject(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0755))
+	bare := t.TempDir() // no .cloche/: must not be registered
+
+	for i := 0; i < 2; i++ { // second call: idempotent
+		_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+		require.NoError(t, err)
+	}
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: bare})
+	require.NoError(t, err)
+
+	projects, err := store.ListProjects(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{dir}, projects)
+}
+
+func TestServer_GetProjectInfo_RegistersMainWorktreeNotLinked(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	ctx := context.Background()
+
+	main := t.TempDir()
+	git := func(args ...string) {
+		out, err := exec.Command("git", append([]string{"-C", main, "-c", "user.email=a@b", "-c", "user.name=a"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(main, ".gitworktrees", "x")
+	git("worktree", "add", "-q", wt)
+	require.NoError(t, os.MkdirAll(filepath.Join(main, ".cloche"), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(wt, ".cloche"), 0755))
+
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: wt})
+	require.NoError(t, err)
+	projects, err := store.ListProjects(ctx)
+	require.NoError(t, err)
+	real, _ := filepath.EvalSymlinks(main)
+	require.Len(t, projects, 1)
+	got, _ := filepath.EvalSymlinks(projects[0])
+	assert.Equal(t, real, got)
+}
+
+func TestServer_GetProjectInfo_FoldsSubRepoWhenRegistering(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	srv := server.NewClocheServerWithCaptures(store, store, local.NewRuntime("sh"), "")
+	ctx := context.Background()
+
+	parent := t.TempDir()
+	sub := filepath.Join(parent, "repos", "cloche")
+	require.NoError(t, os.MkdirAll(filepath.Join(parent, ".cloche"), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(sub, ".cloche"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, ".cloche", "config.toml"),
+		[]byte("[[repositories]]\nname = \"cloche\"\npath = \"repos/cloche\"\n"), 0644))
+	require.NoError(t, store.RegisterProject(ctx, parent))
+
+	_, err = srv.GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: sub})
+	require.NoError(t, err)
+	projects, err := store.ListProjects(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{parent}, projects)
+}
