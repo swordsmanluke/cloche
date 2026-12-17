@@ -58,3 +58,28 @@ func (s *Store) CountFinishedSince(ctx context.Context, sinceMs int64, projectDi
 	err = s.read.QueryRowContext(ctx, query, args...).Scan(&finished, &failed)
 	return finished, failed, err
 }
+
+// CountTasksCompletedSince returns, per project directory, the number of distinct
+// tasks with a top-level run that succeeded strictly after sinceMs (unix ms).
+// Projects with none are absent. It backs the web Projects page.
+func (s *Store) CountTasksCompletedSince(ctx context.Context, sinceMs int64) (map[string]int, error) {
+	rows, err := s.read.QueryContext(ctx,
+		`SELECT project_dir, COUNT(DISTINCT task_id) FROM runs
+		 WHERE `+finishedRunsWhere+` AND state = 'succeeded' AND COALESCE(task_id, '') != ''
+		   AND `+completedMsExpr+` > ?
+		 GROUP BY project_dir`, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var dir string
+		var n int
+		if err := rows.Scan(&dir, &n); err != nil {
+			return nil, err
+		}
+		counts[dir] = n
+	}
+	return counts, rows.Err()
+}

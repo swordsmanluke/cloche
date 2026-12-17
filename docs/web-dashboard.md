@@ -324,14 +324,14 @@ pages render a placeholder under the new header (see [Redesign pages](#redesign-
 
 ### Redesign pages
 
-`/` (Status), `/trends` (Trends) and `/system` (System) are the pages of the redesign in
+`/` (Status), `/trends` (Trends), `/projects` (Projects) and `/system` (System) are the pages of the redesign in
 `docs/design/web-redesign.md`. They share one header — the `cloche` wordmark and a nav of
-Status, Trends and System, the current item bold with a 2px accent underline and
+Status, Trends, Projects and System, the current item bold with a 2px accent underline and
 `aria-current="page"` — and the shared classes in `static/style.css` (`.btn`, `.lnk`,
 `.pill`, `.panel`, `.row`, `.mono`, `.num`), all scoped to the `.rd` root.
 A project in a directory named
-`trends`, `system` or `_system` gets the suffixed slug `parent--base` (for example
-`/acme--trends`), the form used for duplicate names, so those three paths always belong to
+`trends`, `projects`, `system` or `_system` gets the suffixed slug `parent--base` (for example
+`/acme--trends`), the form used for duplicate names, so those four paths always belong to
 the pages. Old links to `/system` for either of them change.
 
 ### Run page step output
@@ -462,6 +462,29 @@ named, with what to do about it, instead of being shown.
 that have runs, and shows all workflows for one that has none.
 
 Retained containers are managed on the System page.
+
+## Projects page
+
+`/projects` (the **Projects** tab in the top nav) lists every project the daemon knows,
+including ones registered by `cloche init` that have no runs yet, one row each, by name:
+
+| Column | Meaning |
+|---|---|
+| Project | The name, linking to the project's page (`/{project}`). |
+| Loop | `running` or `stopped`, the same source as the System page. |
+| Tasks completed (last 24h) | Distinct tasks with a succeeded top-level run in the period. |
+| Runs succeeded (last 24h) | Finished runs minus failed runs in the period (cancelled runs count as succeeded). |
+| Runs failed (last 24h) | Failed runs in the period. |
+| Now | `N running, M queued`, or `idle`. |
+
+A project with no runs shows zeros. With no projects the page says to run `cloche init` in a
+repository. The counts come from aggregate queries (`CountFinishedSince`,
+`CountActiveRunsByProject`, `CountWaitingRunsByProject` and the grouped
+`CountTasksCompletedSince`), never from loading runs. The page updates itself: `static/projects.js`
+fetches `GET /projects/rows` (the table body, from the same template as the page) every 5 seconds
+and swaps it in; a failed fetch keeps the old rows. `projects` is a reserved slug, so a project
+in a directory named `projects` is served at `parent--projects`. The System page's own Projects
+table (loop toggle, concurrency) is unchanged.
 
 ## System page
 

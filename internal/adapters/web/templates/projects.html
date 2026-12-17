@@ -1,0 +1,49 @@
+{{define "projects_rows"}}<tbody id="projects-rows">
+{{- if .LoadError}}
+<tr class="prj-empty"><td colspan="6" role="alert">Could not read the projects: {{.LoadError}}</td></tr>
+{{- else if not .Rows}}
+<tr class="prj-empty"><td colspan="6">No projects yet. Add one: in your repository run <code>cloche init</code>, then <code>cloche loop</code>.</td></tr>
+{{- else}}
+{{- range .Rows}}
+<tr class="prj-row" data-project="{{.Slug}}">
+<th scope="row"><a class="proj-link" href="/{{.Slug}}">{{.Name}}</a></th>
+<td><span class="pill {{if .Running}}p-ok{{else}}p-warn{{end}}">{{if .Running}}running{{else}}stopped{{end}}</span></td>
+<td class="num">{{.Tasks}}</td>
+<td class="num">{{.Succeeded}}</td>
+<td class="num">{{.Failed}}</td>
+<td>{{.Now}}</td>
+</tr>
+{{- end}}
+{{- end}}
+</tbody>{{end}}
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="sys-title">
+            <h1>Projects</h1>
+        </div>
+        <section class="panel" aria-labelledby="prj-h">
+            <div class="sys-head">
+                <h2 id="prj-h">Every project the daemon knows</h2>
+                <p class="sys-hint">Counts cover the {{.Period}}. Succeeded counts every finished run that did not fail, cancelled runs included. Tasks completed counts distinct tasks with a succeeded run.</p>
+            </div>
+            <div class="prj-scroll">
+            <table class="prj-table">
+                <caption class="sr-only">Projects and their activity over the {{.Period}}</caption>
+                <thead><tr>
+                    <th scope="col">Project</th>
+                    <th scope="col">Loop</th>
+                    <th scope="col" class="num">Tasks completed ({{.Period}})</th>
+                    <th scope="col" class="num">Runs succeeded ({{.Period}})</th>
+                    <th scope="col" class="num">Runs failed ({{.Period}})</th>
+                    <th scope="col">Now</th>
+                </tr></thead>
+                {{template "projects_rows" .}}
+            </table>
+            </div>
+        </section>
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/projects.js"></script>{{end}}
