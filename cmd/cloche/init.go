@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	initdocs "github.com/swordsmanluke/cloche/docs/init"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/module/bundled"
@@ -44,6 +47,32 @@ var bdLookPathFunc = func() (string, error) {
 var bdRunFunc = func(args ...string) (string, error) {
 	out, err := exec.Command("bd", args...).Output()
 	return strings.TrimSpace(string(out)), err
+}
+
+// registerProjectFunc registers the project in dir with the daemon; replaced
+// in tests. It calls GetProjectInfo, which registers a directory that has a
+// .cloche/ as a side effect.
+var registerProjectFunc = func(dir string) error {
+	conn, err := dialDaemon()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = pb.NewClocheServiceClient(conn).GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+	return err
+}
+
+// registerWithDaemon registers dir with the daemon and reports the outcome on
+// w. A failure (daemon not running) never fails init.
+func registerWithDaemon(w io.Writer, dir string) {
+	if err := registerProjectFunc(dir); err != nil {
+		fmt.Fprintf(w, "\nProject not registered with the daemon (%v).\n", err)
+		fmt.Fprintf(w, "It will be registered on the next 'cloche init', or the first 'cloche' command run from this directory once the daemon is running.\n")
+		return
+	}
+	fmt.Fprintf(w, "  registered project with the daemon\n")
 }
 
 var workflowTemplate = `workflow %s {
@@ -1057,6 +1086,8 @@ func cmdInit(args []string) {
 	if agentBuilt {
 		fmt.Fprint(os.Stderr, reviewAndCommitNote)
 	}
+
+	registerWithDaemon(os.Stderr, cwd)
 
 	if newProject {
 		workflowFile := filepath.Join(clocheDir, workflow+".cloche")

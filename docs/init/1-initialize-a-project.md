@@ -10,7 +10,12 @@ This does five things:
 
 1. **Registers the project** — creates `.cloche/config.toml` (with
    `active = true`), adds gitignore entries for runtime state, and writes the
-   global daemon config if you've never run cloche before.
+   global daemon config if you've never run cloche before. It also registers
+   the project with the daemon so it is listed in the dashboard and
+   `cloche project` before its first run. If the daemon isn't running, init
+   still succeeds and says so; the project is registered on the next
+   `cloche init`, or the first `cloche` command run from this directory once
+   the daemon is up.
 2. **Scaffolds the workflows** — every file listed below, skipping any that
    already exist.
 3. **Bootstraps task tracking** — runs `bd init` (if `.beads/` doesn't exist)

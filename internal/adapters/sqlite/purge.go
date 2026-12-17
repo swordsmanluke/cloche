@@ -41,6 +41,7 @@ func (s *Store) PurgeProject(ctx context.Context, projectDir string) (int64, err
 		{"repositories", `DELETE FROM repositories WHERE project_dir = ?`},
 		{"signals", `DELETE FROM signals WHERE project_dir = ?`},
 		{"history_projects", `DELETE FROM history_projects WHERE project_dir = ?`},
+		{"registered_projects", `DELETE FROM registered_projects WHERE project_dir = ?`},
 		{"tasks", `DELETE FROM tasks WHERE project_dir = ?`},
 	}
 	for _, st := range stmts {

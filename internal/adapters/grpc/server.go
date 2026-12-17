@@ -206,6 +206,27 @@ func (s *ClocheServer) foldSubRepoProjectDir(ctx context.Context, dir string) (s
 	return dir, ""
 }
 
+// registerProject records dir in the store's project registry so it is listed
+// before its first run. This is how `cloche init` (and the first `cloche`
+// command from an initialised directory) registers a project: dir is
+// normalized to the main worktree, a declared sub-repo folds into its parent,
+// and nothing is registered unless the result has a .cloche/ directory.
+// Failures are logged, never returned.
+func (s *ClocheServer) registerProject(ctx context.Context, dir string) {
+	reg, ok := s.store.(ports.ProjectRegistrar)
+	if !ok || dir == "" {
+		return
+	}
+	dir = normalizeProjectDir(dir)
+	dir, _ = s.foldSubRepoProjectDir(ctx, dir)
+	if fi, err := os.Stat(filepath.Join(dir, ".cloche")); err != nil || !fi.IsDir() {
+		return
+	}
+	if err := reg.RegisterProject(ctx, dir); err != nil {
+		log.Printf("registering project %s: %v", dir, err)
+	}
+}
+
 // normalizeProjectDir resolves linked git worktrees back to the main worktree
 // of the repository. RPC handlers that take a project_dir from the caller
 // should run it through this helper so that running cloche from inside
@@ -5008,6 +5029,8 @@ func (s *ClocheServer) GetProjectInfo(ctx context.Context, req *pb.GetProjectInf
 	if projectDir == "" {
 		return nil, fmt.Errorf("project_dir or name is required")
 	}
+
+	s.registerProject(ctx, projectDir)
 
 	// Derive project label.
 	projects, _ := s.store.ListProjects(ctx)
