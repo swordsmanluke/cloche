@@ -50,8 +50,8 @@ var bdRunFunc = func(args ...string) (string, error) {
 }
 
 // registerProjectFunc registers the project in dir with the daemon; replaced
-// in tests. It calls GetProjectInfo, which registers a directory that has a
-// .cloche/ as a side effect.
+// in tests. It calls GetProjectInfo with Register set, the only caller that
+// does; the daemon registers a directory only if it has a .cloche/.
 var registerProjectFunc = func(dir string) error {
 	conn, err := dialDaemon()
 	if err != nil {
@@ -60,7 +60,7 @@ var registerProjectFunc = func(dir string) error {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err = pb.NewClocheServiceClient(conn).GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir})
+	_, err = pb.NewClocheServiceClient(conn).GetProjectInfo(ctx, &pb.GetProjectInfoRequest{ProjectDir: dir, Register: true})
 	return err
 }
 
@@ -69,7 +69,7 @@ var registerProjectFunc = func(dir string) error {
 func registerWithDaemon(w io.Writer, dir string) {
 	if err := registerProjectFunc(dir); err != nil {
 		fmt.Fprintf(w, "\nProject not registered with the daemon (%v).\n", err)
-		fmt.Fprintf(w, "It will be registered on the next 'cloche init', or the first 'cloche' command run from this directory once the daemon is running.\n")
+		fmt.Fprintf(w, "It will be registered on the next 'cloche init' once the daemon is running.\n")
 		return
 	}
 	fmt.Fprintf(w, "  registered project with the daemon\n")

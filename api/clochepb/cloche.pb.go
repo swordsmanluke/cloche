@@ -1739,6 +1739,7 @@ type GetProjectInfoRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"` // Resolve by absolute path (default: cwd)
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                               // Resolve by project label (e.g. "cloche")
+	Register      bool                   `protobuf:"varint,3,opt,name=register,proto3" json:"register,omitempty"`                      // Also record the project in the registry (only `cloche init` sets this)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1785,6 +1786,13 @@ func (x *GetProjectInfoRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *GetProjectInfoRequest) GetRegister() bool {
+	if x != nil {
+		return x.Register
+	}
+	return false
 }
 
 type Repository struct {
@@ -6051,11 +6059,12 @@ const file_cloche_proto_rawDesc = "" +
 	"\vproject_dir\x18\x01 \x01(\tR\n" +
 	"projectDir\"8\n" +
 	"\x13QuiesceRunsResponse\x12!\n" +
-	"\fparked_count\x18\x01 \x01(\x05R\vparkedCount\"L\n" +
+	"\fparked_count\x18\x01 \x01(\x05R\vparkedCount\"h\n" +
 	"\x15GetProjectInfoRequest\x12\x1f\n" +
 	"\vproject_dir\x18\x01 \x01(\tR\n" +
 	"projectDir\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"U\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bregister\x18\x03 \x01(\bR\bregister\"U\n" +
 	"\n" +
 	"Repository\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +

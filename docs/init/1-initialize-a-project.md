@@ -14,8 +14,7 @@ This does five things:
    the project with the daemon so it is listed in the dashboard and
    `cloche project` before its first run. If the daemon isn't running, init
    still succeeds and says so; the project is registered on the next
-   `cloche init`, or the first `cloche` command run from this directory once
-   the daemon is up.
+   `cloche init`.
 2. **Scaffolds the workflows** — every file listed below, skipping any that
    already exist.
 3. **Bootstraps task tracking** — runs `bd init` (if `.beads/` doesn't exist)
