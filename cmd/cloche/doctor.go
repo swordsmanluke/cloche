@@ -285,10 +285,9 @@ func (dr *doctorRunner) checkDaemon() checkResult {
 }
 
 // checkAuth verifies that Claude Code can authenticate inside containers.
-// Containers do not receive the host's ~/.claude: the image carries
-// CLAUDE_CODE_OAUTH_TOKEN, baked from .cloche/credentials/claude.env by
-// setup-credentials.sh (create the token with `claude setup-token`). This is a
-// soft check (warning, not fatal) since auth mechanisms vary by agent.
+// Containers do not receive the host's ~/.claude: the daemon reads
+// CLAUDE_CODE_OAUTH_TOKEN from .cloche/credentials/claude.env at each container
+// start (create the token with `claude setup-token`). This is a soft check (warning, not fatal) since auth mechanisms vary by agent.
 func (dr *doctorRunner) checkAuth() checkResult {
 	label := "Checking agent auth"
 	path := filepath.Join(dr.projectDir, ".cloche", "credentials", "claude.env")
@@ -299,7 +298,7 @@ func (dr *doctorRunner) checkAuth() checkResult {
 				label:       label,
 				status:      checkWarning,
 				detail:      ".cloche/credentials/claude.env has no CLAUDE_CODE_OAUTH_TOKEN",
-				remediation: "Add a line CLAUDE_CODE_OAUTH_TOKEN=<token> (from `claude setup-token`), then rebuild the image.",
+				remediation: "Add a line CLAUDE_CODE_OAUTH_TOKEN=<token> (from `claude setup-token`); it is read at each container start.",
 			}
 		}
 		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
@@ -313,7 +312,7 @@ func (dr *doctorRunner) checkAuth() checkResult {
 		return checkResult{
 			label:  label,
 			status: checkOK,
-			detail: "claude.env token present (baked into the image: rebuild it after changing the token)",
+			detail: "token read from .cloche/credentials/claude.env at each container start",
 		}
 	}
 
@@ -330,7 +329,7 @@ func (dr *doctorRunner) checkAuth() checkResult {
 		label:  label,
 		status: checkWarning,
 		detail: "no .cloche/credentials/claude.env and no ANTHROPIC_API_KEY",
-		remediation: "Run `claude setup-token` and put CLAUDE_CODE_OAUTH_TOKEN=<token> in .cloche/credentials/claude.env, then rebuild the image.\n" +
+		remediation: "Run `claude setup-token` and put CLAUDE_CODE_OAUTH_TOKEN=<token> in .cloche/credentials/claude.env; it is read at each container start.\n" +
 			"The host's ~/.claude is no longer copied into containers.\n" +
 			"If using a different agent, ensure its credentials are configured.",
 	}

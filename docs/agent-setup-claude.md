@@ -160,7 +160,7 @@ For run and daemon logs, see [Where to find logs](USAGE.md#where-to-find-logs).
 `@anthropic-ai/claude-code` via npm and that Node.js is available.
 
 **Authentication errors**: Check that `.cloche/credentials/claude.env` holds a current
-token (`cloche doctor`), that the image was rebuilt after you changed it, and that
+token (`cloche doctor`), and that
 `claude auth status` inside a container reports `authMethod: oauth_token`.
 
 **Permission errors on `~/.claude`**: Cloche runs `chown -R agent:agent` on

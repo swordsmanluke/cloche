@@ -110,6 +110,17 @@ func TestCheckAuth_claudeEnv(t *testing.T) {
 	dr := writeClaudeEnv(t, "# token\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n", 0600)
 	if r := dr.checkAuth(); r.status != checkOK || !strings.Contains(r.detail, "claude.env") {
 		t.Errorf("expected checkOK for claude.env, got %v (%q)", r.status, r.detail)
+	} else {
+		for _, want := range []string{"at each container start", ".cloche/credentials/claude.env"} {
+			if !strings.Contains(r.detail, want) {
+				t.Errorf("detail %q missing %q", r.detail, want)
+			}
+		}
+		for _, bad := range []string{"baked", "rebuild"} {
+			if strings.Contains(r.detail, bad) {
+				t.Errorf("detail %q still mentions %q", r.detail, bad)
+			}
+		}
 	}
 }
 
@@ -131,6 +142,9 @@ func TestCheckAuth_claudeEnvNoToken(t *testing.T) {
 	dr := writeClaudeEnv(t, "# empty\nCLAUDE_CODE_OAUTH_TOKEN=\n", 0600)
 	if r := dr.checkAuth(); r.status != checkWarning {
 		t.Errorf("expected checkWarning, got %v", r.status)
+	} else if r := dr.checkAuth(); !strings.Contains(r.remediation, "CLAUDE_CODE_OAUTH_TOKEN") ||
+		strings.Contains(r.remediation, "rebuild") || strings.Contains(r.remediation, "image") {
+		t.Errorf("bad remediation: %q", r.remediation)
 	}
 }
 
@@ -153,6 +167,9 @@ func TestCheckAuth_noCreds(t *testing.T) {
 	}
 	if result.remediation == "" {
 		t.Error("expected non-empty remediation")
+	}
+	if !strings.Contains(result.remediation, "claude.env") || strings.Contains(result.remediation, "rebuild") {
+		t.Errorf("bad remediation: %q", result.remediation)
 	}
 }
 
