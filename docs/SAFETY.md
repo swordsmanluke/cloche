@@ -286,7 +286,7 @@ container {
   default `api.anthropic.com`) and the daemon ports on the host (TCP forward). No
   `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked = true`,
   `network_allow` is not enforced (documentation only).
-- `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers.
+- `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers. Locked containers do receive every variable from `.cloche/credentials/*.env` (see [Credentials env files](USAGE.md#credentials-env-files)), so a credential that must stay out of locked runs must stay out of `.cloche/credentials/`.
 - **Fails closed.** If any root-side lock-down step fails, the container exits non-zero
   without starting the agent, and the run fails with an error saying the lock-down could
   not be applied (with the container's output). Only the chown of `/home/agent/.claude`
