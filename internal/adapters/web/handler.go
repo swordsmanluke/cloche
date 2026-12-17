@@ -264,6 +264,7 @@ type Handler struct {
 	occupancyProvider   OccupancyProvider
 	orchestrateFn       func(ctx context.Context, projectDir string) (int, error)
 	loopStatusFn        func(projectDir string) bool
+	projectCounts       ProjectCounts // Projects page counts; nil means the run store
 	tasksBudget         time.Duration // how long a Tasks tab waits for live data; see WithTasksLoadBudget
 	stopLoopFn          func(ctx context.Context, projectDir string) error
 	setConcurrencyFn    func(ctx context.Context, projectDir string, n int) error
@@ -302,7 +303,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -350,6 +351,8 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /{$}", h.handleStatus)
 	h.route("GET /trends", h.handleTrends)
 	h.route("GET /trends/{measure}", h.handleTrendsDetail)
+	h.route("GET /projects", h.handleProjects)
+	h.route("GET /projects/rows", h.handleProjectsRows)
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
 	h.route("POST /system/cleanup", h.handleSystemCleanup)
@@ -2809,7 +2812,7 @@ func legacyProjectLabels(dirs []string) map[string]string {
 
 // reservedProjectSlugs are the top-level paths a project slug must never take:
 // the redesign's Trends and System pages and the System pseudo-project.
-var reservedProjectSlugs = map[string]bool{"trends": true, "system": true, SystemProjectSlug: true}
+var reservedProjectSlugs = map[string]bool{"trends": true, "system": true, "projects": true, SystemProjectSlug: true}
 
 // projectSlugs builds a mapping from full project directory paths to
 // unique, URL-safe slugs that never contain "/". Each slug is the final

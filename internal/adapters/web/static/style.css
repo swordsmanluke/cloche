@@ -944,3 +944,12 @@ h2 {
 /* Show changes: dashed markers on the main chart and the list under it. */
 .rd .change-marker { stroke: var(--ac); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .rd .changes-list ul { list-style: none; margin: 8px 0 16px; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+
+/* Projects page (templates/projects.html) */
+.rd .prj-scroll { overflow-x: auto; }
+.rd .prj-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rd .prj-table th, .rd .prj-table td { padding: 8px 12px; text-align: left; border-top: 1px solid var(--ln); vertical-align: top; }
+.rd .prj-table thead th { color: var(--tx2); font-size: 12px; font-weight: 500; }
+.rd .prj-table tbody th { font-weight: 600; overflow-wrap: anywhere; min-width: 120px; }
+.rd .prj-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.rd .prj-empty td { padding: 16px; color: var(--tx2); }
