@@ -20,12 +20,24 @@ import (
 // Load returns the image blocks of every project .cloche file in
 // projectDir/.cloche and of the user override directory (config.UserDir),
 // project files first, in each directory project.cloche first and then the rest in name order,
-// so a duplicate is reported in the later file. Files that fail to parse are
+// so a duplicate is reported in the later file. A user file replaces the
+// project file of the same base name: that project file is not read. Files that fail to parse are
 // skipped: their errors are reported by workflow discovery or validate.
 func Load(projectDir string) []domain.Image {
 	paths := globSorted(filepath.Join(projectDir, ".cloche"))
 	if u := config.UserDir(projectDir); u != "" {
-		paths = append(paths, globSorted(u)...)
+		userPaths := globSorted(u)
+		replaced := make(map[string]bool, len(userPaths))
+		for _, p := range userPaths {
+			replaced[filepath.Base(p)] = true
+		}
+		kept := paths[:0]
+		for _, p := range paths {
+			if !replaced[filepath.Base(p)] {
+				kept = append(kept, p)
+			}
+		}
+		paths = append(kept, userPaths...)
 	}
 	var out []domain.Image
 	for _, path := range paths {
@@ -90,7 +102,9 @@ func Resolve(projectDir, projectImage, ref string, declared []domain.Image) port
 	if ref == "" || ref == domain.DefaultImageName || ref == projectImage {
 		return Default(projectDir, projectImage)
 	}
-	for _, img := range declared {
+	// The last declaration wins: Load lists user images after project ones.
+	for i := len(declared) - 1; i >= 0; i-- {
+		img := declared[i]
 		if img.Name != ref {
 			continue
 		}

@@ -96,3 +96,63 @@ func TestLoad_ProjectImagesComeBeforeUserImages(t *testing.T) {
 	}
 	assert.Equal(t, []string{"proj", "usr"}, names)
 }
+
+func writeImage(t *testing.T, dir, file, name, dockerfile string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte("image "+name+" {\n  dockerfile = \""+dockerfile+"\"\n}\n"), 0o644))
+}
+
+func TestLoad_UserFileReplacesProjectFileOfSameName(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	writeImage(t, filepath.Join(dir, ".cloche"), "x.cloche", "web", "proj/Dockerfile")
+	writeImage(t, u, "x.cloche", "web", "user/Dockerfile")
+
+	got := images.Load(dir)
+	require.Len(t, got, 1)
+	assert.Equal(t, "user/Dockerfile", got[0].Dockerfile)
+}
+
+func TestResolveProject_UserOverrideWinsOverProjectImage(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	writeImage(t, filepath.Join(dir, ".cloche"), "x.cloche", "web", "proj/Dockerfile")
+	writeImage(t, u, "x.cloche", "web", "user/Dockerfile")
+
+	got := images.ResolveProject(dir, "p:latest", "web")
+	assert.Equal(t, filepath.Join(dir, "user", "Dockerfile"), got.Dockerfile)
+}
+
+func TestResolveProject_UserFileOfOtherNameWinsOverProjectImage(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	writeImage(t, filepath.Join(dir, ".cloche"), "a.cloche", "web", "proj/Dockerfile")
+	writeImage(t, u, "b.cloche", "web", "user/Dockerfile")
+
+	got := images.ResolveProject(dir, "p:latest", "web")
+	assert.Equal(t, filepath.Join(dir, "user", "Dockerfile"), got.Dockerfile)
+}
+
+func TestResolve_LaterDeclarationWins(t *testing.T) {
+	declared := []domain.Image{
+		{Name: "web", Dockerfile: "first/Dockerfile"},
+		{Name: "web", Dockerfile: "second/Dockerfile"},
+	}
+	got := images.Resolve("/p", "p:latest", "web", declared)
+	assert.Equal(t, filepath.Join("/p", "second", "Dockerfile"), got.Dockerfile)
+}
+
+func TestLoad_ImageOnlyInReplacedProjectFileIsGone(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	writeImage(t, filepath.Join(dir, ".cloche"), "x.cloche", "old", "proj/Dockerfile")
+	writeImage(t, u, "x.cloche", "new", "user/Dockerfile")
+
+	var names []string
+	for _, img := range images.Load(dir) {
+		names = append(names, img.Name)
+	}
+	assert.Equal(t, []string{"new"}, names)
+	assert.Equal(t, "old", images.ResolveProject(dir, "p:latest", "old").Tag)
+}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swordsmanluke/cloche/internal/config"
 )
 
 // writeCloche writes .cloche/<name> under a project made by setupValidProject.
@@ -226,5 +228,24 @@ func TestValidateProject_ContainerID_TemplatedImageIsOpaque(t *testing.T) {
 	errs := validateProject(dir, "")
 	if len(errs) == 0 || !strings.Contains(strings.Join(errs, "\n"), "conflicts") {
 		t.Errorf("the same template text is one group and must conflict, got: %v", errs)
+	}
+}
+
+func TestValidateImages_UserOverrideKeepingImageNameIsNotDuplicate(t *testing.T) {
+	dir := setupValidProject(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	u := filepath.Join(home, ".config", "cloche", config.UserDirName(dir))
+	if err := os.MkdirAll(u, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCloche(t, dir, "x.cloche", `image web { dockerfile = "services/web/Dockerfile" }`)
+	if err := os.WriteFile(filepath.Join(u, "x.cloche"), []byte(`image web { dockerfile = "mine/Dockerfile" }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range validateImages(loadProjectImages(filepath.Join(dir, ".cloche"))) {
+		if strings.Contains(e, "already declared") {
+			t.Errorf("unexpected duplicate error: %s", e)
+		}
 	}
 }
