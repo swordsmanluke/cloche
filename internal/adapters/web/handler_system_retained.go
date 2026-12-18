@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -127,20 +126,23 @@ func keptBecause(state domain.RunState) string {
 	return "--keep-container"
 }
 
-func (s storeRetainedContainers) DeleteRetainedContainer(ctx context.Context, containerID string) error {
+func (s storeRetainedContainers) DeleteRetainedContainer(ctx context.Context, containerID string) (DeleteOutcome, error) {
 	return s.delete(ctx, func(c keptContainer) bool { return c.runs[0].ContainerID == containerID })
 }
 
-func (s storeRetainedContainers) DeleteProjectContainers(ctx context.Context, project string) error {
+func (s storeRetainedContainers) DeleteProjectContainers(ctx context.Context, project string) (DeleteOutcome, error) {
 	return s.delete(ctx, func(c keptContainer) bool { return c.project == project })
 }
 
 // delete removes the matching kept containers. One already gone only has its
-// kept flag cleared.
-func (s storeRetainedContainers) delete(ctx context.Context, match func(keptContainer) bool) error {
+// kept flag cleared. A delete that has started runs to the end: it does not
+// see the cancellation of the request that asked for it, since a browser that
+// gives up would otherwise leave the rest of the containers behind.
+func (s storeRetainedContainers) delete(ctx context.Context, match func(keptContainer) bool) (DeleteOutcome, error) {
+	ctx = context.WithoutCancel(ctx)
 	kept, err := s.kept(ctx)
 	if err != nil {
-		return err
+		return DeleteOutcome{}, err
 	}
 	var runs []*domain.Run
 	for _, c := range kept {
@@ -149,14 +151,16 @@ func (s storeRetainedContainers) delete(ctx context.Context, match func(keptCont
 		}
 	}
 	if len(runs) == 0 {
-		return nil
+		return DeleteOutcome{}, nil
 	}
 	mgr, ok := s.h.container.(ContainerManager)
 	if !ok {
-		return errors.New("container management is not available")
+		return DeleteOutcome{}, errors.New("container management is not available")
 	}
-	if _, errs := s.h.removeContainers(ctx, mgr, runs); len(errs) > 0 {
-		return errors.New(strings.Join(errs, "; "))
+	removed, failures := s.h.removeContainers(ctx, mgr, runs)
+	out := DeleteOutcome{Removed: removed, Failed: len(failures)}
+	if len(failures) > 0 {
+		return out, errors.New(summarizeFailures(removed, failures))
 	}
-	return nil
+	return out, nil
 }

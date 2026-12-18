@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,9 +38,15 @@ type RetainedContainerSource interface {
 	RetainedContainers(ctx context.Context) ([]RetainedContainer, error)
 	// DeleteRetainedContainer removes one listed container. A container that
 	// is no longer listed is not an error.
-	DeleteRetainedContainer(ctx context.Context, containerID string) error
+	DeleteRetainedContainer(ctx context.Context, containerID string) (DeleteOutcome, error)
 	// DeleteProjectContainers removes every listed container of the project.
-	DeleteProjectContainers(ctx context.Context, project string) error
+	DeleteProjectContainers(ctx context.Context, project string) (DeleteOutcome, error)
+}
+
+// DeleteOutcome is what a delete did: containers removed, and containers it
+// tried to remove and could not.
+type DeleteOutcome struct {
+	Removed, Failed int
 }
 
 // HostResources is the machine's state for the System page Host panel.
@@ -211,7 +218,8 @@ func containerAge(since, now time.Time) string {
 // the redrawn section.
 func (h *Handler) handleSystemDeleteContainer(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("container")
-	h.systemDelete(w, r, "container "+shortContainerID(id), h.retained.DeleteRetainedContainer(r.Context(), id))
+	out, err := h.retained.DeleteRetainedContainer(r.Context(), id)
+	h.systemDelete(w, r, "container "+shortContainerID(id), out, err)
 }
 
 // handleSystemRetained serves the Retained containers section as of the latest
@@ -228,14 +236,15 @@ func (h *Handler) handleSystemRetained(w http.ResponseWriter, r *http.Request) {
 // handleSystemDeleteProjectContainers deletes a project's retained containers.
 func (h *Handler) handleSystemDeleteProjectContainers(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	h.systemDelete(w, r, "the containers of "+slug, h.retained.DeleteProjectContainers(r.Context(), slug))
+	out, err := h.retained.DeleteProjectContainers(r.Context(), slug)
+	h.systemDelete(w, r, "the containers of "+slug, out, err)
 }
 
 // systemDelete replies to a delete with the redrawn section (?more=1 keeps the
 // whole list open): the "retained" template on success, else
-// {"error": ..., "section": ...}, since a failed "Delete all" may have removed
+// {"error": ..., "removed": n, "failed": n, "section": ...}, since a failed "Delete all" may have removed
 // some containers.
-func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target string, err error) {
+func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target string, out DeleteOutcome, err error) {
 	// A delete changed what is retained. The rescan outlives the request: if
 	// the browser disconnects the scan still finishes and is stored.
 	h.scanner.Refresh(r.Context())
@@ -246,8 +255,9 @@ func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target st
 	}
 	if err != nil {
 		log.Printf("web: system page: deleting %s: %v", target, err)
-		reply := map[string]string{"error": fmt.Sprintf(
-			"Could not delete %s: %v. Check Docker with `cloche doctor`, then try again.", target, err)}
+		reply := map[string]any{"error": fmt.Sprintf(
+			"Could not delete %s: %v. Check Docker with `cloche doctor`, then try again.", target, err),
+			"removed": out.Removed, "failed": out.Failed}
 		if view.Error == "" {
 			reply["section"] = section.String()
 		}
@@ -257,5 +267,6 @@ func (h *Handler) systemDelete(w http.ResponseWriter, r *http.Request, target st
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Removed-Count", strconv.Itoa(out.Removed))
 	w.Write(section.Bytes())
 }

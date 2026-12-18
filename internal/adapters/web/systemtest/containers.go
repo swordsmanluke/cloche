@@ -23,6 +23,10 @@ type Docker struct {
 	// Failures by container id. Set them before serving.
 	InspectErr map[string]error
 	RemoveErr  map[string]error
+
+	// OnRemove, when set, is called at the start of every Remove, before it
+	// acts: a test cancels the request here. Set it before serving.
+	OnRemove func(id string)
 }
 
 // NewDocker is a runtime with no containers.
@@ -86,6 +90,9 @@ func (d *Docker) Logs(context.Context, string) (string, error) { return "", nil 
 func (d *Docker) Stop(context.Context, string) error { return nil }
 
 func (d *Docker) Remove(_ context.Context, id string) error {
+	if d.OnRemove != nil {
+		d.OnRemove(id)
+	}
 	if err := d.lookup(id, d.RemoveErr[id]); err != nil {
 		return err
 	}

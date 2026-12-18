@@ -73,7 +73,7 @@ test('an unreachable daemon offers a next action', async () => {
 const row = (id, hidden) => `<div class="ret-row" data-container="${id}"${hidden ? ' hidden' : ''}>
 <button type="button" data-delete="${id}" data-url="/system/containers/${id}" data-confirm="Delete container ${id}?">Delete…</button></div>`;
 const section = (rows) => `<section id="retained"><h2 id="retained-h" tabindex="-1">Retained containers</h2>
-<p id="retained-error" role="alert" hidden></p><div id="retained-table">${rows}</div>
+<p id="retained-error" role="alert" hidden></p><p id="retained-status" role="status" hidden></p><div id="retained-table">${rows}</div>
 <form method="get" action="/system"><button type="submit" id="retained-toggle" aria-expanded="false" data-more="1">Show 1 more</button></form></section>`;
 
 function loadRetained(fetchImpl, answer) {
@@ -182,4 +182,64 @@ test('a failed delete shows the error, clears the busy state and re-enables the 
     assert.equal(big.hasAttribute('aria-busy'), false);
     assert.doesNotMatch(big.textContent, /Deleting/);
     assert.notEqual(w.document.querySelector('[data-container="big"]'), null);
+});
+
+const clickBig = async (fetchImpl) => {
+    const { w } = loadRetained(fetchImpl, true);
+    const btn = w.document.querySelector('[data-delete="big"]');
+    btn.click();
+    await settle();
+    return { w, btn, box: w.document.getElementById('retained-error'), status: w.document.getElementById('retained-status') };
+};
+
+test('a delete in flight says it is still in progress, until the request settles', async () => {
+    const { w, status } = await clickBig(() => new Promise(() => {}));
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, /still in progress/);
+    assert.equal(w.document.getElementById('retained-error').hidden, true);
+});
+
+test('a dropped connection says the daemon could not be reached', async () => {
+    const { box, status, btn } = await clickBig(() => Promise.reject(new TypeError('failed to fetch')));
+    assert.match(box.textContent, /Could not reach the daemon/);
+    assert.equal(status.hidden, true);
+    assert.equal(btn.disabled, false);
+});
+
+test('a non-JSON error answer names the status, not the daemon being unreachable', async () => {
+    const { box } = await clickBig(() => Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <')) }));
+    assert.match(box.textContent, /status 502/);
+    assert.doesNotMatch(box.textContent, /Could not reach/);
+});
+
+test('a JSON answer without an error is an HTTP failure too', async () => {
+    const { box } = await clickBig(() => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) }));
+    assert.match(box.textContent, /status 503/);
+});
+
+test('a reply the page cannot redraw says the delete may have succeeded', async () => {
+    const { box, btn } = await clickBig(() => Promise.resolve({ ok: true, text: () => Promise.resolve('<p>nothing</p>') }));
+    assert.match(box.textContent, /may have succeeded/);
+    assert.match(box.textContent, /Reload/);
+    assert.doesNotMatch(box.textContent, /Could not reach/);
+    assert.equal(btn.disabled, false);
+});
+
+test('a refusal from the server is shown verbatim', async () => {
+    const { box } = await clickBig(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: 'docker is down' }) }));
+    assert.equal(box.textContent, 'docker is down');
+});
+
+test('a partly failed delete shows the error with how many were removed', async () => {
+    const sec = '<section id="retained"><h2 id="retained-h" tabindex="-1">R</h2><p id="retained-error" role="alert" hidden></p><div class="ret-row" data-container="small"></div></section>';
+    const { box } = await clickBig(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ error: '60 of 70 could not be removed: device busy', removed: 10, failed: 60, section: sec }) }));
+    assert.match(box.textContent, /60 of 70 could not be removed/);
+    assert.match(box.textContent, /10 removed/);
+});
+
+test('a successful delete says how many containers were removed', async () => {
+    const { w, status } = await clickBig(() => Promise.resolve({ ok: true, headers: { get: () => '70' }, text: () => Promise.resolve(section(row('small'))) }));
+    const st = w.document.getElementById('retained-status');
+    assert.equal(st.hidden, false);
+    assert.equal(st.textContent, 'Removed 70 containers.');
 });

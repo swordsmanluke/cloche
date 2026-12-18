@@ -66,7 +66,7 @@ func (s *orderedScan) RetainedContainers(ctx context.Context) ([]web.RetainedCon
 	return snap, fail
 }
 
-func (s *orderedScan) DeleteRetainedContainer(_ context.Context, id string) error {
+func (s *orderedScan) DeleteRetainedContainer(_ context.Context, id string) (web.DeleteOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := s.list[:0:0]
@@ -76,9 +76,11 @@ func (s *orderedScan) DeleteRetainedContainer(_ context.Context, id string) erro
 		}
 	}
 	s.list = kept
-	return nil
+	return web.DeleteOutcome{Removed: 1}, nil
 }
-func (s *orderedScan) DeleteProjectContainers(context.Context, string) error { return nil }
+func (s *orderedScan) DeleteProjectContainers(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, nil
+}
 
 func (s *orderedScan) gateNext() chan struct{} {
 	g := make(chan struct{})

@@ -48,6 +48,52 @@
         }, 1000);
     })();
 
+    // Why a delete failed, as the three kinds the page tells apart: the
+    // server refused it (its own message), the server answered with something
+    // that is not a delete reply, or the page could not redraw the reply. Only
+    // a request that never got an answer blames the connection.
+    function ServerError(message, removed) {
+        this.message = message;
+        this.removed = removed;
+    }
+    function HttpError(status) { this.status = status; }
+    function RedrawError(why) { this.why = why; }
+
+    function describeFailure(err) {
+        if (err instanceof ServerError) {
+            var n = Number(err.removed);
+            return n > 0 ? err.message + ' ' + n + ' removed.' : err.message;
+        }
+        if (err instanceof HttpError) {
+            return 'The server answered the delete with status ' + err.status +
+                ' and no explanation. Reload the page to see what is left.';
+        }
+        if (err instanceof RedrawError) {
+            return 'The delete was sent, but this page could not show the result, so it may have succeeded. Reload the page.';
+        }
+        if ((err && err.name === 'TypeError')) {
+            return 'Could not reach the daemon to delete. Check it with `cloche doctor`, then reload.';
+        }
+        return 'Delete failed: ' + (err && err.message ? err.message : String(err)) + '. Reload the page to see what is left.';
+    }
+
+    // The progress line of the Retained section (role=status); a redraw
+    // replaces the section, so look it up each time.
+    function setStatus(text) {
+        var el = document.getElementById('retained-status');
+        if (!el) {
+            var err = document.getElementById('retained-error');
+            if (!err) return;
+            el = document.createElement('p');
+            el.id = 'retained-status';
+            el.className = 'sys-inline-status';
+            el.setAttribute('role', 'status');
+            err.parentNode.insertBefore(el, err.nextSibling);
+        }
+        el.textContent = text;
+        el.hidden = !text;
+    }
+
     document.addEventListener('click', function (e) {
         var button = e.target.closest('[data-delete], [data-delete-all]');
         if (!button || !window.confirm(button.getAttribute('data-confirm'))) return;
@@ -75,25 +121,42 @@
         }
         var box = document.getElementById('retained-error');
         box.hidden = true;
+        setStatus('Deleting\u2026 still in progress. It keeps going if this page is closed.');
         enable(false);
         function redraw(html) {
-            document.getElementById('retained').outerHTML = html;
+            var cur = document.getElementById('retained');
+            if (!cur) throw new RedrawError('no #retained to redraw');
+            // Check before replacing: a reply that is not the section must not
+            // take the old one away.
+            if (typeof html !== 'string' || html.indexOf('id="retained-h"') < 0 || html.indexOf('id="retained-error"') < 0) {
+                throw new RedrawError('reply is not the retained section');
+            }
+            cur.outerHTML = html;
             document.getElementById('retained-h').focus();
         }
         fetch(url, { method: 'DELETE' }).then(function (res) {
-            if (res.ok) return res.text().then(redraw);
-            return res.json().then(function (body) {
+            if (res.ok) {
+                var n = res.headers && res.headers.get && res.headers.get('X-Removed-Count');
+                return res.text().then(function (html) {
+                    redraw(html);
+                    setStatus(n === null || n === undefined || n === '' ? '' :
+                        'Removed ' + n + ' container' + (Number(n) === 1 ? '' : 's') + '.');
+                });
+            }
+            return res.json().then(function (body) { return body; }, function () { return null; }).then(function (body) {
+                if (!body || typeof body.error !== 'string') throw new HttpError(res.status);
                 // Some of a "Delete all" may have gone: show what is left.
                 if (body.section) {
-                    redraw(body.section);
-                    box = document.getElementById('retained-error');
+                    try { redraw(body.section); } catch (e) { /* the error below still shows */ }
+                    box = document.getElementById('retained-error') || box;
                 }
-                throw new Error(body.error);
+                throw new ServerError(body.error, body.removed);
             });
         }).catch(function (err) {
-            box.textContent = err.name === 'Error' ? err.message :
-                'Could not reach the daemon to delete. Check it with `cloche doctor`, then reload.';
+            box = document.getElementById('retained-error') || box;
+            box.textContent = describeFailure(err);
             box.hidden = false;
+            setStatus('');
             idle();
             enable(true);
         });
