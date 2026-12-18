@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/module"
@@ -17,18 +18,15 @@ import (
 )
 
 // Load returns the image blocks of every project .cloche file in
-// projectDir/.cloche, project.cloche first and then the rest in name order,
+// projectDir/.cloche and of the user override directory (config.UserDir),
+// project files first, in each directory project.cloche first and then the rest in name order,
 // so a duplicate is reported in the later file. Files that fail to parse are
 // skipped: their errors are reported by workflow discovery or validate.
 func Load(projectDir string) []domain.Image {
-	paths, _ := filepath.Glob(filepath.Join(projectDir, ".cloche", "*.cloche"))
-	sort.SliceStable(paths, func(i, j int) bool {
-		pi, pj := filepath.Base(paths[i]) == module.ProjectFile, filepath.Base(paths[j]) == module.ProjectFile
-		if pi != pj {
-			return pi
-		}
-		return paths[i] < paths[j]
-	})
+	paths := globSorted(filepath.Join(projectDir, ".cloche"))
+	if u := config.UserDir(projectDir); u != "" {
+		paths = append(paths, globSorted(u)...)
+	}
 	var out []domain.Image
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
@@ -42,6 +40,19 @@ func Load(projectDir string) []domain.Image {
 		out = append(out, f.Images...)
 	}
 	return out
+}
+
+// globSorted lists dir's .cloche files, project.cloche first, then by name.
+func globSorted(dir string) []string {
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.cloche"))
+	sort.SliceStable(paths, func(i, j int) bool {
+		pi, pj := filepath.Base(paths[i]) == module.ProjectFile, filepath.Base(paths[j]) == module.ProjectFile
+		if pi != pj {
+			return pi
+		}
+		return paths[i] < paths[j]
+	})
+	return paths
 }
 
 // Tag returns the tag of declared image name in a project whose default

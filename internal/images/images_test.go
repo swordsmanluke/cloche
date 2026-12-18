@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -61,4 +62,37 @@ func TestResolveProject_ReadsImageBlocksFromAnyClocheFile(t *testing.T) {
 	got := images.ResolveProject(dir, "p:latest", "tools")
 	assert.Equal(t, "p-tools:latest", got.Tag)
 	assert.Equal(t, filepath.Join(dir, "tools", "Dockerfile"), got.Dockerfile)
+}
+
+func userDirFor(t *testing.T, project string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	u := filepath.Join(home, ".config", "cloche", config.UserDirName(project))
+	require.NoError(t, os.MkdirAll(u, 0o755))
+	return u
+}
+
+func TestResolveProject_ReadsImageBlocksFromUserDir(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(u, "web.cloche"), []byte("image web {\n  dockerfile = \"web/Dockerfile\"\n}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(u, "project.cloche"), []byte("image api {\n  dockerfile = \"api/Dockerfile\"\n}\n"), 0o644))
+
+	assert.Equal(t, "p-web:latest", images.ResolveProject(dir, "p:latest", "web").Tag)
+	assert.Equal(t, filepath.Join(dir, "api", "Dockerfile"), images.ResolveProject(dir, "p:latest", "api").Dockerfile)
+}
+
+func TestLoad_ProjectImagesComeBeforeUserImages(t *testing.T) {
+	dir := t.TempDir()
+	u := userDirFor(t, dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "z.cloche"), []byte("image proj {\n  dockerfile = \"p/Dockerfile\"\n}\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(u, "a.cloche"), []byte("image usr {\n  dockerfile = \"u/Dockerfile\"\n}\n"), 0o644))
+
+	var names []string
+	for _, img := range images.Load(dir) {
+		names = append(names, img.Name)
+	}
+	assert.Equal(t, []string{"proj", "usr"}, names)
 }
