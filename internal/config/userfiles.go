@@ -112,26 +112,71 @@ func isFile(p string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// ResolveRunRefs rewrites each whitespace-separated word of a `run` command
-// that names a file under .cloche/ (".cloche/scripts/x.sh", "./.cloche/...")
-// to the user directory's copy when workDir (where the command runs) has no
-// such file and userDir has. Everything else is left as written.
+// ResolveRunRefs rewrites each word of a `run` command that names a file under
+// .cloche/ (".cloche/scripts/x.sh", "./.cloche/...", bare or wrapped in one
+// pair of single or double quotes) to the user directory's copy when workDir
+// (where the command runs) has no such file and userDir has. The substituted
+// path is single-quoted for the shell. Words are separated by any whitespace,
+// which is preserved, as is everything else.
 func ResolveRunRefs(cmd, workDir, userDir string) string {
 	if userDir == "" || !strings.Contains(cmd, ".cloche/") {
 		return cmd
 	}
-	words := strings.Split(cmd, " ")
-	for i, w := range words {
-		rel, ok := strings.CutPrefix(strings.TrimPrefix(w, "./"), ".cloche/")
-		if !ok || rel == "" {
-			continue
+	var out strings.Builder
+	var word strings.Builder
+	var quote rune
+	flush := func() {
+		if word.Len() == 0 {
+			return
 		}
-		if _, found := ResolveFile(workDir, "", rel); found {
-			continue
-		}
-		if u, found := ResolveFile("", userDir, rel); found {
-			words[i] = u
+		out.WriteString(resolveWord(word.String(), workDir, userDir))
+		word.Reset()
+	}
+	for _, r := range cmd {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+			word.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+			word.WriteRune(r)
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			flush()
+			out.WriteRune(r)
+		default:
+			word.WriteRune(r)
 		}
 	}
-	return strings.Join(words, " ")
+	flush()
+	return out.String()
+}
+
+// resolveWord returns the shell-quoted user-dir path for a word that is a
+// .cloche/ reference present only in userDir, or the word unchanged.
+func resolveWord(w, workDir, userDir string) string {
+	name := w
+	if n := len(w); n >= 2 && (w[0] == '\'' || w[0] == '"') && w[n-1] == w[0] {
+		name = w[1 : n-1]
+	}
+	if strings.ContainsAny(name, "'\"\\$`") {
+		return w
+	}
+	rel, ok := strings.CutPrefix(strings.TrimPrefix(name, "./"), ".cloche/")
+	if !ok || rel == "" {
+		return w
+	}
+	if _, found := ResolveFile(workDir, "", rel); found {
+		return w
+	}
+	if u, found := ResolveFile("", userDir, rel); found {
+		return shellQuote(u)
+	}
+	return w
+}
+
+// shellQuote wraps s in single quotes, escaping embedded single quotes.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

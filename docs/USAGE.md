@@ -425,8 +425,11 @@ It is optional; when absent nothing changes.
   project's. A user workflow with the same name replaces the project's; others are added.
   The daemon reads them at run time, so a user-only workflow can be run with `cloche run`.
 - **Prompts and scripts** referenced by workflows (`file(".cloche/prompts/x.md")`, a `run`
-  command naming `.cloche/scripts/x.sh`) resolve in the project's `.cloche/` first, then in
-  the user directory's mirror. For container runs the user directory's files are copied into
+  command naming `.cloche/scripts/x.sh`, bare or in one pair of single or double quotes,
+  separated by any whitespace) resolve in the project's `.cloche/` first, then in the user
+  directory's mirror. A `run` word rewritten to the user directory's copy is single-quoted,
+  so a path with spaces stays one word; words containing quotes, `\`, `$` or backticks
+  inside are left as written. For container runs the user directory's files are copied into
   the container's `.cloche/` (a project file at the same path is not overwritten, a user
   workflow replaces the project's); like overrides, they stay out of result branches.
   `config.toml` is read by the daemon and not copied.
