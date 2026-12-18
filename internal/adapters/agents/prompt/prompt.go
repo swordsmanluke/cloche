@@ -367,7 +367,7 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 	// (see buildResumePrompt); otherwise fall back to -c (resume whatever
 	// conversation is latest in workDir).
 	if a.ResumeConversation {
-		args = append(resumeArgs(command, resumeSessionID, a.Resume, a.discoveredResumeArgs(ctx, nil)), args...)
+		args = append(resumeArgs(command, resumeSessionID, a.Resume, a.discoveredResumeArgs(ctx, command, nil)), args...)
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
@@ -628,7 +628,7 @@ func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepNam
 	}
 
 	args := a.argsFor(command)
-	args = append(resumeArgs(command, sessionID, a.Resume, a.discoveredResumeArgs(ctx, firstOutput)), args...)
+	args = append(resumeArgs(command, sessionID, a.Resume, a.discoveredResumeArgs(ctx, command, firstOutput)), args...)
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir

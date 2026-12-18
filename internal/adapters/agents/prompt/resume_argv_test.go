@@ -79,7 +79,7 @@ func (k *kvStore) Get(_ context.Context, key string) (string, bool, error) {
 	return v, ok, nil
 }
 
-const oscReport = "printf '\\033]7577;fake --resume abc\\007'\n"
+const oscReport = "printf '\\033]7577;fake-agent.sh --resume abc\\007'\n"
 
 func TestAdapter_CapturesAndUsesDiscoveredResumeCommand(t *testing.T) {
 	dir := t.TempDir()
@@ -94,7 +94,7 @@ func TestAdapter_CapturesAndUsesDiscoveredResumeCommand(t *testing.T) {
 	adapter := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv}
 	_, err := adapter.Execute(context.Background(), step, dir)
 	require.NoError(t, err)
-	assert.Equal(t, "fake --resume abc", kv.data["_help.agent_resume_cmd"])
+	assert.Equal(t, "fake-agent.sh --resume abc", kv.data["_help.agent_resume_cmd.fake-agent.sh"])
 
 	// retry uses discovered args
 	retry := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv, ResumeConversation: true}
@@ -120,7 +120,7 @@ func TestAdapter_RecoveryTurn_CapturesAndUsesDiscovered(t *testing.T) {
 	lines := argvLines(t, log)
 	require.Len(t, lines, 2)
 	assert.True(t, strings.HasPrefix(lines[1], "--resume abc"), lines[1])
-	assert.Equal(t, "fake --resume abc", kv.data["_help.agent_resume_cmd"])
+	assert.Equal(t, "fake-agent.sh --resume abc", kv.data["_help.agent_resume_cmd.fake-agent.sh"])
 }
 
 func TestAdapter_NoResumeReport_NoKVWrite(t *testing.T) {
