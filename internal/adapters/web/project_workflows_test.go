@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,4 +169,27 @@ func TestProjectWorkflows_BrokenWorkflowAndMissingPromptAreExplained(t *testing.
 	for _, want := range []string{".cloche/prompts/implement.md is missing", "then reload"} {
 		assert.Contains(t, byName["develop"].Steps[0].Problem, want)
 	}
+}
+
+func TestProjectWorkflows_CarriesDescriptions(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{".cloche/develop.cloche": `workflow develop {
+  description = "Builds it <b>well</b>."
+  step test {
+    description = "Runs tests."
+    run = "make test"
+    results = [success]
+  }
+  test:success -> done
+}
+`})
+	data := (&Handler{}).projectWorkflows(context.Background(), dir, "p")
+	require.Len(t, data.Workflows, 1)
+	w := data.Workflows[0]
+	assert.Equal(t, "Builds it <b>well</b>.", w.Description)
+	require.Len(t, w.Steps, 1)
+	assert.Equal(t, "Runs tests.", w.Steps[0].Description)
+	b, err := json.Marshal(w)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"description":"Runs tests."`)
 }

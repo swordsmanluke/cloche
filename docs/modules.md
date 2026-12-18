@@ -232,6 +232,9 @@ bind qa = saga { env.SAGA_PROJECT = "cloche" }
 module saga    { env.SAGA_JUDGE = "off" }
 ```
 
+A `module` block also accepts `description = "..."` (a quoted string, once). It documents the
+module and is shown by `cloche module list`.
+
 A call of a module workflow sees, lowest to highest:
 
 1. the daemon's environment
@@ -415,7 +418,7 @@ or copy the directory), add the `bind` above, and point the host workflow's merg
 
 ```
 cloche module add <git-url>[@ref] | <path>   # vendor into .cloche/modules/<name>/, record in modules.lock
-cloche module list
+cloche module list                           # adds a DESCRIPTION column when a module block has one
 cloche module update <name>                  # shows the diff of scripts and prompts, asks first
 cloche module remove <name>
 cloche validate                              # parse, bind, contract, requires and lockfile-hash checks

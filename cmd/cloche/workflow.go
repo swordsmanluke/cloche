@@ -48,6 +48,8 @@ type workflowInfo struct {
 	name     string
 	location domain.WorkflowLocation
 	builtin  bool
+	// description is the workflow's documentation string, if it has one.
+	description string
 }
 
 func discoverWorkflows(projectDir string) ([]workflowInfo, error) {
@@ -70,7 +72,7 @@ func discoverWorkflows(projectDir string) ([]workflowInfo, error) {
 		}
 		for _, wf := range wfs {
 			seen[wf.Name] = true
-			infos = append(infos, workflowInfo{name: wf.Name, location: wf.Location})
+			infos = append(infos, workflowInfo{name: wf.Name, location: wf.Location, description: wf.Description})
 		}
 	}
 
@@ -78,7 +80,7 @@ func discoverWorkflows(projectDir string) ([]workflowInfo, error) {
 		if seen[name] {
 			continue
 		}
-		infos = append(infos, workflowInfo{name: name, location: wf.Location, builtin: true})
+		infos = append(infos, workflowInfo{name: name, location: wf.Location, builtin: true, description: wf.Description})
 	}
 
 	return infos, nil
@@ -96,43 +98,55 @@ func listWorkflows(projectDir string) {
 		return
 	}
 
-	label := func(info workflowInfo) string {
+	fmt.Print(renderWorkflowList(infos))
+}
+
+// renderWorkflowList groups workflows by location, one per line, each followed
+// by the first line of its description when it has one.
+func renderWorkflowList(infos []workflowInfo) string {
+	type entry struct{ name, description string }
+	label := func(info workflowInfo) entry {
+		name := info.name
 		if info.builtin {
-			return info.name + " (built-in)"
+			name += " (built-in)"
 		}
-		return info.name
+		desc, _, _ := strings.Cut(strings.TrimSpace(info.description), "\n")
+		return entry{name, desc}
 	}
 
-	var container, host []string
+	var container, host []entry
 	for _, info := range infos {
-		l := label(info)
 		switch info.location {
 		case domain.LocationContainer:
-			container = append(container, l)
+			container = append(container, label(info))
 		case domain.LocationHost:
-			host = append(host, l)
+			host = append(host, label(info))
 		}
 	}
+	byName := func(l []entry) { sort.Slice(l, func(i, j int) bool { return l[i].name < l[j].name }) }
+	byName(container)
+	byName(host)
 
-	sort.Strings(container)
-	sort.Strings(host)
-
-	if len(container) > 0 {
-		fmt.Println("Container workflows:")
-		for _, name := range container {
-			fmt.Printf("  %s\n", name)
+	var buf strings.Builder
+	section := func(title string, l []entry) {
+		if len(l) == 0 {
+			return
+		}
+		if buf.Len() > 0 {
+			buf.WriteString("\n")
+		}
+		buf.WriteString(title + "\n")
+		for _, e := range l {
+			if e.description != "" {
+				fmt.Fprintf(&buf, "  %s - %s\n", e.name, e.description)
+			} else {
+				fmt.Fprintf(&buf, "  %s\n", e.name)
+			}
 		}
 	}
-
-	if len(host) > 0 {
-		if len(container) > 0 {
-			fmt.Println()
-		}
-		fmt.Println("Host workflows:")
-		for _, name := range host {
-			fmt.Printf("  %s\n", name)
-		}
-	}
+	section("Container workflows:", container)
+	section("Host workflows:", host)
+	return buf.String()
 }
 
 func loadWorkflow(projectDir, name string) (*domain.Workflow, error) {
@@ -214,7 +228,11 @@ func renderWorkflowGraph(w *domain.Workflow, color bool) string {
 	var buf strings.Builder
 
 	// Header
-	fmt.Fprintf(&buf, "workflow %s (%s)\n\n", w.Name, w.Location)
+	fmt.Fprintf(&buf, "workflow %s (%s)\n", w.Name, w.Location)
+	if desc := strings.TrimSpace(w.Description); desc != "" {
+		buf.WriteString(indentLines(desc, "  ") + "\n")
+	}
+	buf.WriteString("\n")
 
 	order := bfsOrder(w)
 	if len(order) == 0 {
@@ -264,9 +282,17 @@ func renderStepBox(buf *strings.Builder, step *domain.Step, isEntry bool, nameWi
 		suffix += "  ◀ entry"
 	}
 
+	if desc := strings.TrimSpace(step.Description); desc != "" {
+		buf.WriteString(indentLines(desc, "  ") + "\n")
+	}
 	fmt.Fprintf(buf, "  ┌%s┐\n", border)
 	fmt.Fprintf(buf, "  │%s│%s\n", padded, suffix)
 	fmt.Fprintf(buf, "  └%s┘\n", border)
+}
+
+// indentLines prefixes every line of text with prefix.
+func indentLines(text, prefix string) string {
+	return prefix + strings.ReplaceAll(text, "\n", "\n"+prefix)
 }
 
 type wireGroup struct {

@@ -55,3 +55,23 @@ func TestModuleCommand_Lifecycle(t *testing.T) {
 	require.NoError(t, moduleCommand([]string{"remove", "mod-a", "-p", proj}, nil, &out))
 	assert.Error(t, moduleCommand([]string{"bogus"}, nil, &out))
 }
+
+func TestModuleList_ShowsBlockDescription(t *testing.T) {
+	proj := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(proj, ".cloche"), 0o755))
+	lock := "[[module]]\nname = \"slack\"\nsource = \"path:/x\"\n\n[[module]]\nname = \"audit\"\nsource = \"path:/y\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(proj, ".cloche", "modules.lock"), []byte(lock), 0o644))
+
+	// Without a description the table is unchanged.
+	var buf bytes.Buffer
+	require.NoError(t, moduleListCommand([]string{"--project", proj}, &buf))
+	assert.NotContains(t, buf.String(), "DESCRIPTION")
+
+	project := "module slack {\n  description = \"Posts to Slack.\"\n}\nmodule audit { }\n"
+	require.NoError(t, os.WriteFile(filepath.Join(proj, ".cloche", "project.cloche"), []byte(project), 0o644))
+	buf.Reset()
+	require.NoError(t, moduleListCommand([]string{"--project", proj}, &buf))
+	out := buf.String()
+	assert.Contains(t, out, "DESCRIPTION")
+	assert.Contains(t, out, "Posts to Slack.")
+}

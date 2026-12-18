@@ -194,3 +194,32 @@ func TestMutatorUpdateCollect(t *testing.T) {
 	require.Len(t, wf.Collects, 1)
 	assert.Len(t, wf.Collects[0].Conditions, 3)
 }
+
+func TestMutatorKeepsDescriptions(t *testing.T) {
+	input := `workflow develop {
+  description = "Why this exists."
+  step test {
+    description = "Runs the tests."
+    run = "make test"
+    results = [success, fail]
+  }
+
+  test:success -> done
+  test:fail -> abort
+}`
+	m := &Mutator{}
+	out, err := m.AddStep(input, StepDef{
+		Name:    "lint",
+		Type:    "script",
+		Config:  map[string]string{"run": `"make lint"`, "description": `"Lints."`},
+		Results: []string{"success", "fail"},
+	})
+	require.NoError(t, err)
+	out, err = m.AddWiring(out, []WireDef{{From: "lint", Result: "success", To: "done"}})
+	require.NoError(t, err)
+	wf, err := Parse(out)
+	require.NoError(t, err)
+	assert.Equal(t, "Why this exists.", wf.Description)
+	assert.Equal(t, "Runs the tests.", wf.Steps["test"].Description)
+	assert.Equal(t, "Lints.", wf.Steps["lint"].Description)
+}

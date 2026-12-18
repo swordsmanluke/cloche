@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/dsl"
 )
 
 // captureStdout runs fn with os.Stdout redirected and returns everything written.
@@ -720,5 +721,47 @@ func TestRenderWorkflowGraph_CollectBlock(t *testing.T) {
 	output := renderWorkflowGraph(wf, false)
 	if !strings.Contains(output, "collect all") {
 		t.Errorf("expected collect block in output:\n%s", output)
+	}
+}
+
+func TestRenderWorkflowList_ShowsDescriptions(t *testing.T) {
+	infos := []workflowInfo{
+		{name: "develop", location: domain.LocationContainer, description: "Builds the thing.\nSecond line."},
+		{name: "plain", location: domain.LocationContainer},
+		{name: "main", location: domain.LocationHost, description: "Runs the loop."},
+	}
+	got := renderWorkflowList(infos)
+	want := "Container workflows:\n  develop - Builds the thing.\n  plain\n\nHost workflows:\n  main - Runs the loop.\n"
+	if got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestRenderWorkflowGraph_ShowsDescriptions(t *testing.T) {
+	wf, err := dsl.Parse(`workflow develop {
+  description = "Builds and tests."
+  step test {
+    description = "Runs the suite."
+    run = "make test"
+    results = [success]
+  }
+  test:success -> done
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := renderWorkflowGraph(wf, false)
+	for _, want := range []string{"workflow develop ()\n  Builds and tests.\n", "  Runs the suite.\n  ┌"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+
+	wf.Description = ""
+	wf.Steps["test"].Description = ""
+	out = renderWorkflowGraph(wf, false)
+	if strings.Contains(out, "Builds and tests.") || strings.Contains(out, "Runs the suite.") ||
+		!strings.HasPrefix(out, "workflow develop ()\n\n") {
+		t.Errorf("undocumented workflow should render as before:\n%s", out)
 	}
 }
