@@ -518,7 +518,7 @@ A delete runs to the end on the daemon even if the browser's request ends (the t
 connection drops), for one container and for "Delete all" alike. While it runs the section shows
 a status line, "Deleting… still in progress"; when it ends the line reads "Removed N containers."
 A delete is bounded, though: it stops when the daemon shuts down or after 30 minutes in all, and
-the containers it had not reached count as failed ("delete stopped: ...").
+the containers it had not reached count as failed ("delete stopped: ..."). A container already removed when that happens still has its kept flag cleared, so it counts as removed, not failed.
 When some containers could not be removed, the error says how many ("N of M could not be
 removed") and each distinct reason once with its count, not one entry per container, followed by
 how many were removed; the section is redrawn with what is left. The reply to a delete carries
