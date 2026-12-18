@@ -61,6 +61,9 @@ type Step struct {
 	Type    StepType
 	Results []string
 	Config  map[string]string
+	// Description documents what the step does and why (`description = "..."`).
+	// It is documentation only and never reaches Config.
+	Description string
 
 	// Repos is a workflow step's `repos` list: the repositories and components
 	// its sub-workflow's containers hold, instead of the dispatching run's
@@ -93,6 +96,8 @@ type Bind struct {
 type ModuleBlock struct {
 	Name string
 	Env  map[string]string
+	// Description documents what the module is for (`description = "..."`).
+	Description string
 }
 
 // DefaultImageName is the implicit image built from .cloche/Dockerfile. An
@@ -228,7 +233,9 @@ type Workflow struct {
 	Wiring    []Wire
 	Collects  []Collect
 	EntryStep string
-	Config    map[string]string // workflow-level config (e.g. "container.image")
+	// Description documents what the workflow does and why.
+	Description string
+	Config      map[string]string // workflow-level config (e.g. "container.image")
 	// DeclaresRepos records a `repos = [...]` field in the source. The field
 	// no longer has any effect; see DeprecationWarnings.
 	DeclaresRepos bool

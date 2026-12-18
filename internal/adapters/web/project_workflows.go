@@ -52,6 +52,8 @@ type projectWorkflow struct {
 	Revision string `json:"revision"` // "" when the file was never committed
 	Source   string `json:"source"`
 	Problem  string `json:"problem,omitempty"` // why there is no graph
+	// Description is the workflow's documentation string, if it has one.
+	Description string `json:"description,omitempty"`
 	// entry_step, steps and wires are the shape static/workflow-dag.js lays out.
 	EntryStep string        `json:"entry_step"`
 	Steps     []projectStep `json:"steps"`
@@ -60,14 +62,15 @@ type projectWorkflow struct {
 }
 
 type projectStep struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"` // domain.StepType: "agent", "script", "poll" or "workflow"
-	Timeout  string `json:"timeout"`
-	File     string `json:"file,omitempty"` // prompt or script file; empty for an inline one
-	Revision string `json:"revision,omitempty"`
-	Edited   string `json:"edited,omitempty"`  // "Nov 19", the date of Revision
-	Source   string `json:"source"`            // the prompt, script or command the step runs
-	Problem  string `json:"problem,omitempty"` // why the file cannot be shown
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"` // the step's documentation string
+	Type        string `json:"type"`                  // domain.StepType: "agent", "script", "poll" or "workflow"
+	Timeout     string `json:"timeout"`
+	File        string `json:"file,omitempty"` // prompt or script file; empty for an inline one
+	Revision    string `json:"revision,omitempty"`
+	Edited      string `json:"edited,omitempty"`  // "Nov 19", the date of Revision
+	Source      string `json:"source"`            // the prompt, script or command the step runs
+	Problem     string `json:"problem,omitempty"` // why the file cannot be shown
 }
 
 type projectWire struct {
@@ -315,6 +318,7 @@ func (r *workflowReader) display(path string) string {
 // project's own).
 func (r *workflowReader) fill(w *projectWorkflow, wf *domain.Workflow, mod *module.Module) {
 	w.EntryStep = wf.EntryStep
+	w.Description = wf.Description
 	w.TrendsURL = "/trends?" + url.Values{"project": {r.slug}, "workflow": {wf.Name}}.Encode()
 
 	w.Wires = []projectWire{}
@@ -368,7 +372,7 @@ func stepOrder(wf *domain.Workflow, wires []projectWire) []string {
 }
 
 func (r *workflowReader) step(s *domain.Step, mod *module.Module) projectStep {
-	out := projectStep{Name: s.Name, Type: string(s.Type), Timeout: r.timeout(s)}
+	out := projectStep{Name: s.Name, Description: s.Description, Type: string(s.Type), Timeout: r.timeout(s)}
 	root := r.dir
 	if mod != nil {
 		root = mod.Dir

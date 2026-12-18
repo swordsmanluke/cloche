@@ -273,11 +273,12 @@ func (p *Parser) parseModuleBlock() (domain.ModuleBlock, error) {
 	if p.current.Type != TokenLBrace {
 		return domain.ModuleBlock{}, fmt.Errorf("line %d col %d: module %q: expected \"{\"", p.current.Line, p.current.Col, name.Literal)
 	}
-	env, err := p.parseEnvSettings(fmt.Sprintf("module %q", name.Literal))
+	var description string
+	env, err := p.parseEnvSettings(fmt.Sprintf("module %q", name.Literal), &description)
 	if err != nil {
 		return domain.ModuleBlock{}, err
 	}
-	return domain.ModuleBlock{Name: name.Literal, Env: env}, nil
+	return domain.ModuleBlock{Name: name.Literal, Env: env, Description: description}, nil
 }
 
 // atImage reports whether the parser is positioned at `image <name>` (or a
@@ -413,7 +414,7 @@ func (p *Parser) parseBindEntry(force bool) (domain.Bind, error) {
 	}
 	b := domain.Bind{Slot: slot.Literal, Target: t, Force: force}
 	if p.current.Type == TokenLBrace {
-		env, err := p.parseEnvSettings(fmt.Sprintf("bind %q", slot.Literal))
+		env, err := p.parseEnvSettings(fmt.Sprintf("bind %q", slot.Literal), nil)
 		if err != nil {
 			return domain.Bind{}, err
 		}
@@ -425,10 +426,19 @@ func (p *Parser) parseBindEntry(force bool) (domain.Bind, error) {
 // parseEnvSettings parses the `{ env.X = "literal" ... }` block of a bind or
 // module statement, named by what in errors. Only literal string values are
 // accepted.
-func (p *Parser) parseEnvSettings(what string) (map[string]string, error) {
+//
+// When description is non-nil, a `description = "..."` entry is also accepted
+// and stored there.
+func (p *Parser) parseEnvSettings(what string, description *string) (map[string]string, error) {
 	p.advance() // consume {
 	env := map[string]string{}
 	for p.current.Type != TokenRBrace && p.current.Type != TokenEOF {
+		if description != nil && p.current.Type == TokenIdent && p.current.Literal == "description" {
+			if err := p.parseDescription(description); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if p.current.Type != TokenIdent || p.current.Literal != "env" {
 			return nil, fmt.Errorf("line %d col %d: %s settings must be env.NAME = \"value\", got %q", p.current.Line, p.current.Col, what, p.current.Literal)
 		}
@@ -453,6 +463,32 @@ func (p *Parser) parseEnvSettings(what string) (map[string]string, error) {
 		return nil, err
 	}
 	return env, nil
+}
+
+// parseDescription parses `description = "..."` with the parser on the
+// `description` key, storing the text in *dst. The value must be a quoted
+// string and the field may appear only once per block (an empty first value
+// counts as unset).
+func (p *Parser) parseDescription(dst *string) error {
+	keyTok := p.current
+	if *dst != "" {
+		return fmt.Errorf("line %d col %d: duplicate description field", keyTok.Line, keyTok.Col)
+	}
+	p.advance() // consume "description"
+	if _, err := p.expect(TokenEquals); err != nil {
+		return err
+	}
+	return p.parseDescriptionValue(dst)
+}
+
+// parseDescriptionValue parses the quoted string after `description =`.
+func (p *Parser) parseDescriptionValue(dst *string) error {
+	if p.current.Type != TokenString {
+		return fmt.Errorf("line %d col %d: description must be a quoted string, got %q", p.current.Line, p.current.Col, p.current.Literal)
+	}
+	*dst = p.current.Literal
+	p.advance()
+	return nil
 }
 
 // parseContract parses `contract { kv: a  env: B  out: c }`.
@@ -774,6 +810,11 @@ func (p *Parser) parseWorkflowField(wf *domain.Workflow) error {
 	}
 
 	switch keyTok.Literal {
+	case "description":
+		if wf.Description != "" {
+			return fmt.Errorf("line %d col %d: duplicate description field", keyTok.Line, keyTok.Col)
+		}
+		return p.parseDescriptionValue(&wf.Description)
 	case "repos":
 		if _, err := p.parseStringList(); err != nil {
 			return err
@@ -1145,6 +1186,12 @@ func (p *Parser) parseStepField(step *domain.Step, prefix string) error {
 		return err
 	}
 
+	if key == "description" {
+		if step.Description != "" {
+			return fmt.Errorf("line %d col %d: step %q: duplicate description field", keyTok.Line, keyTok.Col, step.Name)
+		}
+		return p.parseDescriptionValue(&step.Description)
+	}
 	if key == "results" {
 		results, err := p.parseIdentList()
 		if err != nil {

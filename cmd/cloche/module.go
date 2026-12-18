@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/module"
 )
 
@@ -109,8 +111,19 @@ func moduleListCommand(args []string, w io.Writer) error {
 		fmt.Fprintln(w, "No modules installed.")
 		return nil
 	}
+	descriptions := moduleDescriptions(project)
+	described := false
+	for _, e := range entries {
+		if descriptions[e.Name] != "" {
+			described = true
+		}
+	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSOURCE\tREF\tCOMMIT")
+	header := "NAME\tSOURCE\tREF\tCOMMIT"
+	if described {
+		header += "\tDESCRIPTION"
+	}
+	fmt.Fprintln(tw, header)
 	for _, e := range entries {
 		ref := e.Ref
 		if _, local := e.LocalPath(); local {
@@ -118,9 +131,34 @@ func moduleListCommand(args []string, w io.Writer) error {
 		} else if ref == "" {
 			ref = "HEAD"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Name, e.Source, ref, shortCommit(e.Commit))
+		row := fmt.Sprintf("%s\t%s\t%s\t%s", e.Name, e.Source, ref, shortCommit(e.Commit))
+		if described {
+			row += "\t" + descriptions[e.Name]
+		}
+		fmt.Fprintln(tw, row)
 	}
 	return tw.Flush()
+}
+
+// moduleDescriptions maps module name to the description of its `module`
+// block in .cloche/project.cloche, first line only. An unreadable or invalid
+// project file yields no descriptions: listing modules must not depend on it.
+func moduleDescriptions(project string) map[string]string {
+	path := filepath.Join(project, ".cloche", "project.cloche")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	f, err := dsl.ParseFile(string(data), dsl.WithSourceFile(path), dsl.WithAllowEmpty())
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, b := range f.Modules {
+		first, _, _ := strings.Cut(strings.TrimSpace(b.Description), "\n")
+		out[b.Name] = first
+	}
+	return out
 }
 
 func moduleUpdateCommand(args []string, in io.Reader, w io.Writer) error {

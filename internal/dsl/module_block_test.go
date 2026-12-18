@@ -36,3 +36,20 @@ func TestParseFile_ModuleBlocks(t *testing.T) {
 		assert.ErrorContains(t, err, "only allowed at the top level", path)
 	}
 }
+
+func TestParseFile_ModuleBlockDescription(t *testing.T) {
+	project := []ParseOption{WithSourceFile("/p/.cloche/project.cloche"), WithAllowEmpty()}
+	f, err := ParseFile("module slack {\n  description = \"Posts to Slack.\"\n  env.A = \"#dev\"\n}\n", project...)
+	require.NoError(t, err)
+	require.Len(t, f.Modules, 1)
+	assert.Equal(t, "Posts to Slack.", f.Modules[0].Description)
+	assert.Equal(t, map[string]string{"A": "#dev"}, f.Modules[0].Env)
+
+	for src, want := range map[string]string{
+		"module m { description = 5 }":                         "description must be a quoted string",
+		"module m { description = \"a\" description = \"b\" }": "duplicate description",
+	} {
+		_, err := ParseFile(src, project...)
+		assert.ErrorContains(t, err, want, src)
+	}
+}

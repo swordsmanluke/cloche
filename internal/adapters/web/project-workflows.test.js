@@ -500,3 +500,22 @@ test('in the top-to-bottom drawing the fix loop and abort step sit in separate l
         assert.match(d, /poll steps/); assert.match(d, /workflow steps/); assert.match(d, /cut corners/);
     });
 }
+
+test('workflow and step descriptions are drawn as text, not markup', () => {
+    const data = JSON.parse(JSON.stringify(DATA));
+    data.workflows[0].description = 'Builds <img src=x onerror=alert(1)> it.';
+    data.workflows[0].steps[1].description = 'Runs <b>tests</b>.';
+    const w = boot(null, '', data);
+    assert.equal(text(w, '#pw-details .pw-desc'), 'Builds <img src=x onerror=alert(1)> it.');
+    assert.equal(w.document.querySelector('#pw-details img'), null);
+    click(w, '.dag-node[data-step="test"]');
+    assert.equal(text(w, '#pw-details .pw-desc'), 'Runs <b>tests</b>.');
+    assert.equal(w.document.querySelector('#pw-details b'), null);
+});
+
+test('a workflow without descriptions draws no description paragraph', () => {
+    const w = boot();
+    assert.equal(w.document.querySelector('#pw-details .pw-desc'), null);
+    click(w, '.dag-node[data-step="test"]');
+    assert.equal(w.document.querySelector('#pw-details .pw-desc'), null);
+});

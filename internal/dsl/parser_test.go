@@ -1465,3 +1465,77 @@ func TestParseTokenLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDescriptions(t *testing.T) {
+	wf, err := dsl.Parse(`workflow develop {
+  description = "Builds and tests; because CI is slow."
+  step code {
+    description = "Writes the code."
+    prompt = "go"
+    results = [success]
+  }
+  step test {
+    description = "Runs tests."
+    run = "make test"
+    results = [success, fail]
+  }
+  code:success -> test
+  test:success -> done
+  test:fail -> abort
+}`)
+	require.NoError(t, err)
+	assert.Equal(t, "Builds and tests; because CI is slow.", wf.Description)
+	assert.Equal(t, "Writes the code.", wf.Steps["code"].Description)
+	assert.Equal(t, "Runs tests.", wf.Steps["test"].Description)
+	assert.NotContains(t, wf.Steps["code"].Config, "description")
+	assert.NotContains(t, wf.Steps["test"].Config, "description")
+	assert.Equal(t, "make test", wf.Steps["test"].Config["run"])
+}
+
+func TestParseWorkflowStepDescription(t *testing.T) {
+	wf, err := dsl.Parse(`workflow main {
+  step sub {
+    workflow_name = "child"
+    description = "Delegates."
+    results = [success]
+  }
+  sub:success -> done
+}`)
+	require.NoError(t, err)
+	assert.Equal(t, "Delegates.", wf.Steps["sub"].Description)
+	assert.NotContains(t, wf.Steps["sub"].Config, "description")
+}
+
+func TestParseNoDescription(t *testing.T) {
+	wf, err := dsl.Parse(`workflow develop {
+  step test {
+    run = "make test"
+    results = [success]
+  }
+  test:success -> done
+}`)
+	require.NoError(t, err)
+	assert.Empty(t, wf.Description)
+	assert.Empty(t, wf.Steps["test"].Description)
+}
+
+func TestParseDescriptionErrors(t *testing.T) {
+	step := func(body string) string {
+		return "workflow w {\n  step s {\n    run = \"x\"\n" + body + "\n    results = [success]\n  }\n  s:success -> done\n}"
+	}
+	wfLevel := func(body string) string {
+		return "workflow w {\n" + body + "\n  step s {\n    run = \"x\"\n    results = [success]\n  }\n  s:success -> done\n}"
+	}
+	cases := map[string]struct{ src, want string }{
+		"workflow non-string": {wfLevel("  description = 42"), "line 2"},
+		"workflow duplicate":  {wfLevel("  description = \"a\"\n  description = \"b\""), "line 3"},
+		"step non-string":     {step("    description = foo"), "line 4"},
+		"step duplicate":      {step("    description = \"a\"\n    description = \"b\""), "line 5"},
+	}
+	for name, c := range cases {
+		_, err := dsl.Parse(c.src)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "description", name)
+		assert.Contains(t, err.Error(), c.want, name)
+	}
+}

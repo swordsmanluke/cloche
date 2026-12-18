@@ -188,6 +188,7 @@
         details.textContent = '';
         if (!name) {
             source.textContent = '';
+            if (wf.description) details.appendChild(el('p', 'pw-desc', wf.description));
             details.appendChild(el('p', 'pw-empty', 'No step selected. Select a step in the graph to see its results, timeout and source.'));
             return;
         }
@@ -196,6 +197,7 @@
         head.appendChild(el('h2', null, step.name));
         head.appendChild(el('span', 'pill pw-type pw-' + step.type, TYPE_NAME[step.type]));
         details.appendChild(head);
+        if (step.description) details.appendChild(el('p', 'pw-desc', step.description));
 
         var list = el('dl');
         var results = wf.wires.filter(function (w) { return w.from === name; })
