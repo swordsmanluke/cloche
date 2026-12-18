@@ -69,3 +69,70 @@ func TestAdapter_RecoveryTurn_UsesConfiguredSyntax(t *testing.T) {
 	require.Len(t, lines, 2)
 	assert.True(t, strings.HasPrefix(lines[1], "continue --last"), lines[1])
 }
+
+// kvStore is a fake KV usable as both reader and writer.
+type kvStore struct{ data map[string]string }
+
+func (k *kvStore) Set(_ context.Context, key, v string) error { k.data[key] = v; return nil }
+func (k *kvStore) Get(_ context.Context, key string) (string, bool, error) {
+	v, ok := k.data[key]
+	return v, ok, nil
+}
+
+const oscReport = "printf '\\033]7577;fake --resume abc\\007'\n"
+
+func TestAdapter_CapturesAndUsesDiscoveredResumeCommand(t *testing.T) {
+	dir := t.TempDir()
+	script, log := argvRecorder(t, dir, oscReport+"echo CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:success\n")
+	kv := &kvStore{data: map[string]string{}}
+	step := &domain.Step{
+		Name: "implement", Type: domain.StepTypeAgent, Results: []string{"success", "fail"},
+		Config: map[string]string{"prompt": "x"},
+	}
+
+	// non-streaming path: capture
+	adapter := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv}
+	_, err := adapter.Execute(context.Background(), step, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "fake --resume abc", kv.data["_help.agent_resume_cmd"])
+
+	// retry uses discovered args
+	retry := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv, ResumeConversation: true}
+	_, err = retry.Execute(context.Background(), step, dir)
+	require.NoError(t, err)
+	lines := argvLines(t, log)
+	assert.True(t, strings.HasPrefix(lines[len(lines)-1], "--resume abc"), lines)
+}
+
+func TestAdapter_RecoveryTurn_CapturesAndUsesDiscovered(t *testing.T) {
+	dir := t.TempDir()
+	script, log := argvRecorder(t, dir,
+		oscReport+"echo 'did work'\nif [ \"$1\" = \"--resume\" ]; then echo CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:success; fi\n")
+	kv := &kvStore{data: map[string]string{}}
+	adapter := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv}
+	step := &domain.Step{
+		Name: "implement", Type: domain.StepTypeAgent, Results: []string{"success", "fail"},
+		Config: map[string]string{"prompt": "x"},
+	}
+	sr, err := adapter.Execute(context.Background(), step, dir)
+	require.NoError(t, err)
+	assert.Equal(t, "success", sr.Result)
+	lines := argvLines(t, log)
+	require.Len(t, lines, 2)
+	assert.True(t, strings.HasPrefix(lines[1], "--resume abc"), lines[1])
+	assert.Equal(t, "fake --resume abc", kv.data["_help.agent_resume_cmd"])
+}
+
+func TestAdapter_NoResumeReport_NoKVWrite(t *testing.T) {
+	dir := t.TempDir()
+	script, _ := argvRecorder(t, dir, "echo CLOCHE_RESULT:$CLOCHE_RESULT_NONCE:success\n")
+	kv := &kvStore{data: map[string]string{}}
+	adapter := &prompt.Adapter{Commands: []string{script}, KV: kv, KVWriter: kv}
+	step := &domain.Step{
+		Name: "implement", Type: domain.StepTypeAgent, Results: []string{"success", "fail"},
+		Config: map[string]string{"prompt": "x"},
+	}
+	_, err := adapter.Execute(context.Background(), step, dir)
+	require.NoError(t, err)
+	assert.Empty(t, kv.data)
+}

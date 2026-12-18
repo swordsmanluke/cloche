@@ -1,5 +1,56 @@
 # Cloche Detailed Changelog
 
+## v4.0.32 — 2026-12-18
+
+### Breaking
+
+- `7fa4f03` Only `cloche init` registers a project; other commands (`cloche status`, `cloche project`, the loop) no longer re-register a purged project, via a new `Register` flag on `GetProjectInfo`. Migration: run `cloche init` to register a purged project again.
+
+### Features
+
+- `be48805` Containers get the variables from every `.cloche/credentials/*.env` file at each start, so `claude.env` no longer needs to be baked into the image.
+- `c3b3882` `cloche init` registers the project with the daemon so it is listed before its first run; a missing daemon does not fail init.
+- `1c0ba83` The dashboard gains a Projects tab in the top nav listing every registered project and its status.
+- `1260f27` Retained containers are scanned hourly, the System page has a Refresh button, and containers Docker no longer has stop being tracked.
+
+### Fixes
+
+- `38db2a8` The System page Host panel reports real host readings instead of fixed sample figures.
+- `1ba410f` System page "Delete all for <project>" no longer fails with "Could not reach the daemon to delete".
+- `728fe75` A container removed at the delete deadline keeps its kept flag.
+- `4470be0` Retained-container deletion runs on an unbounded context that survives shutdown.
+- `3aef56f` A shared host probe gives the history sampler and pages consistent CPU figures.
+- `32b2d05` The System Host panel CPU uses the shared sampler baseline and agrees with Status.
+- `8217726` The Host panel no longer walks all project run logs on every `/system` request.
+- `83185c6` The Projects page "Runs succeeded" no longer counts cancelled runs.
+- `2a9bd08` `cloche doctor` claude.env messages no longer say the token is baked into the image.
+
+### UI/UX
+
+- `4ffb864` The host run-log cache no longer holds its mutex during the walk (concurrency fix with no separate user-visible symptom described). (uncertain — please review)
+
+### Internal
+
+- `ddad36b` Corrected the stale ui-pages.md Status strip CPU description and a related engine-status comment. (uncertain — please review)
+- `db921f1` SAFETY.md locked-container section now states that `credentials/*.env` reach locked containers.
+- `d8d7305` Merge of task/wrapped_cloche-ao4y.
+- `581d70d` Merge of task/wrapped_cloche-fq10.
+- `42aba12` Merge of task/wrapped_cloche-ce1k.
+- `e29cb15` Merge of task/wrapped_cloche-eyfv.
+- `aaf4f81` Merge of task/wrapped_cloche-wilx into release-candidate.
+- `fb5d5cf` Merge of task/wrapped_cloche-htfg.
+- `2c9dcdb` Merge of task/wrapped_cloche-ckdw into release-candidate.
+- `ed16c27` Merge of task/wrapped_cloche-ihdj into release-candidate.
+- `fe2dc03` Merge of task/wrapped_cloche-eth4.
+- `0d485c1` Merge of task/wrapped_cloche-fbe6.
+- `e08e889` Merge of task/wrapped_cloche-zqmd.
+- `009f729` Merge of task/wrapped_cloche-53ez.
+- `e3a79ba` Merge of task/wrapped_cloche-4g0q.
+- `0787804` Merge of task/wrapped_cloche-33fj.
+- `d2b8ec6` Merge of task/wrapped_cloche-s7vh.
+- `68dc1a4` Merge of task/wrapped_cloche-djxo.
+- `dcbac0b` Merge of task/wrapped_cloche-9607.
+
 ## v4.0.15 — 2026-12-16
 
 ### Features
