@@ -310,8 +310,10 @@ func main() {
 	host.ReleaseOrphanedTasks(context.Background(), staleRuns, srv, store, store, time.Now(), os.Stderr)
 
 	// A run left pending/waiting/parked whose task was closed in the tracker
-	// while the daemon was down can never finish: cancel it.
-	host.CancelRunsOfClosedTasks(context.Background(), store, srv, srv, os.Stderr)
+	// while the daemon was down can never finish: cancel it. Runs in the
+	// background (bounded by its own overall deadline) so a hung tracker
+	// cannot stall startup.
+	go host.CancelRunsOfClosedTasks(context.Background(), store, srv, srv, os.Stderr)
 
 	// Auto-execute main workflow for active projects (after gRPC is serving).
 	autoRunActiveProjects(store, srv)
