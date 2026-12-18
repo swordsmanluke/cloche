@@ -15,6 +15,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/host"
 )
 
 // directRunFixture is a git project with a container workflow "develop": one
@@ -172,4 +173,31 @@ func TestDirectRun_ResumeCallsHostWorkflow(t *testing.T) {
 	resp, err := f.srv.resumeRun(ctx, failed.ID, "consult", resumeRebuild)
 	require.NoError(t, err)
 	f.await(t, resp.RunId, domain.RunStateSucceeded)
+}
+
+// Resuming a run whose task is closed in the tracker fails, naming the task,
+// and starts nothing; an open task still resumes.
+func TestResume_ClosedTaskFailsCleanly(t *testing.T) {
+	f := newDirectRunFixture(t)
+	ctx := context.Background()
+	failed := domain.NewRun("old-closed", "develop")
+	failed.ProjectDir, failed.TaskID, failed.AttemptID = f.dir, "TASK-CLOSED", "old-closed"
+	failed.State = domain.RunStateFailed
+	require.NoError(t, f.store.CreateRun(ctx, failed))
+	require.NoError(t, f.store.SaveCapture(ctx, failed.ID, &domain.StepExecution{StepName: "consult", Result: "fail", CompletedAt: time.Now()}))
+
+	f.srv.SetTaskStatusLookup(statusStub{host.TrackerClosed})
+	_, err := f.srv.resumeRun(ctx, failed.ID, "consult", resumeRebuild)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "TASK-CLOSED")
+	assert.Contains(t, err.Error(), "closed")
+	assert.ErrorIs(t, err, host.ErrTaskClosed)
+	runs, _ := f.store.ListRunsFiltered(ctx, domain.RunListFilter{TaskID: "TASK-CLOSED"})
+	assert.Len(t, runs, 1, "no new run was created")
+}
+
+type statusStub struct{ s host.TrackerStatus }
+
+func (s statusStub) TaskStatus(context.Context, string, string) (host.TrackerStatus, error) {
+	return s.s, nil
 }

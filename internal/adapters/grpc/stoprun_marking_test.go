@@ -15,6 +15,7 @@ import (
 	server "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/host"
 )
 
 // markingStore records the cancelled writes StopRun makes, in order, and fails
@@ -213,4 +214,95 @@ func TestServer_StopRun_FailedAttemptWriteOnHostRunAllowsLaterCancel(t *testing.
 	_, err = healthy.StopRun(ctx, &pb.StopRunRequest{TaskId: "TASK-HOST"})
 	require.NoError(t, err)
 	assert.True(t, cancel.wasCalled())
+}
+
+type fakeStatus struct {
+	status host.TrackerStatus
+	err    error
+}
+
+func (f fakeStatus) TaskStatus(context.Context, string, string) (host.TrackerStatus, error) {
+	return f.status, f.err
+}
+
+// An abort closes the task in the tracker after the run is marked cancelled;
+// a missing close contract or an already-closed task does not fail the stop;
+// any other close failure is reported with the run still cancelled.
+func TestServer_StopRun_ClosesTaskInTracker(t *testing.T) {
+	cases := []struct {
+		name       string
+		status     fakeStatus
+		closeErr   error
+		wantClosed bool
+		wantErr    string
+	}{
+		{name: "open task is closed", status: fakeStatus{status: host.TrackerOpen}, wantClosed: true},
+		{name: "lookup failure still closes", status: fakeStatus{err: errors.New("down")}, wantClosed: true},
+		{name: "already closed task not closed again", status: fakeStatus{status: host.TrackerClosed}},
+		{name: "no close contract is fine", status: fakeStatus{status: host.TrackerOpen}, closeErr: host.ErrNoCloseContract, wantClosed: true},
+		{name: "close failure reported", status: fakeStatus{status: host.TrackerOpen}, closeErr: errors.New("bd exploded"), wantClosed: true, wantErr: "bd exploded"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := sqlite.NewStore(":memory:")
+			require.NoError(t, err)
+			defer store.Close()
+			ctx := context.Background()
+			att := domain.NewAttempt("T-W")
+			require.NoError(t, store.SaveAttempt(ctx, att))
+			run := domain.NewRun("run-w", "develop")
+			run.TaskID, run.AttemptID, run.ProjectDir = "T-W", att.ID, "/proj"
+			run.State = domain.RunStateWaiting
+			require.NoError(t, store.CreateRun(ctx, run))
+
+			srv := server.NewClocheServerWithCaptures(store, store, &mockStopRuntime{}, "")
+			srv.SetTaskStatusLookup(tc.status)
+			var closedIDs []string
+			var stateAtClose domain.RunState
+			srv.SetTaskCloser(func(ctx context.Context, dir, id string) error {
+				closedIDs = append(closedIDs, dir+":"+id)
+				r, _ := store.GetRun(ctx, run.ID)
+				stateAtClose = r.State
+				return tc.closeErr
+			})
+
+			_, err = srv.StopRun(ctx, &pb.StopRunRequest{TaskId: "T-W"})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			r, _ := store.GetRun(ctx, run.ID)
+			assert.Equal(t, domain.RunStateCancelled, r.State)
+			if tc.wantClosed {
+				assert.Equal(t, []string{"/proj:T-W"}, closedIDs)
+				assert.Equal(t, domain.RunStateCancelled, stateAtClose, "closed after the run is cancelled")
+			} else {
+				assert.Empty(t, closedIDs)
+			}
+		})
+	}
+}
+
+// CancelTaskRuns (the startup sweep's canceller) cancels without closing.
+func TestServer_CancelTaskRuns_DoesNotTouchTracker(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	defer store.Close()
+	ctx := context.Background()
+	att := domain.NewAttempt("T-C")
+	require.NoError(t, store.SaveAttempt(ctx, att))
+	run := domain.NewRun("run-c", "develop")
+	run.TaskID, run.AttemptID, run.ProjectDir = "T-C", att.ID, "/proj"
+	run.State = domain.RunStateWaiting
+	require.NoError(t, store.CreateRun(ctx, run))
+
+	srv := server.NewClocheServerWithCaptures(store, store, &mockStopRuntime{}, "")
+	srv.SetTaskCloser(func(context.Context, string, string) error { t.Error("closer must not run"); return nil })
+	require.NoError(t, srv.CancelTaskRuns(ctx, "/proj", "T-C"))
+
+	r, _ := store.GetRun(ctx, run.ID)
+	assert.Equal(t, domain.RunStateCancelled, r.State)
+	a, _ := store.GetAttempt(ctx, att.ID)
+	assert.Equal(t, domain.AttemptResultCancelled, a.Result)
 }

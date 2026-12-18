@@ -758,7 +758,9 @@ shutdown (`cloche shutdown`) cancelled are released the same way: they are store
 `cancelled` with the error message `daemon shutting down`, and the startup sweep picks them
 up (the marker is cleared only after the task's release succeeds, so a failed release is
 retried at the next startup). A user stop carries no marker, so its claim is kept. A failed
-release is logged as a warning and startup continues. Parked runs (`cloche loop stop --hard`, the daily budget) are left alone, except a run an older version parked on a help thread, which is failed (see [`[help]`](#help-removed)).
+release is logged as a warning and startup continues.
+
+Also at startup, after that sweep, the daemon cancels every pending, waiting or parked run whose task the tracker reports closed (looked up once per task through `update-task` with `action = get`), so a task closed in the tracker while the daemon was down does not leave an unclearable run. A task the tracker doesn't know, a failed lookup, or a project with no `update-task` phase leaves the run alone (logged as a warning). Parked runs (`cloche loop stop --hard`, the daily budget) are left alone, except a run an older version parked on a help thread, which is failed (see [`[help]`](#help-removed)).
 The daemon sets `CLOCHE_TASK_ID` to the task being released.
 
 **How to configure:**
@@ -1411,6 +1413,8 @@ cloche resume <step-id> [--no-rebuild | --clean]
 | `--no-rebuild` | Reuse the committed container and snapshot. |
 | `--clean` | Rebuild the container without the snapshot. Mutually exclusive with `--no-rebuild`. |
 
+A run whose task the tracker reports closed is not resumed: the command fails naming the task and that it is closed, and no new attempt starts. A failed status lookup, or a project with no `update-task` phase, does not block the resume (the lookup is the phase's read-only `action = get`; see [modules.md](modules.md#task-trackers-standard-contract)).
+
 **Prerequisites:** The run must be in a failed state. For container workflows, the
 container must still exist (failed runs keep their containers by default).
 
@@ -1641,6 +1645,8 @@ cloche stop <task-id>
 Stop all active runs for a task. Container runs have their container terminated; host runs (including user-initiated runs) have their execution cancelled gracefully — if the active step declares a `fail` result, the engine walks the fail-branch wires (e.g. cleanup or unclaim steps) before the run transitions to `cancelled`. A host script step (`run`, a `poll` script, the skip command or a task-listing script) runs in its own process group, and cancelling it kills that whole group with SIGKILL, so child processes the script started (e.g. `go test` under `bash land-test.sh`) do not outlive the stop. Not applied on Windows.
 
 The run and its attempt are marked `cancelled` before the container is stopped or the host run cancelled. If either write fails, the daemon logs the failure, the command returns an error, nothing is stopped or cancelled for that run (its container keeps running), and the run is restored to its previous active state so the stop can be retried (a retry does not report "no active runs").
+
+Once its runs are cancelled, the stop also closes the task in the tracker through the project's `close-task` phase (once per task). A task the tracker already reports closed is not closed again, so a stuck run of a closed task can still be cleared. A project with no close contract logs a warning and the stop still succeeds; any other close failure is returned as an error (the runs stay cancelled).
 
 A failure on one run does not abort the others: the remaining runs of the task are still stopped, and the errors for any runs that failed are reported together at the end.
 
