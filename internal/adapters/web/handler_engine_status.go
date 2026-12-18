@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/version"
 )
 
@@ -186,7 +187,9 @@ func (h *Handler) knownProjectDirs(ctx context.Context) []string {
 // CPU is a cached figure: Refresh advances the baseline and stores the busy
 // share since the previous Refresh; HostStats only reads the cache, so page
 // views never move the baseline. The first HostStats before any Refresh primes
-// the cache (two samples 200ms apart).
+// the cache (two samples 200ms apart). A probe nobody refreshes would freeze,
+// so HostStats refreshes it itself once the cache is older than hostCPUMaxAge;
+// while the sampler keeps it fresh that never happens.
 type procHostProbe struct {
 	mu       sync.Mutex
 	prevIdle uint64
@@ -194,9 +197,16 @@ type procHostProbe struct {
 	have     bool
 	lastCPU  int
 
+	lastRefresh time.Time
+	now         func() time.Time // nil: time.Now
+
 	readCPUFn func() (idle, all uint64, ok bool) // nil: /proc/stat
 	sleep     func(time.Duration)                // nil: time.Sleep
 }
+
+// hostCPUMaxAge is how old the cached CPU may get before HostStats refreshes it
+// itself: two sampler intervals, so a running sampler always gets there first.
+const hostCPUMaxAge = 2 * history.Interval
 
 // HostRefresher is implemented by probes whose CPU is a cached figure that the
 // history sampler refreshes on its fixed cadence.
@@ -217,7 +227,7 @@ func (p *procHostProbe) Refresh() {
 func (p *procHostProbe) cachedCPU() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.have {
+	if !p.have || p.clock().Sub(p.lastRefresh) > hostCPUMaxAge {
 		p.refreshLocked()
 	}
 	return p.lastCPU
@@ -265,6 +275,13 @@ func (p *procHostProbe) read() (uint64, uint64, bool) {
 	return readCPU()
 }
 
+func (p *procHostProbe) clock() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
+}
+
 func (p *procHostProbe) refreshLocked() {
 	idle, all, ok := p.read()
 	if !ok {
@@ -291,6 +308,7 @@ func (p *procHostProbe) refreshLocked() {
 		dIdle = dAll
 	}
 	p.lastCPU = int((100*(dAll-dIdle) + dAll/2) / dAll)
+	p.lastRefresh = p.clock()
 }
 
 func memPercent() int {

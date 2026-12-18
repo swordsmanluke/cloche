@@ -178,7 +178,7 @@ Data comes from `EngineStatusSource` (`engine_status.go`); the daemon's source i
 | Burn | Input + output tokens of agent steps that finished in the window, per hourly bucket: 24 buckets ending now, oldest first (the sparkline); the headline is the last bucket, i.e. the last 60 minutes. Runs are listed by start time, so a run that started over 24h ago is not counted |
 | Today | Top-level runs that finished passed or failed since local midnight (cancelled runs are not counted); one bar per run, oldest first |
 | Disk | Percent used of the filesystem holding the data directory (the directory of the daemon's database), as `df` reports it; "unknown" on Windows, where it is not measured. Warn when above `[daemon] disk_alert_percent` in the global config (default 90) |
-| CPU | Busy share of the aggregate `/proc/stat` line since the previous page load (the first load samples 200ms apart) |
+| CPU | Busy share of the aggregate `/proc/stat` line as of the history sampler's last refresh (every minute, the share since its previous refresh). Page loads read this cached value and never move the baseline; the first load before any refresh samples 200ms apart, and a probe nobody refreshes re-samples itself once the cache is over two minutes old |
 | Mem | (MemTotal - MemAvailable) / MemTotal from `/proc/meminfo` |
 | version | The daemon's version |
 
