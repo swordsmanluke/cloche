@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -54,6 +55,9 @@ func prepareHost(cfg ports.ContainerConfig, seeded bool, label string) (_ *hostP
 		}
 		if err = stageOverrides(cfg.ProjectDir, p.patterns, p.overridesDir); err != nil {
 			return nil, fmt.Errorf("applying .cloche/overrides: %w", err)
+		}
+		if err = stageUserFiles(cfg.ProjectDir, config.UserDir(cfg.ProjectDir), p.overridesDir); err != nil {
+			return nil, fmt.Errorf("staging user override files: %w", err)
 		}
 		if p.manifest, err = buildOverridesManifest(p.overridesDir); err != nil {
 			return nil, fmt.Errorf("writing overrides manifest: %w", err)

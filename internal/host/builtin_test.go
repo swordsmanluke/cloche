@@ -151,3 +151,30 @@ func TestRunner_RunNamed_ProjectOverrideIsNotBuiltin(t *testing.T) {
 	assert.False(t, run.IsBuiltin)
 	assert.True(t, run.UserInitiated)
 }
+
+func TestFindAllWorkflows_UserDirAddsAndReplaces(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := filepath.Join(t.TempDir(), "proj")
+	user := filepath.Join(home, ".config", "cloche", "proj")
+	require.NoError(t, os.MkdirAll(filepath.Join(project, ".cloche"), 0755))
+	require.NoError(t, os.MkdirAll(user, 0755))
+
+	wf := func(name, cmd string) []byte {
+		return []byte("workflow " + name + " {\n  host {}\n  step s {\n    run = \"" + cmd + "\"\n    results = [success]\n  }\n  s:success -> done\n}\n")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(project, ".cloche", "main.cloche"), wf("main", "echo project"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(user, "main.cloche"), wf("main", "echo user"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(user, "extra.cloche"), wf("extra", "echo extra"), 0644))
+
+	all, err := FindAllWorkflows(project)
+	require.NoError(t, err)
+	assert.Equal(t, "echo user", all["main"].Steps["s"].Config["run"])
+	assert.Contains(t, all, "extra")
+
+	got, err := findHostWorkflow(project, "main")
+	require.NoError(t, err)
+	assert.Equal(t, "echo user", got.Steps["s"].Config["run"])
+	_, err = findHostWorkflow(project, "extra")
+	assert.NoError(t, err)
+}

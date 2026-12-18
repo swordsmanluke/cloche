@@ -420,10 +420,16 @@ It is optional; when absent nothing changes.
   the keys it sets override (including zero values such as `false` or `0`). `[[repositories]]`
   and `[[components]]` entries merge by `name`: a same-name entry replaces the project's,
   others are added. A parse error names the user file.
-- **Workflows** (`*.cloche`) in the user directory are loaded by `cloche validate` alongside
-  the project's; a user workflow with the same name replaces the project's.
-- **Prompts and scripts** referenced by workflows resolve in the project's `.cloche/` or the
-  user directory.
+- **Workflows** (`*.cloche`) in the user directory are loaded by `cloche validate`, the
+  daemon (host and container runs), the container start and the web dashboard alongside the
+  project's. A user workflow with the same name replaces the project's; others are added.
+  The daemon reads them at run time, so a user-only workflow can be run with `cloche run`.
+- **Prompts and scripts** referenced by workflows (`file(".cloche/prompts/x.md")`, a `run`
+  command naming `.cloche/scripts/x.sh`) resolve in the project's `.cloche/` first, then in
+  the user directory's mirror. For container runs the user directory's files are copied into
+  the container's `.cloche/` (a project file at the same path is not overwritten, a user
+  workflow replaces the project's); like overrides, they stay out of result branches.
+  `config.toml` is read by the daemon and not copied.
 
 `cloche validate` also checks the user `config.toml` for unknown keys. It warns, without
 failing, when a project-defined workflow's step calls a workflow defined only in the user

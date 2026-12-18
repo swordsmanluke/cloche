@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"log"
 	"os"
 	"os/exec"
@@ -1171,6 +1172,14 @@ func resolveContent(value string, workDir string) (string, error) {
 		full := path
 		if !filepath.IsAbs(full) { // module file() refs resolve to absolute host paths
 			full = filepath.Join(workDir, path)
+			// A prompt the project lacks may be in the user's mirror of .cloche.
+			if rel, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(path)), ".cloche/"); ok {
+				if _, err := os.Stat(full); err != nil {
+					if u, found := config.ResolveFile(workDir, config.UserDir(workDir), rel); found {
+						full = u
+					}
+				}
+			}
 		}
 		data, err := os.ReadFile(full)
 		if err != nil {
