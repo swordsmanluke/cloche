@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +102,49 @@ func TestCancelRunsOfClosedTasks(t *testing.T) {
 	assert.Len(t, lookup.calls, 7, "one lookup per task, runs without task skipped")
 	assert.Contains(t, logs.String(), "err-1")
 	assert.Contains(t, logs.String(), "tracker down")
+}
+
+type blockingLookup struct {
+	status map[string]TrackerStatus
+	hang   map[string]bool
+}
+
+func (b *blockingLookup) TaskStatus(ctx context.Context, _, id string) (TrackerStatus, error) {
+	if b.hang[id] {
+		<-ctx.Done()
+		return TrackerUnknown, ctx.Err()
+	}
+	return b.status[id], nil
+}
+
+func TestCancelRunsOfClosedTasks_LookupTimeout(t *testing.T) {
+	old := taskLookupTimeout
+	taskLookupTimeout = 20 * time.Millisecond
+	defer func() { taskLookupTimeout = old }()
+
+	runs := fakeRunLister{domain.RunStatePending: {
+		{ID: "r1", TaskID: "HUNG", ProjectDir: "/p"},
+		{ID: "r2", TaskID: "DONE", ProjectDir: "/p"},
+	}}
+	lookup := &blockingLookup{
+		status: map[string]TrackerStatus{"DONE": TrackerClosed},
+		hang:   map[string]bool{"HUNG": true},
+	}
+	c := &fakeCanceller{}
+	var logs bytes.Buffer
+
+	finished := make(chan struct{})
+	go func() {
+		CancelRunsOfClosedTasks(context.Background(), runs, lookup, c, &logs)
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sweep did not return: lookup timeout not applied")
+	}
+
+	assert.Equal(t, []string{"DONE"}, c.cancelled, "hung task left alone, later task still swept")
+	assert.Contains(t, logs.String(), "HUNG")
+	assert.Contains(t, logs.String(), "leaving its runs alone")
 }
