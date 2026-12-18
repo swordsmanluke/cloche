@@ -425,7 +425,9 @@ It is optional; when absent nothing changes.
   project's. A user workflow with the same name replaces the project's; others are added.
   The daemon reads them at run time, so a user-only workflow can be run with `cloche run`.
   Their `image` blocks (in user workflow files or the user `project.cloche`) resolve like the
-  project's, and a user workflow's `git_history` setting is honoured for container runs.
+  project's. A user file replaces the project file of the same name for images too: the project
+  file's `image` blocks are not read, and if a user file redeclares an image name, the user's
+  declaration wins. A user workflow's `git_history` setting is honoured for container runs.
 - **Prompts and scripts** referenced by workflows (`file(".cloche/prompts/x.md")`, a `run`
   command naming `.cloche/scripts/x.sh`, bare or in one pair of single or double quotes,
   separated by any whitespace) resolve in the project's `.cloche/` first, then in the user
