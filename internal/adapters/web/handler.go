@@ -354,6 +354,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /projects/rows", h.handleProjectsRows)
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
+	h.route("POST /system/retained/refresh", h.handleSystemRetainedRefresh)
 	h.route("POST /system/cleanup", h.handleSystemCleanup)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
 	h.route("POST /system/projects/{slug}/concurrency", h.handleProjectConcurrency)

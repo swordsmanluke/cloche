@@ -94,6 +94,50 @@
         el.hidden = !text;
     }
 
+    // Refresh runs a scan now (the background one runs hourly) and swaps the
+    // redrawn section in.
+    document.addEventListener('click', function (e) {
+        var button = e.target.closest('[data-refresh]');
+        if (!button || button.disabled) return;
+        var more = document.getElementById('retained-toggle');
+        var url = button.getAttribute('data-url') +
+            (more && more.getAttribute('aria-expanded') === 'true' ? '?more=1' : '');
+        var buttons = document.querySelectorAll('#retained button[data-url]');
+        function enable(on) {
+            buttons.forEach(function (b) { b.disabled = !on; });
+        }
+        var box = document.getElementById('retained-error');
+        if (box) box.hidden = true;
+        button.setAttribute('aria-busy', 'true');
+        setStatus('Refreshing\u2026 scanning Docker for the retained containers.');
+        enable(false);
+        function fail(message) {
+            box = document.getElementById('retained-error') || box;
+            if (box) {
+                box.textContent = message;
+                box.hidden = false;
+            }
+            setStatus('');
+            button.removeAttribute('aria-busy');
+            enable(true);
+        }
+        fetch(url, { method: 'POST' }).then(function (res) {
+            if (!res.ok) throw new Error('The server answered with status ' + res.status);
+            return res.text();
+        }).then(function (html) {
+            var cur = document.getElementById('retained');
+            if (!cur || typeof html !== 'string' || html.indexOf('id="retained-h"') < 0 || html.indexOf('id="retained-error"') < 0) {
+                throw new Error('The reply was not the retained containers section');
+            }
+            cur.outerHTML = html;
+            document.getElementById('retained-h').focus();
+        }).catch(function (err) {
+            fail(err && err.name === 'TypeError'
+                ? 'Could not refresh: the daemon is not reachable. Check it with `cloche doctor`, then reload.'
+                : 'Could not refresh: ' + (err && err.message ? err.message : String(err)) + '. Reload the page.');
+        });
+    });
+
     document.addEventListener('click', function (e) {
         var button = e.target.closest('[data-delete], [data-delete-all]');
         if (!button || !window.confirm(button.getAttribute('data-confirm'))) return;

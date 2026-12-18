@@ -9,8 +9,9 @@ import (
 )
 
 // retainedScanInterval is how often the background runner rescans for
-// retained containers.
-const retainedScanInterval = 30 * time.Second
+// retained containers. Each scan runs a docker inspect per container; the
+// System page's Refresh button scans in between.
+const retainedScanInterval = time.Hour
 
 // defaultRetainedScanTimeout is how long one scan may run before it is given
 // up on.

@@ -106,3 +106,9 @@ func TestRetainedScannerHangingScanIsGivenUpOnAndKeepsTheLastGoodList(t *testing
 		t.Fatalf("list after the failed scan = %v, want the last good one (a, b)", latest.list)
 	}
 }
+
+func TestRetainedScanInterval_IsOneHour(t *testing.T) {
+	if retainedScanInterval != time.Hour {
+		t.Fatalf("retainedScanInterval = %v, want 1h", retainedScanInterval)
+	}
+}

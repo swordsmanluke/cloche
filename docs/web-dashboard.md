@@ -490,8 +490,11 @@ table (loop toggle, concurrency) is unchanged.
 
 `/system` lists Projects, Retained containers, Host and Container cleanup. Scanning Docker for retained
 containers is slow, so retained containers load in the background and the page does not scan while rendering. A runner scans
-when the daemon starts and every 30 seconds after, and keeps the latest result; the page
-renders from that result at once.
+when the daemon starts and once an hour after, and keeps the latest result; the page
+renders from that result at once. A container kept since the last scan appears at the next
+hourly scan, or when you press the **Refresh** button in the section: it runs a scan now
+(`POST /system/retained/refresh`), disables the section's buttons and shows "Refreshing…"
+while it runs, then swaps in the new list. It is a plain button, so it works from the keyboard.
 
 Until the first scan has finished, the Retained containers section shows a "Loading..."
 spinner. The page then fetches the section from `GET /system/retained` every second and swaps
@@ -499,7 +502,7 @@ it in, so no reload is needed. Later loads show the latest finished scan, even w
 scan is running. Deleting a container, or all of a project's, rescans before it redraws the
 section.
 
-Container sizes are not measured. Scans only check, one container at a time with a 20-second limit per Docker call, that each container still exists, so one removed outside Cloche leaves the list on the next scan. The section heading shows the count only. Rows are listed oldest first (longest kept), ties by container id, and "Delete all for <project>" says how many containers it removes. The run page's Container fact reads `id · kept` or `id · removed`.
+Container sizes are not measured. Scans only check, one container at a time with a 20-second limit per Docker call, that each container still exists, so one removed outside Cloche leaves the list on the next scan. When Docker reports that a container does not exist, the scan also clears the kept flag of every run that refers to it: later scans make no Docker call for it, and its run page shows the container as removed. Any other Docker error (Docker down, a timeout) leaves the flag alone, and the container stays listed. The section heading shows the count only. Rows are listed oldest first (longest kept), ties by container id, and "Delete all for <project>" says how many containers it removes. The run page's Container fact reads `id · kept` or `id · removed`.
 
 Scans can overlap, for example a background scan that started before a delete. A scan never
 replaces the result of one that started later, so a deleted container does not come back. The
