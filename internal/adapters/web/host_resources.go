@@ -209,10 +209,10 @@ func projectLogDirs(list func(ctx context.Context) ([]string, error)) func(conte
 	}
 }
 
-// NewHostProbe is the real host probe (statfs and /proc). CPU is the busy
-// share since the probe's previous call, so the daemon makes one and gives it
-// to every reader (Status strip, System page, history sampler): they then
-// share one CPU baseline and agree.
+// NewHostProbe is the real host probe (statfs and /proc). CPU is a
+// cached figure that only the history sampler refreshes (HostRefresher), so the
+// daemon makes one probe and gives it to every reader (Status strip, System
+// page, sampler): page views never move the baseline and the pages agree.
 func NewHostProbe() HostProbe { return &procHostProbe{} }
 
 // NewHostResources is the daemon's source: readings from probe (shared with the

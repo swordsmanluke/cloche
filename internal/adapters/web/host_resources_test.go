@@ -211,17 +211,108 @@ func TestNewHostResources_ReadsTheGivenProbeOncePerRead(t *testing.T) {
 	assert.Equal(t, 1, p.calls)
 }
 
-func TestSharedProbe_PanelAndSamplerUseOneBaseline(t *testing.T) {
-	p := &countingProbe{}
+// scriptedProbe is a real procHostProbe fed from scripted /proc/stat counters.
+func scriptedProbe(counters *[][2]uint64, reads *int) *procHostProbe {
+	return &procHostProbe{
+		sleep: func(time.Duration) {},
+		readCPUFn: func() (uint64, uint64, bool) {
+			*reads++
+			c := *counters
+			if len(c) == 0 {
+				return 0, 0, false
+			}
+			v := c[0]
+			if len(c) > 1 {
+				*counters = c[1:]
+			}
+			return v[0], v[1], true
+		},
+	}
+}
+
+func TestSampler_PageViewsDoNotMoveTheBaseline(t *testing.T) {
+	// idle, all. Priming takes two reads.
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
 	panel := NewHostResources(p, t.TempDir(), noProjects)
 	sample := NewHostSamplerFromProbe(p, t.TempDir())
-	r1, _ := panel.HostResources(context.Background())
-	s := sample()
-	r2, _ := panel.HostResources(context.Background())
-	assert.Equal(t, 1, r1.CPUPercent)
-	assert.Equal(t, 2.0, s.CPUPercent)
-	assert.Equal(t, 3, r2.CPUPercent)
-	assert.Equal(t, 3, p.calls, "every reader advances the same probe")
+
+	cs = [][2]uint64{{0, 0}, {50, 100}} // prime: 50% busy
+	sample()
+	// page views with counters advancing between them
+	cs = [][2]uint64{{60, 200}, {70, 300}, {80, 400}}
+	for i := 0; i < 3; i++ {
+		_, _ = panel.HostResources(context.Background())
+		cs = cs[1:]
+		if len(cs) == 0 {
+			cs = [][2]uint64{{80, 400}}
+		}
+	}
+	cs = [][2]uint64{{150, 300}} // since A (50,100): 100 idle of 200 = 50% busy
+	b := sample()
+	assert.Equal(t, 50.0, b.CPUPercent)
+}
+
+func TestStatusAndSystemShowTheSameCPU(t *testing.T) {
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
+	cs = [][2]uint64{{0, 0}, {25, 100}}
+	panel := NewHostResources(p, t.TempDir(), noProjects)
+	h := &Handler{hostProbe: p}
+	first := h.hostProbe.HostStats("").CPUPercent
+	cs = [][2]uint64{{100, 1000}}
+	r, err := panel.HostResources(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 75, first)
+	assert.Equal(t, first, r.CPUPercent)
+	assert.Equal(t, first, h.hostProbe.HostStats("").CPUPercent)
+}
+
+func TestProbe_PageReadsUseTheCacheUntilRefresh(t *testing.T) {
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
+	cs = [][2]uint64{{0, 0}, {50, 100}}
+	assert.Equal(t, 50, p.HostStats("").CPUPercent)
+	n := reads
+	for i := 0; i < 5; i++ {
+		assert.Equal(t, 50, p.HostStats("").CPUPercent)
+	}
+	assert.Equal(t, n, reads, "page reads do not read /proc/stat")
+	cs = [][2]uint64{{150, 200}} // delta idle 100 of all 100: 0% busy
+	p.Refresh()
+	assert.Equal(t, 0, p.HostStats("").CPUPercent)
+}
+
+func TestProbe_RefreshEdgeCases(t *testing.T) {
+	for name, next := range map[string][2]uint64{
+		"no progress":   {50, 100},
+		"counters back": {10, 50},
+		"nothing read":  {0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cs [][2]uint64
+			var reads int
+			p := scriptedProbe(&cs, &reads)
+			cs = [][2]uint64{{0, 0}, {50, 100}}
+			require.Equal(t, 50, p.HostStats("").CPUPercent)
+			cs = [][2]uint64{next}
+			p.Refresh()
+			assert.Equal(t, 50, p.HostStats("").CPUPercent, "keeps the last value")
+		})
+	}
+	t.Run("idle above all is clamped", func(t *testing.T) {
+		var cs [][2]uint64
+		var reads int
+		p := scriptedProbe(&cs, &reads)
+		cs = [][2]uint64{{0, 0}, {50, 100}}
+		p.HostStats("")
+		cs = [][2]uint64{{500, 110}}
+		p.Refresh()
+		assert.Equal(t, 0, p.HostStats("").CPUPercent)
+	})
 }
 
 func noProjects(context.Context) ([]string, error) { return nil, nil }
