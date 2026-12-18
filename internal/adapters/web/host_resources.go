@@ -6,7 +6,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
+
+// logSizeTTL is how long a run-log total is reused before the logs are walked again.
+const logSizeTTL = 45 * time.Second
+
+// logSizeCache holds the last complete run-log total. It is shared by every
+// copy of the liveHostResources that owns it.
+type logSizeCache struct {
+	mu    sync.Mutex
+	bytes int64
+	at    time.Time
+	valid bool
+}
 
 // liveHostResources reads the System page's Host figures from the machine.
 // Percentages come from the same HostProbe as the Status strip and Trends, so
@@ -19,6 +33,11 @@ type liveHostResources struct {
 	memory  func() (used, total int64, ok bool)
 	load    func() string // /proc/loadavg text
 	logDirs func(ctx context.Context) []string
+
+	walk  func(ctx context.Context, dir string) (int64, error) // nil: dirSize
+	now   func() time.Time                                     // nil: time.Now
+	ttl   time.Duration
+	cache *logSizeCache // nil: every call walks
 }
 
 // NewLiveHostResources is the production HostResourcesSource: probe supplies
@@ -26,30 +45,70 @@ type liveHostResources struct {
 // logDirs names the directories holding run logs (nil: none are counted).
 func NewLiveHostResources(probe HostProbe, dataDir string, logDirs func(ctx context.Context) []string) HostResourcesSource {
 	return liveHostResources{probe: probe, dataDir: dataDir, disk: diskBytes, memory: memoryBytes,
-		load: readLoadAvg, logDirs: logDirs}
+		load: readLoadAvg, logDirs: logDirs, ttl: logSizeTTL, cache: &logSizeCache{}}
 }
 
 func (l liveHostResources) HostResources(ctx context.Context) (HostResources, error) {
 	s := l.probe.HostStats(l.dataDir)
 	r := HostResources{DiskPercent: s.DiskPercent, CPUPercent: s.CPUPercent}
-	if s.DiskPercent != DiskUnknown && l.disk != nil {
-		if used, total, ok := l.disk(l.dataDir); ok {
-			r.DiskUsedBytes, r.DiskTotalBytes = used, total
+	if s.DiskPercent != DiskUnknown {
+		ok := false
+		if l.disk != nil {
+			var used, total int64
+			if used, total, ok = l.disk(l.dataDir); ok {
+				r.DiskUsedBytes, r.DiskTotalBytes = used, total
+			}
 		}
+		r.DiskBytesUnknown = !ok
 	}
+	ok := false
 	if l.memory != nil {
-		r.MemoryUsedBytes, r.MemoryTotalBytes, _ = l.memory()
+		r.MemoryUsedBytes, r.MemoryTotalBytes, ok = l.memory()
 	}
+	r.MemoryUnknown = !ok
+	ok = false
 	if l.load != nil {
-		r.Load1, r.Load5, r.Load15 = parseLoadAvg(l.load())
+		r.Load1, r.Load5, r.Load15, ok = parseLoadAvg(l.load())
 	}
+	r.LoadUnknown = !ok
 	r.DatabaseBytes = fileSize(filepath.Join(l.dataDir, "cloche.db"))
-	if l.logDirs != nil {
-		for _, d := range l.logDirs(ctx) {
-			r.RunLogsBytes += dirSize(d)
+	r.RunLogsBytes = l.runLogsBytes(ctx)
+	return r, nil
+}
+
+// runLogsBytes is the total size of the run logs, reused for ttl. A walk that
+// ctx cut short is returned as far as it got but never cached.
+func (l liveHostResources) runLogsBytes(ctx context.Context) int64 {
+	if l.logDirs == nil {
+		return 0
+	}
+	now := l.now
+	if now == nil {
+		now = time.Now
+	}
+	if c := l.cache; c != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.valid && now().Sub(c.at) < l.ttl {
+			return c.bytes
 		}
 	}
-	return r, nil
+	walk := l.walk
+	if walk == nil {
+		walk = dirSize
+	}
+	var total int64
+	for _, d := range l.logDirs(ctx) {
+		n, err := walk(ctx, d)
+		total += n
+		if err != nil {
+			return total
+		}
+	}
+	if c := l.cache; c != nil {
+		c.bytes, c.at, c.valid = total, now(), true
+	}
+	return total
 }
 
 func readLoadAvg() string {
@@ -61,19 +120,19 @@ func readLoadAvg() string {
 }
 
 // parseLoadAvg reads the 1, 5 and 15 minute load from /proc/loadavg text.
-// Anything it cannot parse reads 0.
-func parseLoadAvg(s string) (l1, l5, l15 float64) {
+// ok is false when it cannot parse them.
+func parseLoadAvg(s string) (l1, l5, l15 float64, ok bool) {
 	f := strings.Fields(s)
 	if len(f) < 3 {
-		return 0, 0, 0
+		return 0, 0, 0, false
 	}
 	a, e1 := strconv.ParseFloat(f[0], 64)
 	b, e2 := strconv.ParseFloat(f[1], 64)
 	c, e3 := strconv.ParseFloat(f[2], 64)
 	if e1 != nil || e2 != nil || e3 != nil {
-		return 0, 0, 0
+		return 0, 0, 0, false
 	}
-	return a, b, c
+	return a, b, c, true
 }
 
 func memoryBytes() (used, total int64, ok bool) {
@@ -117,9 +176,13 @@ func fileSize(path string) int64 {
 }
 
 // dirSize is the total size of the files under dir; 0 when it is missing.
-func dirSize(dir string) int64 {
+// It stops with ctx's error once ctx is done, returning what it has counted.
+func dirSize(ctx context.Context, dir string) (int64, error) {
 	var n int64
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -128,7 +191,7 @@ func dirSize(dir string) int64 {
 		}
 		return nil
 	})
-	return n
+	return n, err
 }
 
 // projectLogDirs lists each project's run log directory.

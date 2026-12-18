@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,10 +49,12 @@ func TestLiveHostResources_DiskUnknownStaysUnknown(t *testing.T) {
 }
 
 func TestParseLoadAvg(t *testing.T) {
-	a, b, c := parseLoadAvg("0.52 0.58 0.59 1/467 12345\n")
+	a, b, c, ok := parseLoadAvg("0.52 0.58 0.59 1/467 12345\n")
+	assert.True(t, ok)
 	assert.Equal(t, [3]float64{0.52, 0.58, 0.59}, [3]float64{a, b, c})
 	for _, bad := range []string{"", "garbage", "1 2", "x y z"} {
-		a, b, c = parseLoadAvg(bad)
+		a, b, c, ok = parseLoadAvg(bad)
+		assert.False(t, ok, bad)
 		assert.Equal(t, [3]float64{}, [3]float64{a, b, c}, bad)
 	}
 }
@@ -86,4 +90,105 @@ func TestLiveHostResources_DatabaseAndRunLogSizes(t *testing.T) {
 func TestProjectLogDirs(t *testing.T) {
 	dirs := projectLogDirs(func(context.Context) ([]string, error) { return []string{"/a", "/b"}, nil })(context.Background())
 	assert.Equal(t, []string{"/a/.cloche/logs", "/b/.cloche/logs"}, dirs)
+}
+
+func tree(t *testing.T, files int) string {
+	dir := t.TempDir()
+	for i := 0; i < files; i++ {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"+string(rune('a'+i))), make([]byte, 10), 0o644))
+	}
+	return dir
+}
+
+func TestDirSize_StopsWhenCtxIsCancelled(t *testing.T) {
+	dir := tree(t, 5)
+	n, err := dirSize(context.Background(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, int64(50), n)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n, err = dirSize(ctx, dir)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, n)
+}
+
+func TestHostResources_CancelledCtxDoesNotVisitEveryDir(t *testing.T) {
+	var visited int
+	l := fakeLive(HostStats{}, t.TempDir(), "a", "b", "c")
+	l.walk = func(ctx context.Context, _ string) (int64, error) { visited++; return 1, ctx.Err() }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := l.HostResources(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, visited)
+}
+
+func cachedLive(walks *atomic.Int32, clock *time.Time) liveHostResources {
+	l := fakeLive(HostStats{}, "", "a")
+	l.walk = func(context.Context, string) (int64, error) { walks.Add(1); return 700, nil }
+	l.now = func() time.Time { return *clock }
+	l.ttl = time.Minute
+	l.cache = &logSizeCache{}
+	return l
+}
+
+func TestHostResources_RunLogTotalIsCachedForTTL(t *testing.T) {
+	var walks atomic.Int32
+	clock := time.Unix(1000, 0)
+	l := cachedLive(&walks, &clock)
+	for i := 0; i < 2; i++ {
+		r, err := l.HostResources(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, int64(700), r.RunLogsBytes)
+	}
+	assert.Equal(t, int32(1), walks.Load(), "second call within the TTL does not rewalk")
+	clock = clock.Add(2 * time.Minute)
+	_, _ = l.HostResources(context.Background())
+	assert.Equal(t, int32(2), walks.Load(), "past the TTL it walks again")
+}
+
+func TestHostResources_CancelledWalkIsNotCached(t *testing.T) {
+	var walks atomic.Int32
+	clock := time.Unix(1000, 0)
+	l := cachedLive(&walks, &clock)
+	l.walk = func(ctx context.Context, _ string) (int64, error) {
+		walks.Add(1)
+		if ctx.Err() != nil {
+			return 5, ctx.Err()
+		}
+		return 700, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r, _ := l.HostResources(ctx)
+	assert.Equal(t, int64(5), r.RunLogsBytes)
+	r, _ = l.HostResources(context.Background())
+	assert.Equal(t, int64(700), r.RunLogsBytes, "the partial figure was not served from cache")
+	assert.Equal(t, int32(2), walks.Load())
+}
+
+func TestHostResources_UnreadableReadingsAreUnknown(t *testing.T) {
+	l := fakeLive(HostStats{DiskPercent: 88}, t.TempDir())
+	l.memory = func() (int64, int64, bool) { return 0, 0, false }
+	l.load = func() string { return "garbage" }
+	l.disk = func(string) (int64, int64, bool) { return 0, 0, false }
+	r, err := l.HostResources(context.Background())
+	require.NoError(t, err)
+	assert.True(t, r.MemoryUnknown)
+	assert.True(t, r.LoadUnknown)
+	assert.True(t, r.DiskBytesUnknown)
+
+	r, _ = fakeLive(HostStats{DiskPercent: 88}, t.TempDir()).HostResources(context.Background())
+	assert.False(t, r.MemoryUnknown || r.LoadUnknown || r.DiskBytesUnknown)
+}
+
+func TestNewHostView_UnknownReadingsRenderUnknown(t *testing.T) {
+	v := newHostView(HostResources{DiskPercent: 88, MemoryUnknown: true, LoadUnknown: true, DiskBytesUnknown: true}, 90)
+	assert.Equal(t, "unknown", v.Memory)
+	assert.Equal(t, "unknown", v.Load)
+	assert.Equal(t, "unknown · 88%", v.Disk)
+	v = newHostView(HostResources{DiskPercent: 88, MemoryUsedBytes: 1 << 30, MemoryTotalBytes: 2 << 30, Load1: 1}, 90)
+	assert.Equal(t, "1.0 of 2 GB · 50%", v.Memory)
+	assert.Equal(t, "1.0 · 0.0 · 0.0", v.Load)
 }

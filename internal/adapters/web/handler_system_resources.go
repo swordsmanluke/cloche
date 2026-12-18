@@ -57,6 +57,12 @@ type HostResources struct {
 	Load1            float64
 	Load5            float64
 	Load15           float64
+
+	// Set when a reading could not be taken; the matching figures are then
+	// meaningless zeros and the panel shows "unknown".
+	DiskBytesUnknown bool
+	MemoryUnknown    bool
+	LoadUnknown      bool
 }
 
 // HostResourcesSource reads the host figures.
@@ -172,6 +178,15 @@ func newHostView(r HostResources, diskAlert int) hostView {
 		CPU:    fmt.Sprintf("%d%%", r.CPUPercent),
 		Memory: fmt.Sprintf("%.1f of %.0f GB · %d%%", float64(r.MemoryUsedBytes)/gb, float64(r.MemoryTotalBytes)/gb, memPct),
 		Load:   fmt.Sprintf("%.1f · %.1f · %.1f", r.Load1, r.Load5, r.Load15),
+	}
+	if r.DiskBytesUnknown {
+		v.Disk = fmt.Sprintf("unknown · %d%%", r.DiskPercent)
+	}
+	if r.MemoryUnknown {
+		v.Memory = "unknown"
+	}
+	if r.LoadUnknown {
+		v.Load = "unknown"
 	}
 	if r.DiskPercent == DiskUnknown {
 		v.Disk, v.DiskPct, v.DiskWarn, v.DiskLabel = "unknown", 0, false, "Disk usage unknown"
