@@ -39,6 +39,8 @@ import (
 
 func main() {
 	daemonStarted := time.Now()
+	// One host probe for the Status strip, System page and history sampler: one CPU baseline.
+	hostProbe := web.NewHostProbe()
 	if len(os.Args) >= 2 && (os.Args[1] == "-v" || os.Args[1] == "--version" || os.Args[1] == "version") {
 		fmt.Printf("cloched %s\n", version.Version())
 		return
@@ -274,7 +276,7 @@ func main() {
 		webOpts = append(webOpts, web.WithStartTimingsSource(store),
 			web.WithHistoryStore(store),
 			web.WithTrendsThresholds(web.ThresholdsFromConfig(globalCfg.Daemon)),
-			webHostOptions(filepath.Dir(dbPath), store.ListProjects),
+			webHostOptions(hostProbe, filepath.Dir(dbPath), store.ListProjects),
 			web.WithEngineStatusConfig(web.EngineStatusConfig{
 				DataDir:          filepath.Dir(dbPath),
 				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
@@ -320,7 +322,7 @@ func main() {
 	historyCtx, historyCancel := context.WithCancel(context.Background())
 	defer historyCancel()
 	go history.Recorder{Store: store, Engine: srv.EngineSample,
-		Host: web.NewHostSampler(filepath.Dir(dbPath))}.Run(historyCtx)
+		Host: web.NewHostSamplerFromProbe(hostProbe, filepath.Dir(dbPath))}.Run(historyCtx)
 
 	// Delete old stopped containers once a day, and check Docker's disk every
 	// few minutes, deleting them while it is too full.
@@ -566,6 +568,10 @@ func startDebugServer(addr string, srv *adaptgrpc.ClocheServer) {
 // webHostOptions makes the System page's Host panel read the real host: Disk,
 // CPU, Memory and load from the machine, cloche.db from dataDir, run logs from
 // each project.
-func webHostOptions(dataDir string, listProjects func(context.Context) ([]string, error)) web.HandlerOption {
-	return web.WithHostResourcesSource(web.NewHostResources(dataDir, listProjects))
+// probe is the one host probe shared with the Status strip and sampler.
+func webHostOptions(probe web.HostProbe, dataDir string, listProjects func(context.Context) ([]string, error)) web.HandlerOption {
+	return func(h *web.Handler) {
+		web.WithHostProbe(probe)(h)
+		web.WithHostResourcesSource(web.NewHostResources(probe, dataDir, listProjects))(h)
+	}
 }
