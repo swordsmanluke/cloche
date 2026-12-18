@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -173,19 +174,96 @@ func Load(projectDir string) (*Config, error) {
 	path := filepath.Join(projectDir, ".cloche", "config.toml")
 
 	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err == nil {
+		md, err := toml.Decode(string(data), &cfg)
+		if err != nil {
+			return nil, err
+		}
+		dropHelpSection(md, path)
+	}
+
+	userPath := userConfigPath(projectDir)
+	if userPath == "" {
+		return &cfg, nil
+	}
+	udata, err := os.ReadFile(userPath)
 	if os.IsNotExist(err) {
 		return &cfg, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-
-	md, err := toml.Decode(string(data), &cfg)
+	// Decode the user file over the project's result: BurntSushi/toml leaves
+	// keys the file does not mention alone, so a partial file only overrides.
+	// Arrays of tables are replaced wholesale by the decoder, so they are
+	// merged by name afterwards.
+	projRepos, projComps := cfg.Repositories, cfg.Components
+	cfg.Repositories, cfg.Components = nil, nil
+	md, err := toml.Decode(string(udata), &cfg)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", userPath, err)
 	}
-	dropHelpSection(md, path)
+	dropHelpSection(md, userPath)
+	cfg.Repositories = mergeByName(projRepos, cfg.Repositories, func(r RepositoryConfig) string { return r.Name })
+	cfg.Components = mergeByName(projComps, cfg.Components, func(c ComponentConfig) string { return c.Name })
 	return &cfg, nil
+}
+
+// mergeByName keeps base's order, replaces entries the user redefines by
+// name, and appends the user's new entries.
+func mergeByName[T any](base, user []T, name func(T) string) []T {
+	if len(user) == 0 {
+		return base
+	}
+	out := append([]T(nil), base...)
+	for _, u := range user {
+		replaced := false
+		for i := range out {
+			if name(out[i]) == name(u) {
+				out[i] = u
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// UserDirFor returns the user-specific override directory for a project,
+// <home>/.config/cloche/<basename of projectDir>, or "" when home is unknown
+// or the directory does not exist. Its contents mirror <project>/.cloche.
+func UserDirFor(home, projectDir string) string {
+	if home == "" || projectDir == "" {
+		return ""
+	}
+	dir := filepath.Join(home, ".config", "cloche", filepath.Base(filepath.Clean(projectDir)))
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// UserDir is UserDirFor with the current user's home directory.
+func UserDir(projectDir string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return UserDirFor(home, projectDir)
+}
+
+func userConfigPath(projectDir string) string {
+	u := UserDir(projectDir)
+	if u == "" {
+		return ""
+	}
+	return filepath.Join(u, "config.toml")
 }
 
 // dropHelpSection handles a leftover [help] section: the help channel was
@@ -206,7 +284,16 @@ func dropHelpSection(md toml.MetaData, path string) {
 // ignored silently and not reported.
 // Returns nil when the file is absent or fails to parse (Load reports that).
 func UndecodedKeys(projectDir string) []string {
-	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", "config.toml"))
+	return UndecodedKeysIn(filepath.Join(projectDir, ".cloche", "config.toml"))
+}
+
+// UserConfigPath returns the user override config.toml of a project, or ""
+// when the user directory is absent. The file itself may not exist.
+func UserConfigPath(projectDir string) string { return userConfigPath(projectDir) }
+
+// UndecodedKeysIn is UndecodedKeys for one config file.
+func UndecodedKeysIn(path string) []string {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}

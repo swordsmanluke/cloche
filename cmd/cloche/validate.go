@@ -91,7 +91,8 @@ func validateProject(projectDir, workflowFilter string) []string {
 	}
 
 	// 2. Parse and validate workflow files
-	workflows, parseErrs := parseAllWorkflowFiles(clocheDir)
+	userDir := config.UserDir(projectDir)
+	workflows, parseErrs := parseWorkflowDirs(clocheDir, userDir)
 	errs = append(errs, parseErrs...)
 
 	// 2b. Image blocks are project-wide, so they are checked even with a filter.
@@ -149,12 +150,13 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 		return includeWarns
 	}
 
-	workflows, parseErrs := parseAllWorkflowFiles(clocheDir)
+	workflows, parseErrs := parseWorkflowDirs(clocheDir, config.UserDir(projectDir))
 	if len(parseErrs) > 0 {
 		return includeWarns // parse errors are already reported as errors
 	}
 
 	warns := append(includeWarns, validateWorkflowTimeouts(workflows)...)
+	warns = append(warns, validateUserWorkflowRefWarnings(workflows)...)
 	for _, wfi := range workflows {
 		warns = append(warns, wfi.workflow.DeprecationWarnings()...)
 		for _, w := range validateContainerKeyWarnings(wfi.workflow) {
@@ -198,6 +200,59 @@ func validateModules(projectDir string, workflows map[string]*workflowFileInfo) 
 type workflowFileInfo struct {
 	workflow *domain.Workflow
 	file     string // filename relative to .cloche/
+	// user marks a workflow loaded from the user override directory;
+	// overrides marks one that replaced a project workflow of the same name.
+	user, overrides bool
+	// userDir is the user override directory, "" when there is none.
+	userDir string
+}
+
+// validateUserWorkflowRefWarnings warns when a project-defined workflow's
+// step dispatches to a workflow that only the user's override directory
+// defines: it works for this user but not for teammates.
+func validateUserWorkflowRefWarnings(workflows map[string]*workflowFileInfo) []string {
+	var warns []string
+	for _, wfi := range workflows {
+		if wfi.user {
+			continue
+		}
+		for _, step := range wfi.workflow.Steps {
+			if step.Type != domain.StepTypeWorkflow {
+				continue
+			}
+			target := workflows[step.Config["workflow_name"]]
+			if target != nil && target.user && !target.overrides {
+				warns = append(warns, fmt.Sprintf(
+					"%s: workflow %q: step %q references workflow %q, which is defined only in your user config (%s) and will be missing for others",
+					wfi.file, wfi.workflow.Name, step.Name, target.workflow.Name, target.file))
+			}
+		}
+	}
+	sort.Strings(warns)
+	return warns
+}
+
+// parseWorkflowDirs parses the project's workflows and, when userDir is set,
+// the user's override directory. A user workflow replaces a project one of
+// the same name.
+func parseWorkflowDirs(clocheDir, userDir string) (map[string]*workflowFileInfo, []string) {
+	workflows, errs := parseAllWorkflowFiles(clocheDir)
+	for _, w := range workflows {
+		w.userDir = userDir
+	}
+	if userDir == "" {
+		return workflows, errs
+	}
+	userWFs, userErrs := parseAllWorkflowFiles(userDir)
+	errs = append(errs, userErrs...)
+	for name, w := range userWFs {
+		_, w.overrides = workflows[name]
+		w.user = true
+		w.userDir = userDir
+		w.file = filepath.Join(userDir, w.file)
+		workflows[name] = w
+	}
+	return workflows, errs
 }
 
 // parseAllWorkflowFiles parses all .cloche files and returns workflows keyed by name.
@@ -245,19 +300,34 @@ func parseAllWorkflowFiles(clocheDir string) (map[string]*workflowFileInfo, []st
 // validateConfig checks that config.toml parses and is valid.
 func validateConfig(projectDir string) []string {
 	configPath := filepath.Join(projectDir, ".cloche", "config.toml")
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+	userPath := config.UserConfigPath(projectDir)
+	_, projErr := os.Stat(configPath)
+	hasUser := false
+	if userPath != "" {
+		_, uerr := os.Stat(userPath)
+		hasUser = uerr == nil
+	}
+	if os.IsNotExist(projErr) && !hasUser {
 		// config.toml is optional — defaults are used
 		return nil
 	}
 
 	_, err := config.Load(projectDir)
 	if err != nil {
+		if hasUser && strings.Contains(err.Error(), userPath) {
+			return []string{err.Error()}
+		}
 		return []string{fmt.Sprintf("config.toml: %v", err)}
 	}
 
 	var errs []string
 	for _, key := range config.UndecodedKeys(projectDir) {
 		errs = append(errs, fmt.Sprintf("config.toml: unknown key %q is ignored%s", key, configKeyHint(key)))
+	}
+	if hasUser {
+		for _, key := range config.UndecodedKeysIn(userPath) {
+			errs = append(errs, fmt.Sprintf("%s: unknown key %q is ignored%s", userPath, key, configKeyHint(key)))
+		}
 	}
 	return errs
 }
@@ -320,7 +390,7 @@ func validateWorkflow(wfi *workflowFileInfo, clocheDir string) []string {
 	errs = append(errs, termErrs...)
 
 	// Prompt and script file references
-	refErrs := validateFileReferences(wf, wfi.file, clocheDir)
+	refErrs := validateFileReferences(wf, wfi.file, clocheDir, wfi.userDir)
 	errs = append(errs, refErrs...)
 
 	return errs
@@ -425,15 +495,14 @@ func validateTerminalCoverage(wf *domain.Workflow, filename string) []string {
 }
 
 // validateFileReferences checks that prompt file() and script run references exist.
-func validateFileReferences(wf *domain.Workflow, filename, clocheDir string) []string {
+func validateFileReferences(wf *domain.Workflow, filename, clocheDir, userDir string) []string {
 	var errs []string
 
 	for _, step := range wf.Steps {
 		// Check prompt file references: file("prompts/foo.md")
 		if promptVal, ok := step.Config["prompt"]; ok {
 			if ref := extractFileRef(promptVal); ref != "" {
-				path := filepath.Join(filepath.Dir(clocheDir), ref)
-				if _, err := os.Stat(path); os.IsNotExist(err) {
+				if !refExists(ref, clocheDir, userDir) {
 					errs = append(errs, fmt.Sprintf(
 						"%s: workflow %q: step %q references missing file %q",
 						filename, wf.Name, step.Name, ref))
@@ -445,8 +514,7 @@ func validateFileReferences(wf *domain.Workflow, filename, clocheDir string) []s
 		if runVal, ok := step.Config["run"]; ok {
 			scriptRef := extractScriptRef(runVal)
 			if scriptRef != "" {
-				path := filepath.Join(filepath.Dir(clocheDir), scriptRef)
-				if _, err := os.Stat(path); os.IsNotExist(err) {
+				if !refExists(scriptRef, clocheDir, userDir) {
 					errs = append(errs, fmt.Sprintf(
 						"%s: workflow %q: step %q references missing script %q",
 						filename, wf.Name, step.Name, scriptRef))
@@ -456,6 +524,22 @@ func validateFileReferences(wf *domain.Workflow, filename, clocheDir string) []s
 	}
 
 	return errs
+}
+
+// refExists reports whether a project-root-relative reference such as
+// ".cloche/scripts/a.sh" exists in the project or, mirrored, in userDir.
+func refExists(ref, clocheDir, userDir string) bool {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(clocheDir), ref)); err == nil {
+		return true
+	}
+	if userDir != "" {
+		if rel, ok := strings.CutPrefix(filepath.ToSlash(ref), ".cloche/"); ok {
+			if _, err := os.Stat(filepath.Join(userDir, filepath.FromSlash(rel))); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // extractFileRef extracts the path from file("path") syntax.

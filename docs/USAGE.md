@@ -406,6 +406,25 @@ can provide them (see `docs/plans/2026-10-13-modules-design.md`).
 Only `main` is required. If `list-tasks` is absent, the daemon runs `main`
 continuously using an untracked sentinel task.
 
+### User-specific overrides
+
+`~/.config/cloche/<project>/` (`<project>` is the project directory's basename) mirrors
+`<project>/.cloche/` and lets one user override or extend the shared project config. It is
+optional; when absent nothing changes.
+
+- **`config.toml`** is decoded over the project's `config.toml`, so it may be partial: only
+  the keys it sets override (including zero values such as `false` or `0`). `[[repositories]]`
+  and `[[components]]` entries merge by `name`: a same-name entry replaces the project's,
+  others are added. A parse error names the user file.
+- **Workflows** (`*.cloche`) in the user directory are loaded by `cloche validate` alongside
+  the project's; a user workflow with the same name replaces the project's.
+- **Prompts and scripts** referenced by workflows resolve in the project's `.cloche/` or the
+  user directory.
+
+`cloche validate` also checks the user `config.toml` for unknown keys. It warns, without
+failing, when a project-defined workflow's step calls a workflow defined only in the user
+directory, since teammates won't have it.
+
 ### list-tasks Output Format
 
 The `list-tasks` workflow's final step output is parsed as JSONL. Each line is a JSON
@@ -1737,7 +1756,7 @@ cloche validate [--project <path>] [--workflow <name>]
 
 Checks performed:
 
-- **config.toml** — parses correctly, fields are valid.
+- **config.toml** — parses correctly, fields are valid. The [user override](#user-specific-overrides) `config.toml` is checked too.
 - **Workflow files** — syntax, result wiring completeness, terminal coverage (all paths reach `done`/`abort`), no orphan steps, config key validation.
 - **File references** — prompt `file()` paths resolve to `.cloche/prompts/`, script `run` paths resolve to `.cloche/scripts/`.
 - **Cross-file consistency** — `workflow_name` references in steps resolve to defined workflows, or to a slot named by a bind (at project-root, file, workflow or step scope; an interface bind names its module's exports). A `module::workflow` reference must name an export of a loaded module (a private workflow only from inside that module), and a name that only loaded, unbound modules export is an error. `project.cloche` holds only root binds and `module` blocks and is not parsed as a workflow file.
@@ -1746,7 +1765,7 @@ Checks performed:
 - **Interface providers** (all workflows only) — loaded modules declaring the same `interface` are compared with the one that [defines it](modules.md#compatibility-between-providers): a missing export, extra `kv:` input or unwritten `out:` is a warning. A call whose winning interface bind points at a module lacking the called workflow is an error.
 - **Module warnings** — exported workflow without a contract, vendored module content that no longer matches the `modules.lock` hash, and `credentials` not set in the environment or `CLOCHE_EXTRA_ENV`.
 
-Exits 0 and prints "All configuration valid." on success. Exits 1 and prints each error with file path on failure. Warnings (e.g. the timeout fit check) print to stderr with a `WARNING:` prefix but do not affect the exit code.
+Exits 0 and prints "All configuration valid." on success. Exits 1 and prints each error with file path on failure. Warnings (e.g. the timeout fit check, or a project workflow calling a user-only workflow) print to stderr with a `WARNING:` prefix but do not affect the exit code.
 
 ### `cloche project`
 
