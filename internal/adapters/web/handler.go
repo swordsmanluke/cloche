@@ -1462,7 +1462,7 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 		if err != nil {
 			// Container already gone — just clear the flag
 			run.ContainerKept = false
-			if err := h.store.UpdateRun(ctx, run); err != nil {
+			if err := h.clearKept(ctx, run); err != nil {
 				fail(run, "update failed: %v", err)
 				continue
 			}
@@ -1481,13 +1481,22 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 			continue
 		}
 		run.ContainerKept = false
-		if err := h.store.UpdateRun(ctx, run); err != nil {
+		if err := h.clearKept(ctx, run); err != nil {
 			fail(run, "update failed: %v", err)
 			continue
 		}
 		deleted++
 	}
 	return deleted, failures
+}
+
+// clearKept persists run (with ContainerKept already cleared) on a short
+// context detached from ctx's cancellation: the container is already gone, so
+// the store must learn it even if the delete deadline has just passed.
+func (h *Handler) clearKept(ctx context.Context, run *domain.Run) error {
+	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return h.store.UpdateRun(uctx, run)
 }
 
 // maxFailureReasons is how many distinct reasons a delete's error spells out.

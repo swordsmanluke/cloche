@@ -100,3 +100,48 @@ func TestRetainedDelete_TimeoutStopsAHungDelete(t *testing.T) {
 func TestRetainedDeleteTimeout_IsGenerousForManyContainers(t *testing.T) {
 	assert.GreaterOrEqual(t, retainedDeleteTimeout, 10*time.Minute)
 }
+
+// expiringMgr succeeds at Remove (or reports the container gone from
+// Inspect) and then waits for the delete context to end, so the store update
+// that follows runs after the deadline.
+type expiringMgr struct{ goneOnInspect bool }
+
+func (m *expiringMgr) Logs(context.Context, string) (string, error) { return "", nil }
+func (m *expiringMgr) Stop(context.Context, string) error            { return nil }
+func (m *expiringMgr) Inspect(ctx context.Context, _ string) (*ports.ContainerStatus, error) {
+	if m.goneOnInspect {
+		<-ctx.Done()
+		return nil, ports.ErrContainerNotFound
+	}
+	return &ports.ContainerStatus{}, nil
+}
+func (m *expiringMgr) Remove(ctx context.Context, _ string) error {
+	<-ctx.Done()
+	return nil
+}
+
+func TestRetainedDelete_ClearsKeptFlagWhenDeadlineEndsAfterRemoval(t *testing.T) {
+	for name, gone := range map[string]bool{"removed": false, "already gone": true} {
+		t.Run(name, func(t *testing.T) {
+			old := retainedDeleteTimeout
+			retainedDeleteTimeout = 50 * time.Millisecond
+			t.Cleanup(func() { retainedDeleteTimeout = old })
+			h, store := setupHandler(t)
+			t.Cleanup(h.Close)
+			h.container = &expiringMgr{goneOnInspect: gone}
+			run := domain.NewRun("run-k", "develop")
+			run.ProjectDir, run.ContainerID, run.ContainerKept = "/work/p", "k", true
+			run.State = domain.RunStateFailed
+			require.NoError(t, store.CreateRun(context.Background(), run))
+
+			out, err := storeRetainedContainers{h: h}.delete(context.Background(), func(keptContainer) bool { return true })
+
+			require.NoError(t, err)
+			assert.Equal(t, 1, out.Removed)
+			assert.Equal(t, 0, out.Failed)
+			got, err := store.GetRun(context.Background(), "run-k")
+			require.NoError(t, err)
+			assert.False(t, got.ContainerKept)
+		})
+	}
+}
