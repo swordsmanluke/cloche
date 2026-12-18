@@ -1,5 +1,27 @@
 # Cloche Changelog
 
+## v4.0.32 — 2026-12-18
+
+### Breaking changes
+
+- A purged project was silently re-registered by the next read-only `cloche` command run from its directory, so purging did not stick. Only `cloche init` now registers a project; `cloche status`, `cloche project` and the loop never do. Migration: run `cloche init` in a project directory to register it again, and stop relying on other commands to re-register a purged project.
+
+### Features
+
+- Containers needed the Claude token baked into the image, so changing it meant a rebuild, and other credentials had no equivalent route. The daemon now reads every `.cloche/credentials/*.env` file at each container start and sets its variables, `claude.env` included, in the container's environment. The Dockerfile no longer needs the `claude` shim or a copy of `claude.env`, and rotating the token takes effect on the next run. ([usage](docs/USAGE.md#credentials-env-files))
+- A project did not appear on the dashboard until its first run. `cloche init` now registers the project with the daemon, so it is listed straight away; if the daemon is not running, init still succeeds and says the project will be registered on the next `cloche init`.
+- There was no overview of registered projects in the dashboard. A Projects tab in the top nav now lists every registered project and its status. ([dashboard guide](docs/web-dashboard.md))
+- The daemon scanned retained containers every 30 seconds, and kept inspecting containers Docker had already removed on every scan. The daemon now scans retained containers hourly, the System page has a Refresh button, and containers Docker no longer has stop being tracked.
+
+### Notable fixes
+
+- The System page Host panel showed fixed sample figures instead of real host readings. It now reports the host's actual readings, and its CPU figure is computed from the same shared sampler as the Status page and history, so the pages no longer disagree or jump around.
+- On the System page, "Delete all for <project>" failed with "Could not reach the daemon to delete" and removed nothing. The deletion now works.
+- A retained container removed at its delete deadline lost its kept flag, and the delete itself could be cut short by a request or daemon shutdown. The kept flag is preserved, and deletion runs on an unbounded context that survives shutdown.
+- The Projects page "Runs succeeded" count included cancelled runs. Cancelled runs are no longer counted as succeeded.
+- Every `/system` request walked all projects' run logs to fill the Host panel, making the page slow with many projects. The result is now cached, and the cache no longer holds its lock during the walk.
+- `cloche doctor` still said the Claude token is baked into the image and told you to rebuild it after changes. The messages now say the token is read from `.cloche/credentials/claude.env` at each container start.
+
 ## v4.0.15 — 2026-12-16
 
 ### Features
