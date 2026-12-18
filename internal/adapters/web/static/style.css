@@ -758,6 +758,7 @@ h2 {
 .rd .sys-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rd .sys-figure { margin-left: 6px; color: var(--mu); font-weight: 400; }
 .rd .sys-inline-error { border-top: 1px solid var(--bad); }
+.rd .sys-inline-status { margin: 0; padding: 6px 12px; color: var(--mu); }
 .rd .ret-cols { --cols: minmax(150px, 1.2fr) minmax(150px, 1.2fr) 130px 80px 100px; --row-min: 680px; }
 .rd .ret-row .mono { overflow-wrap: anywhere; }
 .rd .host-list { margin: 0; }

@@ -1428,12 +1428,21 @@ func (h *Handler) handleAPIDeleteContainer(w http.ResponseWriter, r *http.Reques
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
+// containerFailure is one retained container that could not be removed.
+type containerFailure struct {
+	Run    string
+	Reason string
+}
+
 // removeContainers stops and removes retained containers for the given runs,
 // updating the ContainerKept flag in the store. It returns the number of
-// containers successfully removed and any per-run errors.
-func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, runs []*domain.Run) (int, []string) {
+// containers successfully removed and the runs that failed, with why.
+func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, runs []*domain.Run) (int, []containerFailure) {
 	var deleted int
-	var failures []string
+	var failures []containerFailure
+	fail := func(run *domain.Run, format string, args ...any) {
+		failures = append(failures, containerFailure{Run: run.ID, Reason: fmt.Sprintf(format, args...)})
+	}
 	for _, run := range runs {
 		if !run.ContainerKept || run.ContainerID == "" {
 			continue
@@ -1442,14 +1451,14 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 		status, err := mgr.Inspect(ctx, run.ContainerID)
 		if err != nil && !errors.Is(err, ports.ErrContainerNotFound) {
 			// Docker did not answer: the container may well still exist.
-			failures = append(failures, fmt.Sprintf("%s: inspect failed: %v", run.ID, err))
+			fail(run, "inspect failed: %v", err)
 			continue
 		}
 		if err != nil {
 			// Container already gone — just clear the flag
 			run.ContainerKept = false
 			if err := h.store.UpdateRun(ctx, run); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: update failed: %v", run.ID, err))
+				fail(run, "update failed: %v", err)
 				continue
 			}
 			deleted++
@@ -1458,22 +1467,52 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 		if status.Running {
 			// Stop first, then remove
 			if err := mgr.Stop(ctx, run.ContainerID); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: stop failed: %v", run.ID, err))
+				fail(run, "stop failed: %v", err)
 				continue
 			}
 		}
 		if err := mgr.Remove(ctx, run.ContainerID); err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", run.ID, err))
+			fail(run, "%v", err)
 			continue
 		}
 		run.ContainerKept = false
 		if err := h.store.UpdateRun(ctx, run); err != nil {
-			failures = append(failures, fmt.Sprintf("%s: update failed: %v", run.ID, err))
+			fail(run, "update failed: %v", err)
 			continue
 		}
 		deleted++
 	}
 	return deleted, failures
+}
+
+// maxFailureReasons is how many distinct reasons a delete's error spells out.
+const maxFailureReasons = 3
+
+// summarizeFailures is the error for a delete that left containers behind:
+// how many could not be removed and why, each distinct reason once with its
+// count, never one entry per container.
+func summarizeFailures(removed int, failures []containerFailure) string {
+	var order []string
+	count := map[string]int{}
+	for _, f := range failures {
+		if count[f.Reason] == 0 {
+			order = append(order, f.Reason)
+		}
+		count[f.Reason]++
+	}
+	sort.SliceStable(order, func(i, j int) bool { return count[order[i]] > count[order[j]] })
+	var parts []string
+	for i, reason := range order {
+		if i == maxFailureReasons {
+			parts = append(parts, fmt.Sprintf("and %d other reasons", len(order)-i))
+			break
+		}
+		if count[reason] > 1 {
+			reason = fmt.Sprintf("%s (%d containers)", reason, count[reason])
+		}
+		parts = append(parts, reason)
+	}
+	return fmt.Sprintf("%d of %d could not be removed: %s", len(failures), removed+len(failures), strings.Join(parts, "; "))
 }
 
 // defaultLogTail is the maximum number of log lines sent on initial page load.

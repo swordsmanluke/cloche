@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -158,8 +160,12 @@ var errNoDocker = errors.New("docker is down")
 func (brokenContainers) RetainedContainers(context.Context) ([]web.RetainedContainer, error) {
 	return nil, errNoDocker
 }
-func (brokenContainers) DeleteRetainedContainer(context.Context, string) error { return errNoDocker }
-func (brokenContainers) DeleteProjectContainers(context.Context, string) error { return errNoDocker }
+func (brokenContainers) DeleteRetainedContainer(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, errNoDocker
+}
+func (brokenContainers) DeleteProjectContainers(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, errNoDocker
+}
 
 func serve(h http.Handler, method, target string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
@@ -297,7 +303,7 @@ func (s *heldScans) RetainedContainers(ctx context.Context) ([]web.RetainedConta
 	return snap, nil
 }
 
-func (s *heldScans) DeleteRetainedContainer(_ context.Context, id string) error {
+func (s *heldScans) DeleteRetainedContainer(_ context.Context, id string) (web.DeleteOutcome, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, c := range s.list {
@@ -306,9 +312,11 @@ func (s *heldScans) DeleteRetainedContainer(_ context.Context, id string) error 
 			break
 		}
 	}
-	return nil
+	return web.DeleteOutcome{Removed: 1}, nil
 }
-func (s *heldScans) DeleteProjectContainers(context.Context, string) error { return nil }
+func (s *heldScans) DeleteProjectContainers(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, nil
+}
 
 // hold makes the next scan wait; it returns what releases it and what says it began.
 func (s *heldScans) hold() (release func(), started <-chan struct{}) {
@@ -575,8 +583,12 @@ func (s *countingScan) RetainedContainers(ctx context.Context) ([]web.RetainedCo
 	}
 	return s.list, nil
 }
-func (*countingScan) DeleteRetainedContainer(context.Context, string) error { return nil }
-func (*countingScan) DeleteProjectContainers(context.Context, string) error { return nil }
+func (*countingScan) DeleteRetainedContainer(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, nil
+}
+func (*countingScan) DeleteProjectContainers(context.Context, string) (web.DeleteOutcome, error) {
+	return web.DeleteOutcome{}, nil
+}
 
 func TestSystemPage_RetainedScanRunsInTheBackground(t *testing.T) {
 	two := []web.RetainedContainer{
@@ -761,4 +773,115 @@ func TestSystemHostPanel_DefaultCPUMatchesStatusProbe(t *testing.T) {
 		web.WithEngineStatusConfig(web.EngineStatusConfig{DataDir: t.TempDir()}))
 	require.NoError(t, err)
 	assert.Contains(t, panel(t, serve(h, "GET", "/system").Body.String(), "host"), ">37%</dd>")
+}
+
+// keptN seeds n kept containers of the project, named <prefix>0..n-1.
+func keptN(t *testing.T, d *systemtest.Daemon, docker *systemtest.Docker, project, prefix string, n int) []string {
+	t.Helper()
+	var ids []string
+	for i := 0; i < n; i++ {
+		id := prefix + strconv.Itoa(i)
+		seedKept(t, d, docker, systemtest.Run{ID: "run-" + id, Container: id, ProjectDir: "/work/" + project, Ended: time.Now()})
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func serveCtx(h http.Handler, ctx context.Context, method, target string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(method, target, nil).WithContext(ctx))
+	return w
+}
+
+func requireKeptFlag(t *testing.T, d *systemtest.Daemon, runID string, want bool) {
+	t.Helper()
+	run, err := d.Store.GetRun(context.Background(), runID)
+	require.NoError(t, err)
+	assert.Equal(t, want, run.ContainerKept, runID)
+}
+
+func TestSystemDeleteProjectContainers_ManyContainersAreAllRemoved(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	ids := keptN(t, d, docker, "cloche", "c", 70)
+	keptN(t, d, docker, "weave", "w", 3)
+	h := retainedHandler(t, d, docker)
+
+	w := serve(h, "DELETE", "/system/projects/cloche/containers")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Len(t, docker.Removed(), 70)
+	assert.Equal(t, "70", w.Header().Get("X-Removed-Count"))
+	for _, id := range ids {
+		assert.NotContains(t, w.Body.String(), `data-container="`+id+`"`)
+	}
+	assert.Contains(t, w.Body.String(), `data-container="w0"`)
+	requireKeptFlag(t, d, "run-c69", false)
+	requireKeptFlag(t, d, "run-w0", true)
+}
+
+func TestSystemDeleteProjectContainers_RequestCancelledMidDeleteStillRemovesAll(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	keptN(t, d, docker, "cloche", "c", 70)
+	h := retainedHandler(t, d, docker)
+	ctx, cancel := context.WithCancel(context.Background())
+	var once sync.Once
+	docker.OnRemove = func(string) { once.Do(cancel) }
+
+	w := serveCtx(h, ctx, "DELETE", "/system/projects/cloche/containers")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Len(t, docker.Removed(), 70)
+	// The reply goes to a client that is gone, so it does not wait for the rescan.
+	requireKeptFlag(t, d, "run-c69", false)
+}
+
+func TestSystemDeleteContainer_RequestCancelledStillRemovesIt(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	keptN(t, d, docker, "cloche", "c", 2)
+	h := retainedHandler(t, d, docker)
+	ctx, cancel := context.WithCancel(context.Background())
+	docker.OnRemove = func(string) { cancel() }
+
+	w := serveCtx(h, ctx, "DELETE", "/system/containers/c0")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"c0"}, docker.Removed())
+	requireKeptFlag(t, d, "run-c0", false)
+	requireKeptFlag(t, d, "run-c1", true)
+}
+
+func TestSystemDeleteProjectContainers_ManyFailuresAreSummarisedNotListed(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	ids := keptN(t, d, docker, "cloche", "c", 70)
+	for _, id := range ids[:60] {
+		docker.RemoveErr[id] = errors.New("device busy")
+	}
+	h := retainedHandler(t, d, docker)
+
+	w := serve(h, "DELETE", "/system/projects/cloche/containers")
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	var reply struct {
+		Error           string
+		Removed, Failed int
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+	assert.Contains(t, reply.Error, "60 of 70 could not be removed")
+	assert.Equal(t, 1, strings.Count(reply.Error, "device busy"), "the reason once")
+	assert.NotContains(t, reply.Error, "run-c1")
+	assert.Equal(t, 10, reply.Removed)
+	assert.Equal(t, 60, reply.Failed)
+}
+
+func TestSystemDeleteProjectContainers_DistinctReasonsEachOnceAndCapped(t *testing.T) {
+	d, docker := systemDaemon(t), systemtest.NewDocker()
+	ids := keptN(t, d, docker, "cloche", "c", 8)
+	for i, id := range ids {
+		docker.RemoveErr[id] = fmt.Errorf("reason %d", i%5)
+	}
+	h := retainedHandler(t, d, docker)
+
+	w := serve(h, "DELETE", "/system/projects/cloche/containers")
+	var reply struct{ Error string }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+	assert.Contains(t, reply.Error, "8 of 8 could not be removed")
+	assert.Contains(t, reply.Error, "reason 0 (2 containers)")
+	assert.Contains(t, reply.Error, "and 2 other reasons")
+	assert.Equal(t, 1, strings.Count(reply.Error, "reason 0"))
 }

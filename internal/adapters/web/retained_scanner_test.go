@@ -33,8 +33,12 @@ func (g *gatedSource) RetainedContainers(ctx context.Context) ([]RetainedContain
 	}
 	return snap, nil
 }
-func (g *gatedSource) DeleteRetainedContainer(context.Context, string) error { return nil }
-func (g *gatedSource) DeleteProjectContainers(context.Context, string) error { return nil }
+func (g *gatedSource) DeleteRetainedContainer(context.Context, string) (DeleteOutcome, error) {
+	return DeleteOutcome{}, nil
+}
+func (g *gatedSource) DeleteProjectContainers(context.Context, string) (DeleteOutcome, error) {
+	return DeleteOutcome{}, nil
+}
 
 func TestRetainedScannerStaleScanDoesNotOverwriteNewer(t *testing.T) {
 	src := &gatedSource{list: []RetainedContainer{{ContainerID: "a"}, {ContainerID: "b"}}}
