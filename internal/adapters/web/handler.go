@@ -1447,6 +1447,11 @@ func (h *Handler) removeContainers(ctx context.Context, mgr ContainerManager, ru
 		if !run.ContainerKept || run.ContainerID == "" {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			// Out of time, or shutting down: count what is left as failed.
+			fail(run, "delete stopped: %v", err)
+			continue
+		}
 		// Check container is not running
 		status, err := mgr.Inspect(ctx, run.ContainerID)
 		if err != nil && !errors.Is(err, ports.ErrContainerNotFound) {
