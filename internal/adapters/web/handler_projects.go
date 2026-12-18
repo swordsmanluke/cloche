@@ -23,6 +23,7 @@ type ProjectCounts interface {
 	CountActiveRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error)
 	CountWaitingRunsByProject(ctx context.Context, projectDir string, hostOnly bool) (int, error)
 	CountTasksCompletedSince(ctx context.Context, sinceMs int64) (map[string]int, error)
+	CountSucceededSince(ctx context.Context, sinceMs int64) (map[string]int, error)
 }
 
 // WithProjectCounts sets where the Projects page reads its counts; the default
@@ -57,14 +58,18 @@ func (noProjectCounts) CountWaitingRunsByProject(context.Context, string, bool) 
 func (noProjectCounts) CountTasksCompletedSince(context.Context, int64) (map[string]int, error) {
 	return nil, nil
 }
+func (noProjectCounts) CountSucceededSince(context.Context, int64) (map[string]int, error) {
+	return nil, nil
+}
 
 var _ ProjectCounts = noProjectCounts{}
 
 // projectCountsOf is one project's raw numbers.
 type projectCountsOf struct {
-	Finished, Failed int
-	TasksCompleted   int
-	Active, Waiting  int
+	Failed          int
+	Succeeded       int
+	TasksCompleted  int
+	Active, Waiting int
 }
 
 // projectRow is one row of the Projects table.
@@ -73,7 +78,7 @@ type projectRow struct {
 	Name      string
 	Running   bool // the loop is running
 	Tasks     int  // tasks completed in the period
-	Succeeded int  // runs finished minus runs failed, in the period
+	Succeeded int  // runs that succeeded (not cancelled), in the period
 	Failed    int
 	Now       string // "2 running, 1 queued" or "idle"
 }
@@ -102,7 +107,7 @@ func buildProjectRows(dirs []string, loopRunning func(string) bool, counts map[s
 			Slug: slugs[dir], Name: slugs[dir],
 			Running:   loopRunning != nil && loopRunning(dir),
 			Tasks:     c.TasksCompleted,
-			Succeeded: c.Finished - c.Failed,
+			Succeeded: c.Succeeded,
 			Failed:    c.Failed,
 			Now:       projectNow(c.Active, c.Waiting),
 		})
@@ -136,10 +141,14 @@ func (h *Handler) projectRows(ctx context.Context) ([]projectRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("counting completed tasks: %w", err)
 	}
+	succeeded, err := src.CountSucceededSince(ctx, sinceMs)
+	if err != nil {
+		return nil, fmt.Errorf("counting succeeded runs: %w", err)
+	}
 	counts := make(map[string]projectCountsOf, len(dirs))
 	for _, dir := range dirs {
-		c := projectCountsOf{TasksCompleted: tasks[dir]}
-		if c.Finished, c.Failed, err = src.CountFinishedSince(ctx, sinceMs, dir); err != nil {
+		c := projectCountsOf{TasksCompleted: tasks[dir], Succeeded: succeeded[dir]}
+		if _, c.Failed, err = src.CountFinishedSince(ctx, sinceMs, dir); err != nil {
 			return nil, fmt.Errorf("counting finished runs of %s: %w", dir, err)
 		}
 		if c.Active, err = src.CountActiveRunsByProject(ctx, dir, false); err != nil {

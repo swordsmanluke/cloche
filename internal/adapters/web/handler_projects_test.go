@@ -15,8 +15,8 @@ import (
 // stubCounts answers the Projects page's count queries from maps and records
 // the since it was asked for.
 type stubCounts struct {
-	finished, failed, tasks, active, waiting map[string]int
-	sinceMs                                  int64
+	finished, failed, succeeded, tasks, active, waiting map[string]int
+	sinceMs                                             int64
 }
 
 func (s *stubCounts) CountFinishedSince(_ context.Context, since int64, dir string) (int, int, error) {
@@ -32,6 +32,11 @@ func (s *stubCounts) CountWaitingRunsByProject(_ context.Context, dir string, _ 
 func (s *stubCounts) CountTasksCompletedSince(_ context.Context, since int64) (map[string]int, error) {
 	s.sinceMs = since
 	return s.tasks, nil
+}
+
+func (s *stubCounts) CountSucceededSince(_ context.Context, since int64) (map[string]int, error) {
+	s.sinceMs = since
+	return s.succeeded, nil
 }
 
 var projectsNow = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -64,7 +69,7 @@ var tbodyRe = regexp.MustCompile(`(?s)<tbody id="projects-rows">.*?</tbody>`)
 
 func TestProjectsPage_RowsForEveryProjectWithCounts(t *testing.T) {
 	counts := &stubCounts{
-		finished: map[string]int{"/w/alpha": 5}, failed: map[string]int{"/w/alpha": 2},
+		finished: map[string]int{"/w/alpha": 5}, failed: map[string]int{"/w/alpha": 2}, succeeded: map[string]int{"/w/alpha": 2},
 		tasks:  map[string]int{"/w/alpha": 4},
 		active: map[string]int{"/w/alpha": 2}, waiting: map[string]int{"/w/alpha": 1},
 	}
@@ -86,8 +91,8 @@ func TestProjectsPage_RowsForEveryProjectWithCounts(t *testing.T) {
 	for _, r := range rows {
 		byName[r[1]] = cell(r[2])
 	}
-	// name, loop, tasks completed, succeeded (finished - failed), failed, now
-	require.Equal(t, []string{"alpha", "running", "4", "3", "2", "2 running, 1 queued"}, byName["alpha"])
+	// name, loop, tasks completed, succeeded (not finished - failed: one was cancelled), failed, now
+	require.Equal(t, []string{"alpha", "running", "4", "2", "2", "2 running, 1 queued"}, byName["alpha"])
 	require.Equal(t, []string{"beta", "stopped", "0", "0", "0", "idle"}, byName["beta"])
 	require.Equal(t, []string{"gamma-norun", "stopped", "0", "0", "0", "idle"}, byName["gamma-norun"])
 
@@ -133,23 +138,23 @@ func TestProjectsSlug_IsReservedAndNotShadowedByAProject(t *testing.T) {
 }
 
 func TestProjectsRows_FragmentEqualsPageRowsAndFollowsTheCounts(t *testing.T) {
-	counts := &stubCounts{finished: map[string]int{"/w/alpha": 5}, failed: map[string]int{"/w/alpha": 2}}
+	counts := &stubCounts{finished: map[string]int{"/w/alpha": 5}, failed: map[string]int{"/w/alpha": 2}, succeeded: map[string]int{"/w/alpha": 2}}
 	h := projectsPage(t, []string{"/w/alpha"}, counts, nil)
 	_, page := get(h, "/projects")
 	_, frag := get(h, "/projects/rows")
 	require.Equal(t, tbodyRe.FindString(page), frag)
 
-	counts.finished["/w/alpha"] = 9
+	counts.succeeded["/w/alpha"] = 7
 	_, frag = get(h, "/projects/rows")
 	require.Contains(t, frag, `<td class="num">7</td>`)
 }
 
-func TestBuildProjectRows_SucceededIsFinishedMinusFailed(t *testing.T) {
+func TestBuildProjectRows_SucceededIsTheSucceededCount(t *testing.T) {
 	rows := buildProjectRows([]string{"/w/b", "/w/a"}, nil, map[string]projectCountsOf{
-		"/w/a": {Finished: 5, Failed: 2, TasksCompleted: 4, Waiting: 3},
+		"/w/a": {Failed: 2, Succeeded: 2, TasksCompleted: 4, Waiting: 3},
 	})
 	require.Equal(t, "a", rows[0].Name)
-	require.Equal(t, 3, rows[0].Succeeded)
+	require.Equal(t, 2, rows[0].Succeeded) // one of the five finished was cancelled
 	require.Equal(t, 4, rows[0].Tasks)
 	require.Equal(t, "3 queued", rows[0].Now)
 	require.Equal(t, projectRow{Slug: "b", Name: "b", Now: "idle"}, rows[1])
