@@ -49,7 +49,13 @@ type ClocheServer struct {
 	pb.UnimplementedClocheServiceServer
 	// signals receives the daemon's own signals (repeated task failures).
 	// Set via SetSignalSubmitter; nil disables self-signalling.
-	signals       SignalSubmitter
+	signals SignalSubmitter
+	// taskCloser closes a task in the tracker when its run is aborted, and
+	// statusLookup reports a task's tracker status. nil = CloseTask and the
+	// update-task phase; tests substitute fakes (SetTaskCloser,
+	// SetTaskStatusLookup).
+	taskCloser    func(ctx context.Context, projectDir, taskID string) error
+	statusLookup  host.TaskStatusLookup
 	store         ports.RunStore
 	captures      ports.CaptureStore
 	logStore      ports.LogStore
@@ -284,6 +290,24 @@ func (s *ClocheServer) activityLoggerLocked(projectDir string) *activitylog.Logg
 	l := activitylog.NewLogger(projectDir, s.activityStore)
 	s.activityLoggers[projectDir] = l
 	return l
+}
+
+// SetTaskCloser overrides how StopRun closes the aborted task in the tracker
+// (default: CloseTask).
+func (s *ClocheServer) SetTaskCloser(fn func(ctx context.Context, projectDir, taskID string) error) {
+	s.taskCloser = fn
+}
+
+// SetTaskStatusLookup overrides how a task's tracker status is read (default:
+// the project's update-task phase, action=get).
+func (s *ClocheServer) SetTaskStatusLookup(l host.TaskStatusLookup) { s.statusLookup = l }
+
+// TaskStatus implements host.TaskStatusLookup.
+func (s *ClocheServer) TaskStatus(ctx context.Context, projectDir, taskID string) (host.TrackerStatus, error) {
+	if s.statusLookup != nil {
+		return s.statusLookup.TaskStatus(ctx, projectDir, taskID)
+	}
+	return host.RunTaskStatus(ctx, s.RunTrackerPhase, projectDir, taskID)
 }
 
 // SetActivityStore attaches an activity store so the server records step and
@@ -1370,6 +1394,20 @@ func (s *ClocheServer) resumeRun(ctx context.Context, runID, stepName string, mo
 	budgetParked := isBudgetParked(run)
 	if run.State != domain.RunStateFailed && !budgetParked {
 		return nil, fmt.Errorf("run %q is in state %q, only failed or budget-parked runs can be resumed", runID, run.State)
+	}
+
+	// A task closed in the tracker has nothing left to resume. Only an explicit
+	// "closed" refuses: a failed lookup must not block a resume.
+	if run.TaskID != "" {
+		status, lErr := s.TaskStatus(ctx, run.ProjectDir, run.TaskID)
+		switch {
+		case lErr != nil:
+			if !errors.Is(lErr, host.ErrNoStatusContract) {
+				log.Printf("server: resume run %s: looking up task %s status: %v; resuming anyway", runID, run.TaskID, lErr)
+			}
+		case status == host.TrackerClosed:
+			return nil, fmt.Errorf("cannot resume run %q: task %s is closed in the tracker: %w", runID, run.TaskID, host.ErrTaskClosed)
+		}
 	}
 
 	// Load step executions — GetRun only loads the run record, not its steps.
@@ -4017,6 +4055,8 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 
 	var stopped int
 	var errs []error
+	type taskKey struct{ projectDir, taskID string }
+	var stoppedTasks []taskKey
 	for _, run := range activeRuns {
 		// Skip terminal states only. RunStateWaiting (poll/poll steps awaiting
 		// external input) is non-terminal and must be stoppable — otherwise a
@@ -4032,6 +4072,18 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 			continue
 		}
 		stopped++
+		k := taskKey{run.ProjectDir, taskID}
+		if !slices.Contains(stoppedTasks, k) {
+			stoppedTasks = append(stoppedTasks, k)
+		}
+	}
+
+	// An abort also closes the task in the tracker, once its runs are marked
+	// cancelled. A task already closed there is left alone.
+	for _, k := range stoppedTasks {
+		if err := s.closeAbortedTask(ctx, k.projectDir, k.taskID); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	if len(errs) > 0 {
@@ -4042,6 +4094,50 @@ func (s *ClocheServer) StopRun(ctx context.Context, req *pb.StopRunRequest) (*pb
 	}
 
 	return &pb.StopRunResponse{}, nil
+}
+
+// closeAbortedTask closes taskID in the tracker after an abort. A project with
+// no close contract, or a task the tracker already reports closed, is not an
+// error. Any other close failure is returned; the runs stay cancelled.
+func (s *ClocheServer) closeAbortedTask(ctx context.Context, projectDir, taskID string) error {
+	if status, err := s.TaskStatus(ctx, projectDir, taskID); err == nil && status == host.TrackerClosed {
+		return nil
+	}
+	closer := s.taskCloser
+	if closer == nil {
+		closer = s.CloseTask
+	}
+	err := closer(ctx, projectDir, taskID)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, host.ErrNoCloseContract):
+		log.Printf("server: stop task %s: project %s has no close contract; task left as is in the tracker", taskID, projectDir)
+		return nil
+	default:
+		return fmt.Errorf("runs of task %s cancelled but closing it in the tracker failed: %w", taskID, err)
+	}
+}
+
+// CancelTaskRuns cancels the non-terminal runs of a task whose tracker task is
+// already closed (host.TaskRunCanceller). Unlike StopRun it does not touch the
+// tracker.
+func (s *ClocheServer) CancelTaskRuns(ctx context.Context, projectDir, taskID string) error {
+	runs, err := s.store.ListRunsFiltered(ctx, domain.RunListFilter{TaskID: taskID, ProjectDir: projectDir})
+	if err != nil {
+		return fmt.Errorf("listing runs for task %q: %w", taskID, err)
+	}
+	var errs []error
+	for _, run := range runs {
+		switch run.State {
+		case domain.RunStateSucceeded, domain.RunStateFailed, domain.RunStateCancelled:
+			continue
+		}
+		if err := s.stopOneRun(ctx, taskID, run); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // stopOneRun cancels a single active run. The run and its attempt are marked
