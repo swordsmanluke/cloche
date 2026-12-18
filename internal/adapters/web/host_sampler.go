@@ -9,11 +9,15 @@ import (
 )
 
 // NewHostSamplerFromProbe reads the machine's health for the history samples
-// from probe, the same one the Status strip and System page read, so CPU is the
-// busy share since the probe's previous call by any of them. A disk the
+// from probe, the same one the Status strip and System page read. Each sample
+// first refreshes the probe's cached CPU (if it has one), so CPU is the busy
+// share over the sampler's own cadence; page views only read the cache. A disk the
 // probe cannot read (DiskUnknown) is marked unknown, never recorded as a number.
 func NewHostSamplerFromProbe(probe HostProbe, dataDir string) func() domain.HostSample {
 	return func() domain.HostSample {
+		if r, ok := probe.(HostRefresher); ok {
+			r.Refresh()
+		}
 		s := probe.HostStats(dataDir)
 		h := domain.HostSample{CPUPercent: float64(s.CPUPercent), MemoryPercent: float64(s.MemPercent), Load: loadAverage()}
 		if s.DiskPercent == DiskUnknown {

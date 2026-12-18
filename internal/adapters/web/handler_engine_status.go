@@ -183,18 +183,44 @@ func (h *Handler) knownProjectDirs(ctx context.Context) []string {
 }
 
 // procHostProbe reads Disk with statfs and CPU and Mem from /proc.
-// CPU is the busy share since the previous call (the first call samples twice
-// 200ms apart).
+// CPU is a cached figure: Refresh advances the baseline and stores the busy
+// share since the previous Refresh; HostStats only reads the cache, so page
+// views never move the baseline. The first HostStats before any Refresh primes
+// the cache (two samples 200ms apart).
 type procHostProbe struct {
 	mu       sync.Mutex
 	prevIdle uint64
 	prevAll  uint64
 	have     bool
 	lastCPU  int
+
+	readCPUFn func() (idle, all uint64, ok bool) // nil: /proc/stat
+	sleep     func(time.Duration)                // nil: time.Sleep
 }
 
+// HostRefresher is implemented by probes whose CPU is a cached figure that the
+// history sampler refreshes on its fixed cadence.
+type HostRefresher interface{ Refresh() }
+
 func (p *procHostProbe) HostStats(dataDir string) HostStats {
-	return HostStats{DiskPercent: diskPercent(dataDir), CPUPercent: p.cpuPercent(), MemPercent: memPercent()}
+	return HostStats{DiskPercent: diskPercent(dataDir), CPUPercent: p.cachedCPU(), MemPercent: memPercent()}
+}
+
+// Refresh advances the CPU baseline and stores the busy share since the
+// previous Refresh.
+func (p *procHostProbe) Refresh() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.refreshLocked()
+}
+
+func (p *procHostProbe) cachedCPU() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.have {
+		p.refreshLocked()
+	}
+	return p.lastCPU
 }
 
 func readCPU() (idle, all uint64, ok bool) {
@@ -232,31 +258,39 @@ func parseCPULine(line string) (idle, all uint64, ok bool) {
 	return idle, all, true
 }
 
-func (p *procHostProbe) cpuPercent() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	idle, all, ok := readCPU()
+func (p *procHostProbe) read() (uint64, uint64, bool) {
+	if p.readCPUFn != nil {
+		return p.readCPUFn()
+	}
+	return readCPU()
+}
+
+func (p *procHostProbe) refreshLocked() {
+	idle, all, ok := p.read()
 	if !ok {
-		return 0
+		return
 	}
 	if !p.have {
 		p.prevIdle, p.prevAll, p.have = idle, all, true
-		time.Sleep(200 * time.Millisecond)
-		idle, all, ok = readCPU()
+		if p.sleep != nil {
+			p.sleep(200 * time.Millisecond)
+		} else {
+			time.Sleep(200 * time.Millisecond)
+		}
+		idle, all, ok = p.read()
 		if !ok {
-			return 0
+			return
 		}
 	}
 	dAll, dIdle := all-p.prevAll, idle-p.prevIdle
 	if all <= p.prevAll || dAll == 0 {
-		return p.lastCPU
+		return
 	}
 	p.prevIdle, p.prevAll = idle, all
 	if dIdle > dAll {
 		dIdle = dAll
 	}
 	p.lastCPU = int((100*(dAll-dIdle) + dAll/2) / dAll)
-	return p.lastCPU
 }
 
 func memPercent() int {
