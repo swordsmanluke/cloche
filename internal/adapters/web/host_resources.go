@@ -88,10 +88,12 @@ func (l liveHostResources) runLogsBytes(ctx context.Context) int64 {
 	}
 	if c := l.cache; c != nil {
 		c.mu.Lock()
-		defer c.mu.Unlock()
 		if c.valid && now().Sub(c.at) < l.ttl {
-			return c.bytes
+			b := c.bytes
+			c.mu.Unlock()
+			return b
 		}
+		c.mu.Unlock()
 	}
 	walk := l.walk
 	if walk == nil {
@@ -106,7 +108,9 @@ func (l liveHostResources) runLogsBytes(ctx context.Context) int64 {
 		}
 	}
 	if c := l.cache; c != nil {
+		c.mu.Lock()
 		c.bytes, c.at, c.valid = total, now(), true
+		c.mu.Unlock()
 	}
 	return total
 }
