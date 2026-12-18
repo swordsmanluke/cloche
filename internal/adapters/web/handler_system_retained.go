@@ -16,6 +16,12 @@ import (
 // whole scan. A var so a test can shorten it.
 var retainedInspectTimeout = 20 * time.Second
 
+// retainedDeleteTimeout bounds a whole delete (every container of it), so a
+// hung docker stop or rm cannot leave the System page deleting forever. It is
+// generous: a project with 60+ containers must finish. A var so a test can
+// shorten it.
+var retainedDeleteTimeout = 30 * time.Minute
+
 // storeRetainedContainers is the daemon's retained containers: those its run
 // store has flagged as kept.
 type storeRetainedContainers struct{ h *Handler }
@@ -135,11 +141,13 @@ func (s storeRetainedContainers) DeleteProjectContainers(ctx context.Context, pr
 }
 
 // delete removes the matching kept containers. One already gone only has its
-// kept flag cleared. A delete that has started runs to the end: it does not
-// see the cancellation of the request that asked for it, since a browser that
-// gives up would otherwise leave the rest of the containers behind.
+// kept flag cleared. A delete that has started does not see the cancellation
+// of the request that asked for it, since a browser that gives up would
+// otherwise leave the rest of the containers behind. It is bounded all the
+// same: it ends when the handler is closed or retainedDeleteTimeout passes.
 func (s storeRetainedContainers) delete(ctx context.Context, match func(keptContainer) bool) (DeleteOutcome, error) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := s.deleteContext(ctx)
+	defer cancel()
 	kept, err := s.kept(ctx)
 	if err != nil {
 		return DeleteOutcome{}, err
@@ -163,4 +171,16 @@ func (s storeRetainedContainers) delete(ctx context.Context, match func(keptCont
 		return out, errors.New(summarizeFailures(removed, failures))
 	}
 	return out, nil
+}
+
+// deleteContext is a context that carries reqCtx's values but not its
+// cancellation, and that ends when the handler is closed or the delete
+// timeout passes.
+func (s storeRetainedContainers) deleteContext(reqCtx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), retainedDeleteTimeout)
+	if s.h.scanner == nil {
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(s.h.scanner.ctx, cancel)
+	return ctx, func() { stop(); cancel() }
 }
