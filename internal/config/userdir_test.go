@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,68 @@ func TestUndecodedKeysInUserFile(t *testing.T) {
 	keys := UndecodedKeysIn(UserConfigPath(proj))
 	if len(keys) != 1 || keys[0] != "concurrency" {
 		t.Errorf("keys = %v", keys)
+	}
+}
+
+func TestUserDirName(t *testing.T) {
+	a := UserDirName("/a/app")
+	if !strings.HasPrefix(a, "app-") || len(a) != len("app-")+8 {
+		t.Fatalf("name = %q, want app-<8hex>", a)
+	}
+	if UserDirName("/a/app/") != a || UserDirName("/a/./app") != a {
+		t.Error("unclean path should give the same name")
+	}
+	if UserDirName("/b/app") == a {
+		t.Error("different paths with same basename must differ")
+	}
+}
+
+func captureWarn(t *testing.T) *[]string {
+	t.Helper()
+	var msgs []string
+	old := warnf
+	warnf = func(f string, args ...any) { msgs = append(msgs, fmt.Sprintf(f, args...)) }
+	t.Cleanup(func() { warnf = old })
+	return &msgs
+}
+
+func TestUserDirForDisambiguatesSameBasename(t *testing.T) {
+	home := t.TempDir()
+	captureWarn(t)
+	qualified := filepath.Join(home, ".config", "cloche", UserDirName("/a/app"))
+	write(t, filepath.Join(qualified, "config.toml"), "")
+	if got := UserDirFor(home, "/a/app"); got != qualified {
+		t.Errorf("/a/app = %q, want %q", got, qualified)
+	}
+	if got := UserDirFor(home, "/b/app"); got != "" {
+		t.Errorf("/b/app = %q, want empty", got)
+	}
+}
+
+func TestUserDirForQualifiedWinsOverPlain(t *testing.T) {
+	home := t.TempDir()
+	msgs := captureWarn(t)
+	plain := filepath.Join(home, ".config", "cloche", "app")
+	qualified := filepath.Join(home, ".config", "cloche", UserDirName("/a/app"))
+	write(t, filepath.Join(plain, "config.toml"), "")
+	write(t, filepath.Join(qualified, "config.toml"), "")
+	if got := UserDirFor(home, "/a/app"); got != qualified {
+		t.Errorf("got %q, want %q", got, qualified)
+	}
+	if len(*msgs) != 0 {
+		t.Errorf("unexpected warning: %v", *msgs)
+	}
+}
+
+func TestUserDirForPlainFallbackWarns(t *testing.T) {
+	home := t.TempDir()
+	msgs := captureWarn(t)
+	plain := filepath.Join(home, ".config", "cloche", "app")
+	write(t, filepath.Join(plain, "config.toml"), "")
+	if got := UserDirFor(home, "/a/app"); got != plain {
+		t.Errorf("got %q, want %q", got, plain)
+	}
+	if len(*msgs) != 1 || !strings.Contains((*msgs)[0], plain) || !strings.Contains((*msgs)[0], UserDirName("/a/app")) {
+		t.Errorf("warning = %v, want one naming %q and %q", *msgs, plain, UserDirName("/a/app"))
 	}
 }

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -235,18 +237,46 @@ func mergeByName[T any](base, user []T, name func(T) string) []T {
 	return out
 }
 
-// UserDirFor returns the user-specific override directory for a project,
-// <home>/.config/cloche/<basename of projectDir>, or "" when home is unknown
-// or the directory does not exist. Its contents mirror <project>/.cloche.
+// warnf reports ambiguous user-directory resolution; a variable so tests can
+// capture it.
+var warnf = log.Printf
+
+// UserDirName is the path-qualified directory name for a project's user
+// overrides: <basename>-<first 8 hex of sha256 of the absolute, cleaned path>.
+func UserDirName(projectDir string) string {
+	p := filepath.Clean(projectDir)
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	sum := sha256.Sum256([]byte(p))
+	return fmt.Sprintf("%s-%s", filepath.Base(p), hex.EncodeToString(sum[:4]))
+}
+
+// UserDirFor returns the user-specific override directory for a project, or ""
+// when home is unknown or no directory exists. It prefers the path-qualified
+// <home>/.config/cloche/<basename>-<hash> (see UserDirName) and falls back to
+// <home>/.config/cloche/<basename>, which is shared by every project with that
+// basename, so the fallback logs a warning. Its contents mirror <project>/.cloche.
 func UserDirFor(home, projectDir string) string {
 	if home == "" || projectDir == "" {
 		return ""
 	}
-	dir := filepath.Join(home, ".config", "cloche", filepath.Base(filepath.Clean(projectDir)))
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+	base := filepath.Join(home, ".config", "cloche")
+	isDir := func(d string) bool {
+		info, err := os.Stat(d)
+		return err == nil && info.IsDir()
+	}
+	name := UserDirName(projectDir)
+	if q := filepath.Join(base, name); isDir(q) {
+		return q
+	}
+	plain := filepath.Join(base, filepath.Base(filepath.Clean(projectDir)))
+	if !isDir(plain) {
 		return ""
 	}
-	return dir
+	warnf("warning: using user override dir %s, which is shared by every project named %q; rename it to %s to bind it to %s only",
+		plain, filepath.Base(plain), name, projectDir)
+	return plain
 }
 
 // UserDir is UserDirFor with the current user's home directory.

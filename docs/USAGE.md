@@ -408,9 +408,13 @@ continuously using an untracked sentinel task.
 
 ### User-specific overrides
 
-`~/.config/cloche/<project>/` (`<project>` is the project directory's basename) mirrors
-`<project>/.cloche/` and lets one user override or extend the shared project config. It is
-optional; when absent nothing changes.
+`~/.config/cloche/<basename>-<hash>/` mirrors `<project>/.cloche/` and lets one user override
+or extend the shared project config. `<basename>` is the project directory's basename and
+`<hash>` is the first 8 hex digits of the SHA-256 of its absolute, cleaned path, so two
+projects both named `app` get different directories. The plain `~/.config/cloche/<basename>/`
+is still used when no qualified directory exists, but it is shared by every project with that
+basename, so cloche logs a warning naming the directory and the qualified name to rename it to.
+It is optional; when absent nothing changes.
 
 - **`config.toml`** is decoded over the project's `config.toml`, so it may be partial: only
   the keys it sets override (including zero values such as `false` or `0`). `[[repositories]]`
