@@ -367,7 +367,7 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 	// (see buildResumePrompt); otherwise fall back to -c (resume whatever
 	// conversation is latest in workDir).
 	if a.ResumeConversation {
-		args = append(resumeArgs(command, resumeSessionID, a.Resume), args...)
+		args = append(resumeArgs(command, resumeSessionID, a.Resume, a.discoveredResumeArgs(ctx, nil)), args...)
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
@@ -413,6 +413,7 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 			usage.AgentName = command
 		}
 		a.captureSessionID(ctx, command, stdoutBytes)
+		a.captureResumeCommand(ctx, stdoutBytes)
 
 		result, stdout, usage, fallbackErr = a.maybeRecoverMissingMarker(ctx, command, workDir, stepName, nonce, declaredResults, stdoutBytes, runErr, result, usage, fallbackErr)
 		return
@@ -499,6 +500,7 @@ func (a *Adapter) tryCommand(ctx context.Context, command string, prompt string,
 
 	waitErr := cmd.Wait()
 	a.captureSessionID(ctx, command, rawBuf.Bytes())
+	a.captureResumeCommand(ctx, rawBuf.Bytes())
 	rawStdout := rawBuf.Bytes()
 	// Check raw output for agent-level errors (e.g. error_during_execution
 	// from rate limits) before classifying the extracted text.
@@ -589,7 +591,7 @@ func (a *Adapter) maybeRecoverMissingMarker(ctx context.Context, command, workDi
 	}
 
 	sessionID := findSessionID(rawStdout)
-	recResult, recRaw, recUsage, found := a.runRecoveryTurn(ctx, command, workDir, stepName, nonce, sessionID, declaredResults)
+	recResult, recRaw, recUsage, found := a.runRecoveryTurn(ctx, command, workDir, stepName, nonce, sessionID, rawStdout, declaredResults)
 	combined := append(append([]byte{}, rawStdout...), recRaw...)
 	if !found {
 		return result, combined, usage, fallbackErr
@@ -618,7 +620,7 @@ func recoveryPrompt(nonce string, results []string) string {
 // uses for park+resume. The caller (maybeRecoverMissingMarker) is what caps
 // this to exactly one call per step invocation; this function itself never
 // recurses.
-func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepName, nonce, sessionID string, results []string) (result string, rawOutput []byte, usage *domain.TokenUsage, found bool) {
+func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepName, nonce, sessionID string, firstOutput []byte, results []string) (result string, rawOutput []byte, usage *domain.TokenUsage, found bool) {
 	if a.StatusWriter != nil {
 		a.StatusWriter.Log(stepName, "no CLOCHE_RESULT marker found; issuing one recovery turn")
 	} else {
@@ -626,7 +628,7 @@ func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepNam
 	}
 
 	args := a.argsFor(command)
-	args = append(resumeArgs(command, sessionID, a.Resume), args...)
+	args = append(resumeArgs(command, sessionID, a.Resume, a.discoveredResumeArgs(ctx, firstOutput)), args...)
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workDir
@@ -650,6 +652,7 @@ func (a *Adapter) runRecoveryTurn(ctx context.Context, command, workDir, stepNam
 		usage.AgentName = command
 	}
 	a.captureSessionID(ctx, command, rawOutput)
+	a.captureResumeCommand(ctx, rawOutput)
 
 	if runErr != nil {
 		if a.StatusWriter != nil {

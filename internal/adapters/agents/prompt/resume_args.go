@@ -37,11 +37,22 @@ func resumeConfigFrom(stepConfig map[string]string) ResumeConfig {
 // resumeArgs returns the arguments that make command continue a prior
 // conversation: the by-id syntax when sessionID is known and a by-id syntax
 // exists, otherwise the continue-latest syntax ("-c" unless configured).
-func resumeArgs(command, sessionID string, cfg ResumeConfig) []string {
+func resumeArgs(command, sessionID string, cfg ResumeConfig, discovered []string) []string {
 	def := defaultResumeConfigs[filepath.Base(command)]
 	byID, latest := cfg.ByID, cfg.Latest
 	if byID == "" {
 		byID = def.ByID
+	}
+	if len(discovered) > 0 {
+		// Explicit config wins; otherwise the agent's own report replaces
+		// the built-in defaults for both by-id and latest.
+		if cfg.ByID != "" && sessionID != "" {
+			return strings.Fields(strings.ReplaceAll(cfg.ByID, sessionPlaceholder, sessionID))
+		}
+		if cfg.Latest != "" {
+			return strings.Fields(cfg.Latest)
+		}
+		return discovered
 	}
 	if latest == "" {
 		latest = def.Latest

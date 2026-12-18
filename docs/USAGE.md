@@ -53,8 +53,8 @@ workflow develop {
 | `token-limit` | integer | Maximum **output** tokens for this step. Produces a `"token-limit"` result (implicitly wired to `abort`) when exceeded. Default: 500 000. `-1` disables enforcement; `0` aborts immediately without running the step. |
 | `agent_command` | string | Agent binary name(s), comma-separated for fallback chains, e.g. `"claude,gemini"`. |
 | `agent_args` | string | Override default agent arguments. |
-| `resume_args` | string | Whitespace-separated arguments that resume a specific session when a step continues a conversation; `{session}` is replaced by the captured session id. Default: `--resume {session}` for `claude` (matched on the command's base name, so `/usr/bin/claude` counts), none for other agents. |
-| `continue_args` | string | Arguments that continue the latest conversation when no session id is known (or no `resume_args` syntax exists). Default: `-c`. |
+| `resume_args` | string | Whitespace-separated arguments that resume a specific session when a step continues a conversation; `{session}` is replaced by the captured session id. Default: `--resume {session}` for `claude` (matched on the command's base name, so `/usr/bin/claude` counts), none for other agents. Takes precedence over a resume command the agent reports itself (see below). |
+| `continue_args` | string | Arguments that continue the latest conversation when no session id is known (or no `resume_args` syntax exists). Default: `-c`. Also takes precedence over a reported resume command. |
 | `agent` | identifier | Reference a named agent declared in the workflow's `agent` block. Expands into `agent_command` and `agent_args`. Step-level `agent_command`/`agent_args` still override it. |
 | `usage_command` | string | Shell command to run after an agent step completes to capture token usage. Output must be JSON: `{"input_tokens": N, "output_tokens": N}`. If absent or the command fails, usage is not tracked. Overrides any adapter-level default (e.g. from `[agents.codex]` in `config.toml`). |
 | `prompt_step` | string | For workflow steps: which preceding step's output to use as the prompt. |
@@ -65,6 +65,8 @@ workflow develop {
 | `skip` | string | Shell command run before the step; exit 0 bypasses the step (follows `success` wire or a `CLOCHE_RESULT:<name>` marker). Exit non-zero runs the step normally. See [Skip Scripts](workflows.md#skip-scripts). |
 | `poll` | string | Shell command that makes this a poll step. See [Poll Step](workflows.md#poll-step). |
 | `interval` | string | Poll step interval as a Go duration. Used with `poll`. |
+
+**Agent-reported resume command (OSC 7577).** If a prompt step's agent writes `ESC ] 7577 ; <command line> BEL` (or terminated by `ESC \`) to its stdout, e.g. `claude --resume abc123`, Cloche stores the last such command line under the run KV key `_help.agent_resume_cmd`. When the step later resumes the conversation (retry or marker recovery), the first token (the command name) is dropped and the remaining tokens are used as the resume args, with no `resume_args` config needed. This replaces the built-in defaults (both `--resume <session-id>` and `-c`); an explicit `resume_args` (when a session id is known) or `continue_args` still wins. Only stdout is scanned, and no pseudo-terminal is allocated, so the agent (or a wrapper) must emit the sequence on stdout. Not tied to the agent's command name.
 
 `token-limit` is also accepted at workflow level (alongside `repos`).
 
