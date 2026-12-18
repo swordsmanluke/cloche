@@ -183,3 +183,26 @@ func TestUserDirForPlainFallbackWarns(t *testing.T) {
 		t.Errorf("warning = %v, want one naming %q and %q", *msgs, plain, UserDirName("/a/app"))
 	}
 }
+
+func TestUserDirForPlainFallbackWarnsOnce(t *testing.T) {
+	home := t.TempDir()
+	msgs := captureWarn(t)
+	plain := filepath.Join(home, ".config", "cloche", "app")
+	write(t, filepath.Join(plain, "config.toml"), "")
+	for i := 0; i < 2; i++ {
+		if got := UserDirFor(home, "/a/app"); got != plain {
+			t.Fatalf("call %d = %q, want %q", i, got, plain)
+		}
+	}
+	if len(*msgs) != 1 {
+		t.Fatalf("messages = %v, want exactly one", *msgs)
+	}
+	// A different project falling back to the same plain dir warns again.
+	if got := UserDirFor(home, "/b/app"); got != plain {
+		t.Fatalf("/b/app = %q, want %q", got, plain)
+	}
+	UserDirFor(home, "/b/app")
+	if len(*msgs) != 2 || !strings.Contains((*msgs)[1], "/b/app") {
+		t.Errorf("messages = %v, want a second one naming /b/app", *msgs)
+	}
+}

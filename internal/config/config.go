@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -241,6 +242,25 @@ func mergeByName[T any](base, user []T, name func(T) string) []T {
 // capture it.
 var warnf = log.Printf
 
+// warnedPlain records the (plain dir, projectDir) pairs already warned about,
+// so the plain-dir fallback warning is logged once per pair, not per call.
+var (
+	warnedMu    sync.Mutex
+	warnedPlain = map[[2]string]bool{}
+)
+
+// warnPlainOnce reports whether this is the first sighting of the pair.
+func warnPlainOnce(plain, projectDir string) bool {
+	warnedMu.Lock()
+	defer warnedMu.Unlock()
+	k := [2]string{plain, projectDir}
+	if warnedPlain[k] {
+		return false
+	}
+	warnedPlain[k] = true
+	return true
+}
+
 // UserDirName is the path-qualified directory name for a project's user
 // overrides: <basename>-<first 8 hex of sha256 of the absolute, cleaned path>.
 func UserDirName(projectDir string) string {
@@ -274,8 +294,10 @@ func UserDirFor(home, projectDir string) string {
 	if !isDir(plain) {
 		return ""
 	}
-	warnf("warning: using user override dir %s, which is shared by every project named %q; rename it to %s to bind it to %s only",
-		plain, filepath.Base(plain), name, projectDir)
+	if warnPlainOnce(plain, projectDir) {
+		warnf("warning: using user override dir %s, which is shared by every project named %q; rename it to %s to bind it to %s only",
+			plain, filepath.Base(plain), name, projectDir)
+	}
 	return plain
 }
 
