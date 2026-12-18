@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,4 +148,81 @@ func TestCancelRunsOfClosedTasks_LookupTimeout(t *testing.T) {
 	assert.Equal(t, []string{"DONE"}, c.cancelled, "hung task left alone, later task still swept")
 	assert.Contains(t, logs.String(), "HUNG")
 	assert.Contains(t, logs.String(), "leaving its runs alone")
+}
+
+type recordingHangLookup struct {
+	mu     sync.Mutex
+	calls  []string
+	status map[string]TrackerStatus
+}
+
+func (l *recordingHangLookup) TaskStatus(ctx context.Context, _, id string) (TrackerStatus, error) {
+	l.mu.Lock()
+	l.calls = append(l.calls, id)
+	l.mu.Unlock()
+	if st, ok := l.status[id]; ok {
+		return st, nil
+	}
+	<-ctx.Done()
+	return TrackerUnknown, ctx.Err()
+}
+
+func TestCancelRunsOfClosedTasks_OverallDeadline(t *testing.T) {
+	oldLookup, oldSweep := taskLookupTimeout, closedTaskSweepTimeout
+	taskLookupTimeout = 50 * time.Millisecond
+	closedTaskSweepTimeout = 120 * time.Millisecond
+	defer func() { taskLookupTimeout, closedTaskSweepTimeout = oldLookup, oldSweep }()
+
+	list := []*domain.Run{{ID: "rc", TaskID: "CLOSED", ProjectDir: "/p"}}
+	const hung = 30
+	for i := 0; i < hung; i++ {
+		list = append(list, &domain.Run{ID: fmt.Sprintf("r%d", i), TaskID: fmt.Sprintf("HUNG-%d", i), ProjectDir: "/p"})
+	}
+	runs := fakeRunLister{domain.RunStatePending: list}
+	lookup := &recordingHangLookup{status: map[string]TrackerStatus{"CLOSED": TrackerClosed}}
+	c := &fakeCanceller{}
+	var logs bytes.Buffer
+
+	start := time.Now()
+	CancelRunsOfClosedTasks(context.Background(), runs, lookup, c, &logs)
+	elapsed := time.Since(start)
+
+	assert.Less(t, elapsed, 700*time.Millisecond, "sweep must stop at the overall deadline, not take N lookup timeouts")
+	assert.Equal(t, []string{"CLOSED"}, c.cancelled, "earlier closed task cancelled, hung ones left alone")
+	lookup.mu.Lock()
+	defer lookup.mu.Unlock()
+	assert.Less(t, len(lookup.calls), hung, "remaining tasks skipped after the deadline")
+	assert.Contains(t, logs.String(), "deadline")
+}
+
+func TestCancelRunsOfClosedTasks_LookupIgnoresContext(t *testing.T) {
+	old := taskLookupTimeout
+	taskLookupTimeout = 20 * time.Millisecond
+	defer func() { taskLookupTimeout = old }()
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	runs := fakeRunLister{domain.RunStatePending: {{ID: "r1", TaskID: "STUCK", ProjectDir: "/p"}}}
+	c := &fakeCanceller{}
+	var logs bytes.Buffer
+
+	finished := make(chan struct{})
+	go func() {
+		CancelRunsOfClosedTasks(context.Background(), runs, ctxIgnoringLookup(release), c, &logs)
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sweep blocked on a lookup that ignores its context")
+	}
+	assert.Empty(t, c.cancelled)
+	assert.Contains(t, logs.String(), "leaving its runs alone")
+}
+
+type ctxIgnoringLookup chan struct{}
+
+func (l ctxIgnoringLookup) TaskStatus(_ context.Context, _, _ string) (TrackerStatus, error) {
+	<-l
+	return TrackerClosed, nil
 }

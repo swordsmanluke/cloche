@@ -82,17 +82,51 @@ type TaskRunCanceller interface {
 // hung tracker cannot stall daemon startup. A variable so tests can shorten it.
 var taskLookupTimeout = 30 * time.Second
 
+// closedTaskSweepTimeout bounds the whole CancelRunsOfClosedTasks sweep. When
+// it expires the remaining tasks are skipped with a warning. A variable so
+// tests can shorten it.
+var closedTaskSweepTimeout = 2 * time.Minute
+
+// lookupTaskStatus runs lookup.TaskStatus bounded by ctx even if the lookup
+// ignores it: the call runs in a goroutine and ctx expiry is returned as an
+// error. The result channel is buffered so an abandoned goroutine can finish.
+func lookupTaskStatus(ctx context.Context, lookup TaskStatusLookup, projectDir, taskID string) (TrackerStatus, error) {
+	type result struct {
+		status TrackerStatus
+		err    error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		st, err := lookup.TaskStatus(ctx, projectDir, taskID)
+		ch <- result{st, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.status, r.err
+	case <-ctx.Done():
+		return TrackerUnknown, ctx.Err()
+	}
+}
+
 // CancelRunsOfClosedTasks cancels every pending, waiting or parked run whose
 // task the tracker reports closed, so a run left over from before a daemon
 // restart does not sit in the list forever. Each (project, task) is looked up
 // once. Only an explicit TrackerClosed cancels: a lookup error (including
 // ErrNoStatusContract) or TrackerUnknown leaves the run alone and logs a
 // warning. Errors never stop the sweep. Each lookup is bounded by
-// taskLookupTimeout; a timeout is treated like any other lookup error.
+// taskLookupTimeout (even if the lookup ignores its context); a timeout is
+// treated like any other lookup error. The whole sweep is bounded by
+// closedTaskSweepTimeout: on expiry one warning is logged and the remaining
+// tasks are skipped.
 func CancelRunsOfClosedTasks(ctx context.Context, runs RunLister, lookup TaskStatusLookup, canceller TaskRunCanceller, logw io.Writer) {
+	ctx, stop := context.WithTimeout(ctx, closedTaskSweepTimeout)
+	defer stop()
 	type key struct{ projectDir, taskID string }
 	seen := map[key]bool{}
 	for _, state := range []domain.RunState{domain.RunStatePending, domain.RunStateWaiting, domain.RunStateParked} {
+		if sweepExpired(ctx, logw) {
+			return
+		}
 		list, err := runs.ListRunsFiltered(ctx, domain.RunListFilter{State: state})
 		if err != nil {
 			fmt.Fprintf(logw, "warning: startup: listing %s runs: %v\n", state, err)
@@ -107,8 +141,11 @@ func CancelRunsOfClosedTasks(ctx context.Context, runs RunLister, lookup TaskSta
 				continue
 			}
 			seen[k] = true
+			if sweepExpired(ctx, logw) {
+				return
+			}
 			lctx, cancel := context.WithTimeout(ctx, taskLookupTimeout)
-			status, err := lookup.TaskStatus(lctx, r.ProjectDir, r.TaskID)
+			status, err := lookupTaskStatus(lctx, lookup, r.ProjectDir, r.TaskID)
 			cancel()
 			if err != nil {
 				fmt.Fprintf(logw, "warning: startup: could not look up task %s (project %s): %v; leaving its runs alone\n", r.TaskID, r.ProjectDir, err)
@@ -123,4 +160,14 @@ func CancelRunsOfClosedTasks(ctx context.Context, runs RunLister, lookup TaskSta
 			}
 		}
 	}
+}
+
+// sweepExpired reports whether the sweep's overall deadline has passed, logging
+// a warning if so.
+func sweepExpired(ctx context.Context, logw io.Writer) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	fmt.Fprintf(logw, "warning: startup: closed-task sweep hit its overall deadline (%v); skipping the remaining tasks\n", closedTaskSweepTimeout)
+	return true
 }
