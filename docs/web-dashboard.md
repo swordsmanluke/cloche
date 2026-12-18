@@ -138,7 +138,7 @@ load this measure" with **Try again**.
 **Disk, CPU, Memory and Load** each show a chart with the alert threshold dotted (Load's default is
 the CPU core count), a "Now" value with how it compares with the threshold and with the first day
 of the period, and the daily average and peak. Disk samples the host could not read are left out.
-Disk adds **Now, by use** (Docker images, run logs, `cloche.db`, as on System)
+Disk adds **Now, by use** (run logs and `cloche.db`, as on System)
 with a link to Retained containers on System.
 
 Each chart is an image with a text alternative stating its value and change; the poll line is

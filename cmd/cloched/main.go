@@ -274,6 +274,7 @@ func main() {
 		webOpts = append(webOpts, web.WithStartTimingsSource(store),
 			web.WithHistoryStore(store),
 			web.WithTrendsThresholds(web.ThresholdsFromConfig(globalCfg.Daemon)),
+			webHostOptions(filepath.Dir(dbPath), store.ListProjects),
 			web.WithEngineStatusConfig(web.EngineStatusConfig{
 				DataDir:          filepath.Dir(dbPath),
 				DiskAlertPercent: globalCfg.Daemon.DiskAlertPercent,
@@ -560,4 +561,11 @@ func startDebugServer(addr string, srv *adaptgrpc.ClocheServer) {
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		fmt.Fprintf(os.Stderr, "debug server error: %v\n", err)
 	}
+}
+
+// webHostOptions makes the System page's Host panel read the real host: Disk,
+// CPU, Memory and load from the machine, cloche.db from dataDir, run logs from
+// each project.
+func webHostOptions(dataDir string, listProjects func(context.Context) ([]string, error)) web.HandlerOption {
+	return web.WithHostResourcesSource(web.NewHostResources(dataDir, listProjects))
 }

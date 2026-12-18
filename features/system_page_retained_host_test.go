@@ -353,8 +353,7 @@ func (w *retainedWorld) hostDisk(used, total, alert int) error {
 	return nil
 }
 
-func (w *retainedWorld) diskHolds(images int, logs, db float64) error {
-	w.host.ImagesBytes = int64(images) * gib
+func (w *retainedWorld) diskHolds(logs, db float64) error {
 	w.host.RunLogsBytes, w.host.DatabaseBytes = int64(logs*gib), int64(db*gib)
 	return nil
 }
