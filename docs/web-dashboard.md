@@ -473,12 +473,12 @@ including ones registered by `cloche init` that have no runs yet, one row each, 
 | Project | The name, linking to the project's page (`/{project}`). |
 | Loop | `running` or `stopped`, the same source as the System page. |
 | Tasks completed (last 24h) | Distinct tasks with a succeeded top-level run in the period. |
-| Runs succeeded (last 24h) | Finished runs minus failed runs in the period (cancelled runs count as succeeded). |
+| Runs succeeded (last 24h) | Top-level runs in the period that ended in state `succeeded`. Cancelled runs are not counted as succeeded. |
 | Runs failed (last 24h) | Failed runs in the period. |
 | Now | `N running, M queued`, or `idle`. |
 
 A project with no runs shows zeros. With no projects the page says to run `cloche init` in a
-repository. The counts come from aggregate queries (`CountFinishedSince`,
+repository. The counts come from aggregate queries (`CountFinishedSince`, the grouped `CountSucceededSince`,
 `CountActiveRunsByProject`, `CountWaitingRunsByProject` and the grouped
 `CountTasksCompletedSince`), never from loading runs. The page updates itself: `static/projects.js`
 fetches `GET /projects/rows` (the table body, from the same template as the page) every 5 seconds
