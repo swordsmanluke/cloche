@@ -53,3 +53,17 @@ func TestSystemPage_UnknownDiskIsNotShownAsNumber(t *testing.T) {
 	assert.NotContains(t, body, `aria-label="Disk -`)
 	assert.NotRegexp(t, `-\d+(\.\d+)?%`, body)
 }
+
+func TestSystemPage_UnreadableMemoryRendersUnknown(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	h, err := NewHandler(store, store, WithHostResourcesSource(NewFakeHostResources(HostResources{DiskPercent: 50, MemoryUnknown: true}, nil)))
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/system", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	body := w.Body.String()
+	assert.Contains(t, body, "unknown")
+	assert.NotContains(t, body, "0.0 of 0 GB")
+}

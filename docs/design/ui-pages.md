@@ -112,7 +112,7 @@ reload link; with no projects the panel says how to add one (`cloche init`, then
 ### Retained containers and Host
 
 Below Projects (`handler_system_resources.go`). **Host shows real readings** from the live
-`HostResourcesSource` (`host_resources.go`), which `NewHandler` uses by default and `cmd/cloched` wires with the data dir. Disk and CPU percentages come from the same host probe as the Status strip and Trends, so they agree; disk and memory bytes from statfs and `/proc/meminfo`, load from `/proc/loadavg`, `cloche.db` from the data dir, run logs from each project's `.cloche/logs`. Nothing measures Docker images or container sizes, so neither is shown.
+`HostResourcesSource` (`host_resources.go`), which `NewHandler` uses by default and `cmd/cloched` wires with the data dir. Disk and CPU percentages come from the same host probe as the Status strip and Trends, so they agree; disk and memory bytes from statfs and `/proc/meminfo`, load from `/proc/loadavg`, `cloche.db` from the data dir, run logs from each project's `.cloche/logs`. The run-log total is cached for 45s (a walk cut short by request cancellation is not cached). A reading that cannot be taken (disk bytes, memory, load) shows "unknown" rather than zeros. Nothing measures Docker images or container sizes, so neither is shown.
 
 **Retained containers N** covers every project; the heading shows the count only. Columns Task (id,
 with its project under it), Run, Kept because (`failed`, `cancelled`, `--keep-container`), Age,
