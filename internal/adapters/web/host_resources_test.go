@@ -225,3 +225,45 @@ func TestSharedProbe_PanelAndSamplerUseOneBaseline(t *testing.T) {
 }
 
 func noProjects(context.Context) ([]string, error) { return nil, nil }
+
+func TestHostResources_SlowWalkDoesNotBlockCancelledCaller(t *testing.T) {
+	var walks atomic.Int32
+	clock := time.Unix(1000, 0)
+	l := cachedLive(&walks, &clock)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	l.walk = func(context.Context, string) (int64, error) {
+		walks.Add(1)
+		close(started)
+		<-release
+		return 700, nil
+	}
+	first := make(chan int64, 1)
+	go func() {
+		r, _ := l.HostResources(context.Background())
+		first <- r.RunLogsBytes
+	}()
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	second := make(chan struct{})
+	go func() {
+		l2 := l
+		l2.walk = func(ctx context.Context, _ string) (int64, error) { return 0, ctx.Err() }
+		_, _ = l2.HostResources(ctx)
+		close(second)
+	}()
+	select {
+	case <-second:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("cancelled caller blocked behind a slow walk")
+	}
+
+	close(release)
+	assert.Equal(t, int64(700), <-first)
+	r, _ := l.HostResources(context.Background())
+	assert.Equal(t, int64(700), r.RunLogsBytes)
+	assert.Equal(t, int32(1), walks.Load(), "finished walk was cached")
+}
