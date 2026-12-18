@@ -687,7 +687,10 @@ func agentNameForStep(projectDir, workflowName, stepName string) string {
 	if projectDir == "" || workflowName == "" || stepName == "" {
 		return ""
 	}
-	wfPath := filepath.Join(projectDir, ".cloche", workflowName+".cloche")
+	wfPath, ok := config.WorkflowPath(projectDir, config.UserDir(projectDir), workflowName)
+	if !ok {
+		return ""
+	}
 	data, err := os.ReadFile(wfPath)
 	if err != nil {
 		return ""
@@ -5789,12 +5792,20 @@ func resolveConsoleAgentCommand(flagCmd, projectDir string) string {
 	}
 	// Scan container workflow files for container.agent_command config.
 	clochedir := filepath.Join(projectDir, ".cloche")
-	if entries, err := os.ReadDir(clochedir); err == nil {
+	scanDirs := []string{clochedir}
+	if u := config.UserDir(projectDir); u != "" {
+		scanDirs = append([]string{u}, scanDirs...) // user files override
+	}
+	for _, dir := range scanDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".cloche") || e.Name() == "host.cloche" {
 				continue
 			}
-			data, readErr := os.ReadFile(filepath.Join(clochedir, e.Name()))
+			data, readErr := os.ReadFile(filepath.Join(dir, e.Name()))
 			if readErr != nil {
 				continue
 			}

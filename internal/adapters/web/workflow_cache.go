@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"io/fs"
 	"log"
 	"os"
@@ -85,6 +86,15 @@ func workflowFilesHash(dir string) string {
 	}
 	for _, sub := range []string{"prompts", "scripts", module.ModulesDir} {
 		files = walkFiles(filepath.Join(dir, ".cloche", sub), files)
+	}
+	// The user's override directory mirrors .cloche and shows in the view.
+	if userDir := config.UserDir(dir); userDir != "" {
+		if paths, err := filepath.Glob(filepath.Join(userDir, "*.cloche")); err == nil {
+			files = append(files, paths...)
+		}
+		for _, sub := range []string{"prompts", "scripts"} {
+			files = walkFiles(filepath.Join(userDir, sub), files)
+		}
 	}
 	files = append(files, filepath.Join(dir, ".cloche", module.LockFile))
 	// An unreadable lock file contributes no local modules; its own content

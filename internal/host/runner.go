@@ -1176,6 +1176,18 @@ func findHostWorkflow(projectDir, workflowName string) (*domain.Workflow, error)
 		return nil, err
 	}
 
+	// A user workflow replaces a project one of the same name.
+	userDir := config.UserDir(projectDir)
+	for _, uw := range config.UserWorkflowFiles(userDir) {
+		if uw.Name == workflowName {
+			if uw.Workflow.Location == domain.LocationHost {
+				uw.Workflow.ResolveAgents()
+				return uw.Workflow, nil
+			}
+			return nil, fmt.Errorf("host workflow %q not found in any .cloche file", workflowName)
+		}
+	}
+
 	clocheDir := filepath.Join(projectDir, ".cloche")
 	entries, _ := filepath.Glob(filepath.Join(clocheDir, "*.cloche"))
 
@@ -1233,6 +1245,12 @@ func FindAllWorkflows(projectDir string) (map[string]*domain.Workflow, error) {
 			wf.ResolveAgents()
 			all[name] = wf
 		}
+	}
+
+	// User workflows replace same-named project ones and add new ones.
+	for _, uw := range config.UserWorkflowFiles(config.UserDir(projectDir)) {
+		uw.Workflow.ResolveAgents()
+		all[uw.Name] = uw.Workflow
 	}
 
 	for name, wf := range builtin.All() {

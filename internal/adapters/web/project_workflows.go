@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"log"
 	"net/url"
 	"os"
@@ -105,45 +106,66 @@ func scanProjectWorkflows(dir string) (found []foundWorkflow, notices []string) 
 		return nil, []string{"The .cloche directory could not be listed: " + err.Error()}
 	}
 	definedIn := map[string]string{}
-	for _, path := range paths {
-		f := foundWorkflow{file: ".cloche/" + filepath.Base(path), kind: string(domain.LocationContainer),
-			name: strings.TrimSuffix(filepath.Base(path), ".cloche")}
-		data, root, rel, err := readWithin(dir, f.file)
-		if err != nil {
-			f.problem = readProblem("workflow", f.file, err)
-			found = append(found, f)
-			continue
+
+	// scan reads one directory's files. root is the directory the files are
+	// read within, label prefixes the file names shown. User workflows replace
+	// a same-named project one instead of clashing with it.
+	readName := func(user bool, path string) string {
+		if user {
+			return filepath.Base(path)
 		}
-		f.root, f.rel, f.source = root, rel, string(data)
-		parsed, err := dsl.ParseFile(f.source, dsl.WithSourceFile(path), dsl.WithAllowEmpty())
-		if err != nil {
-			if hostBlockRe.MatchString(f.source) {
-				f.kind = string(domain.LocationHost)
-			}
-			f.problem = unparsable(f.file, err)
-			found = append(found, f)
-			continue
-		}
-		var declared []string
-		for _, m := range workflowDeclRe.FindAllStringSubmatch(f.source, -1) {
-			declared = append(declared, m[1])
-		}
-		names := make([]string, 0, len(parsed.Workflows))
-		for name := range parsed.Workflows {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			if prev, dup := definedIn[name]; dup {
-				notices = append(notices, fmt.Sprintf("Workflow %q is defined in both %s and %s. Only the first is shown; rename one of them.", name, prev, f.file))
+		return ".cloche/" + filepath.Base(path)
+	}
+	scan := func(root, label string, paths []string, user bool) {
+		for _, path := range paths {
+			f := foundWorkflow{file: label + filepath.Base(path), kind: string(domain.LocationContainer),
+				name: strings.TrimSuffix(filepath.Base(path), ".cloche")}
+			data, realRoot, rel, err := readWithin(root, readName(user, path))
+			if err != nil {
+				f.problem = readProblem("workflow", f.file, err)
+				found = append(found, f)
 				continue
 			}
-			definedIn[name] = f.file
-			w := f
-			w.name, w.wf, w.kind = name, parsed.Workflows[name], string(parsed.Workflows[name].Location)
-			w.declaredIndex = slices.Index(declared, name)
-			found = append(found, w)
+			f.root, f.rel, f.source = realRoot, rel, string(data)
+			parsed, err := dsl.ParseFile(f.source, dsl.WithSourceFile(path), dsl.WithAllowEmpty())
+			if err != nil {
+				if hostBlockRe.MatchString(f.source) {
+					f.kind = string(domain.LocationHost)
+				}
+				f.problem = unparsable(f.file, err)
+				found = append(found, f)
+				continue
+			}
+			var declared []string
+			for _, m := range workflowDeclRe.FindAllStringSubmatch(f.source, -1) {
+				declared = append(declared, m[1])
+			}
+			names := make([]string, 0, len(parsed.Workflows))
+			for name := range parsed.Workflows {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if prev, dup := definedIn[name]; dup {
+					if !user || strings.HasPrefix(prev, label) {
+						notices = append(notices, fmt.Sprintf("Workflow %q is defined in both %s and %s. Only the first is shown; rename one of them.", name, prev, f.file))
+						continue
+					}
+					found = slices.DeleteFunc(found, func(o foundWorkflow) bool { return o.wf != nil && o.name == name })
+				}
+				definedIn[name] = f.file
+				w := f
+				w.name, w.wf, w.kind = name, parsed.Workflows[name], string(parsed.Workflows[name].Location)
+				w.declaredIndex = slices.Index(declared, name)
+				found = append(found, w)
+			}
 		}
+	}
+	scan(dir, ".cloche/", paths, false)
+	if userDir := config.UserDir(dir); userDir != "" {
+		userPaths, _ := filepath.Glob(filepath.Join(userDir, "*.cloche"))
+		userPaths = slices.DeleteFunc(userPaths, func(p string) bool { return filepath.Base(p) == module.ProjectFile })
+		scan(userDir, homeRelative(userDir)+"/", userPaths, true)
 	}
 	return found, notices
 }
@@ -428,6 +450,14 @@ func scriptOf(command, dir string, mod *module.Module) (root, path string) {
 
 // showFile makes the step show the file at path (relative to root).
 func (r *workflowReader) showFile(s *projectStep, what, root, path string) {
+	if root == r.dir && !filepath.IsAbs(path) {
+		// A file the project lacks may come from the user's mirror of .cloche.
+		if rel, ok := strings.CutPrefix(filepath.ToSlash(filepath.Clean(path)), ".cloche/"); ok {
+			if u, found := config.ResolveFile(r.dir, config.UserDir(r.dir), rel); found && !strings.HasPrefix(u, r.dir+string(filepath.Separator)) {
+				root, path = filepath.Dir(u), filepath.Base(u)
+			}
+		}
+	}
 	shown := path
 	if !filepath.IsAbs(path) {
 		shown = r.display(filepath.Join(root, path))

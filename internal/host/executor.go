@@ -36,6 +36,7 @@ type Executor struct {
 	Store         ports.RunStore
 	PollStore     ports.PollStore  // optional: persists poll step poll state
 	PollCoord     *PollCoordinator // optional: loop-driven poll coordinator for poll steps
+	UserDir       string           // user override dir; "" means config.UserDir(ProjectDir)
 	OutputDir     string           // directory for step output files
 	Wires         []domain.Wire    // workflow wiring (for previous-step output lookup)
 	HostRunID     string           // ID of the parent host run (set on child runs)
@@ -48,6 +49,19 @@ type Executor struct {
 	ResumeStep    string           // step being resumed (for prompt conversation resume)
 
 	seedOnce sync.Once // ensures SeedRunContext is called exactly once
+}
+
+func (e *Executor) userDir() string {
+	if e.UserDir != "" {
+		return e.UserDir
+	}
+	return config.UserDir(e.ProjectDir)
+}
+
+// runCommand is a `run`/`poll`/`skip` command with its .cloche/ file
+// references resolved to the user directory's copy when the project has none.
+func (e *Executor) runCommand(cmd string) string {
+	return config.ResolveRunRefs(cmd, e.scriptDir(), e.userDir())
 }
 
 // scriptDir returns the directory from which scripts should execute.
@@ -214,7 +228,7 @@ func (e *Executor) recordTouchedRepository(ctx context.Context, repoName string)
 // executeScript runs a shell command on the host.
 func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string, error) {
 	cmdStr := step.Config["run"]
-	cmd := exec.CommandContext(ctx, "sh", "-c", cmdStr)
+	cmd := exec.CommandContext(ctx, "sh", "-c", e.runCommand(cmdStr))
 	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 	nonce := protocol.GenerateNonce()
@@ -324,7 +338,7 @@ func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd
 	// A poll step's skip script is script time like any other.
 	defer engine.CountWork(ctx)()
 
-	cmd := exec.CommandContext(skipCtx, "sh", "-c", skipCmd)
+	cmd := exec.CommandContext(skipCtx, "sh", "-c", e.runCommand(skipCmd))
 	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 
@@ -846,7 +860,7 @@ func (e *Executor) logPollError(ctx context.Context, step *domain.Step, err erro
 // script exited 0 with no marker (pending), or "fail" on non-zero exit with no marker.
 func (e *Executor) runPollScript(ctx context.Context, step *domain.Step) (string, error) {
 	scriptCmd := step.Config["poll"]
-	cmd := exec.CommandContext(ctx, "sh", "-c", scriptCmd)
+	cmd := exec.CommandContext(ctx, "sh", "-c", e.runCommand(scriptCmd))
 	configureProcessGroup(cmd)
 	cmd.Dir = e.scriptDir()
 
