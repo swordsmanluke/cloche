@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/module"
@@ -77,12 +78,17 @@ type TaskRunCanceller interface {
 	CancelTaskRuns(ctx context.Context, projectDir, taskID string) error
 }
 
+// taskLookupTimeout bounds each tracker lookup in CancelRunsOfClosedTasks so a
+// hung tracker cannot stall daemon startup. A variable so tests can shorten it.
+var taskLookupTimeout = 30 * time.Second
+
 // CancelRunsOfClosedTasks cancels every pending, waiting or parked run whose
 // task the tracker reports closed, so a run left over from before a daemon
 // restart does not sit in the list forever. Each (project, task) is looked up
 // once. Only an explicit TrackerClosed cancels: a lookup error (including
 // ErrNoStatusContract) or TrackerUnknown leaves the run alone and logs a
-// warning. Errors never stop the sweep.
+// warning. Errors never stop the sweep. Each lookup is bounded by
+// taskLookupTimeout; a timeout is treated like any other lookup error.
 func CancelRunsOfClosedTasks(ctx context.Context, runs RunLister, lookup TaskStatusLookup, canceller TaskRunCanceller, logw io.Writer) {
 	type key struct{ projectDir, taskID string }
 	seen := map[key]bool{}
@@ -101,7 +107,9 @@ func CancelRunsOfClosedTasks(ctx context.Context, runs RunLister, lookup TaskSta
 				continue
 			}
 			seen[k] = true
-			status, err := lookup.TaskStatus(ctx, r.ProjectDir, r.TaskID)
+			lctx, cancel := context.WithTimeout(ctx, taskLookupTimeout)
+			status, err := lookup.TaskStatus(lctx, r.ProjectDir, r.TaskID)
+			cancel()
 			if err != nil {
 				fmt.Fprintf(logw, "warning: startup: could not look up task %s (project %s): %v; leaving its runs alone\n", r.TaskID, r.ProjectDir, err)
 				continue
