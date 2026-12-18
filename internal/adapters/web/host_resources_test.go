@@ -358,3 +358,59 @@ func TestHostResources_SlowWalkDoesNotBlockCancelledCaller(t *testing.T) {
 	assert.Equal(t, int64(700), r.RunLogsBytes)
 	assert.Equal(t, int32(1), walks.Load(), "finished walk was cached")
 }
+
+// fakeClock is an injectable clock for the probe's staleness bound.
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time { return c.t }
+
+func TestProbe_StaleCacheRefreshesItself(t *testing.T) {
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
+	clk := &fakeClock{t: time.Unix(1000, 0)}
+	p.now = clk.now
+
+	cs = [][2]uint64{{0, 0}, {50, 100}} // prime: 50% busy
+	assert.Equal(t, 50, p.HostStats(t.TempDir()).CPUPercent)
+
+	clk.t = clk.t.Add(hostCPUMaxAge + time.Second)
+	cs = [][2]uint64{{50, 200}} // since prime: 0 idle of 100 = 100% busy
+	assert.Equal(t, 100, p.HostStats(t.TempDir()).CPUPercent)
+}
+
+func TestProbe_FreshCacheIsNotRefreshedByPageViews(t *testing.T) {
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
+	clk := &fakeClock{t: time.Unix(1000, 0)}
+	p.now = clk.now
+
+	cs = [][2]uint64{{0, 0}, {50, 100}}
+	p.HostStats(t.TempDir())
+	before := reads
+	cs = [][2]uint64{{50, 200}}
+	clk.t = clk.t.Add(hostCPUMaxAge - time.Second)
+	for i := 0; i < 3; i++ {
+		assert.Equal(t, 50, p.HostStats(t.TempDir()).CPUPercent)
+	}
+	assert.Equal(t, before, reads)
+}
+
+func TestProbe_RefreshResetsStaleness(t *testing.T) {
+	var cs [][2]uint64
+	var reads int
+	p := scriptedProbe(&cs, &reads)
+	clk := &fakeClock{t: time.Unix(1000, 0)}
+	p.now = clk.now
+
+	cs = [][2]uint64{{0, 0}, {50, 100}}
+	p.HostStats(t.TempDir())
+	clk.t = clk.t.Add(hostCPUMaxAge - time.Second)
+	cs = [][2]uint64{{100, 200}}
+	p.Refresh()
+	clk.t = clk.t.Add(hostCPUMaxAge - time.Second) // past the original bound
+	before := reads
+	assert.Equal(t, 50, p.HostStats(t.TempDir()).CPUPercent)
+	assert.Equal(t, before, reads)
+}
