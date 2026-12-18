@@ -336,8 +336,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 	h.scanner = startRetainedScanner(h.retained, retainedScanInterval, h.retainedScanTimeout)
 	if h.hostResources == nil {
-		// TODO(wrapped_cloche-gta): real host readings.
-		h.hostResources = NewFakeHostResources(sampleHostResources(), nil)
+		h.hostResources = NewLiveHostResources(h.hostProbe, h.engineCfg.DataDir, projectLogDirs(h.store.ListProjects))
 	}
 	if h.engineStatus == nil {
 		h.engineStatus = liveEngineStatus{h: h}

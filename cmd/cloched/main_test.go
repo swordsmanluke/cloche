@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/adapters/web"
 )
 
 func TestFilterNestedProjects(t *testing.T) {
@@ -156,4 +159,21 @@ func TestSecureLogOutputAppliesToAllFiles(t *testing.T) {
 	out.WriteString("o")
 	got, _ := os.ReadFile(p)
 	assert.Equal(t, "eo", string(got))
+}
+
+func TestWebHostOptions_PanelShowsRealHostNotSample(t *testing.T) {
+	dir := t.TempDir()
+	store, err := sqlite.NewStore(filepath.Join(dir, "cloche.db"))
+	require.NoError(t, err)
+	defer store.Close()
+	h, err := web.NewHandler(store, store, webHostOptions(dir, store.ListProjects))
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/system", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.NotContains(t, body, "466 of 512 GB")
+	assert.NotContains(t, body, "2.4 · 2.1 · 1.9")
+	assert.Contains(t, body, "host-breakdown")
 }

@@ -1,10 +1,6 @@
 package web
 
-// Fake data behind the System page's Host section. Nothing here touches Docker
-// or the host.
-//
-// TODO(wrapped_cloche-gta): replace fakeHostResources with real host readings
-// (a later layer).
+// A fake source for the System page's Host section, for tests.
 
 import "context"
 
@@ -24,14 +20,4 @@ func NewFakeHostResources(res HostResources, err error) HostResourcesSource {
 
 func (f fakeHostResources) HostResources(context.Context) (HostResources, error) {
 	return f.res, f.err
-}
-
-// sampleHostResources is the design's sample host.
-func sampleHostResources() HostResources {
-	return HostResources{
-		DiskUsedBytes: fakeSizeGB(466), DiskTotalBytes: fakeSizeGB(512), DiskPercent: 91,
-		ImagesBytes: fakeSizeGB(61), RunLogsBytes: fakeSizeGB(9.2), DatabaseBytes: fakeSizeGB(2),
-		CPUPercent: 34, MemoryUsedBytes: fakeSizeGB(19.5), MemoryTotalBytes: fakeSizeGB(32),
-		Load1: 2.4, Load5: 2.1, Load15: 1.9,
-	}
 }

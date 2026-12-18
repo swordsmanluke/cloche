@@ -8,7 +8,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: grid of nine cards, pass rate by day | Pickers, nine cards (Work, Engine, Host) and pass rate by day built, from run history (sample data when there is none) and the samples the daemon records; cards link to `/trends/{measure}` detail pages, which come later |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
-| `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on sample data (see below). Workflows and modules are on the project pages |
+| `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on live host readings. Workflows and modules are on the project pages |
 | `/{project}` | Project page, Tasks tab: the Status page's Needs attention, Running and Recent sections for this project (`templates/task_sections.html`, `handler_project_tasks.go`) | Built |
 | `/{project}/{repo}` | Project page, Tasks tab filtered to one repository (multi-repo projects only); any other second segment redirects to `/{project}/tasks/{task}` | Built |
 | `/{project}/workflows` | Project page, Workflows tab: graph and step panel | Built on the project's files, modules and git history |
@@ -111,8 +111,8 @@ the reason and the command to run; a store read failure shows the error with `cl
 reload link; with no projects the panel says how to add one (`cloche init`, then `cloche loop`).
 ### Retained containers and Host
 
-Below Projects (`handler_system_resources.go`). **Host still shows sample data**:
-`fakeHostResources` (`handler_system_fakes.go`), behind the `HostResourcesSource` interface.
+Below Projects (`handler_system_resources.go`). **Host shows real readings** from the live
+`HostResourcesSource` (`host_resources.go`), which `NewHandler` uses by default and `cmd/cloched` wires with the data dir. Disk and CPU percentages come from the same host probe as the Status strip and Trends, so they agree; disk and memory bytes from statfs and `/proc/meminfo`, load from `/proc/loadavg`, `cloche.db` from the data dir, run logs from each project's `.cloche/logs`. Nothing measures Docker images or container sizes, so neither is shown.
 
 **Retained containers N** covers every project; the heading shows the count only. Columns Task (id,
 with its project under it), Run, Kept because (`failed`, `cancelled`, `--keep-container`), Age,
@@ -140,8 +140,7 @@ it used only.
 
 **Host** (`#host`, where the Status engine strip's Disk, CPU and Mem lead) links "30-day history" to
 `/trends#host` and shows Disk (used of total, percent, a warn pill above `[daemon]
-disk_alert_percent`, a meter with a text alternative, and the images / retained containers / run
-logs / cloche.db breakdown), CPU, Memory and the 1, 5 and 15 minute load averages.
+disk_alert_percent`, a meter with a text alternative, and the run logs / cloche.db breakdown), CPU, Memory and the 1, 5 and 15 minute load averages.
 
 Each of the three sections reports its own read failure, with `cloche doctor` and a reload link.
 

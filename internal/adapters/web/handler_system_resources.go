@@ -48,7 +48,6 @@ type HostResources struct {
 	DiskTotalBytes int64
 	DiskPercent    int // as df reports it, like the Status page's Disk
 	// What Cloche's share of the disk is made of.
-	ImagesBytes   int64
 	RunLogsBytes  int64
 	DatabaseBytes int64 // cloche.db
 
@@ -168,8 +167,8 @@ func newHostView(r HostResources, diskAlert int) hostView {
 		Disk:    fmt.Sprintf("%.0f of %.0f GB · %d%%", float64(r.DiskUsedBytes)/gb, float64(r.DiskTotalBytes)/gb, r.DiskPercent),
 		DiskPct: clampPct(r.DiskPercent), DiskWarn: r.DiskPercent > diskAlert, DiskAlert: diskAlert,
 		DiskLabel: fmt.Sprintf("Disk %d%% used", r.DiskPercent),
-		Breakdown: fmt.Sprintf("Docker images %s · run logs %s · cloche.db %s",
-			formatSize(r.ImagesBytes), formatSize(r.RunLogsBytes), formatSize(r.DatabaseBytes)),
+		Breakdown: fmt.Sprintf("Run logs %s · cloche.db %s",
+			formatSize(r.RunLogsBytes), formatSize(r.DatabaseBytes)),
 		CPU:    fmt.Sprintf("%d%%", r.CPUPercent),
 		Memory: fmt.Sprintf("%.1f of %.0f GB · %d%%", float64(r.MemoryUsedBytes)/gb, float64(r.MemoryTotalBytes)/gb, memPct),
 		Load:   fmt.Sprintf("%.1f · %.1f · %.1f", r.Load1, r.Load5, r.Load15),

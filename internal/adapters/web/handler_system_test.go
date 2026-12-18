@@ -517,7 +517,7 @@ func TestSystemHostPanel_DiskCPUMemoryLoad(t *testing.T) {
 	d := systemDaemon(t)
 	res := web.HostResources{
 		DiskUsedBytes: 466 * gib, DiskTotalBytes: 512 * gib, DiskPercent: 91,
-		ImagesBytes: 61 * gib, RunLogsBytes: int64(9.2 * float64(gib)), DatabaseBytes: 2 * gib,
+		RunLogsBytes: int64(9.2 * float64(gib)), DatabaseBytes: 2 * gib,
 		CPUPercent: 34, MemoryUsedBytes: int64(19.5 * float64(gib)), MemoryTotalBytes: 32 * gib,
 		Load1: 2.4, Load5: 2.1, Load15: 1.9,
 	}
@@ -531,7 +531,7 @@ func TestSystemHostPanel_DiskCPUMemoryLoad(t *testing.T) {
 		">466 of 512 GB · 91%</span>",
 		`<span class="pill p-warn">above 90% alert</span>`,
 		`role="img" aria-label="Disk 91% used, above the alert threshold"`,
-		`<div class="host-breakdown">Docker images 61 GB · run logs 9.2 GB · cloche.db 2.0 GB</div>`,
+		`<div class="host-breakdown">Run logs 9.2 GB · cloche.db 2.0 GB</div>`,
 		">34%</dd>", ">19.5 of 32 GB · 61%</dd>", ">2.4 · 2.1 · 1.9</span>",
 		`href="/trends#host">30-day history</a>`,
 	} {
@@ -721,4 +721,36 @@ func TestSystemRetainedSection_OldestFirstTiesByIDAndConfirmWithoutSize(t *testi
 	assert.Equal(t, []string{"c-old", "c-a", "c-b", "c-new"}, ids)
 	assert.Contains(t, section, "Delete all retained containers for alpha? This removes 3 containers and cannot be undone.")
 	assert.Contains(t, section, "This removes 1 container and cannot be undone.")
+}
+
+type stubProbe struct{ s web.HostStats }
+
+func (p stubProbe) HostStats(string) web.HostStats { return p.s }
+
+func TestSystemHostPanel_LiveSourceShowsProbeFigures(t *testing.T) {
+	d := systemDaemon(t)
+	h, err := web.NewHandler(d.Store, d.Store,
+		web.WithHostResourcesSource(web.NewLiveHostResources(stubProbe{web.HostStats{DiskPercent: 88, CPUPercent: 12}}, t.TempDir(), nil)),
+		web.WithEngineStatusConfig(web.EngineStatusConfig{DiskAlertPercent: 90}))
+	require.NoError(t, err)
+	host := panel(t, serve(h, "GET", "/system").Body.String(), "host")
+	assert.Contains(t, host, "88%")
+	assert.Contains(t, host, ">12%</dd>")
+	assertNoSampleHost(t, host)
+}
+
+func TestSystemHostPanel_DefaultIsNotTheSample(t *testing.T) {
+	d := systemDaemon(t)
+	h, err := web.NewHandler(d.Store, d.Store, web.WithHostProbe(stubProbe{web.HostStats{DiskPercent: 88, CPUPercent: 12}}),
+		web.WithEngineStatusConfig(web.EngineStatusConfig{DataDir: t.TempDir()}))
+	require.NoError(t, err)
+	host := panel(t, serve(h, "GET", "/system").Body.String(), "host")
+	assert.Contains(t, host, "88%")
+	assertNoSampleHost(t, host)
+}
+
+func assertNoSampleHost(t *testing.T, host string) {
+	t.Helper()
+	assert.NotContains(t, host, "466 of 512 GB")
+	assert.NotContains(t, host, "2.4 · 2.1 · 1.9")
 }
