@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -342,18 +343,26 @@ func (h *Handler) loadWorkflowDef(dir, name string) *domain.Workflow {
 	if dir == "" {
 		return nil
 	}
-	entries, _ := os.ReadDir(filepath.Join(dir, ".cloche"))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".cloche") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, ".cloche", e.Name()))
-		if err != nil {
-			continue
-		}
-		if wfs, err := dsl.ParseAll(string(data)); err == nil {
-			if wf, ok := wfs[name]; ok {
-				return wf
+	// The user override directory replaces the project's, so it is searched
+	// first; a user file defining name hides the project's definition.
+	dirs := []string{filepath.Join(dir, ".cloche")}
+	if u := config.UserDir(dir); u != "" {
+		dirs = []string{u, dirs[0]}
+	}
+	for _, d := range dirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".cloche") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(d, e.Name()))
+			if err != nil {
+				continue
+			}
+			if wfs, err := dsl.ParseAll(string(data)); err == nil {
+				if wf, ok := wfs[name]; ok {
+					return wf
+				}
 			}
 		}
 	}

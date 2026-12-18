@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/logstream"
 	"github.com/swordsmanluke/cloche/internal/stepinput"
@@ -519,4 +520,36 @@ func TestRunPage_LogsTabAccessibilityRoles(t *testing.T) {
 	for _, toggle := range []string{"data-follow", "data-errors"} {
 		assert.Regexp(t, toggle+` aria-pressed="false"`, body)
 	}
+}
+
+func TestLoadWorkflowDef_UserDirReplacesProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(project, ".cloche"), 0o755))
+	user := filepath.Join(home, ".config", "cloche", config.UserDirName(project))
+	require.NoError(t, os.MkdirAll(user, 0o755))
+	src := func(step string) string {
+		return "workflow w {\n  step " + step + " {\n    run = \"true\"\n    results = [success]\n  }\n  " + step + ":success -> done\n}\n"
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(project, ".cloche", "w.cloche"), []byte(src("fromproject")), 0o644))
+	h := &Handler{}
+
+	// project only
+	wf := h.loadWorkflowDef(project, "w")
+	require.NotNil(t, wf)
+	assert.Contains(t, wf.Steps, "fromproject")
+
+	// user replaces project; the project's definition does not leak through
+	require.NoError(t, os.WriteFile(filepath.Join(user, "w.cloche"), []byte(src("fromuser")), 0o644))
+	wf = h.loadWorkflowDef(project, "w")
+	require.NotNil(t, wf)
+	assert.Contains(t, wf.Steps, "fromuser")
+	assert.NotContains(t, wf.Steps, "fromproject")
+
+	// user-only workflow
+	require.NoError(t, os.WriteFile(filepath.Join(user, "only.cloche"), []byte(strings.Replace(src("u2"), "workflow w", "workflow only", 1)), 0o644))
+	wf = h.loadWorkflowDef(project, "only")
+	require.NotNil(t, wf)
+	assert.Contains(t, wf.Steps, "u2")
 }

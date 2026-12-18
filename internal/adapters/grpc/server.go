@@ -6239,11 +6239,13 @@ func repeatFailureSignal(taskID string, st attention.FailureStreak, threshold in
 }
 
 // workflowGitHistory resolves the clone depth for a container workflow from
-// its .cloche/<name>.cloche file: "full" when any step asks for it, otherwise
+// its <name>.cloche file (the user override directory's copy replaces the
+// project's): "full" when any step asks for it, otherwise
 // "shallow". An unreadable or unparsable file yields "shallow"; the run fails
 // on the same error later, so no history is lost.
 func workflowGitHistory(projectDir, workflowName string) string {
-	data, err := os.ReadFile(filepath.Join(projectDir, ".cloche", workflowName+".cloche"))
+	path, _ := config.WorkflowPath(projectDir, config.UserDir(projectDir), workflowName)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return domain.GitHistoryShallow
 	}
