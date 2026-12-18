@@ -146,9 +146,15 @@ func projectLogDirs(list func(ctx context.Context) ([]string, error)) func(conte
 	}
 }
 
-// NewHostResources is the daemon's source: readings from /proc and statfs,
-// the database in dataDir, and the run logs under each project listed.
-// Its CPU baseline is its own, apart from the Status strip's and the sampler's.
-func NewHostResources(dataDir string, listProjects func(ctx context.Context) ([]string, error)) HostResourcesSource {
-	return NewLiveHostResources(&procHostProbe{}, dataDir, projectLogDirs(listProjects))
+// NewHostProbe is the real host probe (statfs and /proc). CPU is the busy
+// share since the probe's previous call, so the daemon makes one and gives it
+// to every reader (Status strip, System page, history sampler): they then
+// share one CPU baseline and agree.
+func NewHostProbe() HostProbe { return &procHostProbe{} }
+
+// NewHostResources is the daemon's source: readings from probe (shared with the
+// Status strip, so it has no CPU baseline of its own), the database in dataDir,
+// and the run logs under each project listed.
+func NewHostResources(probe HostProbe, dataDir string, listProjects func(ctx context.Context) ([]string, error)) HostResourcesSource {
+	return NewLiveHostResources(probe, dataDir, projectLogDirs(listProjects))
 }

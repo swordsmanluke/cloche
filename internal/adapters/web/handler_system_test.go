@@ -754,3 +754,11 @@ func assertNoSampleHost(t *testing.T, host string) {
 	assert.NotContains(t, host, "466 of 512 GB")
 	assert.NotContains(t, host, "2.4 · 2.1 · 1.9")
 }
+
+func TestSystemHostPanel_DefaultCPUMatchesStatusProbe(t *testing.T) {
+	d := systemDaemon(t)
+	h, err := web.NewHandler(d.Store, d.Store, web.WithHostProbe(stubProbe{web.HostStats{DiskPercent: 50, CPUPercent: 37}}),
+		web.WithEngineStatusConfig(web.EngineStatusConfig{DataDir: t.TempDir()}))
+	require.NoError(t, err)
+	assert.Contains(t, panel(t, serve(h, "GET", "/system").Body.String(), "host"), ">37%</dd>")
+}

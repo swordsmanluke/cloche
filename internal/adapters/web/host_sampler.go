@@ -8,14 +8,9 @@ import (
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-// NewHostSampler reads the machine's health for the history samples, with the
-// same readings as the Status page. It has its own CPU baseline, so CPU is the
-// busy share since its previous call however often the Status page is opened.
-func NewHostSampler(dataDir string) func() domain.HostSample {
-	return NewHostSamplerFromProbe(&procHostProbe{}, dataDir)
-}
-
-// NewHostSamplerFromProbe is NewHostSampler reading from probe. A disk the
+// NewHostSamplerFromProbe reads the machine's health for the history samples
+// from probe, the same one the Status strip and System page read, so CPU is the
+// busy share since the probe's previous call by any of them. A disk the
 // probe cannot read (DiskUnknown) is marked unknown, never recorded as a number.
 func NewHostSamplerFromProbe(probe HostProbe, dataDir string) func() domain.HostSample {
 	return func() domain.HostSample {

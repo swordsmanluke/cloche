@@ -87,3 +87,36 @@ func TestProjectLogDirs(t *testing.T) {
 	dirs := projectLogDirs(func(context.Context) ([]string, error) { return []string{"/a", "/b"}, nil })(context.Background())
 	assert.Equal(t, []string{"/a/.cloche/logs", "/b/.cloche/logs"}, dirs)
 }
+
+// countingProbe returns a CPU that changes on every read, like a real probe's
+// "since the previous call" figure.
+type countingProbe struct{ calls int }
+
+func (p *countingProbe) HostStats(string) HostStats {
+	p.calls++
+	return HostStats{DiskPercent: DiskUnknown, CPUPercent: p.calls}
+}
+
+func TestNewHostResources_ReadsTheGivenProbeOncePerRead(t *testing.T) {
+	p := &countingProbe{}
+	src := NewHostResources(p, t.TempDir(), noProjects)
+	r, err := src.HostResources(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, r.CPUPercent)
+	assert.Equal(t, 1, p.calls)
+}
+
+func TestSharedProbe_PanelAndSamplerUseOneBaseline(t *testing.T) {
+	p := &countingProbe{}
+	panel := NewHostResources(p, t.TempDir(), noProjects)
+	sample := NewHostSamplerFromProbe(p, t.TempDir())
+	r1, _ := panel.HostResources(context.Background())
+	s := sample()
+	r2, _ := panel.HostResources(context.Background())
+	assert.Equal(t, 1, r1.CPUPercent)
+	assert.Equal(t, 2.0, s.CPUPercent)
+	assert.Equal(t, 3, r2.CPUPercent)
+	assert.Equal(t, 3, p.calls, "every reader advances the same probe")
+}
+
+func noProjects(context.Context) ([]string, error) { return nil, nil }

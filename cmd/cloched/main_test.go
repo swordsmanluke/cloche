@@ -166,7 +166,7 @@ func TestWebHostOptions_PanelShowsRealHostNotSample(t *testing.T) {
 	store, err := sqlite.NewStore(filepath.Join(dir, "cloche.db"))
 	require.NoError(t, err)
 	defer store.Close()
-	h, err := web.NewHandler(store, store, webHostOptions(dir, store.ListProjects))
+	h, err := web.NewHandler(store, store, webHostOptions(web.NewHostProbe(), dir, store.ListProjects))
 	require.NoError(t, err)
 
 	rec := httptest.NewRecorder()
