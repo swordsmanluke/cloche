@@ -248,6 +248,13 @@ func (h *Handler) handleSystemRetained(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleSystemRetainedRefresh scans now, waits for the result and serves the
+// redrawn Retained containers section.
+func (h *Handler) handleSystemRetainedRefresh(w http.ResponseWriter, r *http.Request) {
+	h.RescanRetained(r.Context())
+	h.handleSystemRetained(w, r)
+}
+
 // handleSystemDeleteProjectContainers deletes a project's retained containers.
 func (h *Handler) handleSystemDeleteProjectContainers(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")

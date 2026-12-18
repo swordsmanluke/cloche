@@ -15,10 +15,11 @@ import (
 // Docker stands in for the container runtime behind the System page's retained
 // containers: pass it to web.WithContainerManager.
 type Docker struct {
-	mu      sync.Mutex
-	exists  map[string]bool // the containers that exist
-	removed []string
-	running map[string]bool
+	mu        sync.Mutex
+	exists    map[string]bool // the containers that exist
+	removed   []string
+	inspected map[string]int // Inspect calls by container id
+	running   map[string]bool
 
 	// Failures by container id. Set them before serving.
 	InspectErr map[string]error
@@ -31,7 +32,7 @@ type Docker struct {
 
 // NewDocker is a runtime with no containers.
 func NewDocker() *Docker {
-	return &Docker{exists: map[string]bool{}, running: map[string]bool{}, InspectErr: map[string]error{}, RemoveErr: map[string]error{}}
+	return &Docker{inspected: map[string]int{}, exists: map[string]bool{}, running: map[string]bool{}, InspectErr: map[string]error{}, RemoveErr: map[string]error{}}
 }
 
 // Add creates a stopped container.
@@ -64,6 +65,13 @@ func (d *Docker) Removed() []string {
 	return ids
 }
 
+// Inspected is how many times Inspect has been called for the container.
+func (d *Docker) Inspected(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inspected[id]
+}
+
 func (d *Docker) lookup(id string, failure error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -77,6 +85,9 @@ func (d *Docker) lookup(id string, failure error) error {
 }
 
 func (d *Docker) Inspect(_ context.Context, id string) (*ports.ContainerStatus, error) {
+	d.mu.Lock()
+	d.inspected[id]++
+	d.mu.Unlock()
 	if err := d.lookup(id, d.InspectErr[id]); err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"time"
 
@@ -101,7 +102,10 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 			_, err := mgr.Inspect(callCtx, run.ContainerID)
 			cancel()
 			if errors.Is(err, ports.ErrContainerNotFound) {
-				continue // removed outside Cloche
+				// Removed outside Cloche: stop tracking it, so later scans
+				// make no Docker call for it. Any other error leaves the flag.
+				s.forget(ctx, c)
+				continue
 			}
 		}
 		taskID := run.TaskID
@@ -118,6 +122,16 @@ func (s storeRetainedContainers) RetainedContainers(ctx context.Context) ([]Reta
 		})
 	}
 	return list, nil
+}
+
+// forget clears the kept flag of every run that refers to c. A failure is
+// logged: the container is inspected again at the next scan.
+func (s storeRetainedContainers) forget(ctx context.Context, c keptContainer) {
+	for _, r := range c.runs {
+		if err := s.h.store.ClearContainerKept(ctx, r.AttemptID, r.ID); err != nil {
+			log.Printf("web: system page: clearing kept flag of run %s (container %s is gone): %v", r.ID, r.ContainerID, err)
+		}
+	}
 }
 
 // keptBecause is why the daemon kept a finished run's container: it keeps

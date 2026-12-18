@@ -73,6 +73,7 @@ test('an unreachable daemon offers a next action', async () => {
 const row = (id, hidden) => `<div class="ret-row" data-container="${id}"${hidden ? ' hidden' : ''}>
 <button type="button" data-delete="${id}" data-url="/system/containers/${id}" data-confirm="Delete container ${id}?">Delete…</button></div>`;
 const section = (rows) => `<section id="retained"><h2 id="retained-h" tabindex="-1">Retained containers</h2>
+<button type="button" id="retained-refresh" data-refresh data-url="/system/retained/refresh">Refresh</button>
 <p id="retained-error" role="alert" hidden></p><p id="retained-status" role="status" hidden></p><div id="retained-table">${rows}</div>
 <form method="get" action="/system"><button type="submit" id="retained-toggle" aria-expanded="false" data-more="1">Show 1 more</button></form></section>`;
 
@@ -242,4 +243,60 @@ test('a successful delete says how many containers were removed', async () => {
     const st = w.document.getElementById('retained-status');
     assert.equal(st.hidden, false);
     assert.equal(st.textContent, 'Removed 70 containers.');
+});
+
+const REFRESHED = '<section id="retained"><h2 id="retained-h" tabindex="-1">Retained containers</h2>' +
+    '<button type="button" id="retained-refresh" data-refresh data-url="/system/retained/refresh">Refresh</button>' +
+    '<p id="retained-error" role="alert" hidden></p><p id="retained-status" role="status" hidden></p><div class="ret-row" data-container="fresh"></div></section>';
+
+const clickRefresh = async (fetchImpl) => {
+    const { w, calls } = loadRetained(fetchImpl, true);
+    const btn = w.document.getElementById('retained-refresh');
+    btn.click();
+    await settle();
+    return { w, calls, btn };
+};
+
+test('the Refresh control is a real button, so the keyboard works', () => {
+    const { w } = loadRetained(() => Promise.reject(new Error('unused')), true);
+    const btn = w.document.getElementById('retained-refresh');
+    assert.equal(btn.tagName, 'BUTTON');
+    assert.equal(btn.type, 'button');
+});
+
+test('Refresh in flight disables the buttons and says it is refreshing', async () => {
+    const { w, calls, btn } = await clickRefresh(() => new Promise(() => {}));
+    assert.deepEqual(calls.requests, ['POST /system/retained/refresh']);
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.getAttribute('aria-busy'), 'true');
+    assert.equal(w.document.querySelector('[data-delete="big"]').disabled, true);
+    const status = w.document.getElementById('retained-status');
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, /Refreshing/);
+});
+
+test('Refresh swaps the section in and moves focus to the heading', async () => {
+    const { w } = await clickRefresh(() => Promise.resolve({ ok: true, text: () => Promise.resolve(REFRESHED) }));
+    assert.notEqual(w.document.querySelector('[data-container="fresh"]'), null);
+    assert.equal(w.document.querySelector('[data-container="big"]'), null);
+    assert.equal(w.document.getElementById('retained-refresh').disabled, false);
+    assert.equal(w.document.activeElement.id, 'retained-h');
+});
+
+test('a failed Refresh shows the error and re-enables the buttons', async () => {
+    const { w, btn } = await clickRefresh(() => Promise.reject(new TypeError('failed to fetch')));
+    const box = w.document.getElementById('retained-error');
+    assert.equal(box.hidden, false);
+    assert.match(box.textContent, /Could not refresh/);
+    assert.equal(btn.disabled, false);
+    assert.equal(btn.hasAttribute('aria-busy'), false);
+    assert.equal(w.document.getElementById('retained-status').hidden, true);
+    assert.equal(w.document.querySelector('[data-delete="big"]').disabled, false);
+});
+
+test('a Refresh reply that is not the section leaves the old one', async () => {
+    const { w, btn } = await clickRefresh(() => Promise.resolve({ ok: true, text: () => Promise.resolve('<p>oops</p>') }));
+    assert.notEqual(w.document.querySelector('[data-container="big"]'), null);
+    assert.equal(w.document.getElementById('retained-error').hidden, false);
+    assert.equal(btn.disabled, false);
 });
