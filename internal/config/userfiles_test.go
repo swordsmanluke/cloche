@@ -103,10 +103,15 @@ func TestResolveRunRefs(t *testing.T) {
 	write(t, filepath.Join(project, ".cloche", "scripts", "p.sh"), "p")
 	write(t, filepath.Join(user, "scripts", "u.sh"), "u")
 	userScript := filepath.Join(user, "scripts", "u.sh")
+	q := "'" + userScript + "'"
 	cases := []struct{ in, want string }{
-		{"sh .cloche/scripts/u.sh arg", "sh " + userScript + " arg"},
-		{"sh ./.cloche/scripts/u.sh", "sh " + userScript},
+		{"sh .cloche/scripts/u.sh arg", "sh " + q + " arg"},
+		{"sh ./.cloche/scripts/u.sh", "sh " + q},
+		{`sh ".cloche/scripts/u.sh" arg`, "sh " + q + " arg"},
+		{"sh '.cloche/scripts/u.sh'", "sh " + q},
+		{"sh\t.cloche/scripts/u.sh\targ", "sh\t" + q + "\targ"},
 		{"sh .cloche/scripts/p.sh", "sh .cloche/scripts/p.sh"},
+		{`sh ".cloche/scripts/p.sh"`, `sh ".cloche/scripts/p.sh"`},
 		{"sh .cloche/scripts/none.sh", "sh .cloche/scripts/none.sh"},
 		{"echo hi", "echo hi"},
 	}
@@ -117,5 +122,20 @@ func TestResolveRunRefs(t *testing.T) {
 	}
 	if got := ResolveRunRefs("sh .cloche/scripts/u.sh", project, ""); got != "sh .cloche/scripts/u.sh" {
 		t.Errorf("no user dir: %q", got)
+	}
+}
+
+func TestResolveRunRefsSpecialCharsInUserDir(t *testing.T) {
+	project := t.TempDir()
+	for _, dir := range []string{"my home", "it's home"} {
+		user := filepath.Join(t.TempDir(), dir)
+		write(t, filepath.Join(user, "scripts", "u.sh"), "u")
+		want := "sh " + shellQuote(filepath.Join(user, "scripts", "u.sh")) + " arg"
+		if got := ResolveRunRefs("sh .cloche/scripts/u.sh arg", project, user); got != want {
+			t.Errorf("%q: got %q, want %q", dir, got, want)
+		}
+	}
+	if got := shellQuote("a'b"); got != `'a'\''b'` {
+		t.Errorf("shellQuote: %s", got)
 	}
 }
