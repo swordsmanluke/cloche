@@ -1483,6 +1483,11 @@ func recordHostRunOutcome(hostRun *domain.Run, runErr error, state domain.RunSta
 	if hostRun.State == domain.RunStateCancelled {
 		return
 	}
+	// A budget park is deliberate: the killed step may report fail and the
+	// workflow unclaim and abort, but the resumable park must survive.
+	if ports.IsBudgetParked(hostRun) {
+		return
+	}
 	if hostRun.State == domain.RunStateParked &&
 		(state == domain.RunStateParked || state == domain.RunStateCancelled || errors.Is(runErr, context.Canceled)) {
 		return

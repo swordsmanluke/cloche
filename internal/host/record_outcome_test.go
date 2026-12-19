@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/engine"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 func runningHostRun() *domain.Run {
@@ -62,5 +63,17 @@ func TestRecordHostRunOutcome(t *testing.T) {
 		r.State = domain.RunStateParked
 		recordHostRunOutcome(r, nil, domain.RunStateCancelled, desc)
 		assert.Equal(t, domain.RunStateParked, r.State)
+	})
+	t.Run("budget-parked run whose workflow ended failed stays parked", func(t *testing.T) {
+		r := runningHostRun()
+		r.State = domain.RunStateParked
+		r.ParkedTitle = ports.BudgetParkTitle
+		called := false
+		recordHostRunOutcome(r, nil, domain.RunStateFailed, func() string { called = true; return "x" })
+		assert.Equal(t, domain.RunStateParked, r.State)
+		assert.Equal(t, ports.BudgetParkTitle, r.ParkedTitle)
+		assert.True(t, r.CompletedAt.IsZero())
+		assert.Empty(t, r.ErrorMessage)
+		assert.False(t, called)
 	})
 }
