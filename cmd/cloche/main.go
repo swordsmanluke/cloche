@@ -692,13 +692,7 @@ func cmdStatusProject(ctx context.Context, client pb.ClocheServiceClient, w io.W
 		os.Exit(1)
 	}
 
-	var succeeded int
-	for _, run := range listResp.Runs {
-		if run.State == "succeeded" {
-			succeeded++
-		}
-	}
-	fmt.Fprintf(w, "Runs (past hour): %d / %d succeeded\n", succeeded, len(listResp.Runs))
+	fmt.Fprintln(w, formatRunsSummary(summarizeRuns(listResp.Runs)))
 
 	// Active tasks with nested runs.
 	printActiveTasks(ctx, client, w, projectDir)
@@ -718,14 +712,7 @@ func cmdStatusGlobal(ctx context.Context, client pb.ClocheServiceClient, w io.Wr
 		os.Exit(1)
 	}
 
-	var succeeded int
-	for _, run := range listResp.Runs {
-		if run.State == "succeeded" {
-			succeeded++
-		}
-	}
-
-	fmt.Fprintf(w, "Runs (past hour): %d / %d succeeded\n", succeeded, len(listResp.Runs))
+	fmt.Fprintln(w, formatRunsSummary(summarizeRuns(listResp.Runs)))
 	printBudget(ctx, client, w)
 
 	// Active tasks with nested runs.
@@ -1881,4 +1868,37 @@ func slotsLine(busy, max, emergency, queued int) string {
 		used = 0
 	}
 	return fmt.Sprintf("Slots: %d/%d busy · %d/%d emergency · %d queued", busy, max, used, emergency, queued)
+}
+
+// runsSummary is the "Runs (past hour)" figure. Finished counts runs that
+// ended as succeeded or failed; Active counts runs still in progress
+// (running, pending, waiting, parked). Cancelled runs are in neither: the
+// list is windowed on completion time, so a run stopped by an operator days
+// after it started would otherwise read as a fresh non-success.
+type runsSummary struct {
+	Succeeded, Finished, Active int
+}
+
+func summarizeRuns(runs []*pb.RunSummary) runsSummary {
+	var s runsSummary
+	for _, r := range runs {
+		switch r.State {
+		case "succeeded":
+			s.Succeeded++
+			s.Finished++
+		case "failed":
+			s.Finished++
+		case "running", "pending", "waiting", "parked":
+			s.Active++
+		}
+	}
+	return s
+}
+
+func formatRunsSummary(s runsSummary) string {
+	line := fmt.Sprintf("Runs (past hour): %d / %d succeeded", s.Succeeded, s.Finished)
+	if s.Active > 0 {
+		line += fmt.Sprintf(", %d in progress", s.Active)
+	}
+	return line
 }

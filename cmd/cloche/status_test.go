@@ -187,9 +187,9 @@ func TestCmdStatusOverview_GlobalMode(t *testing.T) {
 	cmdStatusGlobal(ctx, client, &buf)
 
 	out := buf.String()
-	// Server handles past-hour filtering; client counts all returned runs.
-	if !strings.Contains(out, "1 / 3 succeeded") {
-		t.Errorf("expected 1/3 succeeded, got:\n%s", out)
+	// Server handles past-hour filtering; client counts finished runs only.
+	if !strings.Contains(out, "1 / 2 succeeded, 1 in progress") {
+		t.Errorf("expected 1/2 succeeded, 1 in progress, got:\n%s", out)
 	}
 	if !strings.Contains(out, "Active tasks: 1") {
 		t.Errorf("expected 1 active task, got:\n%s", out)
@@ -1009,6 +1009,65 @@ func TestCmdStatusTaskLatest_PrintsTheBaseBranchWhenKnown(t *testing.T) {
 		}
 		if tc.want == "" && strings.Contains(out, "Base:") {
 			t.Errorf("no base branch: output has a Base line:\n%s", out)
+		}
+	}
+}
+
+func TestSummarizeRuns(t *testing.T) {
+	runs := []*pb.RunSummary{
+		{State: "succeeded"}, {State: "succeeded"},
+		{State: "failed"},
+		{State: "cancelled"}, // stopped by an operator, possibly long after it started
+		{State: "running"}, {State: "pending"}, {State: "waiting"}, {State: "parked"},
+	}
+	s := summarizeRuns(runs)
+	if s.Succeeded != 2 || s.Finished != 3 || s.Active != 4 {
+		t.Errorf("got %+v, want succeeded=2 finished=3 active=4", s)
+	}
+}
+
+func TestFormatRunsSummary(t *testing.T) {
+	if got := formatRunsSummary(runsSummary{Succeeded: 3, Finished: 3, Active: 3}); got != "Runs (past hour): 3 / 3 succeeded, 3 in progress" {
+		t.Errorf("got %q", got)
+	}
+	if got := formatRunsSummary(runsSummary{}); got != "Runs (past hour): 0 / 0 succeeded" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func runningAndSucceededClient() *statusMockClient {
+	var runs []*pb.RunSummary
+	for i := 0; i < 3; i++ {
+		runs = append(runs, &pb.RunSummary{State: "succeeded"}, &pb.RunSummary{State: "running"})
+	}
+	return &statusMockClient{
+		versionResp:     &pb.GetVersionResponse{Version: "1.0.0"},
+		projectInfoResp: &pb.GetProjectInfoResponse{Name: "p"},
+		listRunsResp:    &pb.ListRunsResponse{Runs: runs},
+	}
+}
+
+func TestCmdStatusProject_RunningRunsNotCountedAsNotSucceeded(t *testing.T) {
+	var buf bytes.Buffer
+	cmdStatusProject(context.Background(), runningAndSucceededClient(), &buf, "/tmp/p")
+	if !strings.Contains(buf.String(), "Runs (past hour): 3 / 3 succeeded, 3 in progress") {
+		t.Errorf("unexpected output:\n%s", buf.String())
+	}
+}
+
+func TestCmdStatusGlobal_RunningRunsNotCountedAsNotSucceeded(t *testing.T) {
+	var buf bytes.Buffer
+	cmdStatusGlobal(context.Background(), runningAndSucceededClient(), &buf)
+	if !strings.Contains(buf.String(), "Runs (past hour): 3 / 3 succeeded, 3 in progress") {
+		t.Errorf("unexpected output:\n%s", buf.String())
+	}
+}
+
+func TestStatusHelpText_DescribesRunsFigure(t *testing.T) {
+	text := subcommandHelp["status"]
+	for _, kw := range []string{"finished", "in progress", "cancelled"} {
+		if !strings.Contains(text, kw) {
+			t.Errorf("status help should mention %q", kw)
 		}
 	}
 }
