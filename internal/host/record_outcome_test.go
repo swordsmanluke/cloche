@@ -49,4 +49,18 @@ func TestRecordHostRunOutcome(t *testing.T) {
 		recordHostRunOutcome(r, nil, domain.RunStateSucceeded, desc)
 		assert.Equal(t, domain.RunStateSucceeded, r.State)
 	})
+	t.Run("parked run whose workflow ended failed becomes failed", func(t *testing.T) {
+		r := runningHostRun()
+		r.State = domain.RunStateParked
+		recordHostRunOutcome(r, nil, domain.RunStateFailed, desc)
+		assert.Equal(t, domain.RunStateFailed, r.State)
+		assert.Equal(t, "described", r.ErrorMessage)
+		assert.False(t, r.CompletedAt.IsZero())
+	})
+	t.Run("parked run whose engine was cancelled by the park stays parked", func(t *testing.T) {
+		r := runningHostRun()
+		r.State = domain.RunStateParked
+		recordHostRunOutcome(r, nil, domain.RunStateCancelled, desc)
+		assert.Equal(t, domain.RunStateParked, r.State)
+	})
 }

@@ -188,6 +188,7 @@ it. It is produced when the daily budget cap parks an in-flight run — the run 
 the interrupted step. If the task is started again as a new attempt (by a client or by the orchestration loop) instead of being
 resumed, the budget-parked run is cancelled and stops counting as resumable. Runs parked
 by `cloche loop stop --hard` are not affected.
+A host run whose stored row is parked when its workflow reaches its own end (for example `dev` fails and `unclaim` succeeds) is recorded as failed or succeeded, not left parked; a run parked by the cap or a stop is left parked. The startup sweep still leaves parked runs alone.
 
 A step with more than one of `prompt`, `run`, `workflow_name`, or `poll`, or none of them,
 is a parse error.
