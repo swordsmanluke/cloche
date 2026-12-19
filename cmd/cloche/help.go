@@ -356,7 +356,10 @@ Output (no ID — daemon overview):
   Daemon version
   Project name and concurrency (if in project directory)
   Orchestration loop status
-  Successful / total runs in the past hour
+  Successful / finished runs in the past hour. Finished means succeeded or
+  failed; runs still in progress (running, pending, waiting, parked) are
+  shown as a separate "N in progress" count, and cancelled runs are left
+  out (a run cancelled late would otherwise count as a recent non-success).
   Active run count with per-run duration
 
 Examples:
