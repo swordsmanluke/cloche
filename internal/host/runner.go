@@ -1471,12 +1471,20 @@ func (h *hostStatusHandler) OnRunComplete(run *domain.Run) {
 }
 
 // recordHostRunOutcome sets the stored host run's final state. A run already
-// cancelled (by StopRun) or parked is left alone. A run the daemon's shutdown
+// cancelled (by StopRun) is left alone. A parked run is left alone only when
+// the park is what ended the engine (state parked, or cancelled by the park);
+// a workflow that reached its own end (e.g. dev failed, unclaim succeeded) is
+// recorded even if the stored row was parked meanwhile, or the row would stay
+// active forever. A run the daemon's shutdown
 // stopped is cancelled with the shutdown marker, so the next daemon's startup
 // releases its task (the run's own unclaim step never ran). describeFailure
 // supplies the message for a failed run with no engine error.
 func recordHostRunOutcome(hostRun *domain.Run, runErr error, state domain.RunState, describeFailure func() string) {
-	if hostRun.State == domain.RunStateCancelled || hostRun.State == domain.RunStateParked {
+	if hostRun.State == domain.RunStateCancelled {
+		return
+	}
+	if hostRun.State == domain.RunStateParked &&
+		(state == domain.RunStateParked || state == domain.RunStateCancelled || errors.Is(runErr, context.Canceled)) {
 		return
 	}
 	switch {
