@@ -954,3 +954,20 @@ h2 {
 .rd .prj-table tbody th { font-weight: 600; overflow-wrap: anywhere; min-width: 120px; }
 .rd .prj-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .rd .prj-empty td { padding: 16px; color: var(--tx2); }
+
+/* Mail page */
+.rd .btn-primary { background: var(--ac); color: var(--bg); border-color: var(--ac); font-weight: 600; }
+.rd .mail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.rd .mail-card {
+    display: flex; flex-direction: column; gap: 10px; min-width: 0;
+    padding: 12px 14px; background: var(--pnl); border: 1px solid var(--ln);
+    border-radius: var(--radius); color: var(--tx);
+}
+.rd .mail-card:hover { border-color: var(--ac); text-decoration: none; }
+.rd .mail-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rd .mail-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; }
+.rd .mail-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 10px; border-top: 1px solid var(--ln); font-size: var(--fs-sm); }
+.rd .mail-new { align-items: center; justify-content: center; min-height: 98px; background: none; border-style: dashed; border-color: var(--ln-strong); color: var(--ac-text); font-size: var(--fs-sm); }
+.rd .mail-count { font-weight: 600; }
+.rd .rd-nav .mail-count { margin-left: 6px; }
+.rd .mail-empty { margin: 0; color: var(--tx2); }

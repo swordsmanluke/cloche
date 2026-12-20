@@ -249,6 +249,7 @@ func main() {
 			web.WithLogBroadcaster(broadcaster),
 			web.WithTaskProvider(srv),
 			web.WithTaskStore(store),
+			web.WithMailSource(store),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
 			web.WithOccupancyProvider(srv),
