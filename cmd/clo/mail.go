@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -57,7 +58,7 @@ func mailCommand(ctx context.Context, client mailClient, args []string, in io.Re
 	ctx = mailid.Outgoing(ctx, env.RunID, env.Step)
 	switch args[0] {
 	case "send":
-		return mailSend(ctx, client, args[1:], in, w)
+		return mailSend(ctx, client, args[1:], in, w, env.RunID)
 	case "check":
 		return mailCheck(ctx, client, args[1:], w)
 	case "search":
@@ -90,7 +91,34 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-func mailSend(ctx context.Context, client mailClient, args []string, in io.Reader, w io.Writer) error {
+const (
+	stepCwd         = "/workspace"
+	runsMountPrefix = "/workspace/.cloche/runs/"
+)
+
+// mapAttachPath turns a path as the step sees it into one relative to the
+// run directory the container has mounted at /workspace/.cloche/runs/<runID>,
+// which is what the daemon resolves attachments against. A relative path is
+// relative to the step's cwd (/workspace). Anything not strictly inside the
+// run directory is an error. It does no filesystem access.
+func mapAttachPath(runID, p string) (string, error) {
+	if runID == "" {
+		return "", fmt.Errorf("--attach needs CLOCHE_RUN_ID to locate the run directory")
+	}
+	abs := p
+	if !path.IsAbs(p) {
+		abs = path.Join(stepCwd, p)
+	}
+	abs = path.Clean(abs)
+	runDir := runsMountPrefix + runID
+	rel := strings.TrimPrefix(abs, runDir+"/")
+	if rel == abs || rel == "" {
+		return "", fmt.Errorf("attachment %q is not inside the run directory %s", p, runDir)
+	}
+	return rel, nil
+}
+
+func mailSend(ctx context.Context, client mailClient, args []string, in io.Reader, w io.Writer, runID string) error {
 	fs := flag.NewFlagSet("clo mail send", flag.ContinueOnError)
 	subject := fs.String("subject", "", "")
 	var body string
@@ -102,6 +130,13 @@ func mailSend(ctx context.Context, client mailClient, args []string, in io.Reade
 	pos, err := parseInterleaved(fs, args)
 	if err != nil || len(pos) != 1 {
 		return fmt.Errorf("%s", mailUsage)
+	}
+	for i, a := range attach {
+		rel, err := mapAttachPath(runID, a)
+		if err != nil {
+			return err
+		}
+		attach[i] = rel
 	}
 	if !bodySet {
 		b, err := io.ReadAll(in)

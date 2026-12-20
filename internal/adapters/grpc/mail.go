@@ -145,8 +145,15 @@ func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, erro
 		workflow:       run.WorkflowName,
 		cfg:            cfg,
 		projectMailbox: projectBox(run.ProjectDir),
-		runDir:         runcontext.RunDir(run.ProjectDir, run.TaskID),
+		runDir:         mountedRunDir(run.ProjectDir, run.ID),
 	}, nil
+}
+
+// mountedRunDir is the host directory the docker adapter bind-mounts at
+// /workspace/.cloche/runs/<runID> (docker/runtime.go): keyed by run ID, not
+// task ID. Attachments resolve against it.
+func mountedRunDir(projectDir, runID string) string {
+	return runcontext.RunDir(projectDir, runID)
 }
 
 // authorize refuses what the caller's workflow does not allow. A nil caller

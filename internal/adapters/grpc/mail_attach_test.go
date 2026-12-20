@@ -10,7 +10,6 @@ import (
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
-	"github.com/swordsmanluke/cloche/internal/runcontext"
 	"google.golang.org/grpc/codes"
 )
 
@@ -26,7 +25,7 @@ func newRunAttachServer(t *testing.T) (*ClocheServer, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runDir := runcontext.RunDir(proj, "task-9")
+	runDir := mountedRunDir(proj, "run-att") // runtime.go layout: runs/<run.ID>, not runs/<TaskID>
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -136,5 +135,34 @@ func TestResolveRunAttachments(t *testing.T) {
 		if got, err := resolveRunAttachments(runDir, []string{in}); err == nil {
 			t.Errorf("%q accepted: %v", in, got)
 		}
+	}
+}
+
+func TestMailGRPC_ContainerAttachUsesRunIDNotTaskID(t *testing.T) {
+	srv, runDir := newRunAttachServer(t)
+	if filepath.Base(runDir) != "run-att" {
+		t.Fatalf("runDir = %s", runDir)
+	}
+	os.MkdirAll(filepath.Join(runDir, "out"), 0o755)
+	os.WriteFile(filepath.Join(runDir, "out", "a.txt"), []byte("hi"), 0o644)
+	// The task-id dir holds a file too: it must not be accepted.
+	taskDir := filepath.Join(filepath.Dir(runDir), "task-9")
+	os.MkdirAll(taskDir, 0o755)
+	os.WriteFile(filepath.Join(taskDir, "old.txt"), []byte("old"), 0o644)
+	os.WriteFile(filepath.Join(taskDir, "x"), []byte("old"), 0o644)
+
+	for _, p := range []string{"old.txt", "../task-9/x", filepath.Join(taskDir, "x"), "/etc/passwd"} {
+		_, err := sendAttach(srv, p)
+		wantCode(t, err, codes.InvalidArgument)
+	}
+	assertNothingStored(t, srv)
+
+	sent, err := sendAttach(srv, "out/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := &chunkStream{ctx: context.Background()}
+	if err := srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: sent.Id, Name: "a.txt"}, cs); err != nil || string(cs.data) != "hi" {
+		t.Fatalf("GetMailAttachment = %q, %v", cs.data, err)
 	}
 }
