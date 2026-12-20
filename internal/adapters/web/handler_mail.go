@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -107,17 +110,60 @@ func (h *Handler) mailUnread(ctx context.Context) int {
 	return n
 }
 
-// page returns the template of a page with the header's mail count bound to
-// the request's context. Pages are cloned from templates that were never
-// executed, because html/template refuses to clone or re-bind funcs after.
-func (h *Handler) page(r *http.Request, name string) *template.Template {
-	t, err := h.protos[name].Clone()
-	if err != nil {
-		log.Printf("web: clone %s: %v", name, err)
-		return h.pages[name]
+// pageTemplate is one page's template set, pooled so that a request does not
+// clone it. Each pooled clone has its own mailUnread bound to a context slot
+// that is set while a request holds the clone; a clone serves one request at
+// a time. Clones are made from a prototype that was never executed, because
+// html/template refuses to clone or re-bind funcs after execution.
+type pageTemplate struct {
+	pool sync.Pool
+}
+
+type pooledPage struct {
+	t   *template.Template
+	ctx context.Context
+}
+
+func (h *Handler) newPageTemplate(proto *template.Template) *pageTemplate {
+	p := &pageTemplate{}
+	p.pool.New = func() any {
+		t, err := proto.Clone()
+		if err != nil {
+			log.Printf("web: clone page: %v", err)
+			return nil
+		}
+		pp := &pooledPage{ctx: context.Background()}
+		pp.t = t.Funcs(template.FuncMap{"mailUnread": func() int { return h.mailUnread(pp.ctx) }})
+		return pp
 	}
-	ctx := r.Context()
-	return t.Funcs(template.FuncMap{"mailUnread": func() int { return h.mailUnread(ctx) }})
+	return p
+}
+
+// boundPage is a page's templates bound to one request's context.
+type boundPage struct {
+	p   *pageTemplate
+	ctx context.Context
+}
+
+// ExecuteTemplate runs the named template with the header's mail count read
+// under the request's context.
+func (b boundPage) ExecuteTemplate(w io.Writer, name string, data any) error {
+	pp, _ := b.p.pool.Get().(*pooledPage)
+	if pp == nil {
+		return errors.New("page templates unavailable")
+	}
+	pp.ctx = b.ctx
+	defer func() {
+		pp.ctx = context.Background()
+		b.p.pool.Put(pp)
+	}()
+	return pp.t.ExecuteTemplate(w, name, data)
+}
+
+// page returns the page's templates with the header's mail count bound to
+// the request's context.
+func (h *Handler) page(r *http.Request, name string) boundPage {
+	return boundPage{p: h.protos[name], ctx: r.Context()}
 }
 
 // mailboxHits is one mailbox's search hits.
