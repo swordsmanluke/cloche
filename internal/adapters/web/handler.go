@@ -434,7 +434,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /api/attempts/{id}/logs", h.handleAPIAttemptLogs)
 	h.route("GET /tasks/{taskID}", h.handleLegacyTaskRedirect)
 	h.route("GET /failed-tasks", h.handleLegacyFailedTasksRedirect)
-	h.routeHandler("GET /static/", http.StripPrefix("/static/", http.FileServerFS(staticFS)))
+	h.routeHandler("GET /static/", http.StripPrefix("/static/", revalidating(staticFS)))
 
 	return h, nil
 }

@@ -1042,6 +1042,7 @@ h2 {
 .rd .mail-error { margin: 0; color: var(--bad); }
 @media (max-width: 720px) {
     .rd .mail-split { grid-template-columns: minmax(0, 1fr); }
+}
 /* Mail: Q&A mailbox page */
 .rd .mail-addrs { color: var(--mu); font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
 .rd .qa-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 12px; align-items: start; }
