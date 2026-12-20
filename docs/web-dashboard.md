@@ -359,7 +359,7 @@ submitted as typed.
 Name and addresses follow the store and `cloche mail create`: no address is locked (the mockup's
 undeletable own-name address was an assumption, not a ruling), and with no address the mailbox gets
 `@name`. `POST /mail/new-mailbox` creates the mailbox through a `MailboxCreator` (`WithMailboxCreator`;
-the daemon passes its store) and redirects to `/mail/{name}`. A bad type or empty name is a 400; a name
+the daemon passes its store) and redirects to `/mail/{name}`. A bad type, an empty name, or a reserved name (`new`, `new-mailbox`: they are the New mail and New mailbox pages) is a 400; a name
 or address that is taken is a 409 whose message names it. Either way the form comes back with the name,
 type and chips as submitted.
 

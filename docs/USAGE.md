@@ -1779,7 +1779,7 @@ an address points at exactly one mailbox. A human may use every mailbox. The acc
 
 | Subcommand | What it does |
 |------------|--------------|
-| `cloche mail create` | Create a mailbox. `--type` defaults to `general`. With no `--address`, the address is `@NAME`. `--address` may repeat. |
+| `cloche mail create` | Create a mailbox. `--type` defaults to `general`. `new` and `new-mailbox` are reserved names and are refused. With no `--address`, the address is `@NAME`. `--address` may repeat. |
 | `cloche mail boxes` | List mailboxes with their type and addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
 | `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. `--json` prints the id and the answers as one JSON object instead (what the mail qa module reads). With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |

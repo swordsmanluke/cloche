@@ -267,3 +267,17 @@ func TestReadableMailboxesAgreeWithMailAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestMailbox_Validate_ReservedNames(t *testing.T) {
+	for _, name := range []string{"new", "new-mailbox"} {
+		err := Mailbox{Name: name, Type: MailboxGeneral, Addresses: []string{"@x"}}.Validate()
+		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%q: want a reserved-name error naming it, got %v", name, err)
+		}
+	}
+	for _, name := range []string{"news", "new-mail", "inbox"} {
+		if err := (Mailbox{Name: name, Type: MailboxGeneral, Addresses: []string{"@x"}}).Validate(); err != nil {
+			t.Errorf("%q: unexpected error %v", name, err)
+		}
+	}
+}
