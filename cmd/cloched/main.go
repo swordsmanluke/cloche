@@ -250,6 +250,8 @@ func main() {
 			web.WithTaskProvider(srv),
 			web.WithTaskStore(store),
 			web.WithMailSource(store),
+			web.WithMailSender(web.StoreMailSender{Store: store, AttachDir: filepath.Join(filepath.Dir(dbPath), "mail-attachments")}),
+			web.WithMailReaders(web.ProjectMailReaders{Projects: store.ListProjects}),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
 			web.WithOccupancyProvider(srv),

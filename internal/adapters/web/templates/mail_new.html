@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="sys-title">
+            <a class="lnk" href="/mail">← Mail</a>
+            <h1>New mail</h1>
+        </div>
+        {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+        <form class="mail-form" method="post" action="/mail/new" enctype="multipart/form-data">
+            <label>To
+                <select class="attn-input" name="mailbox" required>
+                    <option value="">Choose a mailbox</option>
+                    {{range .Options}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Label}} — {{.Label}}{{end}}</option>{{end}}
+                </select>
+            </label>
+            <label>Subject
+                <input class="attn-input" type="text" name="subject" value="{{.Subject}}" required>
+            </label>
+            <label>Message
+                <textarea class="attn-input" name="body" rows="6" required>{{.Body}}</textarea>
+            </label>
+            <label>Attachments
+                <input class="attn-input" type="file" name="files" multiple>
+            </label>
+            <div class="mail-form-actions">
+                <a class="btn" href="/mail">Cancel</a>
+                <button class="btn btn-primary" type="submit">Send</button>
+            </div>
+        </form>
+    </main>
+</div>
+{{end}}
