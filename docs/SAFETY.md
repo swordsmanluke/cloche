@@ -300,7 +300,8 @@ Mail is stored by the daemon, and one mailbox collects mail from every project. 
 send is therefore limited by its workflow, not by the step:
 
 - **Read.** A step may read its project's own mailbox and the mailboxes under `read` in its workflow's
-  [`mail` block](workflows.md#mail-blocks). It cannot read, search, list or open a message in any other mailbox.
+  [`mail` block](workflows.md#mail-blocks). It cannot read, search, list or open a message, or download its attachments, in any other mailbox. A request for
+  an attachment of a message in an unreadable mailbox, or of an id that does not exist, gets the same `PermissionDenied`.
 - **Send.** A step may send only to the addresses under `send`. The address is written in the workflow, so an
   agent cannot choose a new recipient. Any mailbox may be listed, so review a `mail` block as you would a network allowlist.
 - **Sender.** For a request that carries a run id and its secret, the daemon records the project, task, run and step from the run

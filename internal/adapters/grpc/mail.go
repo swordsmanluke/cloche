@@ -621,9 +621,28 @@ func (s *ClocheServer) GetMailAttachment(req *pb.GetMailAttachmentRequest, strea
 	if err != nil {
 		return err
 	}
-	m, err := ms.GetMessage(stream.Context(), req.GetId())
+	ctx := stream.Context()
+	caller, err := s.callerFromContext(ctx)
 	if err != nil {
+		return err
+	}
+	m, err := ms.GetMessage(ctx, req.GetId())
+	if err != nil {
+		if !caller.human && status.Code(mailErr(err)) == codes.NotFound {
+			// A step gets the same answer for a missing id as for one in a
+			// mailbox it may not read, so ids cannot be probed.
+			return status.Error(codes.PermissionDenied, "mail: no readable message with that id")
+		}
 		return mailErr(err)
+	}
+	if !caller.human {
+		mb, err := ms.ResolveAddress(ctx, m.Address)
+		if err != nil {
+			return mailErr(err)
+		}
+		if err := caller.authorize(domain.MailRead, mb.Name); err != nil {
+			return err
+		}
 	}
 	for _, a := range m.Attachments {
 		if a.Name != req.GetName() {

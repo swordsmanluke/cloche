@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -281,6 +283,9 @@ func TestMailAgent_EveryRPCRefusesNoCredential(t *testing.T) {
 			_, e := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "notes"})
 			return e
 		},
+		"attachment": func() error {
+			return srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: "x", Name: "a"}, &chunkStream{ctx: ctx})
+		},
 		"search": func() error { _, e := srv.SearchMail(ctx, &pb.SearchMailRequest{Query: "x"}); return e },
 		"boxes":  func() error { _, e := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{}); return e },
 		"create": func() error {
@@ -293,4 +298,54 @@ func TestMailAgent_EveryRPCRefusesNoCredential(t *testing.T) {
 			t.Errorf("%s: not refused", name)
 		}
 	}
+}
+
+// attachMsg stores a message with one attachment, sent to address by a human.
+func attachMsg(t *testing.T, srv *ClocheServer, address string) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(f, []byte("secret-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: address, Subject: "s", Sender: rpcHuman, AttachPaths: []string{f}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Id
+}
+
+func TestMailAgent_AttachmentAccess(t *testing.T) {
+	srv := newAgentMailServer(t)
+	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "store"))
+	get := func(ctx context.Context, id string) (*chunkStream, error) {
+		cs := &chunkStream{ctx: ctx}
+		return cs, srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: id, Name: "a.txt"}, cs)
+	}
+	secret := attachMsg(t, srv, "@secret")
+	notes := attachMsg(t, srv, "@notes")
+	alerts := attachMsg(t, srv, "@alerts") // send-only for the step
+	proj := attachMsg(t, srv, "@proj")
+
+	cs, err := get(context.Background(), notes)
+	wantCode(t, err, codes.Unauthenticated)
+	if len(cs.data) != 0 {
+		t.Errorf("sent %q without credential", cs.data)
+	}
+	for name, id := range map[string]string{"unlisted": secret, "send-only": alerts, "missing": "nope"} {
+		cs, err := get(agentCtx("run-1"), id)
+		if status.Code(err) != codes.PermissionDenied || len(cs.data) != 0 {
+			t.Errorf("%s: err=%v data=%q", name, err, cs.data)
+		}
+	}
+	for name, id := range map[string]string{"read-listed": notes, "own project": proj} {
+		if cs, err := get(agentCtx("run-1"), id); err != nil || string(cs.data) != "secret-bytes" {
+			t.Errorf("%s: %q, %v", name, cs.data, err)
+		}
+	}
+	for _, id := range []string{secret, notes, alerts, proj} {
+		if cs, err := get(humanCtx(), id); err != nil || string(cs.data) != "secret-bytes" {
+			t.Errorf("human: %q, %v", cs.data, err)
+		}
+	}
+	wantCode(t, func() error { _, e := get(humanCtx(), "nope"); return e }(), codes.NotFound)
 }

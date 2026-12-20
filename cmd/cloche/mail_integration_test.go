@@ -280,3 +280,23 @@ func TestMailDaemon_RefusesSpoofedCallers(t *testing.T) {
 		t.Fatalf("human: %v", err)
 	}
 }
+
+func TestMailAgainstDaemon_AttachmentDownloadNeedsCredential(t *testing.T) {
+	c := newMailDaemon(t)
+	mail(t, c, "create", "ops", "--address", "@ops")
+	src := filepath.Join(t.TempDir(), "r.log")
+	if err := os.WriteFile(src, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Fields(mail(t, c, "send", "@ops", "--subject", "d", "--body", "b", "--attach", src))[1]
+
+	dst := filepath.Join(t.TempDir(), "copy.log")
+	var out strings.Builder
+	err := mailCommand(context.Background(), c, []string{"show", id, "--attachment", "r.log", "--out", dst}, strings.NewReader(""), &out, "lucas")
+	if err == nil {
+		t.Fatal("download without a credential succeeded")
+	}
+	if _, serr := os.Stat(dst); serr == nil {
+		t.Error("a file was left behind")
+	}
+}
