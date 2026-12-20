@@ -1,7 +1,7 @@
 # Agent mail
 
 Status: Draft. Decisions below were made by Lucas in conversation on 2026-12-18 to
-2026-12-20 (GitHub issue #55). Not yet approved as a whole; no tickets created.
+2026-12-20 (GitHub issue #55). v0.5 tickets created 2026-12-20 (section 8); v1 not yet ticketed.
 
 Agents send mail to a cloche address and can wait for a reply. Humans read, answer and
 send mail from the CLI and the dashboard. The long-term goal is a Saga-like interface
@@ -173,9 +173,9 @@ reply appears under "Needs you".
 with reply and mark-unread; an answering view for Q&A mailboxes; composing mail to a
 mailbox agents read; search. Needs mockups before tickets.
 
-## 8. Phases (tickets not yet created)
+## 8. Phases
 
-**v0.5: backend and CLI.** Proposed tickets, in dependency order:
+**v0.5: backend and CLI.** Tickets (beads, label `agent-mail`): 1 `wrapped_cloche-akqe`, 2 `wrapped_cloche-edji`, 3 `wrapped_cloche-u57p`, 4 `wrapped_cloche-9o2l`, 5 `wrapped_cloche-0oul`, 6 `wrapped_cloche-jtri`, 7 `wrapped_cloche-0vfw`, 8 `wrapped_cloche-vm30`, 9 `wrapped_cloche-xuwv`.
 
 1. Store and model: mailboxes, addresses, messages, threads, read state; nothing deleted
    automatically.
@@ -188,9 +188,9 @@ mailbox agents read; search. Needs mockups before tickets.
 5. Attachments: copied into the daemon's store under the question-file safety rules.
    Depends on 2.
 6. Search over subject, body, question and answer text, on `cloche mail` and `clo mail`.
-   Depends on 2 and 4.
+   Depends on 2, 4 and 7.
 7. Q&A mailboxes: the question batch and answers file on a message; strict types.
-   Depends on 1.
+   Depends on 1 and 2.
 8. The `mail` module implementing `qa`, with the optional mailbox name. Depends on 5 and 7.
 9. Unread counts in `cloche status`; "expects a reply" under "Needs you". Depends on 2.
 
