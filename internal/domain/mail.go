@@ -32,10 +32,17 @@ type Mailbox struct {
 	Addresses []string
 }
 
+// reservedMailboxNames are the names of the /mail/new and /mail/new-mailbox
+// pages, so a mailbox called either could not be opened at /mail/{name}.
+var reservedMailboxNames = map[string]bool{"new": true, "new-mailbox": true}
+
 // Validate checks the fields a mailbox needs at creation.
 func (m Mailbox) Validate() error {
 	if m.Name == "" {
 		return fmt.Errorf("mailbox name is required")
+	}
+	if reservedMailboxNames[m.Name] {
+		return fmt.Errorf("mailbox name %q is reserved (it is a /mail page); choose another name", m.Name)
 	}
 	if _, err := ParseMailboxType(string(m.Type)); err != nil {
 		return err

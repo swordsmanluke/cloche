@@ -228,3 +228,17 @@ func (m *memMail) ReplyToMessage(context.Context, string, domain.Sender, string,
 	return domain.MailMessage{}, nil
 }
 func (m *memMail) DeleteMessage(context.Context, string) error { return nil }
+
+func TestNewMailbox_ReservedNameIs400_KeepsForm(t *testing.T) {
+	for _, name := range []string{"new", "new-mailbox"} {
+		h, m := newMailboxHandler(t)
+		w := postForm(h, "/mail/new-mailbox", url.Values{"name": {name}, "type": {"qa"}, "address": {"@keep"}})
+		require.Equal(t, http.StatusBadRequest, w.Code, name)
+		body := w.Body.String()
+		assert.Regexp(t, `role="alert"[^>]*>[^<]*reserved`, body)
+		assert.Contains(t, body, `value="`+name+`"`)
+		assert.Regexp(t, `value="qa" checked`, body)
+		assert.Contains(t, body, `name="address" value="@keep"`)
+		assert.Zero(t, m.created)
+	}
+}
