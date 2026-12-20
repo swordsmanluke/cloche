@@ -49,6 +49,8 @@ run, and that controls who may read.
 | D17 | The `qa` interface gains an optional mailbox name. Mail uses it; Saga does not need it. |
 | D18 | A project's mailbox is named after its repository, or after a mailbox name set in its config. (Stated as "likely the best option".) |
 | D19 | Search covers question and answer text. |
+| D21 | `ask` and the other `qa` workflows stay as they are. General mail is sent and checked with commands on `cloche` and `clo`, not through module workflows. |
+| D22 | Two projects, or two checkouts of one repository, may share a mailbox. `cloche validate` warns about it; nothing is refused. |
 | D20 | No size or count caps on attachments or messages: the store is local. Copying content out to design docs and deleting messages are manual and up to the user. |
 
 ## 1. Model
@@ -122,12 +124,14 @@ directory. The daemon keeps its own copy, so an attachment outlives the run.
 
 ## 5. Sending and waiting
 
-- The address is config, not agent output (D16). The agent writes the message, and the
-  workflow sends it to the address its config names. This is the shape `ask` already has:
-  the agent writes a question file and the `ask` step posts it. (How a general message is
-  sent, as a module workflow or a step field, is open question 1.)
+- General mail is sent with `cloche mail send` on the host and `clo mail send` in a
+  container, and unread mail is fetched with `cloche mail check` / `clo mail check` (D21).
+  Questions keep going through `ask`.
+- The addresses a step can use come from config (D16). Where that config lives is open
+  question 1.
 - To wait, the step ends with a result wired to a poll step. The poll stays pending until
-  the reply or the answers exist, and they become input to the next step (D2).
+  the reply or the answers exist, and they become input to the next step (D2). For general mail the poll script
+  is a `mail check` for the reply; for questions it is `await-answer`, unchanged.
 - Sending has no other effect (D4). A workflow that must stop on an alert wires that
   itself.
 
@@ -148,8 +152,8 @@ its own; a workflow that wants one adds an agent step before `ask`.
 ## 7. Human interfaces
 
 **CLI (v0.5).** `cloche mail` for mailboxes (create, list), and for messages (list, show,
-read, search, reply, send, mark unread, delete). `clo mail` in containers for read and
-search. `cloche status` shows unread counts per mailbox, and a message that expects a
+check, search, reply, send, mark unread, delete). `clo mail` in containers for send,
+check and search. `cloche status` shows unread counts per mailbox, and a message that expects a
 reply appears under "Needs you".
 
 **Web UI (v1).** A mailbox list with unread counts; a reading view for general mailboxes
@@ -164,10 +168,14 @@ mailbox agents read; search. Needs mockups before tickets.
 
 ## Open questions
 
-1. **Sending a general message.** D16 rules out an agent passing the address. Is sending a
-   workflow of the `mail` module (the agent writes a message file, a `send` step posts it
-   to the configured address), or a field on the step?
+1. **Where mailbox names are configured.** Three names need a home: the project's own
+   mailbox name (D18), the addresses a workflow's steps may send to and read from (D12,
+   D16), and the Q&A mailbox `ask` posts to (D17). Proposal, not yet confirmed:
+   - the project's mailbox name in `.cloche/config.toml` under `[mail]`, so a user
+     override file can change it;
+   - a `mail` block in the workflow listing `send` and `read` addresses, which
+     `clo mail` checks;
+   - the Q&A mailbox as an `env.` value on `bind qa = mail { ... }`, overridable on a step's
+     `with`, as `env.SAGA_PROJECT` and `env.SAGA_FEATURE` are today.
 2. **No mailbox named.** What `ask` does under `bind qa = mail` when config names no
    mailbox, or names one that does not exist or is not a Q&A mailbox.
-3. **Same name, nothing configured.** What happens when two projects share a repository
-   name and neither sets a mailbox name (D18).
