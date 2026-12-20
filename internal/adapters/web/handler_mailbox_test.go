@@ -263,6 +263,16 @@ func TestMailbox_ReplyStoredAndShown(t *testing.T) {
 	assert.NotContains(t, body, "mail-count", "the human's own reply is not unread mail")
 }
 
+func TestMailbox_ReplyRefusedForQAMailbox(t *testing.T) {
+	f := inbox()
+	h := mailHandler(t, f)
+	w := doReq(h, "POST", "/mail/qa%20box/q1/reply", url.Values{"body": {"sneaky"}})
+	assert.Equal(t, http.StatusConflict, w.Code)
+	for _, c := range f.calls {
+		assert.NotContains(t, c, "reply:")
+	}
+}
+
 func TestMailbox_ReplyRefusals(t *testing.T) {
 	f := inbox()
 	h := mailHandler(t, f)
