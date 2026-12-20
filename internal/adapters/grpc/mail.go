@@ -99,8 +99,11 @@ type mailCaller struct {
 	runDir string
 }
 
-// callerFromContext returns nil for a human (no run metadata): humans use
-// every mailbox (D12). Otherwise it resolves the run on the server.
+// callerFromContext returns nil when the request carries no run metadata, and
+// callers treat nil as a human with every mailbox (D12). Nil means "no run
+// metadata", not "verified human": a step can omit the metadata, or claim
+// another run's id, so the mail block is advisory (see docs/SAFETY.md, Agent
+// mail). Otherwise it resolves the run on the server.
 func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	runs := md.Get(mailid.RunKey)

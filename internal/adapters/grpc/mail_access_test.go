@@ -168,3 +168,19 @@ func TestMailAgent_EmptyBlock(t *testing.T) {
 	_, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: "@alerts"})
 	wantCode(t, err, codes.PermissionDenied)
 }
+
+// A request with no run metadata is treated as a human with every mailbox.
+// This is the behaviour docs/SAFETY.md documents as advisory; a later fix that
+// identifies humans positively must change this test and the doc together.
+func TestMailAgent_NoMetadataIsHuman(t *testing.T) {
+	srv := newAgentMailServer(t)
+	c, err := srv.callerFromContext(context.Background())
+	if c != nil || err != nil {
+		t.Fatalf("callerFromContext = %v, %v; want nil, nil", c, err)
+	}
+	// @secret is not in the workflow's mail block; a run-less request may send to it.
+	if _, err := srv.SendMail(context.Background(), &pb.SendMailRequest{Address: "@secret", Subject: "s",
+		Sender: &pb.MailSender{Human: "alice"}}); err != nil {
+		t.Fatal(err)
+	}
+}
