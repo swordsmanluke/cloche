@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,6 +264,52 @@ func TestUsageDocumentsMailCommands(t *testing.T) {
 	for _, sub := range mailSubcommands {
 		if !strings.Contains(section, "cloche mail "+sub) {
 			t.Errorf("USAGE.md cloche mail section does not mention %q", sub)
+		}
+	}
+}
+
+func withTerminalStdin(t *testing.T, isTerm bool) {
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return isTerm }
+	t.Cleanup(func() { stdinIsTerminal = old })
+}
+
+type failReader struct{ t *testing.T }
+
+func (r failReader) Read([]byte) (int, error) {
+	r.t.Error("stdin was read")
+	return 0, io.EOF
+}
+
+func TestMailBodyFromTerminalIsAnError(t *testing.T) {
+	withTerminalStdin(t, true)
+	f := &fakeMailClient{}
+	var out bytes.Buffer
+	err := mailCommand(context.Background(), f, []string{"send", "@ops", "--subject", "S"}, failReader{t}, &out, "lucas")
+	if err == nil || !strings.Contains(err.Error(), "--body") {
+		t.Errorf("err = %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+	// --body (even empty) never touches the terminal.
+	if err := mailCommand(context.Background(), f, []string{"send", "@ops", "--subject", "S", "--body", ""}, failReader{t}, &out, "lucas"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMailSendRequiresSubject(t *testing.T) {
+	for _, args := range [][]string{
+		{"send", "@ops", "--body", "B"},
+		{"send", "@ops", "--subject", "", "--body", "B"},
+	} {
+		f := &fakeMailClient{}
+		_, err := runMail(f, "", args...)
+		if err == nil || !strings.Contains(err.Error(), "--subject") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%v: calls = %v", args, f.calls)
 		}
 	}
 }
