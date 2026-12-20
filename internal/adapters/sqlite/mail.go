@@ -313,6 +313,12 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 	if orig.ReplyID != "" {
 		return domain.MailMessage{}, fmt.Errorf("message %q: %w", toID, ports.ErrMailAlreadyReplied)
 	}
+	if subject == "" {
+		subject = orig.Subject
+		if !strings.HasPrefix(subject, "Re: ") {
+			subject = "Re: " + subject
+		}
+	}
 	m := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: orig.Address, Sender: sender,
 		Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
 	if err := s.insertMail(ctx, tx, m, toID); err != nil {

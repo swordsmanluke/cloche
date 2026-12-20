@@ -463,3 +463,24 @@ func TestListMessages_LeavesReadStateAlone(t *testing.T) {
 		t.Errorf("unknown mailbox err = %v", err)
 	}
 }
+
+func TestMail_ReplySubjectDefault(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
+	o1, _ := s.SendMessage(ctx, "@a", agent, "first", "b", true)
+	r1, err := s.ReplyToMessage(ctx, o1.ID, human, "", "x", false)
+	if err != nil || r1.Subject != "Re: first" {
+		t.Fatalf("default = %q, %v", r1.Subject, err)
+	}
+	o2, _ := s.SendMessage(ctx, "@a", agent, "Re: first", "b", true)
+	r2, _ := s.ReplyToMessage(ctx, o2.ID, human, "", "x", false)
+	if r2.Subject != "Re: first" {
+		t.Errorf("doubled prefix: %q", r2.Subject)
+	}
+	o3, _ := s.SendMessage(ctx, "@a", agent, "third", "b", true)
+	r3, _ := s.ReplyToMessage(ctx, o3.ID, human, "custom", "x", false)
+	if r3.Subject != "custom" {
+		t.Errorf("explicit subject = %q", r3.Subject)
+	}
+}

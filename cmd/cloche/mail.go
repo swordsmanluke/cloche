@@ -10,6 +10,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"golang.org/x/term"
+
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"google.golang.org/grpc/status"
@@ -185,10 +187,21 @@ func (m *messageFlags) define(fs *flag.FlagSet) {
 	fs.BoolVar(&m.expectsReply, "expects-reply", false, "")
 }
 
+// stdinIsTerminal reports whether in is an interactive terminal. A variable so
+// tests can stand in for a tty.
+var stdinIsTerminal = func(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
 // resolveBody returns the --body value, or all of stdin when --body is absent.
+// Reading a terminal would hang with no prompt, so that is an error.
 func (m *messageFlags) resolveBody(in io.Reader) (string, error) {
 	if m.bodySet {
 		return m.body, nil
+	}
+	if stdinIsTerminal(in) {
+		return "", fmt.Errorf("no message body: pass --body or pipe the body on stdin")
 	}
 	b, err := io.ReadAll(in)
 	if err != nil {
@@ -209,6 +222,9 @@ func mailSend(ctx context.Context, client pb.ClocheServiceClient, args []string,
 	pos, _, err := parseMailArgs("send", args, mf.define, 1, "ADDRESS --subject S [--body B] [--expects-reply]")
 	if err != nil {
 		return err
+	}
+	if mf.subject == "" {
+		return fmt.Errorf("cloche mail send: --subject is required")
 	}
 	sender, err := humanSender(userName)
 	if err != nil {
