@@ -166,6 +166,10 @@ func validateProjectWarnings(projectDir, workflowFilter string) []string {
 	warns = append(warns, validateModules(projectDir, workflows).Warnings...)
 	warns = append(warns, validateImageWarnings(projectDir, loadProjectImages(clocheDir), workflows)...)
 	warns = append(warns, validateMailboxWarnings(projectDir, registeredProjectsFunc(), projectMailboxNameOf)...)
+	if known, ok := knownMailboxNamesFunc(); ok {
+		name, _ := projectMailboxNameOf(projectDir)
+		warns = append(warns, validateMailBlockWarnings(workflows, name, known)...)
+	}
 	return warns
 }
 

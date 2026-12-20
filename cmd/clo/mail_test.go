@@ -1,0 +1,132 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/mailid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+type fakeMail struct {
+	sent    *pb.SendMailRequest
+	read    *pb.ReadMailboxRequest
+	md      metadata.MD
+	sendErr error
+	msgs    []*pb.MailMessageInfo
+}
+
+func (f *fakeMail) SendMail(ctx context.Context, in *pb.SendMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
+	f.md, _ = metadata.FromOutgoingContext(ctx)
+	f.sent = in
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &pb.MailMessageInfo{Id: "msg-1"}, nil
+}
+
+func (f *fakeMail) ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, _ ...grpc.CallOption) (*pb.ReadMailboxResponse, error) {
+	f.md, _ = metadata.FromOutgoingContext(ctx)
+	f.read = in
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &pb.ReadMailboxResponse{Messages: f.msgs}, nil
+}
+
+var env = mailEnv{RunID: "run-7", Step: "build"}
+
+func TestMailSend_BuildsRequestWithRunIdentity(t *testing.T) {
+	f := &fakeMail{}
+	var out bytes.Buffer
+	err := mailCommand(context.Background(), f, []string{"send", "@alerts", "--subject", "hi", "--body", "text", "--expects-reply"}, strings.NewReader(""), &out, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.sent.Address != "@alerts" || f.sent.Subject != "hi" || f.sent.Body != "text" || !f.sent.ExpectsReply {
+		t.Fatalf("request = %+v", f.sent)
+	}
+	if f.sent.Sender != nil {
+		t.Fatalf("clo must not claim a sender: %+v", f.sent.Sender)
+	}
+	if f.md.Get(mailid.RunKey)[0] != "run-7" || f.md.Get(mailid.StepKey)[0] != "build" {
+		t.Fatalf("metadata = %v", f.md)
+	}
+	if !strings.Contains(out.String(), "msg-1") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestMailSend_BodyFromStdin(t *testing.T) {
+	f := &fakeMail{}
+	if err := mailCommand(context.Background(), f, []string{"send", "@a", "--subject", "s"}, strings.NewReader("piped"), &bytes.Buffer{}, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.sent.Body != "piped" {
+		t.Fatalf("body = %q", f.sent.Body)
+	}
+}
+
+func TestMailCheck_DefaultsToProjectMailbox(t *testing.T) {
+	f := &fakeMail{msgs: []*pb.MailMessageInfo{{Id: "m1", Subject: "hello", Body: "body", Sender: &pb.MailSender{Human: "lucas"}}}}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"check"}, nil, &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.read.Mailbox != "" {
+		t.Fatalf("mailbox = %q, want empty (the daemon picks the project mailbox)", f.read.Mailbox)
+	}
+	if !strings.Contains(out.String(), "hello") || !strings.Contains(out.String(), "lucas") {
+		t.Fatalf("output = %q", out.String())
+	}
+	for _, args := range [][]string{{"check", "notes"}, {"check", "--mailbox", "notes"}} {
+		if err := mailCommand(context.Background(), f, args, nil, &bytes.Buffer{}, env); err != nil {
+			t.Fatal(err)
+		}
+		if f.read.Mailbox != "notes" {
+			t.Fatalf("%v: mailbox = %q", args, f.read.Mailbox)
+		}
+	}
+	f.msgs = nil
+	out.Reset()
+	mailCommand(context.Background(), f, []string{"check"}, nil, &out, env)
+	if !strings.Contains(out.String(), "no new mail") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestMail_RefusalIsReturnedAsPlainMessage(t *testing.T) {
+	msg := `workflow "dev" may not send to "@x": list it under send in the workflow's mail block`
+	f := &fakeMail{sendErr: status.Error(codes.PermissionDenied, msg)}
+	err := mailCommand(context.Background(), f, []string{"send", "@x", "--subject", "s", "--body", "b"}, nil, &bytes.Buffer{}, env)
+	if err == nil || err.Error() != msg {
+		t.Fatalf("err = %v", err)
+	}
+	err = mailCommand(context.Background(), f, []string{"check", "secret"}, nil, &bytes.Buffer{}, env)
+	if err == nil || !strings.Contains(err.Error(), "mail block") {
+		t.Fatalf("err = %v", err)
+	}
+	f.sendErr = errors.New("boom")
+	if err := mailCommand(context.Background(), f, []string{"check"}, nil, &bytes.Buffer{}, env); err == nil {
+		t.Fatal("transport error swallowed")
+	}
+}
+
+func TestMail_Usage(t *testing.T) {
+	f := &fakeMail{}
+	for _, args := range [][]string{nil, {"bogus"}, {"send"}, {"send", "a", "b"}, {"check", "a", "b"}} {
+		if err := mailCommand(context.Background(), f, args, strings.NewReader(""), &bytes.Buffer{}, env); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if f.sent != nil || f.read != nil {
+		t.Fatal("a bad command reached the daemon")
+	}
+}

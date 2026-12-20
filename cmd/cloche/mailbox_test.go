@@ -257,3 +257,60 @@ func TestCreateProjectMailbox_AlreadyExists(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateMailBlockWarnings(t *testing.T) {
+	wfs := map[string]*workflowFileInfo{
+		"dev": {file: "dev.cloche", workflow: &domain.Workflow{Mail: domain.MailConfig{
+			Send: []string{"@alerts", "ghost-send"},
+			Read: []string{"notes", "@ghost-read", "proj"},
+		}}},
+	}
+	known := map[string]bool{"alerts": true, "notes": true}
+	w := validateMailBlockWarnings(wfs, "proj", known)
+	if len(w) != 2 {
+		t.Fatalf("warnings = %v", w)
+	}
+	for i, want := range []string{"ghost-send", "ghost-read"} {
+		if !strings.Contains(w[i], want) || !strings.Contains(w[i], `"dev"`) || !strings.Contains(w[i], "mail block") {
+			t.Errorf("warning %d = %q", i, w[i])
+		}
+	}
+	known["ghost-send"], known["ghost-read"] = true, true
+	if w := validateMailBlockWarnings(wfs, "proj", known); len(w) != 0 {
+		t.Errorf("all mailboxes exist, got %v", w)
+	}
+}
+
+func TestValidateProject_MailBlockNamingMissingMailbox(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755)
+	os.WriteFile(filepath.Join(dir, ".cloche", "dev.cloche"), []byte(`workflow dev {
+  mail {
+    send = ["ghost"]
+  }
+  step a {
+    run = "true"
+    results = [done]
+  }
+  a:done -> done
+}
+`), 0o644)
+	origReg, origKnown := registeredProjectsFunc, knownMailboxNamesFunc
+	registeredProjectsFunc = func() []string { return nil }
+	defer func() { registeredProjectsFunc, knownMailboxNamesFunc = origReg, origKnown }()
+
+	knownMailboxNamesFunc = func() (map[string]bool, bool) { return map[string]bool{}, true }
+	found := false
+	for _, w := range validateProjectWarnings(dir, "") {
+		found = found || strings.Contains(w, "ghost")
+	}
+	if !found {
+		t.Error("no warning for a mail block naming a missing mailbox")
+	}
+	knownMailboxNamesFunc = func() (map[string]bool, bool) { return nil, false }
+	for _, w := range validateProjectWarnings(dir, "") {
+		if strings.Contains(w, "ghost") {
+			t.Errorf("daemon down still reported: %s", w)
+		}
+	}
+}

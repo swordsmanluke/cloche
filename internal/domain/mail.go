@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -105,3 +106,65 @@ func (m MailMessage) Answered() bool { return !m.AnsweredAt.IsZero() }
 
 // Read reports whether the message has been read.
 func (m MailMessage) Read() bool { return !m.ReadAt.IsZero() }
+
+// MailConfig is a workflow's `mail` block: the addresses its steps may send
+// to and the mailboxes they may read besides the project's own (D12, D16, D23).
+// Any mailbox may be listed (D15).
+type MailConfig struct {
+	Send []string
+	Read []string
+	// Declared is true when the workflow has a mail block (even an empty one).
+	Declared bool
+}
+
+// MailAction is what a step does with a mailbox.
+type MailAction int
+
+const (
+	MailSend MailAction = iota + 1
+	MailRead
+)
+
+func (a MailAction) String() string {
+	switch a {
+	case MailSend:
+		return "send"
+	case MailRead:
+		return "read"
+	}
+	return "unknown"
+}
+
+// MailAccess decides whether a step of workflow may perform action on target:
+// an address for MailSend, a mailbox name for MailRead. The project's own
+// mailbox is readable without being listed; everything else must be listed
+// under the matching key of the workflow's mail block. The refusal names that
+// block. Sending to the project's own mailbox must be listed like any other.
+func MailAccess(workflow string, cfg MailConfig, projectMailbox string, action MailAction, target string) error {
+	switch action {
+	case MailRead:
+		if MailName(target) == MailName(projectMailbox) || contains(cfg.Read, target) {
+			return nil
+		}
+		return fmt.Errorf("workflow %q may not read mailbox %q: list it under read in the workflow's mail block (it may read its project mailbox %q without listing it)", workflow, target, projectMailbox)
+	case MailSend:
+		if contains(cfg.Send, target) {
+			return nil
+		}
+		return fmt.Errorf("workflow %q may not send to %q: list it under send in the workflow's mail block", workflow, target)
+	}
+	return fmt.Errorf("workflow %q: unknown mail action %d", workflow, int(action))
+}
+
+// MailName strips the leading "@" of an address, so a mail block may write
+// "alerts" or "@alerts" and a mailbox's name and default address agree.
+func MailName(s string) string { return strings.TrimPrefix(s, "@") }
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if MailName(v) == MailName(s) {
+			return true
+		}
+	}
+	return false
+}

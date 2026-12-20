@@ -3,19 +3,147 @@ package grpc
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/attention"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/dsl"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 // SetMailStore attaches the daemon's mail store. Without one the mail RPCs
 // answer FailedPrecondition.
 func (s *ClocheServer) SetMailStore(ms ports.MailStore) { s.mail = ms }
+
+// SetMailAccessSources replaces how the server finds a workflow's mail block
+// and a project's mailbox name. Tests substitute fakes.
+func (s *ClocheServer) SetMailAccessSources(workflowMail func(projectDir, workflow string) (domain.MailConfig, error), projectMailbox func(projectDir string) string) {
+	s.mailWorkflow = workflowMail
+	s.mailProjectBox = projectMailbox
+}
+
+// workflowMailConfig reads the mail block of a project's workflow from its
+// .cloche files (a user override replaces the project's copy).
+func workflowMailConfig(projectDir, workflow string) (domain.MailConfig, error) {
+	path, _ := config.WorkflowPath(projectDir, config.UserDir(projectDir), workflow)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// A workflow in another file, or a built-in one, declares no mail block
+		// the daemon can find; scan the project's files for it.
+		return scanWorkflowMail(projectDir, workflow)
+	}
+	wfs, err := dsl.ParseAll(string(data), dsl.WithSourceFile(path))
+	if err != nil {
+		return domain.MailConfig{}, err
+	}
+	if wf, ok := wfs[workflow]; ok {
+		return wf.Mail, nil
+	}
+	return scanWorkflowMail(projectDir, workflow)
+}
+
+func scanWorkflowMail(projectDir, workflow string) (domain.MailConfig, error) {
+	files, _ := filepath.Glob(filepath.Join(projectDir, ".cloche", "*.cloche"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if wfs, err := dsl.ParseAll(string(data), dsl.WithSourceFile(f)); err == nil {
+			if wf, ok := wfs[workflow]; ok {
+				return wf.Mail, nil
+			}
+		}
+	}
+	return domain.MailConfig{}, nil
+}
+
+// mailCaller is a step's identity and mail permissions.
+type mailCaller struct {
+	sender         domain.Sender
+	workflow       string
+	cfg            domain.MailConfig
+	projectMailbox string
+}
+
+// callerFromContext returns nil for a human (no run metadata): humans use
+// every mailbox (D12). Otherwise it resolves the run on the server.
+func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	runs := md.Get(mailid.RunKey)
+	if len(runs) == 0 || runs[0] == "" {
+		return nil, nil
+	}
+	run, err := s.store.GetRun(ctx, runs[0])
+	if err != nil || run == nil {
+		return nil, status.Errorf(codes.NotFound, "mail: no run %q", runs[0])
+	}
+	step := ""
+	if hint := md.Get(mailid.StepKey); len(hint) > 0 && hint[0] != "" {
+		for _, a := range run.ActiveSteps {
+			if a == hint[0] {
+				step = a
+			}
+		}
+		if step == "" {
+			return nil, status.Errorf(codes.FailedPrecondition, "mail: step %q is not active in run %s", hint[0], run.ID)
+		}
+	} else if len(run.ActiveSteps) == 1 {
+		step = run.ActiveSteps[0]
+	} else {
+		return nil, status.Errorf(codes.FailedPrecondition, "mail: run %s has %d active steps; set CLOCHE_STEP to say which one is sending", run.ID, len(run.ActiveSteps))
+	}
+	wfMail, projectBox := s.mailWorkflow, s.mailProjectBox
+	if wfMail == nil {
+		wfMail = workflowMailConfig
+	}
+	if projectBox == nil {
+		projectBox = config.ProjectMailbox
+	}
+	cfg, err := wfMail(run.ProjectDir, run.WorkflowName)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "mail: reading the mail block of workflow %q: %v", run.WorkflowName, err)
+	}
+	return &mailCaller{
+		sender:         domain.Sender{Project: filepath.Base(run.ProjectDir), Task: run.TaskID, Run: run.ID, Step: step},
+		workflow:       run.WorkflowName,
+		cfg:            cfg,
+		projectMailbox: projectBox(run.ProjectDir),
+	}, nil
+}
+
+// authorize refuses what the caller's workflow does not allow. A nil caller
+// is a human.
+func (c *mailCaller) authorize(action domain.MailAction, target string) error {
+	if c == nil {
+		return nil
+	}
+	if err := domain.MailAccess(c.workflow, c.cfg, c.projectMailbox, action, target); err != nil {
+		return status.Error(codes.PermissionDenied, err.Error())
+	}
+	return nil
+}
+
+// humanOnly refuses a step: steps may only send and check mail.
+func (s *ClocheServer) humanOnly(ctx context.Context, what string) error {
+	c, err := s.callerFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	if c != nil {
+		return status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may only send and check mail (not %s); see the workflow's mail block", c.workflow, what))
+	}
+	return nil
+}
 
 func (s *ClocheServer) mailStore() (ports.MailStore, error) {
 	if s.mail == nil {
@@ -122,6 +250,9 @@ func (s *ClocheServer) AnswerMail(ctx context.Context, req *pb.AnswerMailRequest
 }
 
 func (s *ClocheServer) CreateMailbox(ctx context.Context, req *pb.CreateMailboxRequest) (*pb.MailboxInfo, error) {
+	if err := s.humanOnly(ctx, "creating mailboxes"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -145,6 +276,9 @@ func (s *ClocheServer) CreateMailbox(ctx context.Context, req *pb.CreateMailboxR
 }
 
 func (s *ClocheServer) ResolveMailAddress(ctx context.Context, req *pb.ResolveMailAddressRequest) (*pb.MailboxInfo, error) {
+	if err := s.humanOnly(ctx, "resolving addresses"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -161,7 +295,17 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	caller, err := s.callerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sender := mailSender(req.GetSender())
+	if caller != nil {
+		if err := caller.authorize(domain.MailSend, req.GetAddress()); err != nil {
+			return nil, err
+		}
+		sender = caller.sender
+	}
 	if err := sender.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -177,7 +321,18 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 	if err != nil {
 		return nil, err
 	}
-	msgs, err := ms.ReadMailbox(ctx, req.GetMailbox())
+	caller, err := s.callerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mailbox := req.GetMailbox()
+	if caller != nil && mailbox == "" {
+		mailbox = caller.projectMailbox
+	}
+	if err := caller.authorize(domain.MailRead, mailbox); err != nil {
+		return nil, err
+	}
+	msgs, err := ms.ReadMailbox(ctx, mailbox)
 	if err != nil {
 		return nil, mailErr(err)
 	}
@@ -189,6 +344,9 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 }
 
 func (s *ClocheServer) GetMailMessage(ctx context.Context, req *pb.GetMailMessageRequest) (*pb.MailMessageInfo, error) {
+	if err := s.humanOnly(ctx, "reading a message by id"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -201,6 +359,9 @@ func (s *ClocheServer) GetMailMessage(ctx context.Context, req *pb.GetMailMessag
 }
 
 func (s *ClocheServer) MarkMailUnread(ctx context.Context, req *pb.MarkMailUnreadRequest) (*pb.MarkMailUnreadResponse, error) {
+	if err := s.humanOnly(ctx, "marking unread"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -212,6 +373,9 @@ func (s *ClocheServer) MarkMailUnread(ctx context.Context, req *pb.MarkMailUnrea
 }
 
 func (s *ClocheServer) ReplyToMail(ctx context.Context, req *pb.ReplyToMailRequest) (*pb.MailMessageInfo, error) {
+	if err := s.humanOnly(ctx, "replying"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -228,6 +392,9 @@ func (s *ClocheServer) ReplyToMail(ctx context.Context, req *pb.ReplyToMailReque
 }
 
 func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMailMessageRequest) (*pb.DeleteMailMessageResponse, error) {
+	if err := s.humanOnly(ctx, "deleting"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -239,6 +406,9 @@ func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMail
 }
 
 func (s *ClocheServer) ListMailboxes(ctx context.Context, _ *pb.ListMailboxesRequest) (*pb.ListMailboxesResponse, error) {
+	if err := s.humanOnly(ctx, "listing mailboxes"); err != nil {
+		return nil, err
+	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
@@ -257,6 +427,13 @@ func (s *ClocheServer) ListMailboxes(ctx context.Context, _ *pb.ListMailboxesReq
 func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMessagesRequest) (*pb.ListMailMessagesResponse, error) {
 	ms, err := s.mailStore()
 	if err != nil {
+		return nil, err
+	}
+	caller, err := s.callerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := caller.authorize(domain.MailRead, req.GetMailbox()); err != nil {
 		return nil, err
 	}
 	msgs, err := ms.ListMessages(ctx, req.GetMailbox())

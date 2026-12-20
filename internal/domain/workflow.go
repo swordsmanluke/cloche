@@ -249,6 +249,9 @@ type Workflow struct {
 	// Services are the workflow's `service <name> { ... }` blocks, in
 	// declaration order. Duplicates are kept so validate can report them.
 	Services []Service
+
+	// Mail is the workflow's `mail` block; zero when it has none.
+	Mail MailConfig
 }
 
 // SingleRepo returns the one repository name in repos, or "" when repos is

@@ -54,21 +54,25 @@ type ClocheServer struct {
 	// statusLookup reports a task's tracker status. nil = CloseTask and the
 	// update-task phase; tests substitute fakes (SetTaskCloser,
 	// SetTaskStatusLookup).
-	taskCloser    func(ctx context.Context, projectDir, taskID string) error
-	statusLookup  host.TaskStatusLookup
-	store         ports.RunStore
-	captures      ports.CaptureStore
-	logStore      ports.LogStore
-	taskStore     ports.TaskStore     // optional; creates Task records
-	mail          ports.MailStore     // optional; backs the mail RPCs
-	activityStore ports.ActivityStore // optional; backs per-project activity loggers
-	container     ports.ContainerRuntime
-	deepener      ports.Deepener        // nil = docker.Deepener; tests substitute
-	pool          *docker.ContainerPool // optional; manages agent sessions for DaemonExecutor
-	defaultImage  string
-	logBroadcast  *logstream.Broadcaster
-	shutdownFn    func()
-	pollCoord     *host.PollCoordinator // drives poll step polling for all projects
+	taskCloser   func(ctx context.Context, projectDir, taskID string) error
+	statusLookup host.TaskStatusLookup
+	store        ports.RunStore
+	captures     ports.CaptureStore
+	logStore     ports.LogStore
+	taskStore    ports.TaskStore // optional; creates Task records
+	mail         ports.MailStore // optional; backs the mail RPCs
+	// mailWorkflow and mailProjectBox find a step's mail block and its
+	// project's mailbox; nil = read the project's files (SetMailAccessSources).
+	mailWorkflow   func(projectDir, workflow string) (domain.MailConfig, error)
+	mailProjectBox func(projectDir string) string
+	activityStore  ports.ActivityStore // optional; backs per-project activity loggers
+	container      ports.ContainerRuntime
+	deepener       ports.Deepener        // nil = docker.Deepener; tests substitute
+	pool           *docker.ContainerPool // optional; manages agent sessions for DaemonExecutor
+	defaultImage   string
+	logBroadcast   *logstream.Broadcaster
+	shutdownFn     func()
+	pollCoord      *host.PollCoordinator // drives poll step polling for all projects
 
 	// attentionCache holds the background-refreshed "Needs you" set per
 	// project (see internal/attention.Cache). nil until StartAttentionCache

@@ -1,0 +1,170 @@
+package grpc
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/mailid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+)
+
+// agentCtx is the context of a clo/cloche call made by a step of run runID.
+func agentCtx(runID string, kv ...string) context.Context {
+	md := metadata.Pairs(mailid.RunKey, runID)
+	for i := 0; i+1 < len(kv); i += 2 {
+		md.Append(kv[i], kv[i+1])
+	}
+	return metadata.NewIncomingContext(context.Background(), md)
+}
+
+// newAgentMailServer returns a server with mailboxes proj, alerts, notes and
+// secret, and a running run "run-1" of workflow dev (step build) in project
+// /work/proj whose mail block sends to alerts and reads notes.
+func newAgentMailServer(t *testing.T) *ClocheServer {
+	t.Helper()
+	srv := newMailServer(t)
+	ctx := context.Background()
+	for _, n := range []string{"proj", "alerts", "notes", "secret"} {
+		if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: n, Type: "general", Addresses: []string{"@" + n}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := srv.store.CreateRun(ctx, &domain.Run{ID: "run-1", WorkflowName: "dev", State: domain.RunStateRunning,
+		ActiveSteps: []string{"build"}, ProjectDir: "/work/proj", TaskID: "task-9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetMailAccessSources(
+		func(dir, wf string) (domain.MailConfig, error) {
+			return domain.MailConfig{Send: []string{"alerts"}, Read: []string{"notes"}}, nil
+		},
+		func(dir string) string { return "proj" },
+	)
+	return srv
+}
+
+func TestMailAgent_SendListedRecordsSender(t *testing.T) {
+	srv := newAgentMailServer(t)
+	// The client-supplied sender is ignored: identity comes from the run.
+	m, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: "@alerts", Subject: "s", Body: "b",
+		Sender: &pb.MailSender{Human: "mallory"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Sender
+	if got.Human != "" || got.Project != "proj" || got.Task != "task-9" || got.Run != "run-1" || got.Step != "build" {
+		t.Fatalf("sender = %+v", got)
+	}
+}
+
+func TestMailAgent_SendUnlistedRefused(t *testing.T) {
+	srv := newAgentMailServer(t)
+	for _, addr := range []string{"@secret", "@proj", "@notes"} {
+		_, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: addr, Subject: "s"})
+		wantCode(t, err, codes.PermissionDenied)
+		if !strings.Contains(err.Error(), "mail block") || !strings.Contains(err.Error(), addr) {
+			t.Errorf("%s: error does not name the mail block and address: %v", addr, err)
+		}
+	}
+	for _, mb := range []string{"secret", "proj", "notes"} {
+		msgs, _ := srv.mail.ListMessages(context.Background(), mb)
+		if len(msgs) != 0 {
+			t.Errorf("refused send stored a message in %s", mb)
+		}
+	}
+}
+
+func TestMailAgent_Check(t *testing.T) {
+	srv := newAgentMailServer(t)
+	ctx := context.Background()
+	for _, a := range []string{"@proj", "@notes", "@secret"} {
+		if _, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: a, Sender: rpcHuman, Subject: "to " + a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// project mailbox: readable without being listed
+	r, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{Mailbox: "proj"})
+	if err != nil || len(r.Messages) != 1 || r.Messages[0].Subject != "to @proj" {
+		t.Fatalf("project read = %+v, %v", r, err)
+	}
+	// an empty mailbox name means the project mailbox
+	_, _ = srv.SendMail(ctx, &pb.SendMailRequest{Address: "@proj", Sender: rpcHuman, Subject: "second"})
+	r, err = srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{})
+	if err != nil || len(r.Messages) != 1 || r.Messages[0].Subject != "second" {
+		t.Fatalf("default read = %+v, %v", r, err)
+	}
+	// listed mailbox
+	r, err = srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{Mailbox: "notes"})
+	if err != nil || len(r.Messages) != 1 {
+		t.Fatalf("listed read = %+v, %v", r, err)
+	}
+	// list is guarded the same way
+	if _, err = srv.ListMailMessages(agentCtx("run-1"), &pb.ListMailMessagesRequest{Mailbox: "notes"}); err != nil {
+		t.Fatal(err)
+	}
+	// any other mailbox, and a send-only one, is refused and left unread
+	for _, mb := range []string{"secret", "alerts"} {
+		_, err = srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{Mailbox: mb})
+		wantCode(t, err, codes.PermissionDenied)
+		if !strings.Contains(err.Error(), "mail block") {
+			t.Errorf("%s: %v", mb, err)
+		}
+		_, err = srv.ListMailMessages(agentCtx("run-1"), &pb.ListMailMessagesRequest{Mailbox: mb})
+		wantCode(t, err, codes.PermissionDenied)
+	}
+	if msgs, _ := srv.mail.ListMessages(ctx, "secret"); len(msgs) != 1 || msgs[0].Read() {
+		t.Fatalf("refused check changed read state: %+v", msgs)
+	}
+}
+
+func TestMailAgent_OtherRPCsAreHumanOnly(t *testing.T) {
+	srv := newAgentMailServer(t)
+	m, _ := srv.SendMail(context.Background(), &pb.SendMailRequest{Address: "@secret", Sender: rpcHuman})
+	c := agentCtx("run-1")
+	_, err := srv.GetMailMessage(c, &pb.GetMailMessageRequest{Id: m.Id})
+	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.ReplyToMail(c, &pb.ReplyToMailRequest{ToId: m.Id})
+	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.MarkMailUnread(c, &pb.MarkMailUnreadRequest{Id: m.Id})
+	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.DeleteMailMessage(c, &pb.DeleteMailMessageRequest{Id: m.Id})
+	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.ListMailboxes(c, &pb.ListMailboxesRequest{})
+	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.CreateMailbox(c, &pb.CreateMailboxRequest{Name: "x", Type: "general", Addresses: []string{"@x"}})
+	wantCode(t, err, codes.PermissionDenied)
+}
+
+func TestMailAgent_RunIdentity(t *testing.T) {
+	srv := newAgentMailServer(t)
+	_, err := srv.SendMail(agentCtx("nope"), &pb.SendMailRequest{Address: "@alerts"})
+	wantCode(t, err, codes.NotFound)
+
+	// two active steps: the caller must say which one, and it must be active
+	srv.store.CreateRun(context.Background(), &domain.Run{ID: "run-2", WorkflowName: "dev", State: domain.RunStateRunning,
+		ActiveSteps: []string{"a", "b"}, ProjectDir: "/work/proj", TaskID: "t"})
+	_, err = srv.SendMail(agentCtx("run-2"), &pb.SendMailRequest{Address: "@alerts"})
+	wantCode(t, err, codes.FailedPrecondition)
+	_, err = srv.SendMail(agentCtx("run-2", mailid.StepKey, "zzz"), &pb.SendMailRequest{Address: "@alerts"})
+	wantCode(t, err, codes.FailedPrecondition)
+	m, err := srv.SendMail(agentCtx("run-2", mailid.StepKey, "b"), &pb.SendMailRequest{Address: "@alerts"})
+	if err != nil || m.Sender.Step != "b" {
+		t.Fatalf("%+v, %v", m, err)
+	}
+}
+
+func TestMailAgent_EmptyBlock(t *testing.T) {
+	srv := newAgentMailServer(t)
+	srv.SetMailAccessSources(
+		func(dir, wf string) (domain.MailConfig, error) { return domain.MailConfig{}, nil },
+		func(dir string) string { return "proj" })
+	if _, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{Mailbox: "proj"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: "@alerts"})
+	wantCode(t, err, codes.PermissionDenied)
+}
