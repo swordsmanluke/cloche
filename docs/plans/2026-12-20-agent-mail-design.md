@@ -211,7 +211,7 @@ an assumption in the mockups and was not ruled on separately.
 8. The `mail` module implementing `qa`, with the optional mailbox name. Depends on 5 and 7.
 9. Unread counts in `cloche status`; "expects a reply" under "Needs you". Depends on 2.
 
-**v1: the web UI.** Decided in section 7; tickets not yet created.
+**v1: the web UI.** Decided in section 7. Mockups of the chosen options: `docs/design/mockups/agent-mail/`. Tickets (beads, label `agent-mail`): 1 `wrapped_cloche-gqka`, 2 `wrapped_cloche-duch`, 3 `wrapped_cloche-h9q2`, 4 `wrapped_cloche-gsqh`, 5 `wrapped_cloche-9bt0`, 6 `wrapped_cloche-u8le`, 7 `wrapped_cloche-1yp5`.
 
 Versioning: a new major feature, so a minor version bump.
 
