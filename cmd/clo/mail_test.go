@@ -43,7 +43,7 @@ func (f *fakeMail) ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, _
 	return &pb.ReadMailboxResponse{Messages: f.msgs}, nil
 }
 
-var env = mailEnv{RunID: "run-7", Step: "build"}
+var env = mailEnv{RunID: "run-7", Step: "build", Secret: "sec-7"}
 
 func TestMailSend_BuildsRequestWithRunIdentity(t *testing.T) {
 	f := &fakeMail{}
@@ -58,7 +58,7 @@ func TestMailSend_BuildsRequestWithRunIdentity(t *testing.T) {
 	if f.sent.Sender != nil {
 		t.Fatalf("clo must not claim a sender: %+v", f.sent.Sender)
 	}
-	if f.md.Get(mailid.RunKey)[0] != "run-7" || f.md.Get(mailid.StepKey)[0] != "build" {
+	if f.md.Get(mailid.RunKey)[0] != "run-7" || f.md.Get(mailid.StepKey)[0] != "build" || f.md.Get(mailid.SecretKey)[0] != "sec-7" {
 		t.Fatalf("metadata = %v", f.md)
 	}
 	if !strings.Contains(out.String(), "msg-1") {

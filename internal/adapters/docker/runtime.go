@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"io"
 	"io/fs"
 	"log"
@@ -82,6 +83,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		return "", err
 	}
 
+	var secretEnv []string
 	args := []string{
 		"create",
 		"--workdir", "/workspace",
@@ -129,6 +131,12 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// Pass run ID, task ID, and attempt ID into container
 	if cfg.RunID != "" {
 		args = append(args, "-e", "CLOCHE_RUN_ID="+cfg.RunID)
+		// "-e NAME" copies the value from docker's own environment, which
+		// keeps the secret off the host process list.
+		if env := mailid.RunEnv(cfg.RunID); len(env) > 0 {
+			args = append(args, "-e", mailid.SecretEnv)
+			secretEnv = env
+		}
 	}
 	if cfg.TaskID != "" {
 		args = append(args, "-e", "CLOCHE_TASK_ID="+cfg.TaskID)
@@ -263,6 +271,9 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// docker create
 	timer.Begin(domain.PhaseCreate)
 	createCmd := exec.CommandContext(ctx, "docker", args...)
+	if len(secretEnv) > 0 {
+		createCmd.Env = append(os.Environ(), secretEnv...)
+	}
 	var stdout, stderr bytes.Buffer
 	createCmd.Stdout = &stdout
 	createCmd.Stderr = &stderr

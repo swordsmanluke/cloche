@@ -33,6 +33,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	clochesignal "github.com/swordsmanluke/cloche/internal/signal"
 	"github.com/swordsmanluke/cloche/internal/sweeper"
@@ -198,6 +199,14 @@ func main() {
 	attentionCtx, attentionCancel := context.WithCancel(context.Background())
 	defer attentionCancel()
 	srv.StartAttentionCache(attentionCtx, attentionInterval, attentionParallel)
+
+	mailKey, err := mailid.LoadOrCreateKey(config.MailKeyPath())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to load the mail key: %v\n", err)
+		os.Exit(1)
+	}
+	mailid.SetProcessKey(mailKey)
+	srv.SetMailKey(mailKey)
 
 	grpcServer := grpc.NewServer()
 	pb.RegisterClocheServiceServer(grpcServer, srv)

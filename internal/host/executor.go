@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"log"
 	"os"
 	"os/exec"
@@ -251,6 +252,7 @@ func (e *Executor) executeScript(ctx context.Context, step *domain.Step) (string
 	// Pass run ID for identification
 	if e.HostRunID != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_RUN_ID="+e.HostRunID)
+		cmd.Env = append(cmd.Env, mailid.RunEnv(e.HostRunID)...)
 	}
 
 	// Pass daemon-assigned task and attempt IDs if available
@@ -355,6 +357,7 @@ func (e *Executor) runSkipScript(ctx context.Context, step *domain.Step, skipCmd
 	cmd.Env = append(cmd.Env, e.gitIdentityEnv()...)
 	if e.HostRunID != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_RUN_ID="+e.HostRunID)
+		cmd.Env = append(cmd.Env, mailid.RunEnv(e.HostRunID)...)
 	}
 	if e.TaskID != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_TASK_ID="+e.TaskID)
@@ -477,6 +480,7 @@ func (e *Executor) executeAgent(ctx context.Context, step *domain.Step) (domain.
 	}
 	if e.HostRunID != "" {
 		agentEnv = append(agentEnv, "CLOCHE_RUN_ID="+e.HostRunID)
+		agentEnv = append(agentEnv, mailid.RunEnv(e.HostRunID)...)
 	}
 	if e.TaskID != "" {
 		agentEnv = append(agentEnv, "CLOCHE_TASK_ID="+e.TaskID)
@@ -879,6 +883,7 @@ func (e *Executor) runPollScript(ctx context.Context, step *domain.Step) (string
 	cmd.Env = append(cmd.Env, e.gitIdentityEnv()...)
 	if e.HostRunID != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_RUN_ID="+e.HostRunID)
+		cmd.Env = append(cmd.Env, mailid.RunEnv(e.HostRunID)...)
 	}
 	if e.TaskID != "" {
 		cmd.Env = append(cmd.Env, "CLOCHE_TASK_ID="+e.TaskID)

@@ -32,6 +32,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/logstream"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"github.com/swordsmanluke/cloche/internal/project"
@@ -64,6 +65,7 @@ type ClocheServer struct {
 	mailAttachDir string          // daemon-owned store for mail attachments
 	// mailWorkflow and mailProjectBox find a step's mail block and its
 	// project's mailbox; nil = read the project's files (SetMailAccessSources).
+	mailKey        mailid.Key
 	mailWorkflow   func(projectDir, workflow string) (domain.MailConfig, error)
 	mailProjectBox func(projectDir string) string
 	activityStore  ports.ActivityStore // optional; backs per-project activity loggers

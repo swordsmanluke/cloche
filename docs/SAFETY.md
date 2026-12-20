@@ -303,18 +303,25 @@ send is therefore limited by its workflow, not by the step:
   [`mail` block](workflows.md#mail-blocks). It cannot read, search, list or open a message in any other mailbox.
 - **Send.** A step may send only to the addresses under `send`. The address is written in the workflow, so an
   agent cannot choose a new recipient. Any mailbox may be listed, so review a `mail` block as you would a network allowlist.
-- **Sender.** For a request that carries a run id, the daemon records the project, task, run and step from the run
+- **Sender.** For a request that carries a run id and its secret, the daemon records the project, task, run and step from the run
   itself, ignoring any sender the client supplies.
 - **Step name is a hint.** When a run has several active steps, the `x-cloche-step` header (`CLOCHE_STEP`) says which
   one is sending, and the daemon accepts any active step of that run. Parallel steps of the same run can therefore
   record each other as the sender. They share one run and one `mail` block, so this does not widen what the run may
   send or read; treat the recorded step as informational, not as proof of which step wrote a message.
-- **Advisory, not a boundary.** The daemon does not identify humans positively: a request with no run metadata is
-  treated as a human with access to every mailbox. The daemon's address is reachable from inside a container and the
-  run id is in its environment, so code in a step can call the daemon directly, or run
-  `env -u CLOCHE_RUN_ID cloche mail ...`, and read, list, delete or send to any mailbox as a human. It can also
-  claim another run's id. The `mail` block therefore limits a well-behaved step, not hostile code in one. Positive
-  human identification is tracked as a follow-up.
+- **Callers are identified positively.** Every mail request must carry a credential; one with none is refused
+  (`Unauthenticated`), never treated as a human. A step proves its run with `CLOCHE_RUN_SECRET`, an HMAC of the run
+  id under a daemon key, set in the step's environment (passed to a container without appearing on the process
+  list). The daemon accepts a run id only with that run's secret, so a step cannot claim another run's id or omit
+  its own. A human proves themselves with a value derived from the same key, which `cloche mail` reads from
+  `~/.config/cloche/mail-key` (mode 0600) when it runs outside a step. The key file is never copied or mounted
+  into containers, so a container step cannot present the human proof, and `env -u CLOCHE_RUN_ID cloche mail ...`
+  is refused.
+- **Remaining limits.** The daemon's address is still reachable from a container, so the credentials are the
+  boundary, not the network. A step run on the host (`host { }` workflows) runs as your user and can read the key
+  file, so it can act as a human; use container workflows for untrusted code. A step also holds its own run's
+  secret and can use it for as long as the daemon accepts it (the secret does not expire when the run ends).
+  Anyone who can read `mail-key` can mint any run secret or the human proof; protect it like an SSH key.
 - Mail an agent reads is untrusted input: anyone who can send to a mailbox can put text in front of the agent that reads
   it. Do not list a mailbox under `read` for a step with credentials or network access unless you trust everyone who can send to it.
 
