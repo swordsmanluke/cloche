@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -98,18 +99,19 @@ func projectMailboxName(projectDir string, cfg *config.Config) string {
 }
 
 // projectMailboxNameOf loads dir's config and returns its mailbox name.
-func projectMailboxNameOf(dir string) string {
+// On a config load error it still returns the fallback name, plus the error.
+func projectMailboxNameOf(dir string) (string, error) {
 	cfg, err := config.Load(dir)
 	if err != nil {
-		cfg = nil
+		return projectMailboxName(dir, nil), err
 	}
-	return projectMailboxName(dir, cfg)
+	return projectMailboxName(dir, cfg), nil
 }
 
 // createProjectMailbox creates the project's mailbox. An existing mailbox is
 // fine; an unreachable daemon is reported but never fails init.
 func createProjectMailbox(w io.Writer, dir string) {
-	name := projectMailboxNameOf(dir)
+	name, _ := projectMailboxNameOf(dir) // init falls back to the repo name
 	err := createMailboxFunc(name)
 	switch {
 	case err == nil:
@@ -123,14 +125,26 @@ func createProjectMailbox(w io.Writer, dir string) {
 
 // validateMailboxWarnings warns when the project's mailbox is also another
 // registered project's. Sharing is allowed (D22), so these are warnings.
-func validateMailboxWarnings(projectDir string, registered []string, nameOf func(dir string) string) []string {
-	mine := nameOf(projectDir)
+func validateMailboxWarnings(projectDir string, registered []string, nameOf func(dir string) (string, error)) []string {
 	var warns []string
+	mine, err := nameOf(projectDir)
+	if err != nil {
+		warns = append(warns, fmt.Sprintf("could not load config for %s: %v", projectDir, err))
+	}
 	for _, other := range registered {
 		if filepath.Clean(other) == filepath.Clean(projectDir) {
 			continue
 		}
-		if nameOf(other) == mine {
+		// Stale registrations (moved/deleted, or no .cloche) are not real projects.
+		if fi, err := os.Stat(filepath.Join(other, ".cloche")); err != nil || !fi.IsDir() {
+			continue
+		}
+		name, err := nameOf(other)
+		if err != nil {
+			warns = append(warns, fmt.Sprintf("could not load config for project %s: %v", other, err))
+			continue
+		}
+		if name == mine {
 			warns = append(warns, fmt.Sprintf("mailbox %q is also the mailbox of project %s; they share its mail (set [mail] name in .cloche/config.toml to separate them)", mine, other))
 		}
 	}
