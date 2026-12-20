@@ -147,6 +147,59 @@ func (s *Store) GetMailbox(ctx context.Context, name string) (domain.Mailbox, er
 	return s.loadMailbox(ctx, s.read, name)
 }
 
+// ListMailboxes implements ports.MailStore.
+func (s *Store) ListMailboxes(ctx context.Context) ([]domain.Mailbox, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT name FROM mailboxes ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []domain.Mailbox
+	for _, n := range names {
+		mb, err := s.loadMailbox(ctx, s.read, n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mb)
+	}
+	return out, nil
+}
+
+// ListMessages implements ports.MailStore.
+func (s *Store) ListMessages(ctx context.Context, mailbox string) ([]domain.MailMessage, error) {
+	if _, err := s.loadMailbox(ctx, s.read, mailbox); err != nil {
+		return nil, err
+	}
+	rows, err := s.read.QueryContext(ctx, `SELECT `+mailCols+` FROM mail_messages m
+		WHERE m.address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)
+		ORDER BY m.seq`, mailbox)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MailMessage
+	for rows.Next() {
+		m, err := scanMail(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // ResolveAddress implements ports.MailStore.
 func (s *Store) ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error) {
 	var name string

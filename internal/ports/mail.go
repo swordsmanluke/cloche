@@ -23,6 +23,11 @@ type MailStore interface {
 	// A taken name or address wraps ErrMailExists.
 	CreateMailbox(ctx context.Context, mb domain.Mailbox) error
 	GetMailbox(ctx context.Context, name string) (domain.Mailbox, error)
+	// ListMailboxes returns every mailbox with its addresses, ordered by name.
+	ListMailboxes(ctx context.Context) ([]domain.Mailbox, error)
+	// ListMessages returns all of a mailbox's messages, read and unread, oldest
+	// first, without changing read state.
+	ListMessages(ctx context.Context, mailbox string) ([]domain.MailMessage, error)
 	// ResolveAddress returns the one mailbox an address points at.
 	ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error)
 	// SendMessage stores a new message in a new thread and returns it with
