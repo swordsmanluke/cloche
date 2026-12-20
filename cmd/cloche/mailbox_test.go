@@ -128,17 +128,52 @@ func TestCmdInit_CreatesMailbox(t *testing.T) {
 	}
 }
 
+func mkProj(t *testing.T, name string, cloche bool) string {
+	t.Helper()
+	d := filepath.Join(t.TempDir(), name)
+	sub := d
+	if cloche {
+		sub = filepath.Join(d, ".cloche")
+	}
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func TestValidateMailboxWarnings(t *testing.T) {
-	nameOf := func(d string) string { return filepath.Base(d) }
-	if w := validateMailboxWarnings("/a/x", []string{"/a/x", "/b/y"}, nameOf); len(w) != 0 {
+	nameOf := func(d string) (string, error) { return filepath.Base(d), nil }
+	a, y, x := mkProj(t, "x", true), mkProj(t, "y", true), mkProj(t, "x", true)
+	if w := validateMailboxWarnings(a, []string{a, y}, nameOf); len(w) != 0 {
 		t.Errorf("distinct names warned: %v", w)
 	}
-	w := validateMailboxWarnings("/a/x", []string{"/a/x", "/b/x"}, nameOf)
-	if len(w) != 1 || !strings.Contains(w[0], `"x"`) || !strings.Contains(w[0], "/b/x") {
+	w := validateMailboxWarnings(a, []string{a, x}, nameOf)
+	if len(w) != 1 || !strings.Contains(w[0], `"x"`) || !strings.Contains(w[0], x) {
 		t.Errorf("warnings = %v", w)
 	}
-	if w := validateMailboxWarnings("/a/x", nil, nameOf); len(w) != 0 {
+	if w := validateMailboxWarnings(a, nil, nameOf); len(w) != 0 {
 		t.Errorf("daemon down warned: %v", w)
+	}
+}
+
+func TestValidateMailboxWarnings_SkipsStaleDirs(t *testing.T) {
+	nameOf := func(d string) (string, error) { return filepath.Base(d), nil }
+	a := mkProj(t, "x", true)
+	gone := filepath.Join(t.TempDir(), "x")
+	noCloche := mkProj(t, "x", false)
+	if w := validateMailboxWarnings(a, []string{a, gone, noCloche}, nameOf); len(w) != 0 {
+		t.Errorf("stale dirs warned: %v", w)
+	}
+}
+
+func TestValidateMailboxWarnings_SurfacesConfigError(t *testing.T) {
+	a, bad := mkProj(t, "x", true), mkProj(t, "x", true)
+	if err := os.WriteFile(filepath.Join(bad, ".cloche", "config.toml"), []byte("[mail\nname = "), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := validateMailboxWarnings(a, []string{a, bad}, projectMailboxNameOf)
+	if len(w) != 1 || !strings.Contains(w[0], bad) || !strings.Contains(w[0], "could not load") {
+		t.Errorf("warnings = %v", w)
 	}
 }
 
@@ -147,6 +182,7 @@ func TestValidateProject_SharedMailboxWarnsButSucceeds(t *testing.T) {
 	dir := filepath.Join(root, "p", "same")
 	other := filepath.Join(root, "q", "same")
 	os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755)
+	os.MkdirAll(filepath.Join(other, ".cloche"), 0o755)
 	orig := registeredProjectsFunc
 	registeredProjectsFunc = func() []string { return []string{dir, other} }
 	defer func() { registeredProjectsFunc = orig }()
