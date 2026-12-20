@@ -1,0 +1,370 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
+
+var _ ports.MailStore = (*Store)(nil)
+
+// migrateMail creates the mail tables. Address uniqueness is a PRIMARY KEY, so
+// the database cannot hold two owners for one address. No foreign key cascades
+// and nothing here deletes a row except DeleteMessage.
+func migrateMail(db *sql.DB) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS mailboxes (
+			name TEXT PRIMARY KEY,
+			type TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS mailbox_addresses (
+			address TEXT PRIMARY KEY,
+			mailbox TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_mailbox_addresses_mailbox ON mailbox_addresses (mailbox)`,
+		`CREATE TABLE IF NOT EXISTS mail_messages (
+			seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+			id            TEXT NOT NULL UNIQUE,
+			thread        TEXT NOT NULL,
+			address       TEXT NOT NULL,
+			human         TEXT NOT NULL DEFAULT '',
+			project       TEXT NOT NULL DEFAULT '',
+			task          TEXT NOT NULL DEFAULT '',
+			run           TEXT NOT NULL DEFAULT '',
+			step          TEXT NOT NULL DEFAULT '',
+			subject       TEXT NOT NULL DEFAULT '',
+			body          TEXT NOT NULL DEFAULT '',
+			expects_reply INTEGER NOT NULL DEFAULT 0,
+			sent_at       TEXT NOT NULL,
+			read_at       TEXT NOT NULL DEFAULT '',
+			reply_to      TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_mail_messages_address ON mail_messages (address, read_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_mail_messages_thread ON mail_messages (thread)`,
+		// A message has at most one reply.
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_messages_reply_to ON mail_messages (reply_to) WHERE reply_to <> ''`,
+	}
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			return fmt.Errorf("mail migration: %w", err)
+		}
+	}
+	return nil
+}
+
+const mailTimeFmt = time.RFC3339Nano
+
+func (s *Store) mailTime() time.Time {
+	if s.mailNow != nil {
+		return s.mailNow().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Store) mailID() string {
+	if s.mailNewID != nil {
+		return s.mailNewID()
+	}
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return "msg-" + hex.EncodeToString(b)
+}
+
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// CreateMailbox implements ports.MailStore. The mailbox and all its addresses
+// are written in one transaction.
+func (s *Store) CreateMailbox(ctx context.Context, mb domain.Mailbox) error {
+	if err := mb.Validate(); err != nil {
+		return err
+	}
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mailboxes (name, type) VALUES (?, ?)`, mb.Name, string(mb.Type)); err != nil {
+		if isUnique(err) {
+			return fmt.Errorf("mailbox %q: %w", mb.Name, ports.ErrMailExists)
+		}
+		return err
+	}
+	for _, a := range mb.Addresses {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mailbox_addresses (address, mailbox) VALUES (?, ?)`, a, mb.Name); err != nil {
+			if isUnique(err) {
+				return fmt.Errorf("address %q: %w", a, ports.ErrMailExists)
+			}
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) loadMailbox(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, name string) (domain.Mailbox, error) {
+	mb := domain.Mailbox{Name: name}
+	var typ string
+	err := q.QueryRowContext(ctx, `SELECT type FROM mailboxes WHERE name = ?`, name).Scan(&typ)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Mailbox{}, fmt.Errorf("mailbox %q: %w", name, ports.ErrMailNotFound)
+	}
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	mb.Type = domain.MailboxType(typ)
+	rows, err := q.QueryContext(ctx, `SELECT address FROM mailbox_addresses WHERE mailbox = ? ORDER BY address`, name)
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return domain.Mailbox{}, err
+		}
+		mb.Addresses = append(mb.Addresses, a)
+	}
+	return mb, rows.Err()
+}
+
+// GetMailbox implements ports.MailStore.
+func (s *Store) GetMailbox(ctx context.Context, name string) (domain.Mailbox, error) {
+	return s.loadMailbox(ctx, s.read, name)
+}
+
+// ResolveAddress implements ports.MailStore.
+func (s *Store) ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error) {
+	var name string
+	err := s.read.QueryRowContext(ctx, `SELECT mailbox FROM mailbox_addresses WHERE address = ?`, address).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Mailbox{}, fmt.Errorf("address %q: %w", address, ports.ErrMailNotFound)
+	}
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	return s.loadMailbox(ctx, s.read, name)
+}
+
+const mailCols = `m.id, m.thread, m.address, m.human, m.project, m.task, m.run, m.step,
+	m.subject, m.body, m.expects_reply, m.sent_at, m.read_at,
+	COALESCE((SELECT r.id FROM mail_messages r WHERE r.reply_to = m.id), '')`
+
+type rowScanner interface{ Scan(...any) error }
+
+func scanMail(r rowScanner) (domain.MailMessage, error) {
+	var m domain.MailMessage
+	var sent, read string
+	var expects int
+	if err := r.Scan(&m.ID, &m.Thread, &m.Address, &m.Sender.Human, &m.Sender.Project, &m.Sender.Task,
+		&m.Sender.Run, &m.Sender.Step, &m.Subject, &m.Body, &expects, &sent, &read, &m.ReplyID); err != nil {
+		return m, err
+	}
+	m.ExpectsReply = expects != 0
+	var err error
+	if m.SentAt, err = time.Parse(mailTimeFmt, sent); err != nil {
+		return m, err
+	}
+	if read != "" {
+		if m.ReadAt, err = time.Parse(mailTimeFmt, read); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
+}
+
+type mailQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func getMail(ctx context.Context, q mailQuerier, id string) (domain.MailMessage, error) {
+	m, err := scanMail(q.QueryRowContext(ctx, `SELECT `+mailCols+` FROM mail_messages m WHERE m.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.MailMessage{}, fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
+	}
+	return m, err
+}
+
+// GetMessage implements ports.MailStore.
+func (s *Store) GetMessage(ctx context.Context, id string) (domain.MailMessage, error) {
+	return getMail(ctx, s.read, id)
+}
+
+func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage, replyTo string) error {
+	exp := 0
+	if m.ExpectsReply {
+		exp = 1
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO mail_messages
+		(id, thread, address, human, project, task, run, step, subject, body, expects_reply, sent_at, read_at, reply_to)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'',?)`,
+		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step,
+		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo)
+	return err
+}
+
+// SendMessage implements ports.MailStore.
+func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error) {
+	if err := sender.Validate(); err != nil {
+		return domain.MailMessage{}, err
+	}
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailbox_addresses WHERE address = ?`, address).Scan(&n); err != nil {
+		return domain.MailMessage{}, err
+	}
+	if n == 0 {
+		return domain.MailMessage{}, fmt.Errorf("address %q: %w", address, ports.ErrMailNotFound)
+	}
+	id := s.mailID()
+	m := domain.MailMessage{ID: id, Thread: id, Address: address, Sender: sender, Subject: subject,
+		Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
+	if err := s.insertMail(ctx, tx, m, ""); err != nil {
+		return domain.MailMessage{}, err
+	}
+	return m, tx.Commit()
+}
+
+// ReplyToMessage implements ports.MailStore.
+func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error) {
+	if err := sender.Validate(); err != nil {
+		return domain.MailMessage{}, err
+	}
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	defer tx.Rollback()
+	orig, err := getMail(ctx, tx, toID)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	if orig.ReplyID != "" {
+		return domain.MailMessage{}, fmt.Errorf("message %q: %w", toID, ports.ErrMailAlreadyReplied)
+	}
+	m := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: orig.Address, Sender: sender,
+		Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
+	if err := s.insertMail(ctx, tx, m, toID); err != nil {
+		if isUnique(err) {
+			return domain.MailMessage{}, fmt.Errorf("message %q: %w", toID, ports.ErrMailAlreadyReplied)
+		}
+		return domain.MailMessage{}, err
+	}
+	return m, tx.Commit()
+}
+
+// ReadMailbox implements ports.MailStore. The mark and the fetch of unread
+// messages is one UPDATE ... RETURNING inside a transaction on the single
+// write connection, so two readers can never receive the same message.
+func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error) {
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailboxes WHERE name = ?`, mailbox).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("mailbox %q: %w", mailbox, ports.ErrMailNotFound)
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE mail_messages SET read_at = ?
+		WHERE read_at = '' AND address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)
+		RETURNING seq, id`, s.mailTime().Format(mailTimeFmt), mailbox)
+	if err != nil {
+		return nil, err
+	}
+	type marked struct {
+		seq int64
+		id  string
+	}
+	var got []marked
+	for rows.Next() {
+		var mk marked
+		if err := rows.Scan(&mk.seq, &mk.id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		got = append(got, mk)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	sort.Slice(got, func(i, j int) bool { return got[i].seq < got[j].seq })
+	var out []domain.MailMessage
+	for _, mk := range got {
+		m, err := getMail(ctx, tx, mk.id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// MarkUnread implements ports.MailStore.
+func (s *Store) MarkUnread(ctx context.Context, id string) error {
+	res, err := s.write.ExecContext(ctx, `UPDATE mail_messages SET read_at = '' WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
+	}
+	return nil
+}
+
+// DeleteMessage implements ports.MailStore. A reply to the deleted message
+// stays in its thread with no link back; deleting a reply leaves its original
+// with no reply.
+func (s *Store) DeleteMessage(ctx context.Context, id string) error {
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM mail_messages WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mail_messages SET reply_to = '' WHERE reply_to = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

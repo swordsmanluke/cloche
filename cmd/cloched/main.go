@@ -163,6 +163,7 @@ func main() {
 	srv.SetLogStore(store)
 	srv.SetTaskStore(store)
 	srv.SetActivityStore(store)
+	srv.SetMailStore(store)
 	srv.SetLogBroadcaster(broadcaster)
 	containerPool := docker.NewContainerPool(runtime)
 	containerPool.SetStartTimingsRecorder(store)

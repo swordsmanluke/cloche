@@ -42,6 +42,11 @@ type Store struct {
 	// usage cache — see StreamingUsageTracker.
 	inFlightMu sync.Mutex
 	inFlight   map[inFlightUsageKey]inFlightUsageEntry
+
+	// mailNow and mailNewID are the mail store's clock and id generator;
+	// nil means time.Now and random ids. Tests may set them.
+	mailNow   func() time.Time
+	mailNewID func() string
 }
 
 // inFlightUsageKey identifies a single running step's streaming usage entry.
@@ -382,6 +387,9 @@ func migrate(db *sql.DB) error {
 	}
 
 	if err := migrateStartTimings(db); err != nil {
+		return err
+	}
+	if err := migrateMail(db); err != nil {
 		return err
 	}
 	if err := migrateRegisteredProjects(db); err != nil {

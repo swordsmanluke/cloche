@@ -1,0 +1,173 @@
+package grpc
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func newMailServer(t *testing.T) *ClocheServer {
+	t.Helper()
+	store, err := sqlite.NewStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	srv := NewClocheServer(store, nil)
+	srv.SetMailStore(store)
+	return srv
+}
+
+func wantCode(t *testing.T, err error, code codes.Code) {
+	t.Helper()
+	if got := status.Code(err); got != code {
+		t.Fatalf("code = %v (%v), want %v", got, err, code)
+	}
+}
+
+var (
+	rpcHuman = &pb.MailSender{Human: "lucas"}
+	rpcAgent = &pb.MailSender{Project: "p", Task: "t", Run: "r", Step: "s"}
+)
+
+func TestMailGRPC_Lifecycle(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+
+	mb, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops", "@oncall"}})
+	if err != nil || mb.Name != "ops" || mb.Type != "general" || len(mb.Addresses) != 2 {
+		t.Fatalf("CreateMailbox = %+v, %v", mb, err)
+	}
+	res, err := srv.ResolveMailAddress(ctx, &pb.ResolveMailAddressRequest{Address: "@oncall"})
+	if err != nil || res.Name != "ops" {
+		t.Fatalf("Resolve = %+v, %v", res, err)
+	}
+
+	sent, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "s", Body: "b", ExpectsReply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.Id == "" || sent.Thread == "" || sent.Address != "@ops" || sent.Subject != "s" || sent.Body != "b" ||
+		!sent.ExpectsReply || sent.ReadAt != "" || sent.SentAt == "" ||
+		sent.Sender.Project != "p" || sent.Sender.Task != "t" || sent.Sender.Run != "r" || sent.Sender.Step != "s" {
+		t.Fatalf("SendMail = %+v", sent)
+	}
+
+	read, err := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "ops"})
+	if err != nil || len(read.Messages) != 1 || read.Messages[0].Id != sent.Id || read.Messages[0].ReadAt == "" {
+		t.Fatalf("ReadMailbox = %+v, %v", read, err)
+	}
+	if again, _ := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "ops"}); len(again.Messages) != 0 {
+		t.Fatalf("second read = %+v", again)
+	}
+
+	if _, err := srv.MarkMailUnread(ctx, &pb.MarkMailUnreadRequest{Id: sent.Id}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: sent.Id})
+	if err != nil || got.ReadAt != "" {
+		t.Fatalf("after unread = %+v, %v", got, err)
+	}
+
+	reply, err := srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: sent.Id, Sender: rpcHuman, Subject: "re", Body: "ok"})
+	if err != nil || reply.Thread != sent.Thread || reply.Sender.Human != "lucas" {
+		t.Fatalf("ReplyToMail = %+v, %v", reply, err)
+	}
+	got, _ = srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: sent.Id})
+	if got.ReplyId != reply.Id {
+		t.Fatalf("reply_id = %q, want %q", got.ReplyId, reply.Id)
+	}
+
+	if _, err := srv.DeleteMailMessage(ctx, &pb.DeleteMailMessageRequest{Id: reply.Id}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: reply.Id})
+	wantCode(t, err, codes.NotFound)
+}
+
+func TestMailGRPC_ErrorCodes(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "qa", Addresses: []string{"@a"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "b", Type: "general", Addresses: []string{"@a"}})
+	wantCode(t, err, codes.AlreadyExists)
+	_, err = srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "c", Type: "bogus", Addresses: []string{"@c"}})
+	wantCode(t, err, codes.InvalidArgument)
+	_, err = srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "c", Type: "", Addresses: []string{"@c"}})
+	wantCode(t, err, codes.InvalidArgument)
+	_, err = srv.ResolveMailAddress(ctx, &pb.ResolveMailAddressRequest{Address: "@zzz"})
+	wantCode(t, err, codes.NotFound)
+	_, err = srv.SendMail(ctx, &pb.SendMailRequest{Address: "@zzz", Sender: rpcHuman})
+	wantCode(t, err, codes.NotFound)
+	_, err = srv.SendMail(ctx, &pb.SendMailRequest{Address: "@a"})
+	wantCode(t, err, codes.InvalidArgument)
+	_, err = srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "zzz"})
+	wantCode(t, err, codes.NotFound)
+	_, err = srv.MarkMailUnread(ctx, &pb.MarkMailUnreadRequest{Id: "zzz"})
+	wantCode(t, err, codes.NotFound)
+	_, err = srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: "zzz", Sender: rpcHuman})
+	wantCode(t, err, codes.NotFound)
+	_, err = srv.DeleteMailMessage(ctx, &pb.DeleteMailMessageRequest{Id: "zzz"})
+	wantCode(t, err, codes.NotFound)
+
+	m, _ := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@a", Sender: rpcHuman})
+	if _, err := srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: m.Id, Sender: rpcHuman}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: m.Id, Sender: rpcHuman})
+	wantCode(t, err, codes.AlreadyExists)
+
+	bare := NewClocheServer(nil, nil)
+	_, err = bare.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "a"})
+	wantCode(t, err, codes.FailedPrecondition)
+}
+
+func TestMailGRPC_ConcurrentRead(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "general", Addresses: []string{"@a"}})
+	const n = 30
+	for i := 0; i < n; i++ {
+		if _, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@a", Sender: rpcHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	seen := map[string]int{}
+	var wg sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 4; i++ {
+				resp, err := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "a"})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				for _, m := range resp.Messages {
+					seen[m.Id]++
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(seen) != n {
+		t.Fatalf("saw %d messages, want %d", len(seen), n)
+	}
+	for id, c := range seen {
+		if c != 1 {
+			t.Errorf("message %s read %d times", id, c)
+		}
+	}
+}

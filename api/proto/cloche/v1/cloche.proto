@@ -5,6 +5,14 @@ package cloche.v1;
 option go_package = "github.com/swordsmanluke/cloche/api/clochepb";
 
 service ClocheService {
+  rpc CreateMailbox(CreateMailboxRequest) returns (MailboxInfo);
+  rpc ResolveMailAddress(ResolveMailAddressRequest) returns (MailboxInfo);
+  rpc SendMail(SendMailRequest) returns (MailMessageInfo);
+  rpc ReadMailbox(ReadMailboxRequest) returns (ReadMailboxResponse);
+  rpc GetMailMessage(GetMailMessageRequest) returns (MailMessageInfo);
+  rpc MarkMailUnread(MarkMailUnreadRequest) returns (MarkMailUnreadResponse);
+  rpc ReplyToMail(ReplyToMailRequest) returns (MailMessageInfo);
+  rpc DeleteMailMessage(DeleteMailMessageRequest) returns (DeleteMailMessageResponse);
   rpc RunWorkflow(RunWorkflowRequest) returns (RunWorkflowResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
   rpc StreamLogs(StreamLogsRequest) returns (stream LogEntry);
@@ -780,3 +788,83 @@ message GetBudgetResponse {
   string description = 8;       // the one-line "Budget:" text
   string read_error = 9;        // last failure reading usage, if any
 }
+
+// Mail: the daemon-owned store of mailboxes, addresses and messages.
+
+message MailboxInfo {
+  string name = 1;
+  string type = 2;               // "general" or "qa"
+  repeated string addresses = 3;
+}
+
+message CreateMailboxRequest {
+  string name = 1;
+  string type = 2;
+  repeated string addresses = 3;
+}
+
+message ResolveMailAddressRequest {
+  string address = 1;
+}
+
+// MailSender is a human, or the project, task, run and step of an agent.
+message MailSender {
+  string human = 1;
+  string project = 2;
+  string task = 3;
+  string run = 4;
+  string step = 5;
+}
+
+message MailMessageInfo {
+  string id = 1;
+  string thread = 2;
+  string address = 3;
+  MailSender sender = 4;
+  string subject = 5;
+  string body = 6;
+  bool expects_reply = 7;
+  string sent_at = 8;   // RFC3339
+  string read_at = 9;   // RFC3339; empty while unread
+  string reply_id = 10; // empty when unanswered
+}
+
+message SendMailRequest {
+  string address = 1;
+  MailSender sender = 2;
+  string subject = 3;
+  string body = 4;
+  bool expects_reply = 5;
+}
+
+message ReadMailboxRequest {
+  string mailbox = 1;
+}
+
+message ReadMailboxResponse {
+  repeated MailMessageInfo messages = 1;
+}
+
+message GetMailMessageRequest {
+  string id = 1;
+}
+
+message MarkMailUnreadRequest {
+  string id = 1;
+}
+
+message MarkMailUnreadResponse {}
+
+message ReplyToMailRequest {
+  string to_id = 1;
+  MailSender sender = 2;
+  string subject = 3;
+  string body = 4;
+  bool expects_reply = 5;
+}
+
+message DeleteMailMessageRequest {
+  string id = 1;
+}
+
+message DeleteMailMessageResponse {}
