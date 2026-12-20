@@ -8,6 +8,7 @@ service ClocheService {
   rpc CreateMailbox(CreateMailboxRequest) returns (MailboxInfo);
   rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse);
   rpc ListMailMessages(ListMailMessagesRequest) returns (ListMailMessagesResponse);
+  rpc SearchMail(SearchMailRequest) returns (SearchMailResponse);
   rpc ResolveMailAddress(ResolveMailAddressRequest) returns (MailboxInfo);
   rpc SendMail(SendMailRequest) returns (MailMessageInfo);
   rpc ReadMailbox(ReadMailboxRequest) returns (ReadMailboxResponse);
@@ -929,4 +930,24 @@ message ListMailMessagesRequest {
 
 message ListMailMessagesResponse {
   repeated MailMessageInfo messages = 1;
+}
+
+// SearchMail returns the threads of earlier messages whose subject, body,
+// question text or answer text contain every word of the query, each with its
+// replies and answers. It does not change read state. An empty mailbox means
+// every mailbox the caller may read: all of them for a human, the project
+// mailbox and the workflow's listed read mailboxes for a step.
+message SearchMailRequest {
+  string query = 1;
+  string mailbox = 2;
+}
+
+message SearchMailHit {
+  string mailbox = 1;
+  MailMessageInfo message = 2;
+  repeated MailMessageInfo replies = 3;
+}
+
+message SearchMailResponse {
+  repeated SearchMailHit hits = 1;
 }

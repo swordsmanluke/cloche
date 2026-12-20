@@ -1766,6 +1766,7 @@ cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
 cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
 cloche mail answer ID --answers FILE
 cloche mail check MAILBOX
+cloche mail search WORDS... [--mailbox MAILBOX]
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
 cloche mail delete ID
@@ -1785,6 +1786,7 @@ an address points at exactly one mailbox. A human may use every mailbox.
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
 | `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
+| `cloche mail search` | Find earlier messages, read or unread, whose subject, body, question text or answer text contain every word given (case-insensitive), across all mailboxes or only `--mailbox`. Each result shows its replies and answers. Attachment contents are not searched. Does not change read state; prints `no results` when nothing matches. |
 | `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send`. A message has at most one reply; a second reply is refused. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
 | `cloche mail delete` | Delete a message. Nothing is ever deleted automatically. |
@@ -2015,12 +2017,15 @@ clo keys                   List all keys in the current run namespace
 clo mail send ADDRESS --subject S [--body B] [--expects-reply]
                            Send mail to an address the workflow's mail block lists
 clo mail check [MAILBOX]   Print unread mail and mark it read; the project mailbox by default
+clo mail search WORDS... [--mailbox MAILBOX]
+                           Find earlier mail (with replies and answers) in the mailboxes the
+                           workflow may read; does not change read state
 clo -v / --version / version   Print version
 ```
 
 `clo mail` sends and reads mail from a step. Which mailboxes a step may use is set by the
 workflow's [`mail` block](workflows.md#mail-blocks): it may check its project's own mailbox without
-listing it, plus the mailboxes under `read`; it may send only to the addresses under `send`. Anything
+listing it, plus the mailboxes under `read`; it may send only to the addresses under `send`. `clo mail search` covers exactly the mailboxes it may check (without `--mailbox`, all of them; naming any other is refused). Anything
 else is refused with an error naming the workflow's `mail` block, and nothing is sent or marked read.
 The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, so the sender recorded on
 a message is that run's project, task, run and step and cannot be chosen by the step. When a run has

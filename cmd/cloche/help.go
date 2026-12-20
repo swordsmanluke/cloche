@@ -802,6 +802,7 @@ Usage:
   cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
   cloche mail answer ID --answers FILE
   cloche mail check MAILBOX
+  cloche mail search WORDS... [--mailbox MAILBOX]
   cloche mail reply ID [--subject S] [--body B] [--expects-reply]
   cloche mail unread ID
   cloche mail delete ID
@@ -810,7 +811,9 @@ Mailboxes are daemon-wide; an address (@name) points at exactly one mailbox.
 create defaults to type general and to the single address @NAME. list shows a
 mailbox's messages, read and unread, without changing read state. check
 returns the mailbox's unread messages and marks them read, so a second check
-returns nothing new. unread puts a message back. A message has at most one
+returns nothing new. search finds earlier messages (read or not) by words in
+the subject, body, question or answer text, with their replies and answers,
+and never changes read state. unread puts a message back. A message has at most one
 reply. send and reply record you (the OS user) as sender; when --body is
 absent the body is read from stdin. A qa mailbox takes a question batch
 (--questions, the question-file format) and answer records its answers

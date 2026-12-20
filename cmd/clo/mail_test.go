@@ -21,6 +21,8 @@ type fakeMail struct {
 	md      metadata.MD
 	sendErr error
 	msgs    []*pb.MailMessageInfo
+	search  *pb.SearchMailRequest
+	hits    []*pb.SearchMailHit
 }
 
 func (f *fakeMail) SendMail(ctx context.Context, in *pb.SendMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
@@ -128,5 +130,48 @@ func TestMail_Usage(t *testing.T) {
 	}
 	if f.sent != nil || f.read != nil {
 		t.Fatal("a bad command reached the daemon")
+	}
+}
+
+func (f *fakeMail) SearchMail(ctx context.Context, in *pb.SearchMailRequest, _ ...grpc.CallOption) (*pb.SearchMailResponse, error) {
+	f.md, _ = metadata.FromOutgoingContext(ctx)
+	f.search = in
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &pb.SearchMailResponse{Hits: f.hits}, nil
+}
+
+func TestMailSearch_SendsQueryWithRunIdentityAndPrintsHits(t *testing.T) {
+	f := &fakeMail{hits: []*pb.SearchMailHit{{Mailbox: "notes",
+		Message: &pb.MailMessageInfo{Id: "m1", Subject: "db", Sender: &pb.MailSender{Human: "lucas"},
+			Answers: []*pb.MailAnswer{{Id: "q1", Prompt: "Which?", Text: "jsonb"}}},
+		Replies: []*pb.MailMessageInfo{{Id: "m2", Subject: "Re: db", Body: "approved"}}}}}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"search", "approved", "--mailbox", "notes", "jsonb"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.search.Query != "approved jsonb" || f.search.Mailbox != "notes" {
+		t.Errorf("request = %+v", f.search)
+	}
+	if r := f.md.Get(mailid.RunKey); len(r) == 0 || r[0] != "run-7" {
+		t.Errorf("run identity not sent: %v", f.md)
+	}
+	for _, want := range []string{"Mailbox: notes", "m1", "jsonb", "m2", "approved"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestMailSearch_NoResultsAndNoWords(t *testing.T) {
+	f := &fakeMail{}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"search", "x"}, strings.NewReader(""), &out, env); err != nil || !strings.Contains(out.String(), "no results") {
+		t.Fatalf("out=%q err=%v", out.String(), err)
+	}
+	f = &fakeMail{}
+	if err := mailCommand(context.Background(), f, []string{"search"}, strings.NewReader(""), &out, env); err == nil || f.search != nil {
+		t.Errorf("err=%v search=%v", err, f.search)
 	}
 }

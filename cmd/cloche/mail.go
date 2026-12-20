@@ -19,7 +19,7 @@ import (
 )
 
 // mailSubcommands lists the subcommands of "cloche mail", in help order.
-var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answer", "check", "reply", "unread", "delete"}
+var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answer", "check", "search", "reply", "unread", "delete"}
 
 // cmdMail runs "cloche mail" against the daemon as the current OS user. Inside
 // a workflow step (CLOCHE_RUN_ID set) it carries the run identity, and the
@@ -100,6 +100,8 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		}
 		writeCheck(w, resp.Messages)
 		return nil
+	case "search":
+		return mailSearch(ctx, client, rest, w)
 	case "send":
 		return mailSend(ctx, client, rest, in, w, userName)
 	case "answer":
@@ -478,4 +480,46 @@ func writeCheck(w io.Writer, msgs []*pb.MailMessageInfo) {
 		}
 		writeMessage(w, m)
 	}
+}
+
+// mailSearch runs "cloche mail search WORDS... [--mailbox M]": earlier mail
+// with its replies and answers; read state is untouched.
+func mailSearch(ctx context.Context, client pb.ClocheServiceClient, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("cloche mail search", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	box := fs.String("mailbox", "", "")
+	var words []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return fmt.Errorf("cloche mail search: %v", err)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			break
+		}
+		words, args = append(words, args[0]), args[1:]
+	}
+	if len(words) == 0 {
+		return fmt.Errorf("usage: cloche mail search WORDS... [--mailbox MAILBOX] (see 'cloche help mail')")
+	}
+	resp, err := client.SearchMail(ctx, &pb.SearchMailRequest{Query: strings.Join(words, " "), Mailbox: *box})
+	if err != nil {
+		return mailRPCError(err)
+	}
+	if len(resp.Hits) == 0 {
+		fmt.Fprintln(w, "no results")
+		return nil
+	}
+	for i, h := range resp.Hits {
+		if i > 0 {
+			fmt.Fprintln(w, "\n----------------------------------------")
+		}
+		fmt.Fprintf(w, "Mailbox: %s\n", h.Mailbox)
+		writeMessage(w, h.Message)
+		for _, r := range h.Replies {
+			fmt.Fprintln(w, "\n  >> reply")
+			writeMessage(w, r)
+		}
+	}
+	return nil
 }

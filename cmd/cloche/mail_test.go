@@ -27,6 +27,8 @@ type fakeMailClient struct {
 	reply  *pb.ReplyToMailRequest
 	unread *pb.MarkMailUnreadRequest
 	del    *pb.DeleteMailMessageRequest
+	search *pb.SearchMailRequest
+	hits   []*pb.SearchMailHit
 
 	boxes    []*pb.MailboxInfo
 	messages []*pb.MailMessageInfo
@@ -408,5 +410,45 @@ func TestMailAnswer(t *testing.T) {
 		if _, err := runMail(f, "", args...); err == nil || len(f.calls) != 0 {
 			t.Errorf("%s: err=%v calls=%v", name, err, f.calls)
 		}
+	}
+}
+
+func (f *fakeMailClient) SearchMail(_ context.Context, in *pb.SearchMailRequest, _ ...grpc.CallOption) (*pb.SearchMailResponse, error) {
+	f.calls, f.search = append(f.calls, "SearchMail"), in
+	return &pb.SearchMailResponse{Hits: f.hits}, f.err
+}
+
+func TestMailSearchSendsQueryAndPrintsRepliesAndAnswers(t *testing.T) {
+	f := &fakeMailClient{hits: []*pb.SearchMailHit{{
+		Mailbox: "ops",
+		Message: &pb.MailMessageInfo{Id: "m1", Subject: "which db", Answers: []*pb.MailAnswer{{Id: "q1", Prompt: "Which?", Text: "because jsonb"}}},
+		Replies: []*pb.MailMessageInfo{{Id: "m2", Subject: "Re: which db", Body: "approved"}},
+	}}}
+	out, err := runMail(f, "", "search", "approved", "jsonb", "--mailbox", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.search.Query != "approved jsonb" || f.search.Mailbox != "ops" {
+		t.Errorf("request = %+v", f.search)
+	}
+	for _, want := range []string{"Mailbox: ops", "m1", "because jsonb", "m2", "approved"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if len(f.calls) != 1 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+func TestMailSearchNoResultsAndUsage(t *testing.T) {
+	f := &fakeMailClient{}
+	out, err := runMail(f, "", "search", "nothing")
+	if err != nil || !strings.Contains(out, "no results") || f.search.Mailbox != "" {
+		t.Fatalf("out=%q err=%v req=%+v", out, err, f.search)
+	}
+	f = &fakeMailClient{}
+	if _, err := runMail(f, "", "search"); err == nil || len(f.calls) != 0 {
+		t.Errorf("no words: err=%v calls=%v", err, f.calls)
 	}
 }
