@@ -667,6 +667,7 @@ func (s *Store) ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyR
 		JOIN mailbox_addresses a ON a.address = m.address
 		WHERE m.expects_reply = 1
 		  AND NOT EXISTS (SELECT 1 FROM mail_messages r WHERE r.reply_to = m.id)
+		  AND NOT (m.questions != '' AND m.answered_at != '')
 		ORDER BY a.mailbox, m.seq`)
 	if err != nil {
 		return nil, err

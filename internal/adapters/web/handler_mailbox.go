@@ -154,7 +154,7 @@ func awaitingReply(chain []domain.MailMessage) bool {
 		return false
 	}
 	last := chain[len(chain)-1]
-	return last.ExpectsReply && last.ReplyID == ""
+	return last.AwaitingReply()
 }
 
 type mailRow struct {

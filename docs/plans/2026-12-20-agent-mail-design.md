@@ -72,7 +72,7 @@ addresses. Created through the CLI or the web UI; the type is fixed at creation 
 | subject, body | Text. |
 | questions | Q&A mailboxes only: the question batch (section 3). |
 | attachments | Files copied into the daemon's store at send time (section 3). |
-| expects reply | Set by the sender. |
+| expects reply | Set by the sender. On a qa message, answering it counts as the reply (`reply` is refused there). |
 | read at | Empty until read (section 4). |
 | reply / answers | The reply message, or the answers to a question batch. |
 

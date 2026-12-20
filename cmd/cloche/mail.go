@@ -496,7 +496,7 @@ func writeMessage(w io.Writer, m *pb.MailMessageInfo) {
 	fmt.Fprintf(w, "Subject: %s\n", m.Subject)
 	fmt.Fprintf(w, "Sent:    %s\n", m.SentAt)
 	fmt.Fprintf(w, "Thread:  %s\n", m.Thread)
-	if m.ExpectsReply {
+	if m.ExpectsReply && m.AnsweredAt == "" {
 		fmt.Fprintln(w, "Expects: a reply")
 	}
 	if m.ReplyId != "" {

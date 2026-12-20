@@ -244,3 +244,19 @@ func TestMail_NoDeleteMailbox(t *testing.T) {
 		t.Errorf("usage lists delete: %s", mailUsage)
 	}
 }
+
+func TestMailCheck_ExpectsReplyClearedByAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		answered string
+		want     bool
+	}{{"", true}, {"2026-12-20T10:00:00Z", false}} {
+		f := &fakeMail{msgs: []*pb.MailMessageInfo{{Id: "m1", Subject: "q", ExpectsReply: true, AnsweredAt: tc.answered}}}
+		var out bytes.Buffer
+		if err := mailCommand(context.Background(), f, []string{"check"}, nil, &out, env); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "Expects: a reply"); got != tc.want {
+			t.Errorf("answered=%q: Expects line = %v, want %v\n%s", tc.answered, got, tc.want, out.String())
+		}
+	}
+}

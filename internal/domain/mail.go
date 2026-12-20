@@ -122,6 +122,16 @@ type MailMessage struct {
 // Answered reports whether the question batch has been answered.
 func (m MailMessage) Answered() bool { return !m.AnsweredAt.IsZero() }
 
+// AwaitingReply reports whether the message expects a reply and has none.
+// Answering a question message counts as its reply: a qa message cannot be
+// replied to, so its answers are the only reply it can get.
+func (m MailMessage) AwaitingReply() bool {
+	if !m.ExpectsReply || m.ReplyID != "" {
+		return false
+	}
+	return !(m.Questions != nil && m.Answered())
+}
+
 // Read reports whether the message has been read.
 func (m MailMessage) Read() bool { return !m.ReadAt.IsZero() }
 
