@@ -17,6 +17,7 @@
                     <span class="attn-age">{{.Age}}</span>
                     <div class="attn-actions">
                         {{$title := .Title}}
+                        {{if .Link}}<a class="lnk" href="{{.Link.Href}}" aria-label="{{.Link.Label}}: {{$title}}">{{.Link.Label}}</a>{{end}}
                         {{if .LogsHref}}<a class="lnk task-logs-link" href="{{.LogsHref}}" aria-label="Logs: {{$title}}">Logs</a>{{end}}
                         {{range .Actions}}
                         <button type="button" class="{{.Style}}" data-do="{{.Label}}" aria-label="{{.Label}}: {{$title}}"{{if .Note}} disabled aria-disabled="true" title="{{.Note}}" data-note="{{.Note}}"{{else}} data-act="{{.Act}}" data-url="{{.URL}}"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}{{if .Key}} data-key="{{.Key}}"{{end}}{{end}}>{{.Label}}</button>
