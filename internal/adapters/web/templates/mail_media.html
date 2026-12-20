@@ -1,0 +1,11 @@
+{{define "mail-media"}}<figure class="mail-media mail-media-{{if .IsImage}}image{{else if .IsVideo}}video{{else if .IsAudio}}audio{{else if .IsHTML}}html{{else}}file{{end}}">
+{{if .IsHTML}}<iframe class="qa-frame" sandbox="" src="{{.URL}}" title="{{.Name}}" loading="lazy"></iframe>
+<figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span> <a class="lnk" href="{{.URL}}" target="_blank" rel="noopener">Open full size</a></figcaption>
+{{else if .IsImage}}<img class="mail-img" src="{{.URL}}" alt="{{.Name}}">
+<figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span></figcaption>
+{{else if .IsVideo}}<video class="mail-video" controls preload="metadata" src="{{.URL}}"></video>
+<figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span></figcaption>
+{{else if .IsAudio}}<audio class="mail-audio" controls preload="metadata" src="{{.URL}}"></audio>
+<figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span></figcaption>
+{{else}}<a class="btn" href="{{.Download}}" download>{{.Name}} · {{.Size}}</a>
+{{end}}</figure>{{end}}

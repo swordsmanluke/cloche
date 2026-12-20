@@ -28,6 +28,19 @@ for (const width of [375, 600, 1024, 1440]) {
                     assert.equal(await page.locator('iframe.qa-frame').count(), 1);
                     const img = await page.locator('.mail-img').first().boundingBox();
                     assert.ok(img.width <= width, 'the wide image is scaled to the page');
+                    const panels = await page.locator('section.qa-q').evaluateAll((els) => els.map((e) => {
+                        const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+                        return { top: r.top, bottom: r.bottom, border: c.borderTopWidth, bg: c.backgroundColor };
+                    }));
+                    assert.ok(panels.length >= 2);
+                    for (const p of panels) assert.ok(p.border !== '0px' || p.bg !== 'rgba(0, 0, 0, 0)', 'a question panel has a border or background');
+                    for (let i = 1; i < panels.length; i++) assert.ok(panels[i].top > panels[i - 1].bottom, 'panels do not touch');
+                    const frame = await page.locator('iframe.qa-frame').boundingBox();
+                    const panel = await page.locator('section.qa-q').first().boundingBox();
+                    assert.ok(frame.height >= 0.6 * 800, `the frame is tall: ${frame.height}`);
+                    assert.ok(frame.width >= panel.width - 40, 'the frame spans the panel');
+                    const resize = await page.locator('textarea.qa-other').first().evaluate((e) => getComputedStyle(e).resize);
+                    assert.equal(resize, 'vertical');
                 }
                 await page.close();
             }

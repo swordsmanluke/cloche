@@ -167,7 +167,7 @@ type mailRow struct {
 	Current bool
 }
 
-type mailAtt struct{ Name, Size, Href string }
+type mailAtt = mediaView
 
 type mailItem struct {
 	ID          string
@@ -252,8 +252,9 @@ func buildMailDetail(name string, chain []domain.MailMessage, now time.Time) *ma
 	for _, m := range chain {
 		it := mailItem{ID: m.ID, Subject: m.Subject, Sender: buildSenderView(m.Sender), Age: mailAge(now, m.SentAt), Body: m.Body}
 		for i, a := range m.Attachments {
-			it.Attachments = append(it.Attachments, mailAtt{Name: a.Name, Size: attachmentSize(a.Size),
-				Href: base + url.PathEscape(m.ID) + "/attachments/" + strconv.Itoa(i)})
+			mv := newMediaView(m.ID, a)
+			mv.Download = base + url.PathEscape(m.ID) + "/attachments/" + strconv.Itoa(i)
+			it.Attachments = append(it.Attachments, mv)
 		}
 		d.Items = append(d.Items, it)
 	}

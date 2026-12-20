@@ -31,7 +31,7 @@ type MailAnswerer interface {
 }
 
 // MailFileOpener opens the daemon's stored copy of an attachment.
-type MailFileOpener func(a domain.MailAttachment) (io.ReadCloser, error)
+type MailFileOpener func(a domain.MailAttachment) (io.ReadSeekCloser, error)
 
 // WithMailAnswerer lets the mailbox page mark mail read or unread and submit
 // answers. Without one the page is read-only.
@@ -52,6 +52,38 @@ func mailFileURL(msgID, name string) string {
 	return "/mail-files/" + url.PathEscape(msgID) + "/" + url.PathEscape(name)
 }
 
+// attachmentKind is how an attachment is shown and served, decided from its
+// file name extension alone.
+type attachmentKind int
+
+const (
+	kindOther attachmentKind = iota
+	kindImage
+	kindVideo
+	kindAudio
+	kindHTML
+)
+
+func attachmentKindOf(name string) attachmentKind {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return kindImage
+	case ".mp4", ".webm":
+		return kindVideo
+	case ".mp3", ".wav":
+		return kindAudio
+	case ".html", ".htm":
+		return kindHTML
+	}
+	return kindOther
+}
+
+// mediaTypes are the types served for video and audio; fixed so the result
+// does not depend on the host's mime tables.
+var mediaTypes = map[string]string{
+	".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav",
+}
+
 // mailFileHeaders picks the response headers for an attachment by its name.
 // HTML is served as a document that can run nothing and fetch nothing; every
 // other type is served as a download-safe type, never as html.
@@ -59,35 +91,22 @@ func mailFileHeaders(name string) http.Header {
 	h := http.Header{}
 	h.Set("X-Content-Type-Options", "nosniff")
 	ext := strings.ToLower(path.Ext(name))
-	switch ext {
-	case ".html", ".htm":
+	switch attachmentKindOf(name) {
+	case kindHTML:
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'")
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+	case kindImage:
 		h.Set("Content-Type", mime.TypeByExtension(ext))
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'none'")
+	case kindVideo, kindAudio:
+		h.Set("Content-Type", mediaTypes[ext])
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	default:
 		// Anything else, SVG included, is shown as text and cannot run.
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	}
 	return h
-}
-
-func isImageName(name string) bool {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	}
-	return false
-}
-
-func isHTMLName(name string) bool {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".html", ".htm":
-		return true
-	}
-	return false
 }
 
 // ---- view model ----
@@ -104,12 +123,25 @@ type qaOption struct {
 	Checked     bool
 }
 
-// qaAttachment is a question's attached file: an image, an html mockup (shown
-// framed) or any other file (a link).
-type qaAttachment struct {
-	Name, URL    string
-	Image, Frame bool
+// mediaView is an attached file as the pages draw it: inline by kind, or a
+// download link. URL is where it is served inline (/mail-files/...); Download
+// is the link for a kind that is not shown inline.
+type mediaView struct {
+	Name, URL, Download, Size string
+	Kind                      attachmentKind
 }
+
+func (m mediaView) IsImage() bool { return m.Kind == kindImage }
+func (m mediaView) IsVideo() bool { return m.Kind == kindVideo }
+func (m mediaView) IsAudio() bool { return m.Kind == kindAudio }
+func (m mediaView) IsHTML() bool  { return m.Kind == kindHTML }
+
+func newMediaView(msgID string, a domain.MailAttachment) mediaView {
+	u := mailFileURL(msgID, a.Name)
+	return mediaView{Name: a.Name, URL: u, Download: u, Size: attachmentSize(a.Size), Kind: attachmentKindOf(a.Name)}
+}
+
+type qaAttachment = mediaView
 
 type qaQuestion struct {
 	N        int
@@ -121,7 +153,8 @@ type qaQuestion struct {
 	Attach   *qaAttachment
 	Other    string
 	Answered bool
-	Chosen   string // the answer, for the read-only view
+	Chosen   string // the selected labels, for the read-only view
+	Note     string // the Other text, line breaks kept
 }
 
 type qaBatchView struct {
@@ -229,7 +262,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 	b := m.Questions
 	resolve := func(name string) (string, bool) {
 		a, ok := attachmentFor(m, name)
-		if !ok || !isImageName(a.Name) {
+		if !ok || attachmentKindOf(a.Name) != kindImage {
 			return "", false
 		}
 		return mailFileURL(m.ID, a.Name), true
@@ -253,11 +286,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 			a := given[q.ID]
 			sel, qv.Other = a.Selected, a.Other
 			qv.Answered = len(sel) > 0 || a.Other != ""
-			parts := append([]string(nil), sel...)
-			if a.Other != "" {
-				parts = append(parts, a.Other)
-			}
-			qv.Chosen = strings.Join(parts, "; ")
+			qv.Chosen, qv.Note = strings.Join(sel, "; "), a.Other
 		} else if form != nil {
 			sel, qv.Other = form.selected[q.ID], form.other[q.ID]
 		}
@@ -273,14 +302,15 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 		if q.Attach != "" {
 			if a, ok := attachmentFor(m, q.Attach); ok {
 				used[a.Name] = true
-				qv.Attach = &qaAttachment{Name: a.Name, URL: mailFileURL(m.ID, a.Name), Image: isImageName(a.Name), Frame: isHTMLName(a.Name)}
+				mv := newMediaView(m.ID, a)
+				qv.Attach = &mv
 			}
 		}
 		v.Questions = append(v.Questions, qv)
 	}
 	for _, a := range m.Attachments {
 		if !used[a.Name] {
-			v.Files = append(v.Files, qaAttachment{Name: a.Name, URL: mailFileURL(m.ID, a.Name), Image: isImageName(a.Name), Frame: isHTMLName(a.Name)})
+			v.Files = append(v.Files, newMediaView(m.ID, a))
 		}
 	}
 	return v
@@ -295,11 +325,18 @@ type qaForm struct {
 	other    map[string]string
 }
 
+// normalizeNote keeps a note's inner line breaks, as \n, and trims its ends.
+func normalizeNote(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.TrimSpace(s)
+}
+
 func readQAForm(b domain.QuestionBatch, vals url.Values) *qaForm {
 	f := &qaForm{selected: map[string][]string{}, other: map[string]string{}}
 	for _, q := range b.Questions {
 		f.selected[q.ID] = vals["sel-"+q.ID]
-		f.other[q.ID] = strings.TrimSpace(vals.Get("other-" + q.ID))
+		f.other[q.ID] = normalizeNote(vals.Get("other-" + q.ID))
 	}
 	return f
 }
@@ -529,9 +566,8 @@ func (h *Handler) handleMailFile(w http.ResponseWriter, r *http.Request) {
 	for k, v := range mailFileHeaders(a.Name) {
 		w.Header()[k] = v
 	}
-	if _, err := io.Copy(w, f); err != nil {
-		log.Printf("web: send attachment: %v", err)
-	}
+	// ServeContent answers Range requests so video and audio can seek.
+	http.ServeContent(w, r, a.Name, time.Time{}, f)
 }
 
 // byMailboxType serves a mailbox URL with the general handler, or the Q&A one

@@ -267,7 +267,7 @@ func main() {
 			web.WithMailReaders(web.ProjectMailReaders{Projects: store.ListProjects}),
 			web.WithMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments")),
 			web.WithMailAnswerer(store),
-			web.WithMailFiles(func(a domain.MailAttachment) (io.ReadCloser, error) {
+			web.WithMailFiles(func(a domain.MailAttachment) (io.ReadSeekCloser, error) {
 				return mailfiles.Open(filepath.Join(filepath.Dir(dbPath), "mail-attachments"), a)
 			}),
 			web.WithAttentionProvider(srv),

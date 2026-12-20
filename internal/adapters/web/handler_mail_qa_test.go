@@ -108,8 +108,8 @@ func qaSetup(t *testing.T, msgs ...domain.MailMessage) (*Handler, *qaFake) {
 	h, _ := setupHandler(t)
 	WithMailSource(f)(h)
 	WithMailAnswerer(f)(h)
-	WithMailFiles(func(a domain.MailAttachment) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader(f.files[a.Ref])), nil
+	WithMailFiles(func(a domain.MailAttachment) (io.ReadSeekCloser, error) {
+		return nopSeekCloser{strings.NewReader(f.files[a.Ref])}, nil
 	})(h)
 	return h, f
 }
@@ -163,7 +163,8 @@ func TestMailbox_OpenBatchShownWhole(t *testing.T) {
 	assert.Contains(t, body, "<strong>design</strong>")
 	assert.Contains(t, body, "<li>one</li>")
 	assert.Equal(t, 1, strings.Count(body, `class="pill p-ok">recommended`), "only the recommended option is marked")
-	assert.Equal(t, 2, strings.Count(body, `type="text" name="other-`), "one other field per question")
+	assert.Equal(t, 2, strings.Count(body, `<textarea class="qa-other" rows="4" name="other-`), "one multiline other field per question")
+	assert.NotContains(t, body, `<input class="qa-other"`)
 	assert.Equal(t, 1, strings.Count(body, "Submit answers"))
 	assert.Equal(t, 4, strings.Count(body, `type="radio"`))
 	assert.Contains(t, body, `name="sel-m-1.1"`)
@@ -201,8 +202,9 @@ func TestMailbox_SubmitStoresAnswersInFileShape(t *testing.T) {
 	assert.NotContains(t, body, "<form method=\"post\" action=\""+qaBox+"/m-1/answer")
 	assert.NotContains(t, body, "Submit answers")
 	assert.NotContains(t, body, `type="radio"`)
-	assert.NotContains(t, body, `type="text" name="other-`)
-	assert.Contains(t, body, "A block; and a note")
+	assert.NotContains(t, body, `name="other-`)
+	assert.Contains(t, body, "A block")
+	assert.Contains(t, body, "and a note")
 	assert.Contains(t, body, "JSON")
 	assert.Contains(t, body, "How is the block written?")
 	w = post(h, qaBox+"/m-1/answer", url.Values{"sel-m-1.1": {"Two fields"}})
@@ -231,7 +233,7 @@ func TestMailbox_SubmitRefusals(t *testing.T) {
 	assert.Empty(t, f.answered, "nothing stored")
 	// The page keeps what was typed.
 	w = post(h, qaBox+"/m-1/answer", url.Values{"other-m-1.2": {"my note"}, "sel-m-1.1": {"bogus"}})
-	assert.Contains(t, w.Body.String(), `value="my note"`)
+	assert.Contains(t, w.Body.String(), `>my note</textarea>`)
 }
 
 func TestMailbox_MarkdownIsSafeAndImagesResolve(t *testing.T) {
@@ -360,4 +362,113 @@ func TestMailFileHeaders_HTMLCSP(t *testing.T) {
 	for _, d := range []string{"default-src 'none'", "style-src 'unsafe-inline'", "img-src data:", "sandbox", "form-action 'none'", "frame-ancestors 'self'"} {
 		assert.Contains(t, csp, d)
 	}
+}
+
+type nopSeekCloser struct{ io.ReadSeeker }
+
+func (nopSeekCloser) Close() error { return nil }
+
+func TestAttachmentKindOf(t *testing.T) {
+	for name, want := range map[string]attachmentKind{
+		"a.png": kindImage, "a.jpg": kindImage, "A.JPG": kindImage,
+		"a.mp4": kindVideo, "a.webm": kindVideo, "a.mp3": kindAudio, "a.WAV": kindAudio,
+		"a.html": kindHTML, "a.htm": kindHTML,
+		"a.pdf": kindOther, "a.zip": kindOther, "a.svg": kindOther, "a.js": kindOther, "noext": kindOther,
+	} {
+		assert.Equal(t, want, attachmentKindOf(name), name)
+	}
+}
+
+// qaMediaMsg is a batch whose question 1 and batch-level files cover every kind.
+func qaMediaMsg(answered bool) (domain.MailMessage, map[string]string) {
+	m := qaBatchMsg()
+	m.Questions.Questions[0].Attach = "clip.mp4"
+	m.Questions.Questions = append(m.Questions.Questions, domain.Question{ID: "m-1.3", Prompt: "Anything else?"})
+	m.Attachments = []domain.MailAttachment{
+		{Name: "clip.mp4", Ref: "c", Size: 5}, {Name: "pic.jpg", Ref: "p", Size: 5}, {Name: "talk.mp3", Ref: "t", Size: 5},
+		{Name: "page.html", Ref: "h", Size: 5}, {Name: "notes.pdf", Ref: "n", Size: 2048}, {Name: "x.svg", Ref: "s", Size: 5},
+	}
+	if answered {
+		m.AnsweredAt = time.Now()
+		m.Answers = []domain.Answer{{ID: "m-1.1", Selected: []string{"A block"}, Other: "line one\nline <b>two</b>"}}
+	}
+	return m, map[string]string{"c": "x", "p": "x", "t": "x", "h": "x", "n": "x", "s": "x"}
+}
+
+func TestMailbox_QAAttachmentsRenderByKind(t *testing.T) {
+	for _, answered := range []bool{false, true} {
+		m, _ := qaMediaMsg(answered)
+		h, _ := qaSetup(t, m)
+		_, body := getPage(t, h, qaBox+"/m-1")
+		assert.Contains(t, body, `<video class="mail-video" controls preload="metadata" src="/mail-files/m-1/clip.mp4">`, answered)
+		assert.Contains(t, body, `<img class="mail-img" src="/mail-files/m-1/pic.jpg"`)
+		assert.Contains(t, body, `<audio class="mail-audio" controls preload="metadata" src="/mail-files/m-1/talk.mp3">`)
+		assert.Contains(t, body, `<iframe class="qa-frame" sandbox="" src="/mail-files/m-1/page.html"`)
+		assert.Contains(t, body, `href="/mail-files/m-1/page.html" target="_blank"`)
+		assert.Contains(t, body, "Open full size")
+		assert.Contains(t, body, `<a class="btn" href="/mail-files/m-1/notes.pdf" download>notes.pdf · 2 KB</a>`)
+		assert.Contains(t, body, `<a class="btn" href="/mail-files/m-1/x.svg" download>`, "svg is a download, not an image")
+		assert.NotContains(t, body, "allow-scripts")
+		assert.NotContains(t, body, "allow-same-origin")
+		// Batch files sit in the context panel, before the first question panel.
+		ctx, first := strings.Index(body, `qa-context`), strings.Index(body, `qa-q"`)
+		require.True(t, ctx >= 0 && first > ctx)
+		assert.True(t, strings.Index(body, "talk.mp3") < first, "batch attachments are in the panel above the questions")
+		assert.Equal(t, 3, strings.Count(body, `<section class="qa-panel qa-q"`))
+		assert.Contains(t, body, `<h3 class="qa-prompt"><span class="qa-num">3.</span> Anything else?</h3>`)
+	}
+}
+
+func TestMailbox_QAEveryQuestionHasANotesBox(t *testing.T) {
+	m, _ := qaMediaMsg(false)
+	h, _ := qaSetup(t, m)
+	_, body := getPage(t, h, qaBox+"/m-1")
+	assert.Contains(t, body, `<textarea class="qa-other" rows="4" name="other-m-1.3"`, "a question with no options has one too")
+	assert.Equal(t, 3, strings.Count(body, "<textarea"))
+}
+
+func TestMailbox_MultilineNoteIsStoredAndShown(t *testing.T) {
+	m, _ := qaMediaMsg(false)
+	h, f := qaSetup(t, m)
+	w := post(h, qaBox+"/m-1/answer", url.Values{
+		"sel-m-1.1": {"A block"}, "other-m-1.1": {"\r\n line one\r\nline two\r\n"}, "other-m-1.2": {"x"}, "other-m-1.3": {"y"}})
+	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
+	assert.Equal(t, "line one\nline two", f.answered["m-1"][0].Other)
+
+	m2, _ := qaMediaMsg(true)
+	h2, _ := qaSetup(t, m2)
+	_, body := getPage(t, h2, qaBox+"/m-1")
+	assert.Contains(t, body, `<p class="qa-note">line one
+line &lt;b&gt;two&lt;/b&gt;</p>`)
+}
+
+func TestMailFile_RangeRequestsSeek(t *testing.T) {
+	m := qaBatchMsg()
+	m.Attachments = []domain.MailAttachment{{Name: "a.mp4", Ref: "k"}, {Name: "a.webm", Ref: "k"}, {Name: "a.mp3", Ref: "k"}, {Name: "a.wav", Ref: "k"}}
+	h, f := qaSetup(t, m)
+	f.files["k"] = "0123456789"
+	for name, ct := range map[string]string{"a.mp4": "video/mp4", "a.webm": "video/webm", "a.mp3": "audio/mpeg", "a.wav": "audio/wav"} {
+		r := httptest.NewRequest("GET", "/mail-files/m-1/"+name, nil)
+		r.Header.Set("Range", "bytes=2-5")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusPartialContent, w.Code, name)
+		assert.Equal(t, "2345", w.Body.String(), name)
+		assert.Equal(t, "bytes 2-5/10", w.Header().Get("Content-Range"))
+		assert.Equal(t, "bytes", w.Header().Get("Accept-Ranges"))
+		assert.Equal(t, ct, w.Header().Get("Content-Type"))
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	}
+}
+
+func TestMailFileHeaders_EveryKindIsLockedDown(t *testing.T) {
+	for _, name := range []string{"a.png", "a.mp4", "a.webm", "a.mp3", "a.wav", "a.html", "a.svg", "a.bin"} {
+		h := mailFileHeaders(name)
+		assert.Equal(t, "nosniff", h.Get("X-Content-Type-Options"), name)
+		assert.Contains(t, h.Get("Content-Security-Policy"), "default-src 'none'", name)
+		if name != "a.html" {
+			assert.NotContains(t, h.Get("Content-Type"), "html", name)
+		}
+	}
+	assert.Contains(t, mailFileHeaders("a.mp4").Get("Content-Security-Policy"), "sandbox")
 }
