@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 	registerProjectFunc = func(string) error { return fmt.Errorf("daemon disabled (test stub)") }
 	registeredProjectsFunc = func() []string { return nil }
 	createMailboxFunc = func(string) error { return nil }
+	// Tests that run a cloche/clo/cloche-agent binary (or re-exec this one)
+	// dial an unreachable address instead of the live daemon.
+	os.Setenv("CLOCHE_ADDR", "127.0.0.1:1")
 	os.Exit(m.Run())
 }
 
