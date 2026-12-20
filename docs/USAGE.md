@@ -1558,9 +1558,25 @@ that require human action, derived by `internal/attention`:
 | `long-poll` | A poll step has been waiting longer than the configured threshold. | `logs`, `cancel` |
 | `builtin-failures` | A user-initiated built-in workflow (e.g. `handle-notification`) has failed repeatedly within the failure window. | `retry`, `logs` |
 | `budget` | The daemon's daily usage cap is reached (see [`[budget]`](#budget)). Daemon-wide, so it belongs to no project, task or run; the reason names the cap, today's usage, and when the day's window clears. Also raised when usage can't be read (the cap is then not enforced) and while runs parked by the cap wait to be resumed. | _(none; `cloche resume` continues parked runs)_ |
+| `mail-reply` | A mail message that expects a reply has none yet (read or not; see [`cloche mail`](#cloche-mail)). Daemon-wide, so it belongs to no project, task or run; the reason names the mailbox and subject, and the age is how long the message has waited. It disappears once the message is replied to. | _(none; `cloche mail reply`)_ |
 
 Each line shows the kind, the task or run ID, the reason, and how long it's been
 waiting. Thresholds are configured via `[attention]` in `config.toml` (see below).
+
+#### `Unread mail:` section
+
+When any mailbox has unread messages, overview mode (project and global views) prints an
+`Unread mail:` section just under the `Budget:` line, one line per mailbox with its unread
+count:
+
+```
+Unread mail:
+  ops: 3
+  reviews: 1
+```
+
+Mailboxes with nothing unread are not listed, and the section is omitted when nothing is
+unread (or the daemon has no mail store).
 
 #### `Budget:` line
 

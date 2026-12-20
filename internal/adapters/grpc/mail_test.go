@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -195,4 +196,45 @@ func TestMailGRPC_ListDoesNotMarkRead(t *testing.T) {
 	wantCode(t, err, codes.NotFound)
 	_, err = NewClocheServer(nil, nil).ListMailboxes(ctx, &pb.ListMailboxesRequest{})
 	wantCode(t, err, codes.FailedPrecondition)
+}
+
+func TestMailGRPC_GetAttentionMailReply(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
+	q, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "deploy?", ExpectsReply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "fyi"}); err != nil {
+		t.Fatal(err)
+	}
+	mailItems := func() []*pb.AttentionItem {
+		resp, err := srv.GetAttention(ctx, &pb.GetAttentionRequest{All: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []*pb.AttentionItem
+		for _, it := range resp.Items {
+			if it.Kind == "mail-reply" {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	items := mailItems()
+	if len(items) != 1 || !strings.Contains(items[0].Reason, "deploy?") {
+		t.Fatalf("items = %+v", items)
+	}
+	// Reading does not answer it.
+	srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "ops"})
+	if len(mailItems()) != 1 {
+		t.Fatal("read message must stay under Needs you")
+	}
+	if _, err := srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: q.Id, Sender: rpcHuman, Body: "yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mailItems(); len(got) != 0 {
+		t.Fatalf("after reply: %+v", got)
+	}
 }

@@ -4836,6 +4836,11 @@ func (s *ClocheServer) GetAttention(ctx context.Context, req *pb.GetAttentionReq
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	for _, it := range s.mailReplyItems(ctx) {
+		resp.Items = append(resp.Items, &pb.AttentionItem{
+			Kind: string(it.Kind), Reason: it.Reason, Since: it.Since.Format(time.RFC3339),
+		})
+	}
 	for _, dir := range projectDirs {
 		for _, it := range s.AttentionSnapshot(dir).Items {
 			resp.Items = append(resp.Items, &pb.AttentionItem{

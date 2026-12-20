@@ -37,6 +37,9 @@ const (
 	// daemon-wide rather than per project, so it is added by the GetAttention
 	// RPC from the budget monitor, not derived by Compute.
 	KindBudget Kind = "budget"
+	// KindMailReply marks a mail message that expects a reply and has none.
+	// Mail is daemon-wide, so the item belongs to no project.
+	KindMailReply Kind = "mail-reply"
 )
 
 // Item is one entry in the "Needs you" set.
