@@ -410,3 +410,35 @@ func TestMailAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestMailEmptyStdinIsAnError(t *testing.T) {
+	for _, args := range [][]string{
+		{"send", "@ops", "--subject", "S"},
+		{"reply", "m-1"},
+	} {
+		f := &fakeMailClient{}
+		_, err := runMail(f, "", args...)
+		if err == nil || !strings.Contains(err.Error(), "--body") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%v: calls = %v", args, f.calls)
+		}
+	}
+}
+
+func TestMailExplicitEmptyBodyWithEmptyStdin(t *testing.T) {
+	f := &fakeMailClient{}
+	if _, err := runMail(f, "", "send", "@ops", "--subject", "S", "--body", ""); err != nil {
+		t.Fatal(err)
+	}
+	if f.send == nil || f.send.Body != "" {
+		t.Errorf("send = %+v", f.send)
+	}
+	if _, err := runMail(f, "", "reply", "m-1", "--body", ""); err != nil {
+		t.Fatal(err)
+	}
+	if f.reply == nil || f.reply.Body != "" {
+		t.Errorf("reply = %+v", f.reply)
+	}
+}

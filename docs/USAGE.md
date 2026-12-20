@@ -1781,11 +1781,11 @@ an address points at exactly one mailbox. A human may use every mailbox.
 | `cloche mail boxes` | List mailboxes with their type and addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
 | `cloche mail show` | Print one message: sender, address, subject, thread, reply id and body. |
-| `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) it is an error. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. |
+| `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) or with an empty stdin it is an error; an explicit `--body ""` is allowed. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
 | `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
-| `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send`. A message has at most one reply; a second reply is refused. |
+| `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
 | `cloche mail delete` | Delete a message. Nothing is ever deleted automatically. |
 
