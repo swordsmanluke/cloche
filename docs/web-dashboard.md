@@ -343,6 +343,31 @@ dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox
 read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
 it has no auth of its own.
 
+### Q&A mailbox page
+
+`GET /mail/{mailbox}` for a Q&A mailbox (CLOCHE-A476; mockup `docs/design/mockups/agent-mail/mailbox-qa.html`)
+has the batch list on the left (newest first, an unread dot, sender and "N questions" or "answered") and the
+open batch on the right; below 720px they stack. Listing opens nothing. `GET /mail/{mailbox}/{id}` opens a
+batch and marks it read. A batch is shown whole on one scrolling page: title, sender link (to the sending
+run's page), context and docs, then each question with its detail, its options (label, description,
+a **recommended** pill) and a free-text "other" field, and one **Submit answers**. Details, descriptions and
+context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
+question's `attach` is shown as an image, a framed html mockup or a link.
+
+Submitting (`POST /mail/{mailbox}/{id}/answer`) stores the answers in the answers-file shape the `qa`
+interface defines (`{id, prompt, selected, other, text, author}` in id order, author `human`), checked by
+`domain.ValidateAnswers`, so a waiting `ask` step continues and `read-answer` returns them. A question may be
+left open, not all of them; an unknown option or a batch already answered is refused and the page is redrawn
+with the error and what was typed. An answered batch shows each question with its answer, read-only.
+**Mark unread** (`POST .../unread`) puts a batch back and returns to the mailbox.
+
+Attachments are served from `/mail-files/{id}/{name}` out of the daemon's own copy. Html is served with
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:` and
+`X-Content-Type-Options: nosniff` and framed with `sandbox=""`, so it runs no script and makes no network
+request; any other non-image type is served as `text/plain` in a CSP sandbox. The page writes through
+`WithMailAnswerer` (mark read, mark unread, answer), separate from the read-only `WithMailSource`, and opens
+files through `WithMailFiles`. General mailboxes are not served by this page (404) until their own page lands.
+
 ### Run page step output
 
 The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's
