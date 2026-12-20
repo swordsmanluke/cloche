@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="mail-newbox-title">
+            <a class="mail-back" href="/mail">← Mail</a>
+            <h1>New mailbox</h1>
+        </div>
+        <form method="post" action="/mail/new-mailbox" class="mail-form">
+            {{if .Error}}<p role="alert" class="mail-error">{{.Error}}</p>{{end}}
+            <label class="mail-field">
+                <span class="mail-label">Name</span>
+                <input class="mail-input mono" type="text" name="name" value="{{.Name}}" required autocomplete="off">
+            </label>
+            <fieldset class="mail-field mail-types">
+                <legend class="mail-label">Type</legend>
+                <div class="mail-type-row">
+                    <label class="mail-type">
+                        <input type="radio" name="type" value="general"{{if ne .Type "qa"}} checked{{end}}>
+                        <span class="mail-type-body">
+                            <span class="mail-type-name">General</span>
+                            <span class="mail-type-desc">Messages with a subject and body. You read and reply.</span>
+                            <span class="mail-sketch" aria-hidden="true">
+                                <span class="sk-bar sk-title"></span><span class="sk-bar sk-line"></span><span class="sk-bar sk-line sk-short"></span>
+                                <span class="sk-box"></span><span class="sk-btn"></span>
+                            </span>
+                        </span>
+                    </label>
+                    <label class="mail-type">
+                        <input type="radio" name="type" value="qa"{{if eq .Type "qa"}} checked{{end}}>
+                        <span class="mail-type-body">
+                            <span class="mail-type-name">Q&amp;A</span>
+                            <span class="mail-type-desc">Every message is a batch of questions. You answer them.</span>
+                            <span class="mail-sketch" aria-hidden="true">
+                                <span class="sk-bar sk-title"></span>
+                                <span class="sk-opts"><span class="sk-opt sk-on"></span><span class="sk-opt"></span></span>
+                                <span class="sk-bar sk-title"></span>
+                                <span class="sk-opts"><span class="sk-opt"></span><span class="sk-opt"></span></span>
+                            </span>
+                        </span>
+                    </label>
+                </div>
+                <p class="mail-hint">The type cannot be changed after the mailbox is created.</p>
+            </fieldset>
+            <div class="mail-field">
+                <label class="mail-label" for="mail-addr-input">Addresses <span class="mail-hint-inline">· mail sent to any of these lands here. Leave empty for @name.</span></label>
+                <div class="mail-chipbox">
+                    <span id="mail-chips" class="mail-chips">{{range .Addresses}}<span class="mail-chip mono"><input type="hidden" name="address" value="{{.}}">{{.}}<button type="button" class="mail-chip-x" aria-label="Remove {{.}}">✕</button></span>{{end}}</span>
+                    <input id="mail-addr-input" class="mail-chip-input mono" type="text" name="address" placeholder="add an address…" autocomplete="off">
+                </div>
+                <p class="mail-hint">Press Enter or comma to add an address; Backspace removes the last.</p>
+            </div>
+            <div class="mail-actions">
+                <a class="btn" href="/mail">Cancel</a>
+                <button class="btn btn-primary" type="submit">Create mailbox</button>
+            </div>
+        </form>
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/mail-new-mailbox.js"></script>{{end}}
