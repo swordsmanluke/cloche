@@ -26,6 +26,14 @@ var integrationMailKey = mailid.Key("integration-key")
 // newMailDaemon runs a real gRPC server over the real sqlite store, in process.
 func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 	t.Helper()
+	c, _ := newMailDaemonAddr(t)
+	return c
+}
+
+// newMailDaemonAddr is newMailDaemon that also listens on loopback, returning
+// the address for CLOCHE_ADDR so code that dials for itself reaches it.
+func newMailDaemonAddr(t *testing.T) (pb.ClocheServiceClient, string) {
+	t.Helper()
 	store, err := sqlite.NewStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +49,11 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 	pb.RegisterClocheServiceServer(gs, srv)
 	go gs.Serve(lis)
 	t.Cleanup(gs.Stop)
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go gs.Serve(tcp)
 
 	conn, err := grpc.NewClient("passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
@@ -49,7 +62,7 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return pb.NewClocheServiceClient(conn)
+	return pb.NewClocheServiceClient(conn), tcp.Addr().String()
 }
 
 func mail(t *testing.T, c pb.ClocheServiceClient, args ...string) string {

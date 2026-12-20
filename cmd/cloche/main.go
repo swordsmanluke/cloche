@@ -1725,7 +1725,9 @@ func dialDaemon() (*grpc.ClientConn, error) {
 	if addr == "" {
 		addr = config.DefaultAddr()
 	}
-	return grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	return grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(mailIdentityInterceptor(os.Getenv, lazyHumanProof(config.MailKeyPath))))
 }
 
 func cmdGet(args []string) {

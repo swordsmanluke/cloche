@@ -25,7 +25,10 @@ var errMailboxExists = errors.New("mailbox already exists")
 
 // createMailboxFunc creates a general mailbox with name and the address
 // "@name" on the daemon; replaced in tests.
-var createMailboxFunc = func(name string) error {
+var createMailboxFunc = createMailbox
+
+// createMailbox is the real createMailboxFunc (tests stub the variable).
+func createMailbox(name string) error {
 	conn, err := dialDaemon()
 	if err != nil {
 		return err
