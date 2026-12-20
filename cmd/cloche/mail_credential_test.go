@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -108,4 +109,30 @@ func TestMailHelpersAuthenticateAgainstDaemon(t *testing.T) {
 	var out bytes.Buffer
 	printUnreadMail(context.Background(), pb.NewClocheServiceClient(conn), &out)
 	mustContain(t, "status mail", out.String(), "Unread mail:", "proj: 1")
+}
+
+// main() builds its own daemon connection; run the real main() in a child
+// process (status) and check the mail credential reaches the daemon.
+func TestMainStatusShowsUnreadMail(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	keyPath := config.MailKeyPath()
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte(string(integrationMailKey)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, addr := newMailDaemonAddr(t)
+	t.Setenv("CLOCHE_RUN_ID", "")
+	t.Setenv("CLOCHE_ADDR", addr)
+	if err := createMailbox("proj"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	mail(t, c, "send", "@proj", "--subject", "hi", "--body", "b")
+
+	cmd := exec.Command(os.Args[0], "status")
+	cmd.Env = append(os.Environ(), "CLOCHE_TEST_RUN_MAIN=1", "CLOCHE_ADDR="+addr, "HOME="+home, "CLOCHE_RUN_ID=")
+	out, _ := cmd.CombinedOutput()
+	mustContain(t, "cloche status", string(out), "Unread mail:", "proj: 1")
 }
