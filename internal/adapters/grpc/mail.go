@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
@@ -17,6 +18,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/mailid"
 	"github.com/swordsmanluke/cloche/internal/ports"
+	"github.com/swordsmanluke/cloche/internal/runcontext"
 	"github.com/swordsmanluke/cloche/internal/safefile"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -76,6 +78,9 @@ type mailCaller struct {
 	workflow       string
 	cfg            domain.MailConfig
 	projectMailbox string
+	// runDir is the run's own directory on the host: the only place the
+	// caller's attachments may come from.
+	runDir string
 }
 
 // callerFromContext returns nil for a human (no run metadata): humans use
@@ -121,6 +126,7 @@ func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, erro
 		workflow:       run.WorkflowName,
 		cfg:            cfg,
 		projectMailbox: projectBox(run.ProjectDir),
+		runDir:         runcontext.RunDir(run.ProjectDir, run.TaskID),
 	}, nil
 }
 
@@ -325,6 +331,13 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 	if paths := req.GetAttachPaths(); len(paths) > 0 {
 		if s.mailAttachDir == "" {
 			return nil, status.Error(codes.FailedPrecondition, "mail attachment store not configured")
+		}
+		if caller != nil {
+			// A container may name only files in its own run directory; the
+			// daemon would otherwise read any host file for it.
+			if paths, err = resolveRunAttachments(caller.runDir, paths); err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
 		}
 		if atts, err = mailfiles.Copy(paths, s.mailAttachDir, mailfiles.Hooks{}); err != nil {
 			if errors.Is(err, safefile.ErrUnsafe) || errors.Is(err, os.ErrNotExist) {
@@ -539,4 +552,43 @@ func (s *ClocheServer) GetMailAttachment(req *pb.GetMailAttachmentRequest, strea
 		}
 	}
 	return status.Errorf(codes.NotFound, "message %s has no attachment %q", req.GetId(), req.GetName())
+}
+
+// resolveRunAttachments maps the paths a run's step attached onto the host.
+// A relative path is relative to runDir; an absolute one must already lie in
+// it. Escapes (".."), and parent directories that are links leading out, are
+// refused with one error that says nothing about what exists outside.
+// The final component is left for the safe-file check, which refuses links.
+func resolveRunAttachments(runDir string, paths []string) ([]string, error) {
+	realRun, err := filepath.EvalSymlinks(runDir)
+	if err != nil {
+		return nil, fmt.Errorf("attachment refused: the run directory is not available")
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		refuse := fmt.Errorf("attachment refused: %s is not a file in the run directory", p)
+		if p == "" {
+			return nil, refuse
+		}
+		abs := p
+		if !filepath.IsAbs(p) {
+			abs = filepath.Join(runDir, p)
+		}
+		abs = filepath.Clean(abs)
+		if !within(runDir, abs) && !within(realRun, abs) {
+			return nil, refuse
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err != nil || (parent != realRun && !within(realRun, parent)) {
+			return nil, refuse
+		}
+		out = append(out, filepath.Join(parent, filepath.Base(abs)))
+	}
+	return out, nil
+}
+
+// within reports whether path is strictly inside dir (lexically).
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

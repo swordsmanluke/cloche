@@ -130,3 +130,22 @@ func TestMail_Usage(t *testing.T) {
 		t.Fatal("a bad command reached the daemon")
 	}
 }
+
+func TestMailSend_Attach(t *testing.T) {
+	f := &fakeMail{}
+	var out bytes.Buffer
+	err := mailCommand(context.Background(), f, []string{"send", "--attach", "a.txt", "@alerts", "--subject", "s", "--body", "b", "--attach", "b/c.txt"}, strings.NewReader(""), &out, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sent.AttachPaths; len(got) != 2 || got[0] != "a.txt" || got[1] != "b/c.txt" {
+		t.Fatalf("AttachPaths = %v", got)
+	}
+	f = &fakeMail{}
+	if err := mailCommand(context.Background(), f, []string{"send", "@alerts", "--subject", "s", "--body", "b"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent.AttachPaths) != 0 {
+		t.Fatalf("AttachPaths = %v", f.sent.AttachPaths)
+	}
+}

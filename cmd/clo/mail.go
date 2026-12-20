@@ -45,7 +45,7 @@ func cmdMail(args []string) {
 	}
 }
 
-const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply]\n       clo mail check [MAILBOX]"
+const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...\n       clo mail check [MAILBOX]"
 
 // mailCommand runs "clo mail send|check". The daemon enforces the workflow's
 // mail block and answers a refusal with an error naming it.
@@ -94,6 +94,8 @@ func mailSend(ctx context.Context, client mailClient, args []string, in io.Reade
 	bodySet := false
 	fs.Func("body", "", func(v string) error { body, bodySet = v, true; return nil })
 	expects := fs.Bool("expects-reply", false, "")
+	var attach []string
+	fs.Func("attach", "", func(v string) error { attach = append(attach, v); return nil })
 	pos, err := parseInterleaved(fs, args)
 	if err != nil || len(pos) != 1 {
 		return fmt.Errorf("%s", mailUsage)
@@ -105,7 +107,7 @@ func mailSend(ctx context.Context, client mailClient, args []string, in io.Reade
 		}
 		body = string(b)
 	}
-	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Subject: *subject, Body: body, ExpectsReply: *expects})
+	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Subject: *subject, Body: body, ExpectsReply: *expects, AttachPaths: attach})
 	if err != nil {
 		return rpcMessage(err)
 	}

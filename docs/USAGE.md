@@ -1782,7 +1782,7 @@ an address points at exactly one mailbox. A human may use every mailbox.
 | `cloche mail boxes` | List mailboxes with their type and addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
 | `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
-| `cloche mail send` | Send to an address. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. |
+| `cloche mail send` | Send to an address. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. A host user may name any host path; a step's `clo mail send --attach` is limited to its own run directory. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
 | `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
@@ -2013,7 +2013,7 @@ clo set <key> <value>      Set a key
 clo set <key> -            Read value from stdin (trailing newlines trimmed)
 clo set <key> -f <file>    Set a key from file contents
 clo keys                   List all keys in the current run namespace
-clo mail send ADDRESS --subject S [--body B] [--expects-reply]
+clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
                            Send mail to an address the workflow's mail block lists
 clo mail check [MAILBOX]   Print unread mail and mark it read; the project mailbox by default
 clo -v / --version / version   Print version
@@ -2027,7 +2027,11 @@ The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, 
 a message is that run's project, task, run and step and cannot be chosen by the step. When a run has
 several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step cannot show, reply to,
 mark or delete a message by id, or list or create mailboxes. If `body` is absent, `send` reads it from
-standard input.
+standard input. `--attach FILE` (repeatable) attaches a file from the run's own directory
+(`.cloche/runs/<task>/`): a relative path is relative to that
+directory, an absolute one must lie inside it. The daemon copies it at send time, so it outlives the run. A path
+outside the run directory, or reached through a symlinked parent, is refused with one error that does not say
+whether the file exists; symlinks and non-regular files are refused too, naming the file.
 
 `clo` reads `CLOCHE_ADDR`, `CLOCHE_TASK_ID`, `CLOCHE_ATTEMPT_ID`, and `CLOCHE_RUN_ID`
 from the environment. The Docker adapter sets all four automatically.
