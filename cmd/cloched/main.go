@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -22,11 +23,13 @@ import (
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	adaptgrpc "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/local"
+	"github.com/swordsmanluke/cloche/internal/adapters/mailfiles"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
 	"github.com/swordsmanluke/cloche/internal/adapters/web"
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/history"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -254,6 +257,10 @@ func main() {
 			web.WithMailSender(web.StoreMailSender{Store: store, AttachDir: filepath.Join(filepath.Dir(dbPath), "mail-attachments")}),
 			web.WithMailReaders(web.ProjectMailReaders{Projects: store.ListProjects}),
 			web.WithMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments")),
+			web.WithMailAnswerer(store),
+			web.WithMailFiles(func(a domain.MailAttachment) (io.ReadCloser, error) {
+				return mailfiles.Open(filepath.Join(filepath.Dir(dbPath), "mail-attachments"), a)
+			}),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
 			web.WithOccupancyProvider(srv),

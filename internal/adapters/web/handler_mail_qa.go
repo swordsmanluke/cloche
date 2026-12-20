@@ -1,0 +1,553 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
+)
+
+// MailAnswerer is what the mailbox page writes: opening a batch marks it
+// read, Mark unread puts it back, and Submit answers stores the answers. It
+// is kept apart from the read-only MailSource so that drawing the Mail page
+// can never change read state. *sqlite.Store implements it.
+type MailAnswerer interface {
+	GetMessage(ctx context.Context, id string) (domain.MailMessage, error)
+	MarkRead(ctx context.Context, id string) error
+	MarkUnread(ctx context.Context, id string) error
+	AnswerMessage(ctx context.Context, id string, answers []domain.Answer) (domain.MailMessage, error)
+}
+
+// MailFileOpener opens the daemon's stored copy of an attachment.
+type MailFileOpener func(a domain.MailAttachment) (io.ReadCloser, error)
+
+// WithMailAnswerer lets the mailbox page mark mail read or unread and submit
+// answers. Without one the page is read-only.
+func WithMailAnswerer(a MailAnswerer) HandlerOption {
+	return func(h *Handler) { h.mailWrite = a }
+}
+
+// WithMailFiles sets how stored mail attachments are opened.
+func WithMailFiles(open MailFileOpener) HandlerOption {
+	return func(h *Handler) { h.mailFiles = open }
+}
+
+// qaAnswerAuthor is the author string of an answer given in the web UI.
+const qaAnswerAuthor = "human"
+
+// mailFileURL is where an attachment of a message is served.
+func mailFileURL(msgID, name string) string {
+	return "/mail-files/" + url.PathEscape(msgID) + "/" + url.PathEscape(name)
+}
+
+// mailFileHeaders picks the response headers for an attachment by its name.
+// HTML is served as a document that can run nothing and fetch nothing; every
+// other type is served as a download-safe type, never as html.
+func mailFileHeaders(name string) http.Header {
+	h := http.Header{}
+	h.Set("X-Content-Type-Options", "nosniff")
+	ext := strings.ToLower(path.Ext(name))
+	switch ext {
+	case ".html", ".htm":
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		h.Set("Content-Type", mime.TypeByExtension(ext))
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'none'")
+	default:
+		// Anything else, SVG included, is shown as text and cannot run.
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
+	return h
+}
+
+func isImageName(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
+}
+
+func isHTMLName(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html", ".htm":
+		return true
+	}
+	return false
+}
+
+// ---- view model ----
+
+type qaBatchRow struct {
+	Href, Title, Meta, Age    string
+	Unread, Answered, Current bool
+}
+
+type qaOption struct {
+	Label       string
+	Description template.HTML
+	Recommended bool
+	Checked     bool
+}
+
+// qaAttachment is a question's attached file: an image, an html mockup (shown
+// framed) or any other file (a link).
+type qaAttachment struct {
+	Name, URL    string
+	Image, Frame bool
+}
+
+type qaQuestion struct {
+	N        int
+	ID       string
+	Prompt   string
+	Detail   template.HTML
+	Options  []qaOption
+	Docs     []string
+	Attach   *qaAttachment
+	Other    string
+	Answered bool
+	Chosen   string // the answer, for the read-only view
+}
+
+type qaBatchView struct {
+	ID, Title, SenderText, SenderHref, Sent string
+	Context                                 template.HTML
+	Docs                                    []string
+	Questions                               []qaQuestion
+	Answered                                bool
+	Error                                   string
+	Action, UnreadAction                    string
+	Files                                   []qaAttachment
+}
+
+type qaMailboxPage struct {
+	Title         string
+	HeaderPickers bool
+	Name, Type    string
+	Addresses     string
+	Rows          []qaBatchRow
+	Batch         *qaBatchView
+	Error         string
+	CanWrite      bool
+}
+
+func qaSenderView(s domain.Sender) (text, href string) {
+	if s.Human != "" {
+		return s.Human, ""
+	}
+	parts := []string{s.Project}
+	if s.Task != "" {
+		parts = append(parts, s.Task)
+	}
+	parts = append(parts, "run "+s.Run, "step "+s.Step)
+	text = strings.Join(parts, " · ")
+	switch {
+	case s.Project == "" || s.Run == "":
+	case s.Task != "":
+		href = "/" + url.PathEscape(s.Project) + "/tasks/" + url.PathEscape(s.Task) + "/runs/" + url.PathEscape(s.Run)
+	default:
+		href = "/" + url.PathEscape(s.Project) + "/runs/" + url.PathEscape(s.Run)
+	}
+	return text, href
+}
+
+func qaMailAge(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+func qaCount(n int, one string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %ss", n, one)
+}
+
+// buildQARows is the list of batches, newest first.
+func buildQARows(mailbox string, msgs []domain.MailMessage, current string, now time.Time) []qaBatchRow {
+	sorted := append([]domain.MailMessage(nil), msgs...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].SentAt.After(sorted[j].SentAt) })
+	rows := make([]qaBatchRow, 0, len(sorted))
+	for _, m := range sorted {
+		if m.Questions == nil {
+			continue
+		}
+		who, _ := qaSenderView(m.Sender)
+		state := qaCount(len(m.Questions.Questions), "question")
+		if m.Answered() {
+			state = "answered"
+		}
+		rows = append(rows, qaBatchRow{
+			Href: mailboxHref(mailbox) + "/" + url.PathEscape(m.ID), Title: m.Subject,
+			Meta: who + " · " + state, Age: qaMailAge(now, m.SentAt),
+			Unread: !m.Read(), Answered: m.Answered(), Current: m.ID == current,
+		})
+	}
+	return rows
+}
+
+// attachmentFor finds the stored file a question or markdown names. The
+// daemon keeps files under their base names.
+func attachmentFor(m domain.MailMessage, name string) (domain.MailAttachment, bool) {
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	for _, a := range m.Attachments {
+		if a.Name == name || a.Name == base {
+			return a, true
+		}
+	}
+	return domain.MailAttachment{}, false
+}
+
+// buildBatchView makes the page's batch from a message. form, when not nil,
+// refills what the person typed after a refused submit.
+func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time.Time) qaBatchView {
+	b := m.Questions
+	resolve := func(name string) (string, bool) {
+		a, ok := attachmentFor(m, name)
+		if !ok || !isImageName(a.Name) {
+			return "", false
+		}
+		return mailFileURL(m.ID, a.Name), true
+	}
+	v := qaBatchView{ID: m.ID, Title: b.Title, Answered: m.Answered()}
+	v.SenderText, v.SenderHref = qaSenderView(m.Sender)
+	v.Sent = qaMailAge(now, m.SentAt) + " ago · " + qaCount(len(b.Questions), "question")
+	v.Context = renderMarkdown(b.Context, resolve)
+	v.Docs = b.Docs
+	base := mailboxHref(mailbox) + "/" + url.PathEscape(m.ID)
+	v.Action, v.UnreadAction = base+"/answer", base+"/unread"
+	given := map[string]domain.Answer{}
+	for _, a := range m.Answers {
+		given[a.ID] = a
+	}
+	used := map[string]bool{}
+	for i, q := range b.Questions {
+		qv := qaQuestion{N: i + 1, ID: q.ID, Prompt: q.Prompt, Detail: renderMarkdown(q.Detail, resolve), Docs: q.Docs}
+		var sel []string
+		if v.Answered {
+			a := given[q.ID]
+			sel, qv.Other = a.Selected, a.Other
+			qv.Answered = len(sel) > 0 || a.Other != ""
+			parts := append([]string(nil), sel...)
+			if a.Other != "" {
+				parts = append(parts, a.Other)
+			}
+			qv.Chosen = strings.Join(parts, "; ")
+		} else if form != nil {
+			sel, qv.Other = form.selected[q.ID], form.other[q.ID]
+		}
+		for _, o := range q.Options {
+			ov := qaOption{Label: o.Label, Description: renderMarkdown(o.Description, resolve), Recommended: o.Recommended}
+			for _, s := range sel {
+				if s == o.Label {
+					ov.Checked = true
+				}
+			}
+			qv.Options = append(qv.Options, ov)
+		}
+		if q.Attach != "" {
+			if a, ok := attachmentFor(m, q.Attach); ok {
+				used[a.Name] = true
+				qv.Attach = &qaAttachment{Name: a.Name, URL: mailFileURL(m.ID, a.Name), Image: isImageName(a.Name), Frame: isHTMLName(a.Name)}
+			}
+		}
+		v.Questions = append(v.Questions, qv)
+	}
+	for _, a := range m.Attachments {
+		if !used[a.Name] {
+			v.Files = append(v.Files, qaAttachment{Name: a.Name, URL: mailFileURL(m.ID, a.Name), Image: isImageName(a.Name), Frame: isHTMLName(a.Name)})
+		}
+	}
+	return v
+}
+
+// ---- the form ----
+
+// qaForm is what a person submitted: the labels chosen and the "other" text
+// per question id.
+type qaForm struct {
+	selected map[string][]string
+	other    map[string]string
+}
+
+func readQAForm(b domain.QuestionBatch, vals url.Values) *qaForm {
+	f := &qaForm{selected: map[string][]string{}, other: map[string]string{}}
+	for _, q := range b.Questions {
+		f.selected[q.ID] = vals["sel-"+q.ID]
+		f.other[q.ID] = strings.TrimSpace(vals.Get("other-" + q.ID))
+	}
+	return f
+}
+
+// parseAnswers turns the form into answers in the answers-file shape, checked
+// by the same domain code `ask` and `read-answer` use. A question may be left
+// open (empty selection and no other text) but not every one. A selection must
+// name one of the question's options.
+func parseAnswers(b domain.QuestionBatch, vals url.Values) ([]domain.Answer, error) {
+	f := readQAForm(b, vals)
+	var out []domain.Answer
+	any := false
+	for _, q := range b.Questions {
+		labels := map[string]bool{}
+		for _, o := range q.Options {
+			labels[o.Label] = true
+		}
+		sel := []string{}
+		for _, s := range f.selected[q.ID] {
+			if !labels[s] {
+				return nil, fmt.Errorf("question %q: %q is not one of its options", q.Prompt, s)
+			}
+			sel = append(sel, s)
+		}
+		if len(sel) > 0 || f.other[q.ID] != "" {
+			any = true
+		}
+		out = append(out, domain.Answer{ID: q.ID, Prompt: q.Prompt, Selected: sel, Other: f.other[q.ID], Author: qaAnswerAuthor})
+	}
+	if !any {
+		return nil, errors.New("Answer at least one question before submitting.")
+	}
+	return domain.ValidateAnswers(b, out)
+}
+
+// ---- handlers ----
+
+func (h *Handler) qaMailbox(w http.ResponseWriter, r *http.Request) (domain.Mailbox, bool) {
+	name := r.PathValue("name")
+	if h.mail != nil {
+		boxes, err := h.mail.ListMailboxes(r.Context())
+		if err != nil {
+			log.Printf("web: mailbox page: %v", err)
+			http.Error(w, "Could not read the mailboxes.", http.StatusInternalServerError)
+			return domain.Mailbox{}, false
+		}
+		for _, mb := range boxes {
+			if mb.Name == name && mb.Type == domain.MailboxQA {
+				return mb, true
+			}
+		}
+	}
+	http.NotFound(w, r)
+	return domain.Mailbox{}, false
+}
+
+func (h *Handler) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now()
+}
+
+func (h *Handler) renderQAMailbox(w http.ResponseWriter, status int, mb domain.Mailbox, current string, view func(msgs []domain.MailMessage) *qaBatchView) {
+	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
+	msgs, err := h.mail.ListMessages(context.Background(), mb.Name)
+	if err != nil {
+		log.Printf("web: mailbox messages: %v", err)
+		page.Error = "Could not read the mailbox."
+	}
+	if view != nil {
+		page.Batch = view(msgs)
+	}
+	page.Rows = buildQARows(mb.Name, msgs, current, h.now())
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := h.pages["mail_qa"].ExecuteTemplate(w, "layout", page); err != nil {
+		log.Printf("web: render mailbox: %v", err)
+	}
+}
+
+// handleQAMailbox lists a Q&A mailbox's batches. It opens none, so it changes
+// no read state.
+func (h *Handler) handleQAMailbox(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	h.renderQAMailbox(w, http.StatusOK, mb, "", nil)
+}
+
+// batchOf finds the batch message of this mailbox, so one mailbox's URL can
+// never open or answer another's mail.
+func (h *Handler) batchOf(w http.ResponseWriter, r *http.Request, mb domain.Mailbox) (domain.MailMessage, bool) {
+	msgs, err := h.mail.ListMessages(r.Context(), mb.Name)
+	if err != nil {
+		log.Printf("web: mailbox messages: %v", err)
+		http.Error(w, "Could not read the mailbox.", http.StatusInternalServerError)
+		return domain.MailMessage{}, false
+	}
+	id := r.PathValue("id")
+	for _, m := range msgs {
+		if m.ID == id && m.Questions != nil {
+			return m, true
+		}
+	}
+	http.NotFound(w, r)
+	return domain.MailMessage{}, false
+}
+
+// handleQABatch shows one batch whole and marks it read.
+func (h *Handler) handleQABatch(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	m, ok := h.batchOf(w, r, mb)
+	if !ok {
+		return
+	}
+	if h.mailWrite != nil && !m.Read() {
+		if err := h.mailWrite.MarkRead(r.Context(), m.ID); err != nil {
+			log.Printf("web: mark read %s: %v", m.ID, err)
+		} else {
+			m.ReadAt = h.now()
+		}
+	}
+	h.renderQAMailbox(w, http.StatusOK, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
+		v := buildBatchView(mb.Name, m, nil, h.now())
+		return &v
+	})
+}
+
+// handleQAAnswer stores a submitted batch.
+func (h *Handler) handleQAAnswer(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	m, ok := h.batchOf(w, r, mb)
+	if !ok {
+		return
+	}
+	if h.mailWrite == nil {
+		http.Error(w, "Answering is not available.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	refuse := func(status int, msg string, form *qaForm) {
+		h.renderQAMailbox(w, status, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
+			v := buildBatchView(mb.Name, m, form, h.now())
+			v.Error = msg
+			return &v
+		})
+	}
+	if m.Answered() {
+		refuse(http.StatusConflict, "This batch is already answered.", nil)
+		return
+	}
+	answers, err := parseAnswers(*m.Questions, r.PostForm)
+	if err != nil {
+		refuse(http.StatusUnprocessableEntity, err.Error(), readQAForm(*m.Questions, r.PostForm))
+		return
+	}
+	if _, err := h.mailWrite.AnswerMessage(r.Context(), m.ID, answers); err != nil {
+		switch {
+		case errors.Is(err, ports.ErrMailExists):
+			refuse(http.StatusConflict, "This batch is already answered.", nil)
+		case errors.Is(err, ports.ErrMailInvalid):
+			refuse(http.StatusUnprocessableEntity, err.Error(), readQAForm(*m.Questions, r.PostForm))
+		default:
+			log.Printf("web: answer %s: %v", m.ID, err)
+			refuse(http.StatusInternalServerError, "Could not store the answers.", readQAForm(*m.Questions, r.PostForm))
+		}
+		return
+	}
+	http.Redirect(w, r, mailboxHref(mb.Name)+"/"+url.PathEscape(m.ID), http.StatusSeeOther)
+}
+
+// handleQAUnread puts a batch back to unread and returns to the mailbox.
+func (h *Handler) handleQAUnread(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	m, ok := h.batchOf(w, r, mb)
+	if !ok {
+		return
+	}
+	if h.mailWrite == nil {
+		http.Error(w, "Not available.", http.StatusServiceUnavailable)
+		return
+	}
+	if err := h.mailWrite.MarkUnread(r.Context(), m.ID); err != nil {
+		log.Printf("web: mark unread %s: %v", m.ID, err)
+		http.Error(w, "Could not mark the batch unread.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, mailboxHref(mb.Name), http.StatusSeeOther)
+}
+
+// handleMailFile serves the stored copy of an attachment with headers that
+// let it run nothing and fetch nothing.
+func (h *Handler) handleMailFile(w http.ResponseWriter, r *http.Request) {
+	if h.mailWrite == nil || h.mailFiles == nil {
+		http.NotFound(w, r)
+		return
+	}
+	m, err := h.mailWrite.GetMessage(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	a, ok := attachmentFor(m, r.PathValue("name"))
+	if !ok || a.Name != r.PathValue("name") {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := h.mailFiles(a)
+	if err != nil {
+		log.Printf("web: open attachment %s/%s: %v", m.ID, a.Name, err)
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	for k, v := range mailFileHeaders(a.Name) {
+		w.Header()[k] = v
+	}
+	if _, err := io.Copy(w, f); err != nil {
+		log.Printf("web: send attachment: %v", err)
+	}
+}
+
+// byMailboxType serves a mailbox URL with the general handler, or the Q&A one
+// when the mailbox is a Q&A mailbox.
+func (h *Handler) byMailboxType(general, qa http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.mail != nil {
+			if boxes, err := h.mail.ListMailboxes(r.Context()); err == nil {
+				for _, mb := range boxes {
+					if mb.Name == r.PathValue("name") && mb.Type == domain.MailboxQA {
+						qa(w, r)
+						return
+					}
+				}
+			}
+		}
+		general(w, r)
+	}
+}

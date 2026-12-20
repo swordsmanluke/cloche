@@ -39,7 +39,7 @@ func inbox() *fakeMail {
 				{ID: "m3", Thread: "m3", Subject: `Say "hi" <b>`, Body: "b", Sender: domain.Sender{Human: "lucas"},
 					SentAt: mailNow.Add(-26 * time.Hour), ReadAt: mailNow.Add(-25 * time.Hour)},
 			},
-			"qa box": {{ID: "q1", Subject: "Batch", SentAt: mailNow.Add(-time.Hour), ReadAt: mailNow}},
+			"qa box": {{ID: "q1", Subject: "Batch", SentAt: mailNow.Add(-time.Hour), ReadAt: mailNow, Questions: &domain.QuestionBatch{Questions: []domain.Question{{ID: "a", Prompt: "Which?"}}}}},
 		},
 	}
 }
