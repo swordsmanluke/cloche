@@ -646,3 +646,23 @@ func TestMail_MigrationKeepsOldRows(t *testing.T) {
 		t.Fatalf("old row = %+v, %v", g, err)
 	}
 }
+
+func TestMail_ReplyToQAMailboxRefused(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	m := sendQuestion(t, s)
+	_, err := s.ReplyToMessage(ctx, m.ID, human, "", "plain reply", false)
+	if !errors.Is(err, ports.ErrMailInvalid) {
+		t.Fatalf("reply to qa = %v, want ErrMailInvalid", err)
+	}
+	if !strings.Contains(err.Error(), "cloche mail answer") {
+		t.Errorf("error %q does not point at cloche mail answer", err)
+	}
+	got, err := s.GetMessage(ctx, m.ID)
+	if err != nil || got.ReplyID != "" {
+		t.Errorf("original after refused reply = %+v, %v", got, err)
+	}
+	if l, _ := s.ListMessages(ctx, "qa"); len(l) != 1 {
+		t.Errorf("qa mailbox holds %d messages, want 1", len(l))
+	}
+}

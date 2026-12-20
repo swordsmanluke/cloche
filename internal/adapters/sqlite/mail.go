@@ -399,6 +399,17 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 	if orig.ReplyID != "" {
 		return domain.MailMessage{}, fmt.Errorf("message %q: %w", toID, ports.ErrMailAlreadyReplied)
 	}
+	var mailbox string
+	if err := tx.QueryRowContext(ctx, `SELECT mailbox FROM mailbox_addresses WHERE address = ?`, orig.Address).Scan(&mailbox); err != nil {
+		return domain.MailMessage{}, err
+	}
+	mb, err := s.loadMailbox(ctx, tx, mailbox)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	if mb.Type == domain.MailboxQA {
+		return domain.MailMessage{}, fmt.Errorf("message %q is in qa mailbox %q, which takes only question batches: use `cloche mail answer` instead: %w", toID, mailbox, ports.ErrMailInvalid)
+	}
 	if subject == "" {
 		subject = orig.Subject
 		if !strings.HasPrefix(subject, "Re: ") {

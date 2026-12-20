@@ -286,3 +286,20 @@ func TestMailGRPC_QuestionBatches(t *testing.T) {
 	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: "nope"})
 	wantCode(t, err, codes.NotFound)
 }
+
+func TestMailGRPC_ReplyToQAMailboxRefused(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "qa", Type: "qa", Addresses: []string{"@qa"}})
+	batch := &pb.MailQuestionBatch{Title: "T", Questions: []*pb.MailQuestion{{Prompt: "A?"}}}
+	sent, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@qa", Sender: rpcHuman, Subject: "s", Questions: batch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: sent.Id, Sender: rpcHuman, Body: "x"})
+	wantCode(t, err, codes.InvalidArgument)
+	l, err := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "qa"})
+	if err != nil || len(l.Messages) != 1 {
+		t.Fatalf("ListMailMessages = %+v, %v; want 1 message", l, err)
+	}
+}
