@@ -1,5 +1,48 @@
 # Cloche Detailed Changelog
 
+## v4.0.48 — 2026-12-20
+
+### Features
+
+- `facb2cc` Add user-specific override files under `~/.config/cloche/<project>/` (config merge, workflows, prompts, scripts) with `cloche validate` support.
+- `e758124` Add a `description` documentation string to workflow, step and module blocks in the DSL, shown by `cloche workflow list`/`show` and the web UI.
+- `5822fda` Discover agent resume commands from OSC 7577 sequences written to stdout and use them when resuming a prompt step.
+
+### Fixes
+
+- `cc5d6b7` A host run parked by budget or stop is no longer overwritten as failed when its workflow ends failed.
+- `dc14b03` A host run whose dev step fails and whose unclaim succeeds now records its final state instead of staying active.
+- `d33baae` `cloche status` "Runs (past hour)" counts finished runs only and lists in-progress runs separately.
+- `b52daac` `images.Load` no longer double-loads user-replaced files; a user `.cloche` file replaces the project file of the same name.
+- `98eef5d` User override workflows are honoured for git history, image blocks and the run-steps page.
+- `4903de1` Paths into the user directory rewritten by `ResolveRunRefs` are shell-quoted, and quoted and tab-separated words are scanned.
+- `0ae36c9` User override workflows, prompts and scripts are loaded at run time, including host prompt `file()` references.
+- `1b5afb6` The user override directory is keyed by project basename plus a path hash, with a warning on shared-basename fallback.
+- `e221d45` The startup closed-task sweep has a 2-minute overall deadline and runs in the background.
+- `ff20d92` The startup closed-task sweep is bounded so a slow tracker cannot stall daemon startup.
+- `e76c427` Pending runs of closed tasks can be cleared: resume is refused, abort closes the task, and the daemon sweeps for them at startup.
+- `3904451` An OSC 7577 resume command is scoped to the agent that reported it.
+
+### Internal
+
+- `69dc509` Stop the plain-directory warning in `UserDirFor` from being logged on every call.
+- `58fc3f8` Merge of task wrapped_cloche-t84q.
+- `e1b638f` Merge of task wrapped_cloche-5fk0.
+- `ae37574` Merge of task wrapped_cloche-zrmn.
+- `4b3132f` Merge of task wrapped_cloche-ejm6.
+- `762ddcd` Merge of task wrapped_cloche-q0gx.
+- `9364313` Merge of task wrapped_cloche-y0w1.
+- `7b6b54e` Merge of task wrapped_cloche-4189.
+- `10630b0` Merge of task wrapped_cloche-6muv.
+- `66571d8` Merge of task wrapped_cloche-37wh.
+- `a01dada` Merge of task wrapped_cloche-c31j.
+- `f867dcc` Merge of task wrapped_cloche-fhc4.
+- `6711353` Merge of task wrapped_cloche-8zai.
+- `2f951ae` Merge of task wrapped_cloche-9pag.
+- `3475eeb` Merge of task wrapped_cloche-9gez into release-candidate.
+- `75173d2` Merge of task wrapped_cloche-4hvq into release-candidate.
+- `4d90264` Merge of task wrapped_cloche-e9ub into release-candidate.
+
 ## v4.0.32 — 2026-12-18
 
 ### Breaking

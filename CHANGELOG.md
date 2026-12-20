@@ -1,5 +1,23 @@
 # Cloche Changelog
 
+## v4.0.48 — 2026-12-20
+
+### Features
+
+- Per-user settings had to be committed to the shared `.cloche/` directory, affecting every teammate. A project can now be overridden per user from `~/.config/cloche/<project>/`, which mirrors `.cloche/`: its `config.toml` is merged over the project's (repositories and components merge by `name`), and its workflows, prompts and scripts replace or extend the project's at validate time and at run time. `cloche validate` checks the user `config.toml` and warns when a project workflow calls a workflow that exists only in the user directory. ([usage](docs/USAGE.md#user-specific-overrides))
+- Workflows and steps had no place for human-readable documentation. Workflow and step blocks (and `module` blocks in `project.cloche`) now accept a `description = "..."` string that is not passed to the step runner; `cloche workflow list` shows its first line, `cloche workflow show` prints it in full, and the web Workflows tab shows it in the step panel. ([workflows reference](docs/workflows.md#descriptions))
+- Resuming an agent conversation required configuring `resume_args` per agent. If a prompt step's agent writes an OSC 7577 sequence (`ESC ] 7577 ; <command line> BEL`) to stdout, Cloche now remembers that command line and reuses its arguments when the step resumes; an explicit `resume_args` or `continue_args` still takes precedence. ([usage](docs/USAGE.md))
+
+### Notable fixes
+
+- A budget- or stop-parked host run was recorded as failed when its workflow then ended failed, and a host run whose dev step failed and whose unclaim succeeded stayed shown as active. Both cases now record the run's correct final state, keeping parked runs parked.
+- `cloche status` counted still-running runs, and old runs cancelled late, as not succeeded in "Runs (past hour)". It now reports finished runs only and shows in-progress runs separately.
+- Runs of tasks that were already closed could not be cleared. Resuming such a run is now refused, stopping it closes the task, and the daemon sweeps for them at startup; the sweep is bounded by a 2-minute overall deadline and runs in the background so a slow tracker cannot stall daemon startup.
+- User override workflows were not honoured at run time, for git history, in image blocks, or on the run-steps page, and `images.Load` loaded a user file alongside the project file it replaced (duplicates, stale or ignored overrides). User files are now loaded at run time, replace the same-named project file, and are used in those places.
+- The user override directory was keyed only by the project's basename, so projects sharing a basename shared overrides. It is now keyed by basename plus a path hash, with a warning when falling back to the shared basename directory.
+- User-dir paths substituted into commands were not shell-quoted and quoted or tab-separated words were skipped, which could break commands with unusual paths. They are now scanned and quoted correctly.
+- An OSC 7577 resume command reported by one agent could be applied when resuming a different agent. The command is now stored per agent command name and used only for the agent that reported it.
+
 ## v4.0.32 — 2026-12-18
 
 ### Breaking changes
