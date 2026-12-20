@@ -1,0 +1,40 @@
+package ports
+
+import (
+	"context"
+	"errors"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
+)
+
+var (
+	// ErrMailNotFound is wrapped when a mailbox, address or message does not exist.
+	ErrMailNotFound = errors.New("mail not found")
+	// ErrMailExists is wrapped when a mailbox name or address is already taken.
+	ErrMailExists = errors.New("mail already exists")
+	// ErrMailAlreadyReplied is wrapped when a message already has a reply.
+	ErrMailAlreadyReplied = errors.New("message already has a reply")
+)
+
+// MailStore is the daemon-owned store of mailboxes, addresses and messages.
+// Nothing in it is deleted except by DeleteMessage.
+type MailStore interface {
+	// CreateMailbox creates a mailbox with all its addresses, or nothing.
+	// A taken name or address wraps ErrMailExists.
+	CreateMailbox(ctx context.Context, mb domain.Mailbox) error
+	GetMailbox(ctx context.Context, name string) (domain.Mailbox, error)
+	// ResolveAddress returns the one mailbox an address points at.
+	ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error)
+	// SendMessage stores a new message in a new thread and returns it with
+	// its daemon-assigned id and thread. The address must exist.
+	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
+	// ReadMailbox returns the mailbox's unread messages, oldest first, and
+	// marks them read in the same operation.
+	ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error)
+	GetMessage(ctx context.Context, id string) (domain.MailMessage, error)
+	MarkUnread(ctx context.Context, id string) error
+	// ReplyToMessage stores a message in the thread of the one it answers,
+	// at the same address. A message has at most one reply.
+	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
+	DeleteMessage(ctx context.Context, id string) error
+}

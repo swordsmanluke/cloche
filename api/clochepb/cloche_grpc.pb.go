@@ -19,42 +19,58 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ClocheService_RunWorkflow_FullMethodName       = "/cloche.v1.ClocheService/RunWorkflow"
-	ClocheService_GetStatus_FullMethodName         = "/cloche.v1.ClocheService/GetStatus"
-	ClocheService_StreamLogs_FullMethodName        = "/cloche.v1.ClocheService/StreamLogs"
-	ClocheService_StopRun_FullMethodName           = "/cloche.v1.ClocheService/StopRun"
-	ClocheService_ListRuns_FullMethodName          = "/cloche.v1.ClocheService/ListRuns"
-	ClocheService_ListTasks_FullMethodName         = "/cloche.v1.ClocheService/ListTasks"
-	ClocheService_GetTask_FullMethodName           = "/cloche.v1.ClocheService/GetTask"
-	ClocheService_GetAttempt_FullMethodName        = "/cloche.v1.ClocheService/GetAttempt"
-	ClocheService_Shutdown_FullMethodName          = "/cloche.v1.ClocheService/Shutdown"
-	ClocheService_DeleteContainer_FullMethodName   = "/cloche.v1.ClocheService/DeleteContainer"
-	ClocheService_ExtractRun_FullMethodName        = "/cloche.v1.ClocheService/ExtractRun"
-	ClocheService_EnableLoop_FullMethodName        = "/cloche.v1.ClocheService/EnableLoop"
-	ClocheService_DisableLoop_FullMethodName       = "/cloche.v1.ClocheService/DisableLoop"
-	ClocheService_ResumeLoop_FullMethodName        = "/cloche.v1.ClocheService/ResumeLoop"
-	ClocheService_QuiesceRuns_FullMethodName       = "/cloche.v1.ClocheService/QuiesceRuns"
-	ClocheService_GetBudget_FullMethodName         = "/cloche.v1.ClocheService/GetBudget"
-	ClocheService_GetProjectInfo_FullMethodName    = "/cloche.v1.ClocheService/GetProjectInfo"
-	ClocheService_PurgeProject_FullMethodName      = "/cloche.v1.ClocheService/PurgeProject"
-	ClocheService_GetAttention_FullMethodName      = "/cloche.v1.ClocheService/GetAttention"
-	ClocheService_GetLoopOccupancy_FullMethodName  = "/cloche.v1.ClocheService/GetLoopOccupancy"
-	ClocheService_ListLoopOccupancy_FullMethodName = "/cloche.v1.ClocheService/ListLoopOccupancy"
-	ClocheService_GetVersion_FullMethodName        = "/cloche.v1.ClocheService/GetVersion"
-	ClocheService_Complete_FullMethodName          = "/cloche.v1.ClocheService/Complete"
-	ClocheService_GetUsage_FullMethodName          = "/cloche.v1.ClocheService/GetUsage"
-	ClocheService_Console_FullMethodName           = "/cloche.v1.ClocheService/Console"
-	ClocheService_GetContextKey_FullMethodName     = "/cloche.v1.ClocheService/GetContextKey"
-	ClocheService_SetContextKey_FullMethodName     = "/cloche.v1.ClocheService/SetContextKey"
-	ClocheService_ListContextKeys_FullMethodName   = "/cloche.v1.ClocheService/ListContextKeys"
-	ClocheService_GetStepInputs_FullMethodName     = "/cloche.v1.ClocheService/GetStepInputs"
-	ClocheService_AgentSession_FullMethodName      = "/cloche.v1.ClocheService/AgentSession"
+	ClocheService_CreateMailbox_FullMethodName      = "/cloche.v1.ClocheService/CreateMailbox"
+	ClocheService_ResolveMailAddress_FullMethodName = "/cloche.v1.ClocheService/ResolveMailAddress"
+	ClocheService_SendMail_FullMethodName           = "/cloche.v1.ClocheService/SendMail"
+	ClocheService_ReadMailbox_FullMethodName        = "/cloche.v1.ClocheService/ReadMailbox"
+	ClocheService_GetMailMessage_FullMethodName     = "/cloche.v1.ClocheService/GetMailMessage"
+	ClocheService_MarkMailUnread_FullMethodName     = "/cloche.v1.ClocheService/MarkMailUnread"
+	ClocheService_ReplyToMail_FullMethodName        = "/cloche.v1.ClocheService/ReplyToMail"
+	ClocheService_DeleteMailMessage_FullMethodName  = "/cloche.v1.ClocheService/DeleteMailMessage"
+	ClocheService_RunWorkflow_FullMethodName        = "/cloche.v1.ClocheService/RunWorkflow"
+	ClocheService_GetStatus_FullMethodName          = "/cloche.v1.ClocheService/GetStatus"
+	ClocheService_StreamLogs_FullMethodName         = "/cloche.v1.ClocheService/StreamLogs"
+	ClocheService_StopRun_FullMethodName            = "/cloche.v1.ClocheService/StopRun"
+	ClocheService_ListRuns_FullMethodName           = "/cloche.v1.ClocheService/ListRuns"
+	ClocheService_ListTasks_FullMethodName          = "/cloche.v1.ClocheService/ListTasks"
+	ClocheService_GetTask_FullMethodName            = "/cloche.v1.ClocheService/GetTask"
+	ClocheService_GetAttempt_FullMethodName         = "/cloche.v1.ClocheService/GetAttempt"
+	ClocheService_Shutdown_FullMethodName           = "/cloche.v1.ClocheService/Shutdown"
+	ClocheService_DeleteContainer_FullMethodName    = "/cloche.v1.ClocheService/DeleteContainer"
+	ClocheService_ExtractRun_FullMethodName         = "/cloche.v1.ClocheService/ExtractRun"
+	ClocheService_EnableLoop_FullMethodName         = "/cloche.v1.ClocheService/EnableLoop"
+	ClocheService_DisableLoop_FullMethodName        = "/cloche.v1.ClocheService/DisableLoop"
+	ClocheService_ResumeLoop_FullMethodName         = "/cloche.v1.ClocheService/ResumeLoop"
+	ClocheService_QuiesceRuns_FullMethodName        = "/cloche.v1.ClocheService/QuiesceRuns"
+	ClocheService_GetBudget_FullMethodName          = "/cloche.v1.ClocheService/GetBudget"
+	ClocheService_GetProjectInfo_FullMethodName     = "/cloche.v1.ClocheService/GetProjectInfo"
+	ClocheService_PurgeProject_FullMethodName       = "/cloche.v1.ClocheService/PurgeProject"
+	ClocheService_GetAttention_FullMethodName       = "/cloche.v1.ClocheService/GetAttention"
+	ClocheService_GetLoopOccupancy_FullMethodName   = "/cloche.v1.ClocheService/GetLoopOccupancy"
+	ClocheService_ListLoopOccupancy_FullMethodName  = "/cloche.v1.ClocheService/ListLoopOccupancy"
+	ClocheService_GetVersion_FullMethodName         = "/cloche.v1.ClocheService/GetVersion"
+	ClocheService_Complete_FullMethodName           = "/cloche.v1.ClocheService/Complete"
+	ClocheService_GetUsage_FullMethodName           = "/cloche.v1.ClocheService/GetUsage"
+	ClocheService_Console_FullMethodName            = "/cloche.v1.ClocheService/Console"
+	ClocheService_GetContextKey_FullMethodName      = "/cloche.v1.ClocheService/GetContextKey"
+	ClocheService_SetContextKey_FullMethodName      = "/cloche.v1.ClocheService/SetContextKey"
+	ClocheService_ListContextKeys_FullMethodName    = "/cloche.v1.ClocheService/ListContextKeys"
+	ClocheService_GetStepInputs_FullMethodName      = "/cloche.v1.ClocheService/GetStepInputs"
+	ClocheService_AgentSession_FullMethodName       = "/cloche.v1.ClocheService/AgentSession"
 )
 
 // ClocheServiceClient is the client API for ClocheService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ClocheServiceClient interface {
+	CreateMailbox(ctx context.Context, in *CreateMailboxRequest, opts ...grpc.CallOption) (*MailboxInfo, error)
+	ResolveMailAddress(ctx context.Context, in *ResolveMailAddressRequest, opts ...grpc.CallOption) (*MailboxInfo, error)
+	SendMail(ctx context.Context, in *SendMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
+	ReadMailbox(ctx context.Context, in *ReadMailboxRequest, opts ...grpc.CallOption) (*ReadMailboxResponse, error)
+	GetMailMessage(ctx context.Context, in *GetMailMessageRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
+	MarkMailUnread(ctx context.Context, in *MarkMailUnreadRequest, opts ...grpc.CallOption) (*MarkMailUnreadResponse, error)
+	ReplyToMail(ctx context.Context, in *ReplyToMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
+	DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error)
 	RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error)
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
 	StreamLogs(ctx context.Context, in *StreamLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogEntry], error)
@@ -132,6 +148,86 @@ type clocheServiceClient struct {
 
 func NewClocheServiceClient(cc grpc.ClientConnInterface) ClocheServiceClient {
 	return &clocheServiceClient{cc}
+}
+
+func (c *clocheServiceClient) CreateMailbox(ctx context.Context, in *CreateMailboxRequest, opts ...grpc.CallOption) (*MailboxInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailboxInfo)
+	err := c.cc.Invoke(ctx, ClocheService_CreateMailbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) ResolveMailAddress(ctx context.Context, in *ResolveMailAddressRequest, opts ...grpc.CallOption) (*MailboxInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailboxInfo)
+	err := c.cc.Invoke(ctx, ClocheService_ResolveMailAddress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) SendMail(ctx context.Context, in *SendMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailMessageInfo)
+	err := c.cc.Invoke(ctx, ClocheService_SendMail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) ReadMailbox(ctx context.Context, in *ReadMailboxRequest, opts ...grpc.CallOption) (*ReadMailboxResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadMailboxResponse)
+	err := c.cc.Invoke(ctx, ClocheService_ReadMailbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) GetMailMessage(ctx context.Context, in *GetMailMessageRequest, opts ...grpc.CallOption) (*MailMessageInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailMessageInfo)
+	err := c.cc.Invoke(ctx, ClocheService_GetMailMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) MarkMailUnread(ctx context.Context, in *MarkMailUnreadRequest, opts ...grpc.CallOption) (*MarkMailUnreadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MarkMailUnreadResponse)
+	err := c.cc.Invoke(ctx, ClocheService_MarkMailUnread_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) ReplyToMail(ctx context.Context, in *ReplyToMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailMessageInfo)
+	err := c.cc.Invoke(ctx, ClocheService_ReplyToMail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteMailMessageResponse)
+	err := c.cc.Invoke(ctx, ClocheService_DeleteMailMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *clocheServiceClient) RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error) {
@@ -453,6 +549,14 @@ type ClocheService_AgentSessionClient = grpc.BidiStreamingClient[AgentMessage, D
 // All implementations must embed UnimplementedClocheServiceServer
 // for forward compatibility.
 type ClocheServiceServer interface {
+	CreateMailbox(context.Context, *CreateMailboxRequest) (*MailboxInfo, error)
+	ResolveMailAddress(context.Context, *ResolveMailAddressRequest) (*MailboxInfo, error)
+	SendMail(context.Context, *SendMailRequest) (*MailMessageInfo, error)
+	ReadMailbox(context.Context, *ReadMailboxRequest) (*ReadMailboxResponse, error)
+	GetMailMessage(context.Context, *GetMailMessageRequest) (*MailMessageInfo, error)
+	MarkMailUnread(context.Context, *MarkMailUnreadRequest) (*MarkMailUnreadResponse, error)
+	ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error)
+	DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error)
 	RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error)
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
 	StreamLogs(*StreamLogsRequest, grpc.ServerStreamingServer[LogEntry]) error
@@ -532,6 +636,30 @@ type ClocheServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedClocheServiceServer struct{}
 
+func (UnimplementedClocheServiceServer) CreateMailbox(context.Context, *CreateMailboxRequest) (*MailboxInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateMailbox not implemented")
+}
+func (UnimplementedClocheServiceServer) ResolveMailAddress(context.Context, *ResolveMailAddressRequest) (*MailboxInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveMailAddress not implemented")
+}
+func (UnimplementedClocheServiceServer) SendMail(context.Context, *SendMailRequest) (*MailMessageInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendMail not implemented")
+}
+func (UnimplementedClocheServiceServer) ReadMailbox(context.Context, *ReadMailboxRequest) (*ReadMailboxResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadMailbox not implemented")
+}
+func (UnimplementedClocheServiceServer) GetMailMessage(context.Context, *GetMailMessageRequest) (*MailMessageInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMailMessage not implemented")
+}
+func (UnimplementedClocheServiceServer) MarkMailUnread(context.Context, *MarkMailUnreadRequest) (*MarkMailUnreadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MarkMailUnread not implemented")
+}
+func (UnimplementedClocheServiceServer) ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplyToMail not implemented")
+}
+func (UnimplementedClocheServiceServer) DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteMailMessage not implemented")
+}
 func (UnimplementedClocheServiceServer) RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunWorkflow not implemented")
 }
@@ -641,6 +769,150 @@ func RegisterClocheServiceServer(s grpc.ServiceRegistrar, srv ClocheServiceServe
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&ClocheService_ServiceDesc, srv)
+}
+
+func _ClocheService_CreateMailbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateMailboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).CreateMailbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_CreateMailbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).CreateMailbox(ctx, req.(*CreateMailboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_ResolveMailAddress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveMailAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).ResolveMailAddress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_ResolveMailAddress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).ResolveMailAddress(ctx, req.(*ResolveMailAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_SendMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendMailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).SendMail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_SendMail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).SendMail(ctx, req.(*SendMailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_ReadMailbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadMailboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).ReadMailbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_ReadMailbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).ReadMailbox(ctx, req.(*ReadMailboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_GetMailMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMailMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).GetMailMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_GetMailMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).GetMailMessage(ctx, req.(*GetMailMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_MarkMailUnread_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MarkMailUnreadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).MarkMailUnread(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_MarkMailUnread_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).MarkMailUnread(ctx, req.(*MarkMailUnreadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_ReplyToMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplyToMailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).ReplyToMail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_ReplyToMail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).ReplyToMail(ctx, req.(*ReplyToMailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_DeleteMailMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMailMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_DeleteMailMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, req.(*DeleteMailMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _ClocheService_RunWorkflow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -1161,6 +1433,38 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "cloche.v1.ClocheService",
 	HandlerType: (*ClocheServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreateMailbox",
+			Handler:    _ClocheService_CreateMailbox_Handler,
+		},
+		{
+			MethodName: "ResolveMailAddress",
+			Handler:    _ClocheService_ResolveMailAddress_Handler,
+		},
+		{
+			MethodName: "SendMail",
+			Handler:    _ClocheService_SendMail_Handler,
+		},
+		{
+			MethodName: "ReadMailbox",
+			Handler:    _ClocheService_ReadMailbox_Handler,
+		},
+		{
+			MethodName: "GetMailMessage",
+			Handler:    _ClocheService_GetMailMessage_Handler,
+		},
+		{
+			MethodName: "MarkMailUnread",
+			Handler:    _ClocheService_MarkMailUnread_Handler,
+		},
+		{
+			MethodName: "ReplyToMail",
+			Handler:    _ClocheService_ReplyToMail_Handler,
+		},
+		{
+			MethodName: "DeleteMailMessage",
+			Handler:    _ClocheService_DeleteMailMessage_Handler,
+		},
 		{
 			MethodName: "RunWorkflow",
 			Handler:    _ClocheService_RunWorkflow_Handler,

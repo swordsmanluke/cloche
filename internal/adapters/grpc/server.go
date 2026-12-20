@@ -60,6 +60,7 @@ type ClocheServer struct {
 	captures      ports.CaptureStore
 	logStore      ports.LogStore
 	taskStore     ports.TaskStore     // optional; creates Task records
+	mail          ports.MailStore     // optional; backs the mail RPCs
 	activityStore ports.ActivityStore // optional; backs per-project activity loggers
 	container     ports.ContainerRuntime
 	deepener      ports.Deepener        // nil = docker.Deepener; tests substitute
