@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/safefile"
 )
 
@@ -176,5 +177,53 @@ func TestRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(store, b[0].Ref)); err != nil {
 		t.Error("b touched")
+	}
+}
+
+func TestCopy_DotDotInName(t *testing.T) {
+	src := write(t, filepath.Join(t.TempDir(), "a..b.txt"), []byte("hello"))
+	store := t.TempDir()
+	atts, err := Copy([]string{src}, store, Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(store, atts[0])
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	var buf bytes.Buffer
+	buf.ReadFrom(f)
+	f.Close()
+	if buf.String() != "hello" {
+		t.Fatalf("got %q", buf.String())
+	}
+	Remove(store, atts)
+	if _, err := os.Stat(filepath.Join(store, filepath.Dir(atts[0].Ref))); !os.IsNotExist(err) {
+		t.Fatalf("stored copy leaked: %v", err)
+	}
+}
+
+func TestOpen_RefusesDotDotElement(t *testing.T) {
+	store := t.TempDir()
+	for _, ref := range []string{"../x", "a/../../x", "..", `a\..\x`, "/etc/passwd", ""} {
+		if f, err := Open(store, domain.MailAttachment{Name: "x", Ref: ref}); err == nil {
+			f.Close()
+			t.Errorf("Open(%q) succeeded", ref)
+		} else if !strings.Contains(err.Error(), "invalid store reference") {
+			t.Errorf("Open(%q): %v", ref, err)
+		}
+	}
+}
+
+func TestRemove_RefusesDotDotElement(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	outside := filepath.Join(root, "outside")
+	os.MkdirAll(store, 0o700)
+	os.MkdirAll(outside, 0o700)
+	write(t, filepath.Join(outside, "f"), []byte("x"))
+	Remove(store, []domain.MailAttachment{{Name: "f", Ref: "../outside/f"}})
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside dir removed: %v", err)
 	}
 }
