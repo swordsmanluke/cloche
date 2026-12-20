@@ -250,6 +250,7 @@ func main() {
 			web.WithTaskProvider(srv),
 			web.WithTaskStore(store),
 			web.WithMailSource(store),
+			web.WithMailboxCreator(store),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
 			web.WithOccupancyProvider(srv),

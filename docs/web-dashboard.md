@@ -343,6 +343,24 @@ dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox
 read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
 it has no auth of its own.
 
+
+### New mailbox page
+
+`GET /mail/new-mailbox` is a page of its own with a **← Mail** link back (CLOCHE-A480). The form has a
+name; a type chosen from two cards, General and Q&A, each with a one-line description and a small
+sketch of its view, with a note that the type cannot be changed after creation (CLOCHE-A481); and the
+addresses as chips in one field (CLOCHE-A482). The type cards are real radio inputs in one group
+(arrow keys and Space work), and the address field takes Enter or comma to add a chip and Backspace to
+remove the last; each chip has a remove button. Without JavaScript an address left in the field is
+submitted as typed.
+
+Name and addresses follow the store and `cloche mail create`: no address is locked (the mockup's
+undeletable own-name address was an assumption, not a ruling), and with no address the mailbox gets
+`@name`. `POST /mail/new-mailbox` creates the mailbox through a `MailboxCreator` (`WithMailboxCreator`;
+the daemon passes its store) and redirects to `/mail/{name}`. A bad type or empty name is a 400; a name
+or address that is taken is a 409 whose message names it. Either way the form comes back with the name,
+type and chips as submitted.
+
 ### Run page step output
 
 The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's
