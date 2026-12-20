@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -293,4 +294,76 @@ func TestStatusPage_MailRowsCountedAndGoneWhenHandled(t *testing.T) {
 	body = mailStatusPage(t, f, nil)
 	assert.Contains(t, body, `Needs attention <span class="sec-count">0</span>`)
 	assert.Contains(t, body, "Nothing needs attention.")
+}
+
+func TestStatusPage_MailRowsAbsentWhenProjectPicked(t *testing.T) {
+	h, store := setupHandler(t)
+	r := domain.NewRun("seed", "develop")
+	r.ProjectDir = "/work/alpha"
+	require.NoError(t, store.CreateRun(context.Background(), r))
+	h.attentionProvider = &mockAttentionProvider{}
+	h.mail = &qaFake{
+		boxes: []domain.Mailbox{{Name: "alerts", Type: domain.MailboxGeneral}},
+		msgs:  []domain.MailMessage{{ID: "m1", Subject: "Suite red", SentAt: time.Now(), ExpectsReply: true}},
+	}
+	for _, q := range []string{"/", "/?project=alpha"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", q, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		if q == "/" {
+			assert.Contains(t, w.Body.String(), "Suite red")
+		} else {
+			assert.NotContains(t, w.Body.String(), "Suite red")
+			assert.NotContains(t, w.Body.String(), `data-kind="mail"`)
+		}
+	}
+}
+
+type failingMail struct {
+	qaFake
+	boxesErr, msgsErr error
+}
+
+func (f *failingMail) ListMailboxes(ctx context.Context) ([]domain.Mailbox, error) {
+	if f.boxesErr != nil {
+		return nil, f.boxesErr
+	}
+	return f.qaFake.ListMailboxes(ctx)
+}
+
+func (f *failingMail) ListMessages(ctx context.Context, b string) ([]domain.MailMessage, error) {
+	if f.msgsErr != nil {
+		return nil, f.msgsErr
+	}
+	return f.qaFake.ListMessages(ctx, b)
+}
+
+func TestStatusPage_MailFailureLeavesPanelWithoutMailRows(t *testing.T) {
+	now := time.Now()
+	items := map[string][]attention.Item{"/work/alpha": {{
+		Kind: attention.KindLongPoll, ProjectDir: "/work/alpha", Reason: "waiting", Since: now.Add(-time.Hour),
+	}}}
+	base := qaFake{
+		boxes: []domain.Mailbox{{Name: "alerts", Type: domain.MailboxGeneral}},
+		msgs:  []domain.MailMessage{{ID: "m1", Subject: "Suite red", SentAt: now, ExpectsReply: true}},
+	}
+	for name, f := range map[string]*failingMail{
+		"ListMailboxes": {qaFake: base, boxesErr: errors.New("boom")},
+		"ListMessages":  {qaFake: base, msgsErr: errors.New("boom")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, store := setupHandler(t)
+			r := domain.NewRun("seed", "develop")
+			r.ProjectDir = "/work/alpha"
+			require.NoError(t, store.CreateRun(context.Background(), r))
+			h.attentionProvider = &mockAttentionProvider{items: items}
+			h.mail = f
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Contains(t, w.Body.String(), `Needs attention <span class="sec-count">1</span>`)
+			assert.NotContains(t, w.Body.String(), "Suite red")
+			assert.NotContains(t, w.Body.String(), `data-kind="mail"`)
+		})
+	}
 }

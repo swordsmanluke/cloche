@@ -371,20 +371,13 @@ How `liveTrends` counts (`computeTrends` is the pure part, unit tested):
 the item count. Each row (`.panel` > `.row.attn-row`) has a 132px kind pill, a title with a
 one-line reason, an age, and the actions that fit the kind:
 
-Mail rows (kind `mail`, pill "Mail", mockup `docs/design/mockups/agent-mail/status-needs-attention.html`)
-list each open question batch in a Q&A mailbox (link "answer") and each general-mailbox thread
-ending in a message that expects a reply and has none (link "open"), with the mailbox, subject,
-how long it has waited and a link to it in its mailbox page. They count in the panel total and
-vanish once answered or replied to. Mail is daemon-wide, so they show only when no Project is
-picked (`buildMailAttentionRows`, `handler_attention_panel.go`).
-
 Rows come from the attention cache (`AttentionProvider`, the same data as the console's "Needs
 you"), read for every project the store lists, never computed on the request. The Project
 picker limits the panel to one project. Rows are ordered longest-waiting first; the age is
 "22m ago", "5h ago", "3 days" from the item's `Since`. The title is the task's title (else a
 name for the item), and the reason line is prefixed `task · project ·` when there is a task.
 
-Attention kinds map onto the design's four row kinds (CLOCHE-Q312: kinds with no design row
+Attention kinds map onto the design's row kinds (CLOCHE-Q312: kinds with no design row
 reuse the nearest pill):
 
 | Attention kind | Row | Pill | Controls |
@@ -394,6 +387,14 @@ reuse the nearest pill):
 | `builtin-failures` | Repeat failure | Repeat failure (warn) | Open latest, Mute |
 | `long-poll` | Waiting | Waiting for you (info) | Cancel run |
 | `budget` | System | System (warn) | Review containers |
+| `mail` | Mail | Mail (warn) | Link: answer (Q&A batch) or open (reply expected) |
+
+Mail rows (kind `mail`, pill "Mail", mockup `docs/design/mockups/agent-mail/status-needs-attention.html`)
+list each open question batch in a Q&A mailbox (link "answer") and each general-mailbox thread
+ending in a message that expects a reply and has none (link "open"), with the mailbox, subject,
+how long it has waited and a link to it in its mailbox page. They count in the panel total and
+vanish once answered or replied to. Mail is daemon-wide, so they show only when no Project is
+picked (`buildMailAttentionRows`, `handler_attention_panel.go`).
 
 Controls are drawn from the item's own `Actions`, so an item never offers what it cannot do;
 `resume`, `retry` and `logs` have no control yet. There are no System rows for disk or
