@@ -305,6 +305,10 @@ send is therefore limited by its workflow, not by the step:
   agent cannot choose a new recipient. Any mailbox may be listed, so review a `mail` block as you would a network allowlist.
 - **Sender.** The daemon records the project, task, run and step from the run itself; a step cannot send as a human
   or as another run.
+- **Step name is a hint.** When a run has several active steps, the `x-cloche-step` header (`CLOCHE_STEP`) says which
+  one is sending, and the daemon accepts any active step of that run. Parallel steps of the same run can therefore
+  record each other as the sender. They share one run and one `mail` block, so this does not widen what the run may
+  send or read; treat the recorded step as informational, not as proof of which step wrote a message.
 - **Not a boundary against the container.** The daemon's address is reachable from inside a container and the
   run id is in its environment, so code in a step can call the daemon as that run, but not as any other. The mail
   block limits what that run may do. Humans using `cloche mail` outside a step may use every mailbox.

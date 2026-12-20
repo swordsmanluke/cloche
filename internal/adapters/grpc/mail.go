@@ -41,13 +41,16 @@ func workflowMailConfig(projectDir, workflow string) (domain.MailConfig, error) 
 	path, _ := config.WorkflowPath(projectDir, config.UserDir(projectDir), workflow)
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return domain.MailConfig{}, fmt.Errorf("%s: %w", path, err)
+		}
 		// A workflow in another file, or a built-in one, declares no mail block
 		// the daemon can find; scan the project's files for it.
 		return scanWorkflowMail(projectDir, workflow)
 	}
 	wfs, err := dsl.ParseAll(string(data), dsl.WithSourceFile(path))
 	if err != nil {
-		return domain.MailConfig{}, err
+		return domain.MailConfig{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if wf, ok := wfs[workflow]; ok {
 		return wf.Mail, nil
@@ -55,20 +58,33 @@ func workflowMailConfig(projectDir, workflow string) (domain.MailConfig, error) 
 	return scanWorkflowMail(projectDir, workflow)
 }
 
+// scanWorkflowMail searches the project's .cloche files for the workflow. A
+// file that cannot be read or parsed is not skipped silently: if no other file
+// declares the workflow, the first such error is returned, so a send is not
+// refused as "not listed" when the block was simply unreadable.
 func scanWorkflowMail(projectDir, workflow string) (domain.MailConfig, error) {
 	files, _ := filepath.Glob(filepath.Join(projectDir, ".cloche", "*.cloche"))
+	var firstErr error
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", f, err)
+			}
 			continue
 		}
-		if wfs, err := dsl.ParseAll(string(data), dsl.WithSourceFile(f)); err == nil {
-			if wf, ok := wfs[workflow]; ok {
-				return wf.Mail, nil
+		wfs, err := dsl.ParseAll(string(data), dsl.WithSourceFile(f))
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", f, err)
 			}
+			continue
+		}
+		if wf, ok := wfs[workflow]; ok {
+			return wf.Mail, nil
 		}
 	}
-	return domain.MailConfig{}, nil
+	return domain.MailConfig{}, firstErr
 }
 
 // mailCaller is a step's identity and mail permissions.
