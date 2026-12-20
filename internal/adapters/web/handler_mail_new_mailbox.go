@@ -61,16 +61,16 @@ type newMailboxPage struct {
 	Error         string
 }
 
-func (h *Handler) renderNewMailbox(w http.ResponseWriter, code int, data newMailboxPage) {
+func (h *Handler) renderNewMailbox(w http.ResponseWriter, r *http.Request, code int, data newMailboxPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	if err := h.pages["mail_new_mailbox"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "mail_new_mailbox").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: render new mailbox: %v", err)
 	}
 }
 
 func (h *Handler) handleNewMailboxPage(w http.ResponseWriter, r *http.Request) {
-	h.renderNewMailbox(w, http.StatusOK, newMailboxPage{Title: "Mail", Type: string(domain.MailboxGeneral)})
+	h.renderNewMailbox(w, r, http.StatusOK, newMailboxPage{Title: "Mail", Type: string(domain.MailboxGeneral)})
 }
 
 func (h *Handler) handleNewMailboxCreate(w http.ResponseWriter, r *http.Request) {
@@ -91,24 +91,24 @@ func (h *Handler) handleNewMailboxCreate(w http.ResponseWriter, r *http.Request)
 	mb, err := parseNewMailbox(r.PostForm)
 	if err != nil {
 		data.Error = err.Error()
-		h.renderNewMailbox(w, http.StatusBadRequest, data)
+		h.renderNewMailbox(w, r, http.StatusBadRequest, data)
 		return
 	}
 	if h.mailboxes == nil {
 		data.Error = "Creating mailboxes is not available."
-		h.renderNewMailbox(w, http.StatusServiceUnavailable, data)
+		h.renderNewMailbox(w, r, http.StatusServiceUnavailable, data)
 		return
 	}
 	if err := h.mailboxes.CreateMailbox(r.Context(), mb); err != nil {
 		if errors.Is(err, ports.ErrMailExists) {
 			// The store's error names the mailbox or address that is taken.
 			data.Error = err.Error()
-			h.renderNewMailbox(w, http.StatusConflict, data)
+			h.renderNewMailbox(w, r, http.StatusConflict, data)
 			return
 		}
 		log.Printf("web: create mailbox: %v", err)
 		data.Error = "Could not create the mailbox."
-		h.renderNewMailbox(w, http.StatusInternalServerError, data)
+		h.renderNewMailbox(w, r, http.StatusInternalServerError, data)
 		return
 	}
 	http.Redirect(w, r, mailboxHref(mb.Name), http.StatusSeeOther)

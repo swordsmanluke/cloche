@@ -340,7 +340,9 @@ the pages. Old links to `/system` for either of them change.
 count and the subject of its newest message, linking to the mailbox page `/mail/{mailbox}`. A
 dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox` and
 `/mail/new`. With no mailbox the page shows an empty state. It reads the mail store through a
-read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
+read-only source (`WithMailSource`), so loading it never marks mail read. The cards and the
+header's unread count come from one per-mailbox summary query (unread count and newest subject), run
+with the request's context; no message bodies or attachments are loaded. Like the other pages
 it has no auth of its own.
 
 

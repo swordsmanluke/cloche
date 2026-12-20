@@ -262,7 +262,7 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		ProjectSlug   string // the Tasks tab's project
 	}{view, buildStrip(st), true, st.Projects, project, groupBy, groupByOptions, h.liveAttentionRows(r.Context(), project), false, ""}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["status"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "status").ExecuteTemplate(w, "layout", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

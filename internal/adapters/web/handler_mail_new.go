@@ -130,17 +130,17 @@ func (h *Handler) mailNewData(ctx context.Context, selected string) (mailNewPage
 	return data, boxes
 }
 
-func (h *Handler) renderMailNew(w http.ResponseWriter, status int, data mailNewPage) {
+func (h *Handler) renderMailNew(w http.ResponseWriter, r *http.Request, status int, data mailNewPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := h.pages["mail_new"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "mail_new").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: render new mail: %v", err)
 	}
 }
 
 func (h *Handler) handleMailNew(w http.ResponseWriter, r *http.Request) {
 	data, _ := h.mailNewData(r.Context(), r.URL.Query().Get("mailbox"))
-	h.renderMailNew(w, http.StatusOK, data)
+	h.renderMailNew(w, r, http.StatusOK, data)
 }
 
 // readUploads returns the files of the form's "files" field.
@@ -178,7 +178,7 @@ func (h *Handler) handleMailNewSend(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusRequestEntityTooLarge
 			data.Error = "The files are too big for this page (64 MB in all). Attach fewer or smaller files, or send them with `cloche mail send --attach`."
 		}
-		h.renderMailNew(w, status, data)
+		h.renderMailNew(w, r, status, data)
 		return
 	}
 	mailbox := r.FormValue("mailbox")
@@ -187,7 +187,7 @@ func (h *Handler) handleMailNewSend(w http.ResponseWriter, r *http.Request) {
 
 	fail := func(status int, msg string) {
 		data.Error = msg
-		h.renderMailNew(w, status, data)
+		h.renderMailNew(w, r, status, data)
 	}
 	var target *domain.Mailbox
 	for _, mb := range choosableMailboxes(boxes) {

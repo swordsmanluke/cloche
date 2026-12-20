@@ -291,6 +291,7 @@ type Handler struct {
 	mailSender          MailSender              // New mail page; nil = sending unavailable
 	mailReaders         MailReaders             // New mail picker labels; nil = none
 	pages               map[string]*template.Template
+	protos              map[string]*template.Template // never executed; see page
 	mux                 *http.ServeMux
 	patterns            []string // every registered mux pattern, for tests
 }
@@ -301,8 +302,9 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	funcMap := template.FuncMap{
 		"clocheVersion": version.Version,
 		// mailUnread is the header's Mail count, read where the header is
-		// drawn so that no page can forget it.
-		"mailUnread": func() int { return h.mailUnread() },
+		// drawn so that no page can forget it. Handler.page rebinds it to
+		// the request's context; this one only keeps parsing valid.
+		"mailUnread": func() int { return 0 },
 	}
 
 	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html", "templates/changes.html")
@@ -311,6 +313,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
+	protos := map[string]*template.Template{}
 	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "mail_new_mailbox", "mail_new", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
@@ -321,6 +324,10 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 			return nil, fmt.Errorf("parse %s: %w", page, err)
 		}
 		pages[page] = clone
+		protos[page], err = clone.Clone()
+		if err != nil {
+			return nil, fmt.Errorf("clone %s: %w", page, err)
+		}
 	}
 
 	h = &Handler{
@@ -328,6 +335,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		captures: captures,
 		history:  promptrev.NewHistoryCache(),
 		pages:    pages,
+		protos:   protos,
 		mux:      http.NewServeMux(),
 	}
 	for _, opt := range opts {

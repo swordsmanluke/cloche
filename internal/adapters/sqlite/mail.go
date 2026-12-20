@@ -625,3 +625,30 @@ func (s *Store) UnreadCounts(ctx context.Context) (map[string]int, error) {
 	}
 	return out, rows.Err()
 }
+
+// MailboxSummaries returns, for every mailbox that has mail, its unread count
+// and the subject of its newest message (latest sent_at; a tie goes to the
+// later one), in one query that reads no body or attachment.
+func (s *Store) MailboxSummaries(ctx context.Context) ([]ports.MailboxSummary, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT mailbox, unread, subject FROM (
+			SELECT a.mailbox AS mailbox,
+				SUM(m.read_at = '') OVER (PARTITION BY a.mailbox) AS unread,
+				m.subject AS subject,
+				ROW_NUMBER() OVER (PARTITION BY a.mailbox ORDER BY m.sent_at DESC, m.seq DESC) AS rn
+			FROM mail_messages m
+			JOIN mailbox_addresses a ON a.address = m.address)
+		WHERE rn = 1 ORDER BY mailbox`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.MailboxSummary
+	for rows.Next() {
+		var m ports.MailboxSummary
+		if err := rows.Scan(&m.Mailbox, &m.Unread, &m.NewestSubject); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

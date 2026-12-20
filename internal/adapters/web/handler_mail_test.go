@@ -2,7 +2,9 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -18,10 +20,49 @@ import (
 type fakeMail struct {
 	boxes []domain.Mailbox
 	msgs  map[string][]domain.MailMessage
+	spy   *mailSpy // optional: records calls
+}
+
+// mailSpy records what the page asked of the source.
+type mailSpy struct {
+	listMessages int
+	summaryCtxs  []context.Context
+	summaryErr   error
+}
+
+func (f fakeMail) MailboxSummaries(ctx context.Context) ([]MailboxSummary, error) {
+	if f.spy != nil {
+		f.spy.summaryCtxs = append(f.spy.summaryCtxs, ctx)
+		if f.spy.summaryErr != nil {
+			return nil, f.spy.summaryErr
+		}
+	}
+	var out []MailboxSummary
+	for _, mb := range f.boxes {
+		s := MailboxSummary{Mailbox: mb.Name}
+		var newest *domain.MailMessage
+		msgs := f.msgs[mb.Name]
+		for i := range msgs {
+			if !msgs[i].Read() {
+				s.Unread++
+			}
+			if newest == nil || !msgs[i].SentAt.Before(newest.SentAt) {
+				newest = &msgs[i]
+			}
+		}
+		if newest != nil {
+			s.NewestSubject = newest.Subject
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func (f fakeMail) ListMailboxes(context.Context) ([]domain.Mailbox, error) { return f.boxes, nil }
 func (f fakeMail) ListMessages(_ context.Context, name string) ([]domain.MailMessage, error) {
+	if f.spy != nil {
+		f.spy.listMessages++
+	}
 	return f.msgs[name], nil
 }
 
@@ -78,12 +119,6 @@ func TestHeader_MailCurrentPageAndNoCount(t *testing.T) {
 	_, body = getPage(t, h, "/")
 	assert.Contains(t, body, `href="/mail"`)
 	assert.NotContains(t, body, "mail-count")
-}
-
-func TestTotalUnread(t *testing.T) {
-	assert.Equal(t, 0, totalUnread(nil))
-	assert.Equal(t, 0, totalUnread([]mailCard{{Unread: 0}}))
-	assert.Equal(t, 5, totalUnread([]mailCard{{Unread: 2}, {Unread: 0}, {Unread: 3}}))
 }
 
 func TestMailCards(t *testing.T) {
@@ -152,4 +187,39 @@ func TestMailPage_UsesOnlySharedStyle(t *testing.T) {
 	require.True(t, i >= 0, "mail CSS section")
 	section := string(css)[i:]
 	assert.NotRegexp(t, `#[0-9a-fA-F]{3,6}\b`, section)
+}
+
+type ctxKey struct{}
+
+func TestMailCards_NeverLoadMessages(t *testing.T) {
+	src := twoBoxes()
+	src.spy = &mailSpy{}
+	_, err := buildMailCards(context.Background(), src)
+	require.NoError(t, err)
+	assert.Zero(t, src.spy.listMessages)
+}
+
+func TestHeader_CountUsesRequestContextAndNoMessages(t *testing.T) {
+	h, _ := setupHandler(t)
+	src := twoBoxes()
+	src.spy = &mailSpy{}
+	WithMailSource(src)(h)
+	req := httptest.NewRequest(http.MethodGet, "/system", nil)
+	req = req.WithContext(context.WithValue(req.Context(), ctxKey{}, "mine"))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, src.spy.summaryCtxs, 1)
+	assert.Equal(t, "mine", src.spy.summaryCtxs[0].Value(ctxKey{}))
+	assert.Zero(t, src.spy.listMessages, "the header must not load messages")
+}
+
+func TestHeader_FailingSummariesGiveNoCount(t *testing.T) {
+	h, _ := setupHandler(t)
+	src := twoBoxes()
+	src.spy = &mailSpy{summaryErr: errors.New("boom")}
+	WithMailSource(src)(h)
+	code, body := getPage(t, h, "/")
+	require.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, body, "mail-count")
 }

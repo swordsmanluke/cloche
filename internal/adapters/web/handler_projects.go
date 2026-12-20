@@ -167,7 +167,7 @@ func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
 	data, status := h.projectsPageData(r.Context())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := h.pages["projects"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "projects").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: projects page: %v", err)
 	}
 }

@@ -126,7 +126,7 @@ func (h *Handler) handleTaskPage(w http.ResponseWriter, r *http.Request, taskID 
 		w.WriteHeader(http.StatusNotFound)
 		data = taskPageData{Title: "Task not found", Project: name, TaskID: taskID, StatusURL: "/", NotFound: true}
 	}
-	if err := h.pages["task"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "task").ExecuteTemplate(w, "layout", data); err != nil {
 		fmt.Fprintf(w, "<!-- template error: %v -->", err)
 	}
 }

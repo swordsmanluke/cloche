@@ -788,3 +788,47 @@ func TestMail_UnreadCounts(t *testing.T) {
 		t.Fatalf("after MarkUnread = %v, want %v", got, want)
 	}
 }
+
+func TestMail_MailboxSummaries(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@ops", "@oncall")
+	mustMailbox(t, s, "dev", domain.MailboxGeneral, "@dev")
+	mustMailbox(t, s, "idle", domain.MailboxGeneral, "@idle")
+	mustSend(t, s, "@ops", "first")
+	mustSend(t, s, "@oncall", "second")
+	mustSend(t, s, "@dev", "only")
+
+	get := func() map[string]ports.MailboxSummary {
+		t.Helper()
+		got, err := s.MailboxSummaries(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]ports.MailboxSummary{}
+		for _, x := range got {
+			m[x.Mailbox] = x
+		}
+		return m
+	}
+	got := get()
+	if got["ops"].Unread != 2 || got["ops"].NewestSubject != "second" {
+		t.Fatalf("ops = %+v", got["ops"])
+	}
+	if got["dev"].Unread != 1 || got["dev"].NewestSubject != "only" {
+		t.Fatalf("dev = %+v", got["dev"])
+	}
+	if idle := got["idle"]; idle.Unread != 0 || idle.NewestSubject != "" {
+		t.Fatalf("idle = %+v", idle)
+	}
+	get() // marks nothing read
+	if get()["ops"].Unread != 2 {
+		t.Fatal("summaries marked mail read")
+	}
+	if _, err := s.ReadMailbox(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get()["ops"]; got.Unread != 0 || got.NewestSubject != "second" {
+		t.Fatalf("after read, ops = %+v (read mail still has a newest subject)", got)
+	}
+}

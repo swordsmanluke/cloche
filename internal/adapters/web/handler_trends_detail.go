@@ -310,7 +310,7 @@ func (h *Handler) handleTrendsDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	if err := h.pages["trends_detail"].ExecuteTemplate(w, "layout", v); err != nil {
+	if err := h.page(r, "trends_detail").ExecuteTemplate(w, "layout", v); err != nil {
 		// The status line is already sent; the error text lands in the body.
 		fmt.Fprint(w, err.Error())
 	}
