@@ -354,6 +354,26 @@ Each result row shows the subject, the mailbox's addresses, the sender and the a
 to `/mail/{mailbox}/{id}`. Only the read-only methods are called, so searching never marks mail
 read. A query with no match shows "No mail matches “query”" (escaped) and a Clear search link.
 
+### Live updates (Mail pages)
+
+The Mail pages refresh themselves like the Projects page (`static/mail-live.js`, plain script, no
+build step): every 5 seconds it fetches a list fragment and replaces the matching container, and a
+failed poll keeps what is on screen and tries again. The fragments are served under `/mail-live/`,
+apart from `/mail/{name}`, so no mailbox name can shadow them, and they use the same template blocks
+as the full pages:
+
+- `GET /mail-live/cards`: the `#mail-cards` container of `/mail` (unread and awaiting counts, new
+  and deleted mailboxes). Not polled while a search is shown.
+- `GET /mail-live/{name}/list?open={id}`: the `#mailbox-list` message list of a general mailbox, or
+  the `#qa-list` batch list of a Q&A mailbox, with read state and replies. `open` is the message or
+  batch on screen, so the list keeps marking it current; an unknown mailbox is 404.
+- `GET /mail-live/nav`: the header's `#mail-nav-count` (the unread total, empty at zero). It is
+  refreshed on the pages that have a list.
+
+Only these containers are replaced: the open message or batch, a reply box, an answer form and the
+New mail and New mailbox pages (which do not poll at all) keep their content and focus. The list's
+scroll position and a focused row are restored. A fragment is a read: it never marks mail read (D14).
+
 ### New mailbox page
 
 `GET /mail/new-mailbox` is a page of its own with a **← Mail** link back (CLOCHE-A480). The form has a

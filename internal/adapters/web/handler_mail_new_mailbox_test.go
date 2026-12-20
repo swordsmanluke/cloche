@@ -111,7 +111,7 @@ func TestNewMailboxPage_Markup(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	assert.Contains(t, body, `class="mail-back" href="/mail"`)
 	assert.Contains(t, body, `<form method="post"`)
-	assert.Contains(t, body, `<a href="/mail" aria-current="page">Mail</a>`)
+	assert.Contains(t, body, `<a href="/mail" aria-current="page">Mail<span id="mail-nav-count" data-live="/mail-live/nav"></span></a>`)
 
 	// two type cards, real radios in one group, General preselected
 	assert.Equal(t, 2, strings.Count(body, `type="radio" name="type"`))

@@ -1,3 +1,4 @@
+{{define "mail_nav_count"}}<span id="mail-nav-count" data-live="/mail-live/nav">{{$unread := mailUnread}}{{if $unread}} <span class="pill p-warn mail-count">{{$unread}}</span>{{end}}</span>{{end}}
 {{/* Top nav of the redesign pages, the project pages included. */}}
 {{define "header"}}
 <header class="rd-header">
@@ -6,7 +7,7 @@
         <a href="/"{{if eq .Title "Status"}} aria-current="page"{{end}}>Status</a>
         <a href="/trends"{{if eq .Title "Trends"}} aria-current="page"{{end}}>Trends</a>
         <a href="/projects"{{if eq .Title "Projects"}} aria-current="page"{{end}}>Projects</a>
-        {{$unread := mailUnread}}<a href="/mail"{{if eq .Title "Mail"}} aria-current="page"{{end}}>Mail{{if $unread}} <span class="pill p-warn mail-count">{{$unread}}</span>{{end}}</a>
+        <a href="/mail"{{if eq .Title "Mail"}} aria-current="page"{{end}}>Mail{{template "mail_nav_count"}}</a>
         <a href="/system"{{if eq .Title "System"}} aria-current="page"{{end}}>System</a>
     </nav>
     {{if .HeaderPickers}}

@@ -184,7 +184,7 @@ func twoBoxes() *fakeMail {
 	}
 }
 
-var navCount = regexp.MustCompile(`<a href="/mail"[^>]*>Mail(?: <span class="pill p-warn mail-count">(\d+)</span>)?</a>`)
+var navCount = regexp.MustCompile(`<a href="/mail"[^>]*>Mail<span id="mail-nav-count"[^>]*>(?: <span class="pill p-warn mail-count">(\d+)</span>)?</span></a>`)
 
 func TestHeader_MailBetweenProjectsAndSystemOnEveryPage(t *testing.T) {
 	h, store := setupHandler(t)
@@ -204,7 +204,7 @@ func TestHeader_MailBetweenProjectsAndSystemOnEveryPage(t *testing.T) {
 func TestHeader_MailCurrentPageAndNoCount(t *testing.T) {
 	h, _ := setupHandler(t)
 	_, body := getPage(t, h, "/mail")
-	assert.Contains(t, body, `<a href="/mail" aria-current="page">Mail</a>`)
+	assert.Contains(t, body, `<a href="/mail" aria-current="page">Mail<span id="mail-nav-count" data-live="/mail-live/nav"></span></a>`)
 	assert.NotContains(t, body, "mail-count")
 
 	// all read

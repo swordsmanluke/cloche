@@ -198,6 +198,8 @@ type mailboxPage struct {
 	Type          string
 	CanReply      bool
 	Rows          []mailRow
+	Live          string // the list fragment's URL
+	Open          string // the open message's id, for the list's live refresh
 	Detail        *mailDetail
 	Error         string
 	ReplyBody     string
@@ -294,7 +296,7 @@ type mailView struct {
 func (h *Handler) renderMailbox(w http.ResponseWriter, r *http.Request, name string, v mailView) {
 	ctx := r.Context()
 	mb, msgs, status := h.findMailbox(ctx, name)
-	data := mailboxPage{Title: "Mail", Name: name, Error: v.err, ReplyBody: v.body}
+	data := mailboxPage{Title: "Mail", Name: name, Live: mailLiveListHref(name), Error: v.err, ReplyBody: v.body}
 	code := http.StatusOK
 	switch {
 	case status == http.StatusNotFound:
@@ -330,6 +332,7 @@ func (h *Handler) renderMailbox(w http.ResponseWriter, r *http.Request, name str
 			}
 		}
 		data.Rows = buildMailRows(name, th, h.trendsNow(), v.open)
+		data.Open = v.open
 	}
 	if v.status != 0 {
 		code = v.status
@@ -544,4 +547,21 @@ func (h *Handler) handleDeleteMailbox(w http.ResponseWriter, r *http.Request) {
 		mailfiles.Remove(h.mailAttachDir, res.Attachments)
 	}
 	http.Redirect(w, r, "/mail", http.StatusSeeOther)
+}
+
+// handleMailboxList serves a general mailbox's message list alone. ?open=
+// names the message to mark as current; nothing is marked read.
+func (h *Handler) handleMailboxList(w http.ResponseWriter, r *http.Request) {
+	name, open := r.PathValue("name"), r.URL.Query().Get("open")
+	_, msgs, status := h.findMailbox(r.Context(), name)
+	if status != http.StatusOK {
+		http.Error(w, "no such mailbox", status)
+		return
+	}
+	data := mailboxPage{Title: "Mail", Name: name, Live: mailLiveListHref(name), Open: open,
+		Rows: buildMailRows(name, newMailThreads(msgs), h.trendsNow(), open)}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mailbox").ExecuteTemplate(w, "mailbox_list", data); err != nil {
+		log.Printf("web: mailbox list: %v", err)
+	}
 }

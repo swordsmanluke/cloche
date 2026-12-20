@@ -1,3 +1,19 @@
+{{define "mail_cards"}}<div id="mail-cards" data-live="/mail-live/cards">
+        {{if not .Cards}}{{if not .Error}}<p class="mail-empty">No mailboxes yet. Create one to start receiving mail.</p>{{end}}{{end}}
+        <div class="mail-grid">
+            {{range .Cards}}
+            <a class="mail-card" href="{{.Href}}">
+                <span class="mail-card-head">
+                    <span class="mail-addr">{{.Addresses}}</span>
+                    <span class="pill {{if eq .Type "Q&A"}}p-info{{else}}p-mute{{end}}">{{.Type}}</span>
+                    {{if .Unread}}<span class="pill p-warn mail-count">{{.Unread}}</span>{{end}}
+                </span>
+                {{if .Subject}}<span class="mail-subject">{{.Subject}}</span>{{end}}
+            </a>
+            {{end}}
+            <a class="mail-card mail-new" href="/mail/new-mailbox">+ New mailbox</a>
+        </div>
+</div>{{end}}
 {{define "content"}}
 <div class="rd">
     {{template "header" .}}
@@ -26,21 +42,9 @@
         </nav>
         {{else if not .Error}}<p class="mail-empty">No mail matches “{{.Query}}”. <a href="/mail">Clear search</a></p>{{end}}
         {{else}}
-        {{if not .Cards}}{{if not .Error}}<p class="mail-empty">No mailboxes yet. Create one to start receiving mail.</p>{{end}}{{end}}
-        <div class="mail-grid">
-            {{range .Cards}}
-            <a class="mail-card" href="{{.Href}}">
-                <span class="mail-card-head">
-                    <span class="mail-addr">{{.Addresses}}</span>
-                    <span class="pill {{if eq .Type "Q&A"}}p-info{{else}}p-mute{{end}}">{{.Type}}</span>
-                    {{if .Unread}}<span class="pill p-warn mail-count">{{.Unread}}</span>{{end}}
-                </span>
-                {{if .Subject}}<span class="mail-subject">{{.Subject}}</span>{{end}}
-            </a>
-            {{end}}
-            <a class="mail-card mail-new" href="/mail/new-mailbox">+ New mailbox</a>
-        </div>
+        {{template "mail_cards" .}}
         {{end}}
     </main>
 </div>
 {{end}}
+{{define "scripts"}}<script src="/static/mail-live.js"></script>{{end}}
