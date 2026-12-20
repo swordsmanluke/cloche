@@ -169,9 +169,17 @@ check, search, reply, send, mark unread, delete). `clo mail` in containers for s
 check and search. `cloche status` shows unread counts per mailbox, and a message that expects a
 reply appears under "Needs you".
 
-**Web UI (v1).** A mailbox list with unread counts; a reading view for general mailboxes
-with reply and mark-unread; an answering view for Q&A mailboxes; composing mail to a
-mailbox agents read; search. Needs mockups before tickets.
+**Web UI (v1).** Decided in Saga on 2026-12-20 (batch CLOCHE-B133, with mockups):
+
+| Ruling | Decision |
+|---|---|
+| CLOCHE-A475 | The Mail page is a grid of mailbox cards, each with its type, unread count and latest subject, plus a "New mailbox" card. A card opens that mailbox on its own page: message list on the left, open message on the right. Search on the Mail page covers all mail. |
+| CLOCHE-A476 | A Q&A mailbox shows a question batch whole, on one scrolling page, with one Submit for the batch. |
+| CLOCHE-A477 | In a general mailbox the reply box is always open under the message. The message view also has Mark unread and Delete, the attachments, and the sender as a link to its task, run and step. |
+| CLOCHE-A478 | New mail is written on a page of its own, with a link back to Mail. |
+| CLOCHE-A479 | The Mail nav item carries the unread count on every page. The Status page's Needs attention panel also lists each open question batch and each message that expects a reply. |
+
+Not yet designed: the form for creating a mailbox (name, type, addresses).
 
 ## 8. Phases
 
@@ -194,7 +202,7 @@ mailbox agents read; search. Needs mockups before tickets.
 8. The `mail` module implementing `qa`, with the optional mailbox name. Depends on 5 and 7.
 9. Unread counts in `cloche status`; "expects a reply" under "Needs you". Depends on 2.
 
-**v1: the web UI.** Mockups first, then tickets.
+**v1: the web UI.** Decided in section 7; tickets not yet created.
 
 Versioning: a new major feature, so a minor version bump.
 
