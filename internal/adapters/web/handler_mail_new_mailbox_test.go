@@ -221,3 +221,10 @@ func TestNewMailboxPage_UsesOnlySharedStyle(t *testing.T) {
 	assert.Regexp(t, regexp.MustCompile(`flex-wrap:\s*wrap`), section)
 	assert.Contains(t, section, "min-width: 0")
 }
+
+func (m *memMail) MarkRead(context.Context, string) error   { return nil }
+func (m *memMail) MarkUnread(context.Context, string) error { return nil }
+func (m *memMail) ReplyToMessage(context.Context, string, domain.Sender, string, string, bool) (domain.MailMessage, error) {
+	return domain.MailMessage{}, nil
+}
+func (m *memMail) DeleteMessage(context.Context, string) error { return nil }

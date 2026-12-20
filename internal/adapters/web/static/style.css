@@ -1012,3 +1012,33 @@ h2 {
 .rd .mail-form label { display: flex; flex-direction: column; gap: 4px; color: var(--tx2); font-size: 12px; }
 .rd .mail-form .attn-input { width: 100%; box-sizing: border-box; }
 .rd .mail-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Mailbox page (templates/mailbox.html) */
+.rd .mail-split { display: grid; grid-template-columns: minmax(0, 280px) minmax(0, 1fr); gap: 12px; align-items: start; }
+.rd .mail-list { overflow-x: hidden; }
+.rd .mail-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 12px; border-top: 1px solid var(--ln); color: var(--tx2); font-size: var(--fs-sm); }
+.rd .mail-row:first-child { border-top: none; }
+.rd .mail-row:hover { background: var(--pnl2); text-decoration: none; }
+.rd .mail-unread { color: var(--tx); font-weight: 600; }
+.rd .mail-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.rd .mail-unread .mail-dot { background: var(--ac); }
+.rd .mail-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rd .mail-row-subject, .rd .mail-row-sender { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd .mail-row-sender { color: var(--mu); font-size: 12px; font-weight: 400; }
+.rd .mail-row-age { flex: none; color: var(--mu); font-size: 12px; font-weight: 400; }
+.rd .mail-detail { overflow-x: hidden; }
+.rd .mail-detail > p { color: var(--tx2); }
+.rd .mail-detail-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; padding: 14px 16px; border-bottom: 1px solid var(--ln); }
+.rd .mail-detail-subject { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.rd .mail-actions { display: flex; gap: 8px; }
+.rd .mail-item { padding: 14px 16px; border-bottom: 1px solid var(--ln); }
+.rd .mail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--tx2); font-size: 12px; }
+.rd .mail-body { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.rd .mail-atts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.rd .mail-reply { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; background: var(--pnl2); }
+.rd .mail-reply label { color: var(--tx2); font-size: 12px; }
+.rd .mail-reply textarea { width: 100%; box-sizing: border-box; }
+.rd .mail-reply .mail-actions { justify-content: flex-end; }
+.rd .mail-error { margin: 0; color: var(--bad); }
+@media (max-width: 720px) {
+    .rd .mail-split { grid-template-columns: minmax(0, 1fr); }
+}

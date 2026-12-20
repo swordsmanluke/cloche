@@ -1,0 +1,69 @@
+{{define "mail_sender"}}{{if .Links}}<span>{{.Project}}</span>{{range .Links}} · <a href="{{.Href}}">{{.Label}}</a>{{end}}{{else}}<span>{{.Human}}</span>{{end}}{{end}}
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="sys-title">
+            <a class="lnk" href="/mail">← Mail</a>
+            <h1 class="mail-addr">{{if .Addresses}}{{.Addresses}}{{else}}{{.Name}}{{end}}</h1>
+            {{if .Type}}<span class="pill p-mute">{{.Type}}</span>{{end}}
+        </div>
+        {{if .Error}}<p role="alert" class="mail-error">{{.Error}}</p>{{end}}
+        {{if not .NotFound}}
+        {{if and (not .Rows) (not .Error)}}
+        <p class="mail-empty">No mail in this mailbox yet.</p>
+        {{else if .Rows}}
+        <div class="mail-split">
+            <nav class="panel mail-list" aria-label="Messages">
+                {{range .Rows}}
+                <a class="mail-row{{if .Unread}} mail-unread{{end}}{{if .Current}} row-sel{{end}}" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>
+                    <span class="mail-dot" {{if .Unread}}title="Unread"{{end}}></span>
+                    <span class="mail-row-text">
+                        <span class="mail-row-subject">{{.Subject}}</span>
+                        <span class="mail-row-sender">{{.Sender}}{{if .Expects}} · <span class="pill p-warn">expects a reply</span>{{end}}</span>
+                    </span>
+                    <span class="mail-row-age">{{.Age}}</span>
+                </a>
+                {{end}}
+            </nav>
+            <section class="panel mail-detail" aria-label="Message">
+                {{with .Detail}}
+                <div class="mail-detail-head">
+                    <h2 class="mail-detail-subject">{{.Subject}}</h2>
+                    <div class="mail-actions">
+                        <form method="post" action="{{.UnreadAction}}"><button class="btn" type="submit">Mark unread</button></form>
+                        <form method="post" action="{{.DeleteAction}}" data-confirm="{{.Confirm}}"><button class="btn" type="submit">Delete</button></form>
+                    </div>
+                </div>
+                {{range .Items}}
+                <article class="mail-item">
+                    <div class="mail-meta">
+                        {{template "mail_sender" .Sender}}
+                        <span class="mail-row-age">{{.Age}} ago</span>
+                    </div>
+                    <div class="mail-body">{{.Body}}</div>
+                    {{if .Attachments}}
+                    <ul class="mail-atts">
+                        {{range .Attachments}}<li><a class="btn" href="{{.Href}}" download>{{.Name}} · {{.Size}}</a></li>{{end}}
+                    </ul>
+                    {{end}}
+                </article>
+                {{end}}
+                {{if $.CanReply}}
+                <form class="mail-reply" method="post" action="{{.ReplyAction}}">
+                    <label for="mail-reply-body">Reply{{if .Expects}} <span class="pill p-warn">expects a reply</span>{{end}}</label>
+                    <textarea id="mail-reply-body" class="attn-input" name="body" placeholder="Write a reply…">{{$.ReplyBody}}</textarea>
+                    <div class="mail-actions"><button class="btn btn-primary" type="submit">Send reply</button></div>
+                </form>
+                {{end}}
+                {{else}}
+                <p>Select a message to read it.</p>
+                {{end}}
+            </section>
+        </div>
+        {{end}}
+        {{end}}
+    </main>
+</div>
+{{end}}
+{{define "scripts"}}<script src="/static/mail.js"></script>{{end}}

@@ -10,11 +10,18 @@ import (
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
-// MailSource is what the Mail page reads. It is read-only on purpose: no
-// method marks mail read, so drawing the page cannot change read state.
+// MailSource is what the Mail pages use. Only the mailbox page's open step
+// calls MarkRead; the Mail page, the header count and the plain list use the
+// two read-only methods.
 type MailSource interface {
 	ListMailboxes(ctx context.Context) ([]domain.Mailbox, error)
+	// ListMessages returns a mailbox's messages, oldest first, without
+	// changing read state.
 	ListMessages(ctx context.Context, mailbox string) ([]domain.MailMessage, error)
+	MarkRead(ctx context.Context, id string) error
+	MarkUnread(ctx context.Context, id string) error
+	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
+	DeleteMessage(ctx context.Context, id string) error
 }
 
 // WithMailSource sets where the Mail page and the header's unread count read

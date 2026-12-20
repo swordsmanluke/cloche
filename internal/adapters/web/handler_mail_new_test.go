@@ -46,7 +46,7 @@ func (f fakeReaders) MailReaders(context.Context) map[string][]string { return f
 func newMailHandler(t *testing.T, snd MailSender) *Handler {
 	t.Helper()
 	h, _ := setupHandler(t)
-	WithMailSource(fakeMail{boxes: []domain.Mailbox{
+	WithMailSource(&fakeMail{boxes: []domain.Mailbox{
 		{Name: "ops", Type: domain.MailboxGeneral, Addresses: []string{"@ops", "@oncall"}},
 		{Name: "qa box", Type: domain.MailboxQA, Addresses: []string{"@qa"}},
 		{Name: "notes", Type: domain.MailboxGeneral, Addresses: []string{"@notes"}},

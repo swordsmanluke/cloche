@@ -276,6 +276,36 @@ func TestMail_MarkUnread(t *testing.T) {
 	}
 }
 
+func TestMail_MarkRead(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
+	m1 := mustSend(t, s, "@a", "x")
+	m2 := mustSend(t, s, "@a", "y")
+	if err := s.MarkRead(ctx, m1.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.ReadMailbox(ctx, "a")
+	if len(got) != 1 || got[0].ID != m2.ID {
+		t.Fatalf("unread after MarkRead = %v", ids(got))
+	}
+	first, _ := s.GetMessage(ctx, m1.ID)
+	if !first.Read() {
+		t.Error("marked message is not read")
+	}
+	// Marking again keeps the first read time.
+	if err := s.MarkRead(ctx, m1.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.GetMessage(ctx, m1.ID)
+	if !again.ReadAt.Equal(first.ReadAt) {
+		t.Errorf("read time moved: %v -> %v", first.ReadAt, again.ReadAt)
+	}
+	if err := s.MarkRead(ctx, "nope"); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("unknown id err = %v", err)
+	}
+}
+
 func TestMail_ReplyJoinsThread(t *testing.T) {
 	s := newMailStore(t)
 	ctx := context.Background()
