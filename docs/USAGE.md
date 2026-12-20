@@ -2403,6 +2403,10 @@ Two projects, or two checkouts of one repository, may share a mailbox; nothing i
 refused. `cloche validate` prints a warning when the project's mailbox is also
 another registered project's. If the daemon is down, `cloche init` skips creating
 the mailbox and says so; run it again once the daemon is up.
+When the mailbox already exists, `cloche init` says it is sharing it only if it is a
+general mailbox with that name. If the address `@name` is held by a differently named
+mailbox, if a mailbox of another type (such as Q&A) has the name, or if the lookup
+fails, it prints a warning instead; init still completes.
 
 ### `[git]`
 

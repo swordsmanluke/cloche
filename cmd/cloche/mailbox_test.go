@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -63,6 +64,14 @@ func TestCreateProjectMailbox(t *testing.T) {
 	orig := createMailboxFunc
 	defer func() { createMailboxFunc = orig }()
 
+	origLookup := lookupMailboxFunc
+	defer func() { lookupMailboxFunc = origLookup }()
+	lookups := 0
+	lookupMailboxFunc = func(n string) (string, string, error) {
+		lookups++
+		return n, string(domain.MailboxGeneral), nil
+	}
+
 	var calls []string
 	createMailboxFunc = func(n string) error { calls = append(calls, n); return nil }
 	var sb strings.Builder
@@ -87,8 +96,12 @@ func TestCreateProjectMailbox(t *testing.T) {
 		{fmt.Errorf("connection refused"), true},
 	} {
 		createMailboxFunc = func(string) error { return c.err }
+		lookups = 0
 		var out strings.Builder
 		createProjectMailbox(&out, dir)
+		if wantLookups := map[bool]int{true: 0, false: 1}[c.message]; lookups != wantLookups {
+			t.Errorf("err %v: lookups = %d, want %d", c.err, lookups, wantLookups)
+		}
 		if got := strings.Contains(out.String(), "not created"); got != c.message {
 			t.Errorf("err %v: failure message = %v, want %v (%q)", c.err, got, c.message, out.String())
 		}
@@ -105,7 +118,9 @@ func TestCmdInit_CreatesMailbox(t *testing.T) {
 	var calls []string
 	orig := createMailboxFunc
 	createMailboxFunc = func(n string) error { calls = append(calls, n); return errMailboxExists }
-	defer func() { createMailboxFunc = orig }()
+	origLookup := lookupMailboxFunc
+	lookupMailboxFunc = func(n string) (string, string, error) { return n, string(domain.MailboxGeneral), nil }
+	defer func() { createMailboxFunc = orig; lookupMailboxFunc = origLookup }()
 
 	cmdInit([]string{"--new", "--no-llm", "--non-interactive"})
 	if len(calls) != 1 || calls[0] != "initrepo" {
@@ -153,4 +168,56 @@ func TestValidateProject_SharedMailboxWarnsButSucceeds(t *testing.T) {
 func runGit(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	return string(out), err
+}
+
+func TestClassifyExisting(t *testing.T) {
+	gen, qa := string(domain.MailboxGeneral), string(domain.MailboxQA)
+	for _, c := range []struct {
+		name, gotName, gotType string
+		err                    error
+		shareable              bool
+		reasonHas              string
+	}{
+		{"x", "x", gen, nil, true, ""},
+		{"x", "other", gen, nil, false, "other"},
+		{"x", "x", qa, nil, false, qa},
+		{"x", "", "", fmt.Errorf("boom"), false, "boom"},
+		{"x", "", "", status.Error(codes.NotFound, "none"), false, "none"},
+	} {
+		ok, reason := classifyExisting(c.name, c.gotName, c.gotType, c.err)
+		if ok != c.shareable || !strings.Contains(reason, c.reasonHas) || (!ok && reason == "") {
+			t.Errorf("%+v: got (%v, %q)", c, ok, reason)
+		}
+	}
+}
+
+func TestCreateProjectMailbox_AlreadyExists(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755)
+	origC, origL := createMailboxFunc, lookupMailboxFunc
+	defer func() { createMailboxFunc, lookupMailboxFunc = origC, origL }()
+	createMailboxFunc = func(string) error { return status.Error(codes.AlreadyExists, "x") }
+
+	for _, c := range []struct {
+		desc, gotName, gotType string
+		err                    error
+		sharing                bool
+		mention                string
+	}{
+		{"general", "proj", string(domain.MailboxGeneral), nil, true, ""},
+		{"address held by another", "elsewhere", string(domain.MailboxGeneral), nil, false, "elsewhere"},
+		{"qa mailbox", "proj", string(domain.MailboxQA), nil, false, string(domain.MailboxQA)},
+		{"lookup fails", "", "", fmt.Errorf("daemon down"), false, "daemon down"},
+	} {
+		lookupMailboxFunc = func(n string) (string, string, error) { return c.gotName, c.gotType, c.err }
+		var out strings.Builder
+		createProjectMailbox(&out, dir)
+		got := out.String()
+		if strings.Contains(got, "sharing it") != c.sharing {
+			t.Errorf("%s: sharing = %v, want %v (%q)", c.desc, !c.sharing, c.sharing, got)
+		}
+		if !c.sharing && (!strings.Contains(got, "Warning") || !strings.Contains(got, c.mention)) {
+			t.Errorf("%s: want warning mentioning %q, got %q", c.desc, c.mention, got)
+		}
+	}
 }

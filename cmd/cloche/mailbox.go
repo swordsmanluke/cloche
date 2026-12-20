@@ -44,6 +44,38 @@ var createMailboxFunc = func(name string) error {
 	return err
 }
 
+// lookupMailboxFunc resolves the address "@name" on the daemon and returns
+// the name and type of the mailbox that holds it; replaced in tests.
+var lookupMailboxFunc = func(name string) (gotName, gotType string, err error) {
+	conn, err := dialDaemon()
+	if err != nil {
+		return "", "", err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	info, err := pb.NewClocheServiceClient(conn).ResolveMailAddress(ctx, &pb.ResolveMailAddressRequest{Address: "@" + name})
+	if err != nil {
+		return "", "", err
+	}
+	return info.GetName(), info.GetType(), nil
+}
+
+// classifyExisting decides whether the mailbox found after an AlreadyExists
+// can be shared: it must be a general mailbox named name. Otherwise it
+// returns the reason it cannot.
+func classifyExisting(name, gotName, gotType string, lookupErr error) (shareable bool, reason string) {
+	switch {
+	case lookupErr != nil:
+		return false, fmt.Sprintf("could not look up the existing mailbox: %v", lookupErr)
+	case gotName != name:
+		return false, fmt.Sprintf("address @%s is held by a different mailbox, %q", name, gotName)
+	case gotType != string(domain.MailboxGeneral):
+		return false, fmt.Sprintf("a %q mailbox named %q already exists, not a general one", gotType, gotName)
+	}
+	return true, ""
+}
+
 // registeredProjectsFunc lists the directories of the projects registered
 // with the daemon; nil when the daemon cannot be reached. Replaced in tests.
 var registeredProjectsFunc = func() []string {
@@ -115,7 +147,12 @@ func createProjectMailbox(w io.Writer, dir string) {
 	case err == nil:
 		fmt.Fprintf(w, "  created mailbox %q\n", name)
 	case errors.Is(err, errMailboxExists), status.Code(err) == codes.AlreadyExists:
-		fmt.Fprintf(w, "  mailbox %q already exists; sharing it\n", name)
+		gotName, gotType, lerr := lookupMailboxFunc(name)
+		if ok, reason := classifyExisting(name, gotName, gotType, lerr); ok {
+			fmt.Fprintf(w, "  mailbox %q already exists; sharing it\n", name)
+		} else {
+			fmt.Fprintf(w, "Warning: mailbox %q not created and not shareable: %s.\n", name, reason)
+		}
 	default:
 		fmt.Fprintf(w, "Mailbox %q not created (%v).\n", name, err)
 	}
