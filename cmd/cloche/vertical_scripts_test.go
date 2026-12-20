@@ -82,6 +82,7 @@ func (f *verticalFixture) run(t *testing.T, script string) string {
 	require.NoError(t, err)
 	cmd := exec.Command("bash", path)
 	cmd.Dir = f.work
+	// daemon-addr:ok f.env is built from os.Environ() in the fixture setup.
 	cmd.Env = append(f.env, "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s: %s", script, out)

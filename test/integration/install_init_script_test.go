@@ -196,10 +196,12 @@ func (h *installHost) makeInstall(t *testing.T, args ...string) {
 	full := append([]string{"-C", h.p("repo"), "-o", "build", "-o", "docker-build"}, args...)
 	full = append(full, "PREFIX="+h.p("prefix"))
 	cmd := exec.Command(makeBin, full...)
+	// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 	cmd.Env = []string{"PATH=" + pathEnv, "HOME=" + h.p("home"), "USER=" + installUser, "CLOCHE_INIT_ROOT=" + h.p("root"),
 		"CLOCHE_PID_FILE=" + h.p("state", "cloched.pid"), "CLOCHE_STOP_TIMEOUT=2", "CLOCHE_KILL_TIMEOUT=5",
 		"CLOCHE_GRPC_PORT=" + strconv.Itoa(h.port), "CLOCHE_PORT_TIMEOUT=10"}
 	if v := os.Getenv("CLOCHE_LOG"); v != "" {
+		// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 		cmd.Env = append(cmd.Env, "CLOCHE_LOG="+v)
 	}
 	out, err := cmd.CombinedOutput()
@@ -450,8 +452,10 @@ func initdLog(t *testing.T, script, override string) string {
 	t.Helper()
 	assign := "LOG=" + logLine(t, script, "LOG=")
 	cmd := exec.Command("sh", "-c", `RUN_HOME=/nonexistent; `+assign+`; printf %s "$LOG"`)
+	// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	if override != "" {
+		// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 		cmd.Env = append(cmd.Env, "CLOCHE_LOG="+override)
 	}
 	out, err := cmd.CombinedOutput()
@@ -584,6 +588,7 @@ func TestInstall_InitdSuFallbackQuotesLogPath(t *testing.T) {
 	sp := filepath.Join(dir, "cloched.init")
 	require.NoError(t, os.WriteFile(sp, []byte(script), 0o755))
 	run := exec.Command("/bin/sh", sp, "start")
+	// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 	run.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "CLOCHE_LOG=" + logPath}
 	out, err := run.CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -728,6 +733,7 @@ func pidScript(t *testing.T, cfg string, extra []string, args ...string) (string
 	script, err := filepath.Abs("../../scripts/cloched-pid.sh")
 	require.NoError(t, err)
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
+	// daemon-addr:ok runs only make, sh or the cloched-pid script; no cloche binary is started, so the daemon address is never dialled.
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "CLOCHE_PORT_TIMEOUT=1"}, extra...)
 	out, err := cmd.Output()
 	code := 0
