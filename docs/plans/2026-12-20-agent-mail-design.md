@@ -51,6 +51,7 @@ run, and that controls who may read.
 | D19 | Search covers question and answer text. |
 | D21 | `ask` and the other `qa` workflows stay as they are. General mail is sent and checked with commands on `cloche` and `clo`, not through module workflows. |
 | D22 | Two projects, or two checkouts of one repository, may share a mailbox. `cloche validate` warns about it; nothing is refused. |
+| D23 | Mailbox names are configured in three places: the project's own mailbox name in `.cloche/config.toml` under `[mail]`; the addresses a workflow's steps may send to and read from in a `mail` block in the workflow; the Q&A mailbox for `ask` as an `env.` value on `bind qa = mail`, overridable on a step's `with`. |
 | D20 | No size or count caps on attachments or messages: the store is local. Copying content out to design docs and deleting messages are manual and up to the user. |
 
 ## 1. Model
@@ -127,8 +128,20 @@ directory. The daemon keeps its own copy, so an attachment outlives the run.
 - General mail is sent with `cloche mail send` on the host and `clo mail send` in a
   container, and unread mail is fetched with `cloche mail check` / `clo mail check` (D21).
   Questions keep going through `ask`.
-- The addresses a step can use come from config (D16). Where that config lives is open
-  question 1.
+- The addresses a step can use come from the workflow's `mail` block (D16, D23):
+
+  ```
+  workflow dev {
+    mail {
+      send = ["alerts", "design-review"]
+      read = ["dev-notes"]
+    }
+  }
+  ```
+
+  (Syntax illustrative.) Any mailbox can be listed (D15). `clo mail send` to an address
+  the workflow does not list is refused. The project's own mailbox is readable without
+  being listed (D12).
 - To wait, the step ends with a result wired to a poll step. The poll stays pending until
   the reply or the answers exist, and they become input to the next step (D2). For general mail the poll script
   is a `mail check` for the reply; for questions it is `await-answer`, unchanged.
@@ -162,20 +175,31 @@ mailbox agents read; search. Needs mockups before tickets.
 
 ## 8. Phases (tickets not yet created)
 
-- **v0.5:** store and model, mailbox creation, access checks, `cloche mail` and `clo mail`,
-  attachments, search, the poll-step wait, the `mail` module, status counts.
-- **v1:** the web UI.
+**v0.5: backend and CLI.** Proposed tickets, in dependency order:
+
+1. Store and model: mailboxes, addresses, messages, threads, read state; nothing deleted
+   automatically.
+2. `cloche mail` for mailboxes and messages on the host: create, list, show, send, check,
+   reply, mark unread, delete. Depends on 1.
+3. The project mailbox: created on `cloche init`, named from the repository or `[mail]` in
+   `config.toml`; `cloche validate` warns when two projects share one. Depends on 1.
+4. The workflow `mail` block and `clo mail send` / `check` in containers, with the access
+   check. Depends on 2 and 3.
+5. Attachments: copied into the daemon's store under the question-file safety rules.
+   Depends on 2.
+6. Search over subject, body, question and answer text, on `cloche mail` and `clo mail`.
+   Depends on 2 and 4.
+7. Q&A mailboxes: the question batch and answers file on a message; strict types.
+   Depends on 1.
+8. The `mail` module implementing `qa`, with the optional mailbox name. Depends on 5 and 7.
+9. Unread counts in `cloche status`; "expects a reply" under "Needs you". Depends on 2.
+
+**v1: the web UI.** Mockups first, then tickets.
+
+Versioning: a new major feature, so a minor version bump.
 
 ## Open questions
 
-1. **Where mailbox names are configured.** Three names need a home: the project's own
-   mailbox name (D18), the addresses a workflow's steps may send to and read from (D12,
-   D16), and the Q&A mailbox `ask` posts to (D17). Proposal, not yet confirmed:
-   - the project's mailbox name in `.cloche/config.toml` under `[mail]`, so a user
-     override file can change it;
-   - a `mail` block in the workflow listing `send` and `read` addresses, which
-     `clo mail` checks;
-   - the Q&A mailbox as an `env.` value on `bind qa = mail { ... }`, overridable on a step's
-     `with`, as `env.SAGA_PROJECT` and `env.SAGA_FEATURE` are today.
-2. **No mailbox named.** What `ask` does under `bind qa = mail` when config names no
-   mailbox, or names one that does not exist or is not a Q&A mailbox.
+1. **No mailbox named.** What `ask` does under `bind qa = mail` when config names no
+   mailbox, or names one that does not exist or is not a Q&A mailbox. Proposed: `ask` fails
+   with an error naming the fix, and `cloche validate` reports it earlier.
