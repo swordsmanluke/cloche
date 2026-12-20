@@ -883,7 +883,7 @@ another project's.
 - `read` — mailboxes `clo mail check` may read, in addition to the project's own mailbox, which is always
   readable without being listed. Reading any other mailbox is refused.
 
-A refusal is an error naming the workflow's `mail` block. Listing a mailbox in `send` does not let a step read it, nor
+A refusal is an error naming the workflow's `mail` block. If the project's `.cloche` file holding the block cannot be read or parsed, the error is that read or parse error, with the file path, not a "not listed" refusal. Listing a mailbox in `send` does not let a step read it, nor
 the reverse. `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-kv-cli).
 
 ## Service Blocks
