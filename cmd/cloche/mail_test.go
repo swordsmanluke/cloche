@@ -22,6 +22,7 @@ type fakeMailClient struct {
 
 	create *pb.CreateMailboxRequest
 	send   *pb.SendMailRequest
+	answer *pb.AnswerMailRequest
 	reply  *pb.ReplyToMailRequest
 	unread *pb.MarkMailUnreadRequest
 	del    *pb.DeleteMailMessageRequest
@@ -67,6 +68,11 @@ func (f *fakeMailClient) MarkMailUnread(_ context.Context, in *pb.MarkMailUnread
 func (f *fakeMailClient) DeleteMailMessage(_ context.Context, in *pb.DeleteMailMessageRequest, _ ...grpc.CallOption) (*pb.DeleteMailMessageResponse, error) {
 	f.calls, f.del = append(f.calls, "DeleteMailMessage"), in
 	return &pb.DeleteMailMessageResponse{}, f.err
+}
+
+func (f *fakeMailClient) AnswerMail(_ context.Context, in *pb.AnswerMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
+	f.calls, f.answer = append(f.calls, "AnswerMail"), in
+	return &pb.MailMessageInfo{Id: in.Id}, f.err
 }
 
 func runMail(f *fakeMailClient, stdin string, args ...string) (string, error) {
@@ -263,6 +269,97 @@ func TestUsageDocumentsMailCommands(t *testing.T) {
 	for _, sub := range mailSubcommands {
 		if !strings.Contains(section, "cloche mail "+sub) {
 			t.Errorf("USAGE.md cloche mail section does not mention %q", sub)
+		}
+	}
+}
+
+func writeTemp(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "f.json")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestMailShowQuestionBatch(t *testing.T) {
+	f := &fakeMailClient{msg: &pb.MailMessageInfo{
+		Id: "m-1", Address: "@qa", Sender: &pb.MailSender{Human: "ann"}, Subject: "ask",
+		Questions: &pb.MailQuestionBatch{Title: "Pick one", Context: "some context", Questions: []*pb.MailQuestion{
+			{Id: "m-1.1", Prompt: "Which db?", Detail: "long detail", Options: []*pb.MailQuestionOption{{Label: "sqlite", Description: "small", Recommended: true}}},
+		}},
+		Answers:    []*pb.MailAnswer{{Id: "m-1.1", Prompt: "Which db?", Selected: []string{"sqlite"}, Text: "because", Author: "ann"}},
+		AnsweredAt: "2026-12-20T10:00:00Z",
+	}}
+	out, err := runMail(f, "", "show", "m-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Pick one", "some context", "m-1.1", "Which db?", "long detail", "sqlite", "small", "recommended", "Answers:", "because", "ann"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Join(f.calls, ",") != "GetMailMessage" {
+		t.Errorf("show made calls %v; it must not read or answer", f.calls)
+	}
+}
+
+func TestMailSendQuestions(t *testing.T) {
+	f := &fakeMailClient{}
+	file := writeTemp(t, `{"title":"T","context":"c","questions":[{"prompt":"p","detail":"d","options":[{"label":"a","description":"da"}],"docs":["x"],"attach":"f"}]}`)
+	if _, err := runMail(f, "", "send", "@qa", "--subject", "s", "--questions", file); err != nil {
+		t.Fatal(err)
+	}
+	b := f.send.GetQuestions()
+	if b == nil || b.Title != "T" || b.Context != "c" || len(b.Questions) != 1 {
+		t.Fatalf("batch = %+v", b)
+	}
+	q := b.Questions[0]
+	if q.Prompt != "p" || q.Detail != "d" || q.Attach != "f" || len(q.Docs) != 1 || q.Options[0].Label != "a" || q.Options[0].Description != "da" {
+		t.Errorf("question = %+v", q)
+	}
+
+	for name, path := range map[string]string{
+		"missing": filepath.Join(t.TempDir(), "none.json"),
+		"invalid": writeTemp(t, `{"title":"T","questions":[]}`),
+		"garbage": writeTemp(t, `nope`),
+	} {
+		f = &fakeMailClient{}
+		if _, err := runMail(f, "", "send", "@qa", "--subject", "s", "--questions", path); err == nil || len(f.calls) != 0 {
+			t.Errorf("%s: err=%v calls=%v", name, err, f.calls)
+		}
+	}
+
+	f = &fakeMailClient{err: status.Error(codes.InvalidArgument, "a general mailbox does not take a question batch")}
+	_, err := runMail(f, "", "send", "@gen", "--subject", "s", "--questions", file)
+	if err == nil || !strings.Contains(err.Error(), "does not take a question batch") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestMailAnswer(t *testing.T) {
+	f := &fakeMailClient{}
+	file := writeTemp(t, `[{"id":"m-1.1","prompt":"p","selected":["a"],"other":"","text":"t","author":"ann"}]`)
+	if _, err := runMail(f, "", "answer", "m-1", "--answers", file); err != nil {
+		t.Fatal(err)
+	}
+	if f.answer == nil || f.answer.Id != "m-1" || len(f.answer.Answers) != 1 {
+		t.Fatalf("request = %+v", f.answer)
+	}
+	a := f.answer.Answers[0]
+	if a.Id != "m-1.1" || a.Prompt != "p" || a.Selected[0] != "a" || a.Text != "t" || a.Author != "ann" {
+		t.Errorf("answer = %+v", a)
+	}
+	for name, args := range map[string][]string{
+		"no file": {"answer", "m-1"},
+		"missing": {"answer", "m-1", "--answers", filepath.Join(t.TempDir(), "none.json")},
+		"garbage": {"answer", "m-1", "--answers", writeTemp(t, `{"id":1}`)},
+		"unknown": {"answer", "m-1", "--answers", writeTemp(t, `[{"id":"x","bogus":1}]`)},
+	} {
+		f = &fakeMailClient{}
+		if _, err := runMail(f, "", args...); err == nil || len(f.calls) != 0 {
+			t.Errorf("%s: err=%v calls=%v", name, err, f.calls)
 		}
 	}
 }

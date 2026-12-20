@@ -15,6 +15,9 @@ service ClocheService {
   rpc MarkMailUnread(MarkMailUnreadRequest) returns (MarkMailUnreadResponse);
   rpc ReplyToMail(ReplyToMailRequest) returns (MailMessageInfo);
   rpc DeleteMailMessage(DeleteMailMessageRequest) returns (DeleteMailMessageResponse);
+  // AnswerMail records the answers to a question batch. It is separate from
+  // reading: reading a question never answers it.
+  rpc AnswerMail(AnswerMailRequest) returns (MailMessageInfo);
   rpc RunWorkflow(RunWorkflowRequest) returns (RunWorkflowResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
   rpc StreamLogs(StreamLogsRequest) returns (stream LogEntry);
@@ -829,6 +832,46 @@ message MailMessageInfo {
   string sent_at = 8;   // RFC3339
   string read_at = 9;   // RFC3339; empty while unread
   string reply_id = 10; // empty when unanswered
+  MailQuestionBatch questions = 11; // Q&A mailboxes only
+  repeated MailAnswer answers = 12; // in id order; empty until answered
+  string answered_at = 13;          // RFC3339; empty until answered
+}
+
+message MailQuestionOption {
+  string label = 1;
+  string description = 2;
+  bool recommended = 3;
+}
+
+message MailQuestion {
+  string id = 1; // assigned by the daemon when the batch is stored
+  string prompt = 2;
+  string detail = 3;
+  repeated MailQuestionOption options = 4;
+  repeated string docs = 5;
+  string attach = 6;
+}
+
+message MailQuestionBatch {
+  string title = 1;
+  string context = 2;
+  repeated string docs = 3;
+  repeated MailQuestion questions = 4;
+}
+
+// MailAnswer has the shape of an entry in the answers file.
+message MailAnswer {
+  string id = 1;
+  string prompt = 2;
+  repeated string selected = 3;
+  string other = 4;
+  string text = 5;
+  string author = 6;
+}
+
+message AnswerMailRequest {
+  string id = 1;
+  repeated MailAnswer answers = 2;
 }
 
 message SendMailRequest {
@@ -837,6 +880,7 @@ message SendMailRequest {
   string subject = 3;
   string body = 4;
   bool expects_reply = 5;
+  MailQuestionBatch questions = 6; // required for qa mailboxes, refused for general
 }
 
 message ReadMailboxRequest {

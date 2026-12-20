@@ -91,7 +91,17 @@ type MailMessage struct {
 	ReadAt time.Time
 	// ReplyID is the id of the message that answers this one, or empty.
 	ReplyID string
+	// Questions is the question batch; set only in a qa mailbox.
+	Questions *QuestionBatch
+	// Answers answers Questions, in id order. Empty until answered.
+	Answers []Answer
+	// AnsweredAt is the zero time until the questions are answered. It is
+	// independent of ReadAt.
+	AnsweredAt time.Time
 }
+
+// Answered reports whether the question batch has been answered.
+func (m MailMessage) Answered() bool { return !m.AnsweredAt.IsZero() }
 
 // Read reports whether the message has been read.
 func (m MailMessage) Read() bool { return !m.ReadAt.IsZero() }

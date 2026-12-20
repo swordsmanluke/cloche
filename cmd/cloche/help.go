@@ -799,6 +799,8 @@ Usage:
   cloche mail list MAILBOX
   cloche mail show ID
   cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
+  cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
+  cloche mail answer ID --answers FILE
   cloche mail check MAILBOX
   cloche mail reply ID [--subject S] [--body B] [--expects-reply]
   cloche mail unread ID
@@ -810,7 +812,10 @@ mailbox's messages, read and unread, without changing read state. check
 returns the mailbox's unread messages and marks them read, so a second check
 returns nothing new. unread puts a message back. A message has at most one
 reply. send and reply record you (the OS user) as sender; when --body is
-absent the body is read from stdin. A human may use every mailbox.
+absent the body is read from stdin. A qa mailbox takes a question batch
+(--questions, the question-file format) and answer records its answers
+(--answers, the answers-file format); reading never answers. A human may use
+every mailbox.
 
 Environment:
   CLOCHE_ADDR    Daemon gRPC address (default: 0.0.0.0:50051)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ func mustMailbox(t *testing.T, s *Store, name string, typ domain.MailboxType, ad
 
 func mustSend(t *testing.T, s *Store, addr, subject string) domain.MailMessage {
 	t.Helper()
-	m, err := s.SendMessage(context.Background(), addr, human, subject, "body "+subject, false)
+	m, err := s.SendMessage(context.Background(), addr, human, subject, "body "+subject, false, nil)
 	if err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
@@ -132,11 +133,11 @@ func TestMail_SendStoresFields(t *testing.T) {
 	ctx := context.Background()
 	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
 
-	h, err := s.SendMessage(ctx, "@a", human, "hi", "hello", true)
+	h, err := s.SendMessage(ctx, "@a", human, "hi", "hello", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := s.SendMessage(ctx, "@a", agent, "from agent", "log", false)
+	g, err := s.SendMessage(ctx, "@a", agent, "from agent", "log", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestMail_SendStoresFields(t *testing.T) {
 			t.Errorf("sent at %v, want %v", got.SentAt, want.SentAt)
 		}
 		got.SentAt, want.SentAt = want.SentAt, got.SentAt
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("round trip:\n got %+v\nwant %+v", got, want)
 		}
 		if got.Read() || got.ReplyID != "" || got.SentAt.IsZero() {
@@ -168,10 +169,10 @@ func TestMail_SendStoresFields(t *testing.T) {
 		t.Errorf("agent message = %+v", got)
 	}
 
-	if _, err := s.SendMessage(ctx, "@nope", human, "s", "b", false); !errors.Is(err, ports.ErrMailNotFound) {
+	if _, err := s.SendMessage(ctx, "@nope", human, "s", "b", false, nil); !errors.Is(err, ports.ErrMailNotFound) {
 		t.Errorf("unknown address err = %v", err)
 	}
-	if _, err := s.SendMessage(ctx, "@a", domain.Sender{}, "s", "b", false); err == nil {
+	if _, err := s.SendMessage(ctx, "@a", domain.Sender{}, "s", "b", false, nil); err == nil {
 		t.Error("empty sender accepted")
 	}
 	if _, err := s.GetMessage(ctx, "nope"); !errors.Is(err, ports.ErrMailNotFound) {
@@ -279,7 +280,7 @@ func TestMail_ReplyJoinsThread(t *testing.T) {
 	s := newMailStore(t)
 	ctx := context.Background()
 	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
-	orig, _ := s.SendMessage(ctx, "@a", agent, "q", "b", true)
+	orig, _ := s.SendMessage(ctx, "@a", agent, "q", "b", true, nil)
 	r1, err := s.ReplyToMessage(ctx, orig.ID, human, "re", "answer", false)
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +312,7 @@ func TestMail_NoCaps(t *testing.T) {
 	ctx := context.Background()
 	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
 	big := strings.Repeat("x", 5<<20)
-	m, err := s.SendMessage(ctx, "@a", human, "big", big, false)
+	m, err := s.SendMessage(ctx, "@a", human, "big", big, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestMail_SurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustMailbox(t, s, "a", domain.MailboxQA, "@a1", "@a2")
+	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a1", "@a2")
 	read := mustSend(t, s, "@a1", "read")
 	s.ReadMailbox(ctx, "a")
 	unread := mustSend(t, s, "@a2", "unread")
@@ -393,7 +394,7 @@ func TestMail_SurvivesReopen(t *testing.T) {
 	}
 	defer s.Close()
 	mb, err := s.ResolveAddress(ctx, "@a2")
-	if err != nil || mb.Name != "a" || mb.Type != domain.MailboxQA || len(mb.Addresses) != 2 {
+	if err != nil || mb.Name != "a" || mb.Type != domain.MailboxGeneral || len(mb.Addresses) != 2 {
 		t.Fatalf("mailbox after reopen = %+v, %v", mb, err)
 	}
 	r, _ := s.GetMessage(ctx, read.ID)
@@ -461,5 +462,166 @@ func TestListMessages_LeavesReadStateAlone(t *testing.T) {
 	}
 	if _, err := s.ListMessages(ctx, "zzz"); !errors.Is(err, ports.ErrMailNotFound) {
 		t.Errorf("unknown mailbox err = %v", err)
+	}
+}
+
+func qaBatch() *domain.QuestionBatch {
+	return &domain.QuestionBatch{
+		Title: "T", Context: "ctx", Docs: []string{"d"},
+		Questions: []domain.Question{
+			{Prompt: "A?", Detail: "det", Options: []domain.QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: "f"},
+			{Prompt: "B?"},
+		},
+	}
+}
+
+func sendQuestion(t *testing.T, s *Store) domain.MailMessage {
+	t.Helper()
+	m, err := s.SendMessage(context.Background(), "@qa", agent, "ask", "", true, qaBatch())
+	if err != nil {
+		t.Fatalf("SendMessage batch: %v", err)
+	}
+	return m
+}
+
+func qaStore(t *testing.T) *Store {
+	s := newMailStore(t)
+	mustMailbox(t, s, "qa", domain.MailboxQA, "@qa")
+	mustMailbox(t, s, "gen", domain.MailboxGeneral, "@gen")
+	return s
+}
+
+func TestMail_QuestionBatchStoredIntact(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	m := sendQuestion(t, s)
+	want := qaBatch().WithQuestionIDs(m.ID)
+	got, err := s.GetMessage(ctx, m.ID)
+	if err != nil || got.Questions == nil || !reflect.DeepEqual(*got.Questions, want) {
+		t.Fatalf("GetMessage = %+v, %v; want batch %+v", got.Questions, err, want)
+	}
+	list, err := s.ListMessages(ctx, "qa")
+	if err != nil || len(list) != 1 || !reflect.DeepEqual(list[0].Questions, got.Questions) {
+		t.Fatalf("ListMessages = %+v, %v", list, err)
+	}
+	plain := mustSend(t, s, "@gen", "plain")
+	if g, _ := s.GetMessage(ctx, plain.ID); g.Questions != nil || g.Answers != nil || g.Answered() {
+		t.Fatalf("plain message has question state: %+v", g)
+	}
+}
+
+func TestMail_TypesAreStrict(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	if _, err := s.SendMessage(ctx, "@qa", human, "s", "b", false, nil); !errors.Is(err, ports.ErrMailInvalid) {
+		t.Errorf("plain to qa: %v", err)
+	}
+	if _, err := s.SendMessage(ctx, "@gen", human, "s", "b", false, qaBatch()); !errors.Is(err, ports.ErrMailInvalid) {
+		t.Errorf("batch to general: %v", err)
+	}
+	if _, err := s.SendMessage(ctx, "@qa", human, "s", "b", false, &domain.QuestionBatch{Title: "T"}); !errors.Is(err, ports.ErrMailInvalid) {
+		t.Errorf("empty batch: %v", err)
+	}
+	for _, mb := range []string{"qa", "gen"} {
+		if l, _ := s.ListMessages(ctx, mb); len(l) != 0 {
+			t.Errorf("%s stored %d refused messages", mb, len(l))
+		}
+	}
+}
+
+func TestMail_AnswersStoredInIDOrder(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	m := sendQuestion(t, s)
+	id1, id2 := m.ID+".1", m.ID+".2"
+	got, err := s.AnswerMessage(ctx, m.ID, []domain.Answer{
+		{ID: id2, Prompt: "B?", Text: "free", Author: "human"},
+		{ID: id1, Prompt: "A?", Selected: []string{"x"}, Author: "human"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.Answer{
+		{ID: id1, Prompt: "A?", Selected: []string{"x"}, Author: "human"},
+		{ID: id2, Prompt: "B?", Selected: []string{}, Text: "free", Author: "human"},
+	}
+	back, _ := s.GetMessage(ctx, m.ID)
+	if !reflect.DeepEqual(got.Answers, want) || !reflect.DeepEqual(back.Answers, want) || !back.Answered() {
+		t.Fatalf("answers: returned %+v, stored %+v", got.Answers, back.Answers)
+	}
+	if _, err := s.AnswerMessage(ctx, m.ID, want); !errors.Is(err, ports.ErrMailExists) {
+		t.Errorf("second answer: %v", err)
+	}
+	plain := mustSend(t, s, "@gen", "plain")
+	if _, err := s.AnswerMessage(ctx, plain.ID, want); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("answer plain: %v", err)
+	}
+	if _, err := s.AnswerMessage(ctx, "nope", want); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("answer unknown message: %v", err)
+	}
+	m2 := sendQuestion(t, s)
+	if _, err := s.AnswerMessage(ctx, m2.ID, []domain.Answer{{ID: "zz"}}); !errors.Is(err, ports.ErrMailInvalid) {
+		t.Errorf("unknown question id: %v", err)
+	}
+	if g, _ := s.GetMessage(ctx, m2.ID); g.Answered() {
+		t.Error("refused answers marked the message answered")
+	}
+}
+
+func TestMail_AnsweredIsSeparateFromRead(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	read := sendQuestion(t, s)
+	if _, err := s.ReadMailbox(ctx, "qa"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.GetMessage(ctx, read.ID)
+	if !g.Read() || g.Answered() || len(g.Answers) != 0 {
+		t.Fatalf("after read: read=%v answered=%v", g.Read(), g.Answered())
+	}
+	unread := sendQuestion(t, s)
+	answers := []domain.Answer{{ID: unread.ID + ".1", Text: "a"}, {ID: unread.ID + ".2", Text: "b"}}
+	if _, err := s.AnswerMessage(ctx, unread.ID, answers); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = s.GetMessage(ctx, unread.ID)
+	if g.Read() || !g.Answered() {
+		t.Fatalf("after answer: read=%v answered=%v", g.Read(), g.Answered())
+	}
+	if err := s.MarkUnread(ctx, unread.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ = s.GetMessage(ctx, unread.ID); !g.Answered() || len(g.Answers) != 2 {
+		t.Fatalf("MarkUnread cleared answers: %+v", g)
+	}
+}
+
+func TestMail_MigrationKeepsOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustMailbox(t, s, "gen", domain.MailboxGeneral, "@gen")
+	m := mustSend(t, s, "@gen", "old")
+	// Rebuild the table as it was before the question columns.
+	for _, q := range []string{
+		`ALTER TABLE mail_messages DROP COLUMN questions`,
+		`ALTER TABLE mail_messages DROP COLUMN answers`,
+		`ALTER TABLE mail_messages DROP COLUMN answered_at`,
+	} {
+		if _, err := s.write.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	s, err = NewStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer s.Close()
+	g, err := s.GetMessage(context.Background(), m.ID)
+	if err != nil || g.Subject != "old" || g.Questions != nil || g.Answered() {
+		t.Fatalf("old row = %+v, %v", g, err)
 	}
 }

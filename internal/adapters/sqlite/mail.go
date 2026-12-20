@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -46,7 +47,10 @@ func migrateMail(db *sql.DB) error {
 			expects_reply INTEGER NOT NULL DEFAULT 0,
 			sent_at       TEXT NOT NULL,
 			read_at       TEXT NOT NULL DEFAULT '',
-			reply_to      TEXT NOT NULL DEFAULT ''
+			reply_to      TEXT NOT NULL DEFAULT '',
+			questions     TEXT NOT NULL DEFAULT '',
+			answers       TEXT NOT NULL DEFAULT '',
+			answered_at   TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_address ON mail_messages (address, read_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_thread ON mail_messages (thread)`,
@@ -55,6 +59,14 @@ func migrateMail(db *sql.DB) error {
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
+			return fmt.Errorf("mail migration: %w", err)
+		}
+	}
+	// Question columns came later: a message from before them reads as a
+	// plain message with no answers.
+	for _, col := range []string{"questions", "answers", "answered_at"} {
+		_, err := db.Exec(`ALTER TABLE mail_messages ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`)
+		if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("mail migration: %w", err)
 		}
 	}
@@ -215,16 +227,17 @@ func (s *Store) ResolveAddress(ctx context.Context, address string) (domain.Mail
 
 const mailCols = `m.id, m.thread, m.address, m.human, m.project, m.task, m.run, m.step,
 	m.subject, m.body, m.expects_reply, m.sent_at, m.read_at,
+	m.questions, m.answers, m.answered_at,
 	COALESCE((SELECT r.id FROM mail_messages r WHERE r.reply_to = m.id), '')`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanMail(r rowScanner) (domain.MailMessage, error) {
 	var m domain.MailMessage
-	var sent, read string
+	var sent, read, questions, answers, answered string
 	var expects int
 	if err := r.Scan(&m.ID, &m.Thread, &m.Address, &m.Sender.Human, &m.Sender.Project, &m.Sender.Task,
-		&m.Sender.Run, &m.Sender.Step, &m.Subject, &m.Body, &expects, &sent, &read, &m.ReplyID); err != nil {
+		&m.Sender.Run, &m.Sender.Step, &m.Subject, &m.Body, &expects, &sent, &read, &questions, &answers, &answered, &m.ReplyID); err != nil {
 		return m, err
 	}
 	m.ExpectsReply = expects != 0
@@ -234,6 +247,22 @@ func scanMail(r rowScanner) (domain.MailMessage, error) {
 	}
 	if read != "" {
 		if m.ReadAt, err = time.Parse(mailTimeFmt, read); err != nil {
+			return m, err
+		}
+	}
+	if questions != "" {
+		m.Questions = new(domain.QuestionBatch)
+		if err := json.Unmarshal([]byte(questions), m.Questions); err != nil {
+			return m, fmt.Errorf("message %s questions: %w", m.ID, err)
+		}
+	}
+	if answers != "" {
+		if err := json.Unmarshal([]byte(answers), &m.Answers); err != nil {
+			return m, fmt.Errorf("message %s answers: %w", m.ID, err)
+		}
+	}
+	if answered != "" {
+		if m.AnsweredAt, err = time.Parse(mailTimeFmt, answered); err != nil {
 			return m, err
 		}
 	}
@@ -262,16 +291,24 @@ func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage
 	if m.ExpectsReply {
 		exp = 1
 	}
+	questions := ""
+	if m.Questions != nil {
+		raw, err := json.Marshal(m.Questions)
+		if err != nil {
+			return err
+		}
+		questions = string(raw)
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO mail_messages
-		(id, thread, address, human, project, task, run, step, subject, body, expects_reply, sent_at, read_at, reply_to)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'',?)`,
+		(id, thread, address, human, project, task, run, step, subject, body, expects_reply, sent_at, read_at, reply_to, questions)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
 		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step,
-		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo)
+		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo, questions)
 	return err
 }
 
 // SendMessage implements ports.MailStore.
-func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error) {
+func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch) (domain.MailMessage, error) {
 	if err := sender.Validate(); err != nil {
 		return domain.MailMessage{}, err
 	}
@@ -280,19 +317,68 @@ func (s *Store) SendMessage(ctx context.Context, address string, sender domain.S
 		return domain.MailMessage{}, err
 	}
 	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailbox_addresses WHERE address = ?`, address).Scan(&n); err != nil {
+	var mailbox string
+	err = tx.QueryRowContext(ctx, `SELECT mailbox FROM mailbox_addresses WHERE address = ?`, address).Scan(&mailbox)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.MailMessage{}, fmt.Errorf("address %q: %w", address, ports.ErrMailNotFound)
+	}
+	if err != nil {
 		return domain.MailMessage{}, err
 	}
-	if n == 0 {
-		return domain.MailMessage{}, fmt.Errorf("address %q: %w", address, ports.ErrMailNotFound)
+	mb, err := s.loadMailbox(ctx, tx, mailbox)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	if err := domain.CheckMessageForMailbox(mb.Type, questions); err != nil {
+		return domain.MailMessage{}, fmt.Errorf("address %q: %v: %w", address, err, ports.ErrMailInvalid)
 	}
 	id := s.mailID()
 	m := domain.MailMessage{ID: id, Thread: id, Address: address, Sender: sender, Subject: subject,
 		Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
+	if questions != nil {
+		if err := questions.Validate(); err != nil {
+			return domain.MailMessage{}, fmt.Errorf("%v: %w", err, ports.ErrMailInvalid)
+		}
+		b := questions.WithQuestionIDs(id)
+		m.Questions = &b
+	}
 	if err := s.insertMail(ctx, tx, m, ""); err != nil {
 		return domain.MailMessage{}, err
 	}
+	return m, tx.Commit()
+}
+
+// AnswerMessage implements ports.MailStore. Read state is left alone.
+func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.Answer) (domain.MailMessage, error) {
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	defer tx.Rollback()
+	m, err := getMail(ctx, tx, id)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	if m.Questions == nil {
+		return domain.MailMessage{}, fmt.Errorf("message %q has no question batch: %w", id, ports.ErrMailNotFound)
+	}
+	if m.Answered() {
+		return domain.MailMessage{}, fmt.Errorf("message %q is already answered: %w", id, ports.ErrMailExists)
+	}
+	ordered, err := domain.ValidateAnswers(*m.Questions, answers)
+	if err != nil {
+		return domain.MailMessage{}, fmt.Errorf("%v: %w", err, ports.ErrMailInvalid)
+	}
+	raw, err := json.Marshal(ordered)
+	if err != nil {
+		return domain.MailMessage{}, err
+	}
+	at := s.mailTime()
+	if _, err := tx.ExecContext(ctx, `UPDATE mail_messages SET answers = ?, answered_at = ? WHERE id = ?`,
+		string(raw), at.Format(mailTimeFmt), id); err != nil {
+		return domain.MailMessage{}, err
+	}
+	m.Answers, m.AnsweredAt = ordered, at
 	return m, tx.Commit()
 }
 

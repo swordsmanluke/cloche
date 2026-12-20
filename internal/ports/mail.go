@@ -14,6 +14,10 @@ var (
 	ErrMailExists = errors.New("mail already exists")
 	// ErrMailAlreadyReplied is wrapped when a message already has a reply.
 	ErrMailAlreadyReplied = errors.New("message already has a reply")
+	// ErrMailInvalid is wrapped when a message or its answers break a rule:
+	// a qa mailbox without a question batch, a general mailbox with one, or
+	// answers that do not fit the batch.
+	ErrMailInvalid = errors.New("invalid mail")
 )
 
 // MailStore is the daemon-owned store of mailboxes, addresses and messages.
@@ -31,8 +35,16 @@ type MailStore interface {
 	// ResolveAddress returns the one mailbox an address points at.
 	ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error)
 	// SendMessage stores a new message in a new thread and returns it with
-	// its daemon-assigned id and thread. The address must exist.
-	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
+	// its daemon-assigned id and thread. The address must exist. Types are
+	// strict: a qa mailbox needs a question batch and a general mailbox
+	// refuses one, both wrapping ErrMailInvalid. The stored batch has its
+	// question ids assigned.
+	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch) (domain.MailMessage, error)
+	// AnswerMessage records the answers to a message's question batch and
+	// returns the message. It does not touch read state. A message with no
+	// batch wraps ErrMailNotFound, one already answered wraps ErrMailExists,
+	// and answers that do not fit the batch wrap ErrMailInvalid.
+	AnswerMessage(ctx context.Context, id string, answers []domain.Answer) (domain.MailMessage, error)
 	// ReadMailbox returns the mailbox's unread messages, oldest first, and
 	// marks them read in the same operation.
 	ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error)
