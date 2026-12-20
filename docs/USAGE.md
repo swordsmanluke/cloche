@@ -1775,7 +1775,7 @@ cloche mail delete ID
 
 Mail is stored by the daemon, so every subcommand needs a running daemon. A mailbox has a
 name, a type (`general` or `qa`, fixed at creation) and one or more addresses (`@name`);
-an address points at exactly one mailbox. A human may use every mailbox.
+an address points at exactly one mailbox. A human may use every mailbox. The access check is advisory: a request with no run metadata is treated as a human, and a step can claim another run's id, so it limits a well-behaved step, not hostile code in a step (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)).
 
 | Subcommand | What it does |
 |------------|--------------|
