@@ -262,3 +262,37 @@ func (h *Handler) handleMail(w http.ResponseWriter, r *http.Request) {
 		log.Printf("web: render mail: %v", err)
 	}
 }
+
+// The fragments below are what the Mail pages poll (static/mail-live.js).
+// They live under /mail-live/, apart from /mail/{name}, so that no mailbox
+// name can shadow them. Each renders the same template block as the full
+// page and reads only: fetching a fragment never opens a message (D14).
+
+// handleMailCards serves the mailbox cards container.
+func (h *Handler) handleMailCards(w http.ResponseWriter, r *http.Request) {
+	data := mailPage{Title: "Mail"}
+	if h.mail != nil {
+		cards, err := buildMailCards(r.Context(), h.mail)
+		if err != nil {
+			log.Printf("web: mail cards: %v", err)
+			http.Error(w, "Could not read the mailboxes.", http.StatusInternalServerError)
+			return
+		}
+		data.Cards = cards
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mail").ExecuteTemplate(w, "mail_cards", data); err != nil {
+		log.Printf("web: mail cards: %v", err)
+	}
+}
+
+// handleMailNavCount serves the header's Mail count.
+func (h *Handler) handleMailNavCount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mail").ExecuteTemplate(w, "mail_nav_count", nil); err != nil {
+		log.Printf("web: mail nav count: %v", err)
+	}
+}
+
+// mailLiveListHref is where a mailbox page's list fragment is served.
+func mailLiveListHref(name string) string { return "/mail-live/" + url.PathEscape(name) + "/list" }

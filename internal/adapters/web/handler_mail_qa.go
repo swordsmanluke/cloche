@@ -141,6 +141,8 @@ type qaMailboxPage struct {
 	Name, Type    string
 	Addresses     string
 	Rows          []qaBatchRow
+	Live          string // the list fragment's URL
+	Open          string // the open batch's id, for the list's live refresh
 	Batch         *qaBatchView
 	Error         string
 	CanWrite      bool
@@ -359,7 +361,7 @@ func (h *Handler) now() time.Time {
 }
 
 func (h *Handler) renderQAMailbox(w http.ResponseWriter, r *http.Request, status int, mb domain.Mailbox, current string, view func(msgs []domain.MailMessage) *qaBatchView) {
-	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
+	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Live: mailLiveListHref(mb.Name), Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
 	msgs, err := h.mail.ListMessages(context.Background(), mb.Name)
 	if err != nil {
 		log.Printf("web: mailbox messages: %v", err)
@@ -369,6 +371,7 @@ func (h *Handler) renderQAMailbox(w http.ResponseWriter, r *http.Request, status
 		page.Batch = view(msgs)
 	}
 	page.Rows = buildQARows(mb.Name, msgs, current, h.now())
+	page.Open = current
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := h.page(r, "mail_qa").ExecuteTemplate(w, "layout", page); err != nil {
@@ -546,5 +549,26 @@ func (h *Handler) byMailboxType(general, qa http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		general(w, r)
+	}
+}
+
+// handleQAList serves a Q&A mailbox's batch list alone. ?open= names the
+// batch to mark as current; nothing is marked read.
+func (h *Handler) handleQAList(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	open := r.URL.Query().Get("open")
+	msgs, err := h.mail.ListMessages(r.Context(), mb.Name)
+	if err != nil {
+		log.Printf("web: mailbox messages: %v", err)
+		http.Error(w, "Could not read the mailbox.", http.StatusInternalServerError)
+		return
+	}
+	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Live: mailLiveListHref(mb.Name), Open: open, Rows: buildQARows(mb.Name, msgs, open, h.now())}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mail_qa").ExecuteTemplate(w, "qa_list", page); err != nil {
+		log.Printf("web: qa list: %v", err)
 	}
 }

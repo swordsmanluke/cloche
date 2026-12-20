@@ -1,3 +1,16 @@
+{{define "mailbox_list"}}<nav id="mailbox-list" data-live="{{.Live}}" class="panel mail-list" aria-label="Messages" data-open="{{.Open}}">
+                {{range .Rows}}
+                <a class="mail-row{{if .Unread}} mail-unread{{end}}{{if .Current}} row-sel{{end}}" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>
+                    <span class="mail-dot" {{if .Unread}}title="Unread"{{end}}></span>
+                    <span class="mail-row-text">
+                        <span class="mail-row-subject">{{.Subject}}</span>
+                        <span class="mail-row-sender">{{.Sender}}{{if .Expects}} · <span class="pill p-warn">expects a reply</span>{{end}}</span>
+                    </span>
+                    <span class="mail-row-age">{{.Age}}</span>
+                </a>
+                {{else}}{{if not $.Error}}<p class="mail-empty">No mail in this mailbox yet.</p>{{end}}
+                {{end}}
+            </nav>{{end}}
 {{define "mail_sender"}}{{if .Links}}<span>{{.Project}}</span>{{range .Links}} · <a href="{{.Href}}">{{.Label}}</a>{{end}}{{else}}<span>{{.Human}}</span>{{end}}{{end}}
 {{define "content"}}
 <div class="rd">
@@ -11,22 +24,9 @@
         </div>
         {{if .Error}}<p role="alert" class="mail-error">{{.Error}}</p>{{end}}
         {{if not .NotFound}}
-        {{if and (not .Rows) (not .Error)}}
-        <p class="mail-empty">No mail in this mailbox yet.</p>
-        {{else if .Rows}}
+        {{if or .Rows (not .Error)}}
         <div class="mail-split">
-            <nav class="panel mail-list" aria-label="Messages">
-                {{range .Rows}}
-                <a class="mail-row{{if .Unread}} mail-unread{{end}}{{if .Current}} row-sel{{end}}" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>
-                    <span class="mail-dot" {{if .Unread}}title="Unread"{{end}}></span>
-                    <span class="mail-row-text">
-                        <span class="mail-row-subject">{{.Subject}}</span>
-                        <span class="mail-row-sender">{{.Sender}}{{if .Expects}} · <span class="pill p-warn">expects a reply</span>{{end}}</span>
-                    </span>
-                    <span class="mail-row-age">{{.Age}}</span>
-                </a>
-                {{end}}
-            </nav>
+            {{template "mailbox_list" .}}
             <section class="panel mail-detail" aria-label="Message">
                 {{with .Detail}}
                 <div class="mail-detail-head">
@@ -67,4 +67,4 @@
     </main>
 </div>
 {{end}}
-{{define "scripts"}}<script src="/static/mail.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/mail.js"></script><script src="/static/mail-live.js"></script>{{end}}

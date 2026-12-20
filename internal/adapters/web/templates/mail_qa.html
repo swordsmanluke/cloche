@@ -1,3 +1,17 @@
+{{define "qa_list"}}<nav id="qa-list" data-live="{{.Live}}" class="panel qa-list" data-open="{{.Open}}" aria-label="Question batches">
+                {{range .Rows}}
+                <a class="qa-row{{if .Current}} is-current{{end}}{{if .Unread}} is-unread{{end}}" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>
+                    <span class="qa-dot" aria-hidden="true"></span>
+                    <span class="qa-row-body">
+                        <span class="qa-row-title">{{.Title}}</span>
+                        <span class="qa-row-meta">{{.Meta}}</span>
+                    </span>
+                    <span class="qa-row-age">{{.Age}}</span>
+                </a>
+                {{else}}
+                <p class="mail-empty">No question batches yet.</p>
+                {{end}}
+            </nav>{{end}}
 {{define "content"}}
 <div class="rd">
     {{template "header" .}}
@@ -11,20 +25,7 @@
         </div>
         {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
         <div class="qa-layout">
-            <nav class="panel qa-list" aria-label="Question batches">
-                {{range .Rows}}
-                <a class="qa-row{{if .Current}} is-current{{end}}{{if .Unread}} is-unread{{end}}" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>
-                    <span class="qa-dot" aria-hidden="true"></span>
-                    <span class="qa-row-body">
-                        <span class="qa-row-title">{{.Title}}</span>
-                        <span class="qa-row-meta">{{.Meta}}</span>
-                    </span>
-                    <span class="qa-row-age">{{.Age}}</span>
-                </a>
-                {{else}}
-                <p class="mail-empty">No question batches yet.</p>
-                {{end}}
-            </nav>
+            {{template "qa_list" .}}
             {{with .Batch}}
             <article class="panel qa-batch" aria-labelledby="qa-title">
                 <header class="qa-head">
@@ -109,3 +110,4 @@
 {{else if .Image}}<img class="mail-img" src="{{.URL}}" alt="{{.Name}}">
 {{else}}<p><a class="lnk" href="{{.URL}}">{{.Name}}</a></p>{{end}}
 {{end}}
+{{define "scripts"}}<script src="/static/mail-live.js"></script>{{end}}

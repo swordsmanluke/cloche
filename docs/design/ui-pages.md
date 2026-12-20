@@ -157,6 +157,13 @@ Projects, Mail, System. Mail carries the total unread count of all mailboxes in 
 item is at least 44px tall and shows a focus ring on Tab. The project pages show it too, with
 no item current (this supersedes CLOCHE-Q309, which kept it off the console).
 
+Mail pages update without a reload (`static/mail-live.js`, the Projects pattern): every 5 seconds the
+mailbox cards on `/mail`, the message list of a general mailbox, the batch list of a Q&A mailbox and the
+header's Mail count (`#mail-nav-count`) are replaced from `/mail-live/cards`, `/mail-live/{name}/list`
+and `/mail-live/nav`. Only list fragments are swapped, so an open reply box, an answer form, the open
+message or batch, the New mail and New mailbox forms, scroll and focus are untouched, and a refresh never
+marks mail read (D14). A failed poll keeps the page as it is and retries.
+
 ## Status page engine strip
 
 One bordered line of link widgets under the title (`templates/engine_strip.html`, styles
