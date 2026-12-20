@@ -2,9 +2,12 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 func setupValidProject(t *testing.T) string {
@@ -956,5 +959,41 @@ func TestValidateProject_LeftoverClocheignoreWarns(t *testing.T) {
 				t.Errorf("warnings = %q, want %q present = %v", got, want, tc.wantMsg)
 			}
 		})
+	}
+}
+
+// validate reports a missing or wrong qa mailbox of `bind qa = mail`, with the
+// daemon's mailboxes stood in by a lookup, and fails (the errors gate the exit).
+func TestValidateProject_ReportsAWrongQAMailbox(t *testing.T) {
+	dir := t.TempDir()
+	clocheDir := filepath.Join(dir, ".cloche")
+	os.MkdirAll(filepath.Join(clocheDir, "modules"), 0755)
+	if out, err := exec.Command("cp", "-R", filepath.Join("..", "..", ".cloche", "modules", "mail"), filepath.Join(clocheDir, "modules", "mail")).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v: %s", err, out)
+	}
+	os.WriteFile(filepath.Join(clocheDir, "config.toml"), []byte(`active = true`), 0644)
+	os.WriteFile(filepath.Join(clocheDir, "project.cloche"), []byte("bind qa = mail { env.QA_MAILBOX = \"notes\" }\n"), 0644)
+
+	orig := mailboxLookupFunc
+	defer func() { mailboxLookupFunc = orig }()
+	mailboxLookupFunc = func() module.MailboxLookup {
+		return func(name string) (string, bool, error) { return "general", name == "notes", nil }
+	}
+	errs := validateProject(dir, "")
+	found := false
+	for _, e := range errs {
+		found = found || strings.Contains(e, `mailbox "notes" is a general mailbox, not a qa mailbox`)
+	}
+	if !found {
+		t.Errorf("no error for a general mailbox; got %v", errs)
+	}
+
+	mailboxLookupFunc = func() module.MailboxLookup {
+		return func(name string) (string, bool, error) { return "qa", name == "notes", nil }
+	}
+	for _, e := range validateProject(dir, "") {
+		if strings.Contains(e, "mailbox") {
+			t.Errorf("unexpected error: %s", e)
+		}
 	}
 }

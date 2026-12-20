@@ -1,0 +1,22 @@
+# mail
+
+A `qa` backend over `cloche mail`. Bind it, naming the Q&A mailbox:
+
+```
+bind qa = mail { env.QA_MAILBOX = "questions" }
+```
+
+The mailbox must exist and be a `qa` mailbox (`cloche mail create questions --type qa`).
+A step's `with { env.QA_MAILBOX = "other" }` overrides the bind. The saga module ignores
+the value, so `bind qa = saga` and `bind qa = mail` are interchangeable.
+
+| Workflow | `kv:` | `out:` | Behavior |
+|---|---|---|---|
+| `ask` | `questions_file` | `question_ids`, `answers_path` | Posts the file as one message to the mailbox, with the files its questions `attach`, waits (checked every 60s, for up to 72h) until every question is answered and writes the answers file. |
+| `ask-async` | `questions_file` | `question_ids` | Posts and returns without waiting. |
+| `await-answer` | `question_ids` | `questions_open` | One non-blocking check; open = no answer yet. |
+| `read-answer` | `question_ids` | `answers_path` | Writes the same answers file as `ask`. Fails when any id is unanswered. |
+
+There is no judge: a workflow that wants one adds an agent step before `ask`.
+`ask` and `ask-async` fail, posting nothing, when `QA_MAILBOX` is unset or names a
+mailbox that is missing or not a `qa` one; `cloche validate` reports the same.

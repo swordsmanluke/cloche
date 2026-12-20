@@ -307,7 +307,8 @@ the task itself.
 ## Asking questions: the Saga module's interface
 
 Cloche itself does not know how to ask a question. The Saga module (`.cloche/modules/saga`)
-declares `interface = "qa"` with four workflows in its own `module.toml`, and
+and the [`mail` module](#asking-through-mail-the-mail-module)
+each declare `interface = "qa"` with four workflows in its own `module.toml`, and
 `bind qa = saga` fills them. A workflow calls them as ordinary sub-workflow steps:
 
 ```
@@ -382,6 +383,37 @@ each get a task of their own, so they never share ids. To force a new post, chan
 a doc or an attachment, or delete the directory.
 
 Requires `saga` and `jq` on the host `PATH`, and `claude` for the judge. See the module README.
+
+## Asking through mail: the `mail` module
+
+`.cloche/modules/mail` implements the same `qa` interface over `cloche mail`, with the same `kv:` inputs and
+`out:` outputs, so `bind qa = mail` and `bind qa = saga` are interchangeable. It has no judge: a workflow that
+wants one adds an agent step before `ask`.
+
+The questions go to a `qa` mailbox, named by an `env.` value on the bind, which a step's `with` may override
+(as `env.SAGA_PROJECT` is for saga, which ignores this one):
+
+```
+bind qa = mail { env.QA_MAILBOX = "questions" }
+```
+
+```
+cloche mail create questions --type qa
+```
+
+| Slot | Behavior |
+|---|---|
+| `ask` | Posts the question file as one message (with each file its questions `attach`), then checks every 60s for up to 72h until every question is answered, and writes the answers file. |
+| `ask-async` | Posts and returns without waiting. |
+| `await-answer` | One non-blocking check; open means no answer yet. |
+| `read-answer` | Writes the same answers file as `ask`; ends `fail` when any id is unanswered. |
+
+Question ids are `<message id>.<n>`. A person answers in the UI or with `cloche mail answer`. When `QA_MAILBOX` is
+unset, or names a mailbox that does not exist or is not a `qa` mailbox, `ask` and `ask-async` fail before posting,
+with an error naming the fix, and `cloche validate` reports it (the existence check needs the daemon; without it
+validate warns). The module reads answers from the text of `cloche mail show`, so an option label that contains `, ` reads as two.
+
+Requires `cloche` and `jq` on the host `PATH`. See the module README.
 
 ## The `merge` module
 

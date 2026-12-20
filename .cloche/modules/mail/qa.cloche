@@ -1,0 +1,81 @@
+workflow ask {
+  contract {
+    kv:  questions_file
+    env: QA_MAILBOX
+    out: question_ids
+    out: answers_path
+  }
+  host {}
+
+  step post {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/post.sh\""
+    results = [success, fail]
+  }
+  step wait {
+    poll     = "bash \"$CLOCHE_MODULE_DIR/scripts/wait.sh\""
+    interval = "60s"
+    timeout  = "72h"
+    results  = [answered, fail]
+  }
+  step collect {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/read.sh\""
+    results = [success, fail]
+  }
+
+  post:success    -> wait
+  post:fail       -> abort
+  wait:answered   -> collect
+  wait:fail       -> abort
+  wait:timeout    -> abort
+  collect:success -> done
+  collect:fail    -> abort
+}
+
+workflow ask-async {
+  contract {
+    kv:  questions_file
+    env: QA_MAILBOX
+    out: question_ids
+  }
+  host {}
+
+  step post {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/post.sh\""
+    results = [success, fail]
+  }
+
+  post:success -> done
+  post:fail    -> abort
+}
+
+workflow await-answer {
+  contract {
+    kv:  question_ids
+    out: questions_open
+  }
+  host {}
+
+  step await {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/await.sh\""
+    results = [success, fail]
+  }
+
+  await:success -> done
+  await:fail    -> abort
+}
+
+workflow read-answer {
+  contract {
+    kv:  question_ids
+    out: answers_path
+  }
+  host {}
+
+  step read {
+    run     = "bash \"$CLOCHE_MODULE_DIR/scripts/read.sh\""
+    results = [success, fail]
+  }
+
+  read:success -> done
+  read:fail    -> abort
+}

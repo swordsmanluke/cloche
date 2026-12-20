@@ -198,8 +198,7 @@ func validateModules(projectDir string, workflows map[string]*workflowFileInfo) 
 	for name, wfi := range workflows {
 		project[name] = wfi.workflow
 	}
-	rep := module.Check(projectDir, project, builtin.Lookup)
-	return rep
+	return module.CheckWithMailboxes(projectDir, project, builtin.Lookup, mailboxLookupFunc())
 }
 
 type workflowFileInfo struct {
