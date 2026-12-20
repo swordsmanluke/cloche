@@ -250,6 +250,7 @@ func main() {
 			web.WithTaskProvider(srv),
 			web.WithTaskStore(store),
 			web.WithMailSource(store),
+			web.WithMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments")),
 			web.WithAttentionProvider(srv),
 			web.WithAttentionMuter(srv),
 			web.WithOccupancyProvider(srv),

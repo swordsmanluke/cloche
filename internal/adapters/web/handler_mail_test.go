@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
@@ -12,17 +13,86 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
-// fakeMail is a read-only mail source. It has no way to mark mail read.
+// fakeMail is an in-memory mail source with real read, unread, reply and
+// delete semantics. It records the mutating calls.
 type fakeMail struct {
 	boxes []domain.Mailbox
 	msgs  map[string][]domain.MailMessage
+	calls []string
+	seq   int
 }
 
-func (f fakeMail) ListMailboxes(context.Context) ([]domain.Mailbox, error) { return f.boxes, nil }
-func (f fakeMail) ListMessages(_ context.Context, name string) ([]domain.MailMessage, error) {
-	return f.msgs[name], nil
+func (f *fakeMail) ListMailboxes(context.Context) ([]domain.Mailbox, error) { return f.boxes, nil }
+func (f *fakeMail) ListMessages(_ context.Context, name string) ([]domain.MailMessage, error) {
+	return append([]domain.MailMessage(nil), f.msgs[name]...), nil
+}
+
+func (f *fakeMail) find(id string) (string, int) {
+	for box, ms := range f.msgs {
+		for i, m := range ms {
+			if m.ID == id {
+				return box, i
+			}
+		}
+	}
+	return "", -1
+}
+
+func (f *fakeMail) MarkRead(_ context.Context, id string) error {
+	f.calls = append(f.calls, "read:"+id)
+	box, i := f.find(id)
+	if i < 0 {
+		return ports.ErrMailNotFound
+	}
+	if f.msgs[box][i].ReadAt.IsZero() {
+		f.msgs[box][i].ReadAt = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	}
+	return nil
+}
+
+func (f *fakeMail) MarkUnread(_ context.Context, id string) error {
+	f.calls = append(f.calls, "unread:"+id)
+	box, i := f.find(id)
+	if i < 0 {
+		return ports.ErrMailNotFound
+	}
+	f.msgs[box][i].ReadAt = time.Time{}
+	return nil
+}
+
+func (f *fakeMail) ReplyToMessage(_ context.Context, to string, sender domain.Sender, subject, body string, expects bool) (domain.MailMessage, error) {
+	f.calls = append(f.calls, "reply:"+to+":"+subject+":"+body)
+	box, i := f.find(to)
+	if i < 0 {
+		return domain.MailMessage{}, ports.ErrMailNotFound
+	}
+	if f.msgs[box][i].ReplyID != "" {
+		return domain.MailMessage{}, fmt.Errorf("message %q: %w", to, ports.ErrMailAlreadyReplied)
+	}
+	f.seq++
+	m := domain.MailMessage{ID: fmt.Sprintf("r%d", f.seq), Thread: f.msgs[box][i].Thread, Address: f.msgs[box][i].Address,
+		Sender: sender, Subject: subject, Body: body, ExpectsReply: expects, SentAt: time.Date(2026, 12, 20, 11, 59, 0, 0, time.UTC)}
+	f.msgs[box][i].ReplyID = m.ID
+	f.msgs[box] = append(f.msgs[box], m)
+	return m, nil
+}
+
+func (f *fakeMail) DeleteMessage(_ context.Context, id string) error {
+	f.calls = append(f.calls, "delete:"+id)
+	box, i := f.find(id)
+	if i < 0 {
+		return ports.ErrMailNotFound
+	}
+	f.msgs[box] = append(f.msgs[box][:i], f.msgs[box][i+1:]...)
+	for j := range f.msgs[box] {
+		if f.msgs[box][j].ReplyID == id {
+			f.msgs[box][j].ReplyID = ""
+		}
+	}
+	return nil
 }
 
 func mailMsg(subject string, sentMin int, read bool) domain.MailMessage {
@@ -33,8 +103,8 @@ func mailMsg(subject string, sentMin int, read bool) domain.MailMessage {
 	return m
 }
 
-func twoBoxes() fakeMail {
-	return fakeMail{
+func twoBoxes() *fakeMail {
+	return &fakeMail{
 		boxes: []domain.Mailbox{
 			{Name: "alerts", Type: domain.MailboxGeneral, Addresses: []string{"@alerts", "@ops"}},
 			{Name: "cloche questions", Type: domain.MailboxQA, Addresses: []string{"@cloche-questions"}},
@@ -71,7 +141,7 @@ func TestHeader_MailCurrentPageAndNoCount(t *testing.T) {
 	assert.NotContains(t, body, "mail-count")
 
 	// all read
-	WithMailSource(fakeMail{
+	WithMailSource(&fakeMail{
 		boxes: []domain.Mailbox{{Name: "a", Type: domain.MailboxGeneral, Addresses: []string{"@a"}}},
 		msgs:  map[string][]domain.MailMessage{"a": {mailMsg("x", 1, true)}},
 	})(h)
@@ -119,7 +189,7 @@ func TestMailPage_CardsLinksAndNewButtons(t *testing.T) {
 }
 
 func TestMailPage_EmptyState(t *testing.T) {
-	for name, src := range map[string]MailSource{"no mailboxes": fakeMail{}, "no source": nil} {
+	for name, src := range map[string]MailSource{"no mailboxes": &fakeMail{}, "no source": nil} {
 		h, _ := setupHandler(t)
 		if src != nil {
 			WithMailSource(src)(h)

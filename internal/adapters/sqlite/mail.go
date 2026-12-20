@@ -531,6 +531,28 @@ func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailM
 	return out, nil
 }
 
+// MarkRead implements ports.MailStore.
+func (s *Store) MarkRead(ctx context.Context, id string) error {
+	res, err := s.write.ExecContext(ctx, `UPDATE mail_messages SET read_at = ? WHERE id = ? AND read_at = ''`,
+		s.mailTime().Format(mailTimeFmt), id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		return nil
+	}
+	var c int
+	if err := s.write.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_messages WHERE id = ?`, id).Scan(&c); err != nil {
+		return err
+	}
+	if c == 0 {
+		return fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
+	}
+	return nil
+}
+
 // MarkUnread implements ports.MailStore.
 func (s *Store) MarkUnread(ctx context.Context, id string) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE mail_messages SET read_at = '' WHERE id = ?`, id)

@@ -51,6 +51,9 @@ type MailStore interface {
 	// marks them read in the same operation.
 	ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error)
 	GetMessage(ctx context.Context, id string) (domain.MailMessage, error)
+	// MarkRead marks one message read, keeping the time of an earlier read.
+	// An unknown id wraps ErrMailNotFound.
+	MarkRead(ctx context.Context, id string) error
 	MarkUnread(ctx context.Context, id string) error
 	// ReplyToMessage stores a message in the thread of the one it answers,
 	// at the same address. A message has at most one reply.

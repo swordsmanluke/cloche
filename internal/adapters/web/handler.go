@@ -287,6 +287,7 @@ type Handler struct {
 	scanner             *retainedScanner        // background scan of retained; see retained_scanner.go
 	hostResources       HostResourcesSource     // System page Host panel
 	mail                MailSource              // Mail page and header count; nil = none
+	mailAttachDir       string                  // the daemon's attachment store; "" = no downloads
 	pages               map[string]*template.Template
 	mux                 *http.ServeMux
 	patterns            []string // every registered mux pattern, for tests
@@ -308,7 +309,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "mailbox", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -358,6 +359,12 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("GET /projects", h.handleProjects)
 	h.route("GET /projects/rows", h.handleProjectsRows)
 	h.route("GET /mail", h.handleMail)
+	h.route("GET /mail/{name}", h.handleMailbox)
+	h.route("GET /mail/{name}/{id}", h.handleMailOpen)
+	h.route("POST /mail/{name}/{id}/unread", h.handleMailMarkUnread)
+	h.route("POST /mail/{name}/{id}/delete", h.handleMailDelete)
+	h.route("POST /mail/{name}/{id}/reply", h.handleMailReply)
+	h.route("GET /mail/{name}/{id}/attachments/{n}", h.handleMailAttachment)
 	h.route("GET /system", h.handleSystem)
 	h.route("GET /system/retained", h.handleSystemRetained)
 	h.route("POST /system/retained/refresh", h.handleSystemRetainedRefresh)

@@ -340,8 +340,33 @@ the pages. Old links to `/system` for either of them change.
 count and the subject of its newest message, linking to the mailbox page `/mail/{mailbox}`. A
 dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox` and
 `/mail/new`. With no mailbox the page shows an empty state. It reads the mail store through a
-read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
+source (`WithMailSource`); loading the Mail page never marks mail read. Like the other pages
 it has no auth of its own.
+
+### Mailbox page
+
+`GET /mail/{name}` opens one mailbox: the message list on the left (a dot marks unread mail; each
+row shows subject, sender and age, and a pill when the thread still waits for a reply), the open
+message on the right. Rows are reply threads, newest first.
+
+- Opening a message (`GET /mail/{name}/{id}`) marks it, and any replies in its thread, read
+  (D14). It is the only GET that changes state. The plain list and `GET /mail/{name}?show={id}`
+  mark nothing; `?show=` is where Mark unread and a reply redirect to, so the page that follows
+  does not read the message again.
+- **Mark unread** (`POST /mail/{name}/{id}/unread`) puts it back. **Delete**
+  (`POST .../delete`) asks first with a confirmation naming the message, then removes it and its
+  stored attachments. Both redirect (POST/redirect/GET).
+- The sender of a run is a link to its task, run and step; a human is plain text. Attachments are
+  downloads at `GET /mail/{name}/{id}/attachments/{n}`, found through the message's own record in
+  the store set with `WithMailAttachmentDir` (never from a client path), sent as
+  `Content-Disposition: attachment`.
+- In a general mailbox the reply box is always open under the thread. Sending
+  (`POST .../{id}/reply`) stores the reply in the thread as a message from the human and shows it
+  there. An empty reply or a message that already has a reply is refused with a message on the
+  page. A Q&A mailbox shows its messages without a reply box; its answering view is a later ticket.
+- An unknown mailbox or message is a 404; a mailbox with no mail shows an empty state.
+
+The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page.test.js`.
 
 ### Run page step output
 
