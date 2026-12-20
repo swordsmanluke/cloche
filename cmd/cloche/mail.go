@@ -220,7 +220,8 @@ var stdinIsTerminal = func(in io.Reader) bool {
 }
 
 // resolveBody returns the --body value, or all of stdin when --body is absent.
-// Reading a terminal would hang with no prompt, so that is an error.
+// Reading a terminal would hang with no prompt, so that is an error; so is an
+// empty stdin (</dev/null, closed stdin). An explicit --body "" is allowed.
 func (m *messageFlags) resolveBody(in io.Reader) (string, error) {
 	if m.bodySet {
 		return m.body, nil
@@ -231,6 +232,9 @@ func (m *messageFlags) resolveBody(in io.Reader) (string, error) {
 	b, err := io.ReadAll(in)
 	if err != nil {
 		return "", fmt.Errorf("reading body from stdin: %w", err)
+	}
+	if len(b) == 0 {
+		return "", fmt.Errorf("no message body: pass --body or pipe the body on stdin")
 	}
 	return string(b), nil
 }
