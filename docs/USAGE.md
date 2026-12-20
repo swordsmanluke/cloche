@@ -1746,7 +1746,8 @@ cloche mail create NAME [--type general|qa] [--address ADDR]...
 cloche mail boxes
 cloche mail list MAILBOX
 cloche mail show ID
-cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
+cloche mail show ID --attachment NAME --out PATH
+cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
 cloche mail check MAILBOX
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
@@ -1762,8 +1763,8 @@ an address points at exactly one mailbox. A human may use every mailbox.
 | `cloche mail create` | Create a mailbox. `--type` defaults to `general`. With no `--address`, the address is `@NAME`. `--address` may repeat. |
 | `cloche mail boxes` | List mailboxes with their type and addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. Does not change read state. |
-| `cloche mail show` | Print one message: sender, address, subject, thread, reply id and body. |
-| `cloche mail send` | Send to an address. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. |
+| `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
+| `cloche mail send` | Send to an address. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. |
 | `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
 | `cloche mail reply` | Reply to a message, in its thread. A message has at most one reply; a second reply is refused. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -67,9 +68,19 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		writeMessageList(w, resp.Messages)
 		return nil
 	case "show":
-		pos, _, err := parseMailArgs("show", rest, nil, 1, "ID")
+		var attName, out string
+		pos, _, err := parseMailArgs("show", rest, func(fs *flag.FlagSet) {
+			fs.StringVar(&attName, "attachment", "", "")
+			fs.StringVar(&out, "out", "", "")
+		}, 1, "ID [--attachment NAME --out PATH]")
 		if err != nil {
 			return err
+		}
+		if attName != "" || out != "" {
+			if attName == "" || out == "" {
+				return fmt.Errorf("usage: cloche mail show ID --attachment NAME --out PATH (both flags are needed to write an attachment out)")
+			}
+			return mailWriteAttachment(ctx, client, pos[0], attName, out, w)
 		}
 		m, err := client.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: pos[0]})
 		if err != nil {
@@ -206,9 +217,22 @@ func humanSender(userName string) (*pb.MailSender, error) {
 
 func mailSend(ctx context.Context, client pb.ClocheServiceClient, args []string, in io.Reader, w io.Writer, userName string) error {
 	var mf messageFlags
-	pos, _, err := parseMailArgs("send", args, mf.define, 1, "ADDRESS --subject S [--body B] [--expects-reply]")
+	var attach stringList
+	pos, _, err := parseMailArgs("send", args, func(fs *flag.FlagSet) {
+		mf.define(fs)
+		fs.Var(&attach, "attach", "")
+	}, 1, "ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...")
 	if err != nil {
 		return err
+	}
+	// The daemon copies the files, so it needs paths that mean the same to it.
+	var attachPaths []string
+	for _, a := range attach {
+		abs, err := filepath.Abs(a)
+		if err != nil {
+			return fmt.Errorf("attachment %s: %w", a, err)
+		}
+		attachPaths = append(attachPaths, abs)
 	}
 	sender, err := humanSender(userName)
 	if err != nil {
@@ -218,7 +242,7 @@ func mailSend(ctx context.Context, client pb.ClocheServiceClient, args []string,
 	if err != nil {
 		return err
 	}
-	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Sender: sender, Subject: mf.subject, Body: body, ExpectsReply: mf.expectsReply})
+	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Sender: sender, Subject: mf.subject, Body: body, ExpectsReply: mf.expectsReply, AttachPaths: attachPaths})
 	if err != nil {
 		return mailRPCError(err)
 	}
@@ -315,6 +339,55 @@ func writeMessage(w io.Writer, m *pb.MailMessageInfo) {
 		fmt.Fprintf(w, "Reply:   %s\n", m.ReplyId)
 	}
 	fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
+	if len(m.Attachments) > 0 {
+		fmt.Fprintln(w, "\nAttachments:")
+		for _, a := range m.Attachments {
+			fmt.Fprintf(w, "  %s (%d bytes)\n", a.Name, a.Size)
+		}
+		fmt.Fprintf(w, "Write one out with: cloche mail show %s --attachment NAME --out PATH\n", m.Id)
+	}
+}
+
+// mailWriteAttachment streams an attachment from the daemon into a new file at
+// out. It never replaces an existing path, so a link planted there is not
+// followed.
+func mailWriteAttachment(ctx context.Context, client pb.ClocheServiceClient, id, name, out string, w io.Writer) error {
+	stream, err := client.GetMailAttachment(ctx, &pb.GetMailAttachmentRequest{Id: id, Name: name})
+	if err != nil {
+		return mailRPCError(err)
+	}
+	// Receive the first chunk before creating the file, so an unknown name
+	// leaves nothing behind.
+	chunk, err := stream.Recv()
+	if err != nil && err != io.EOF {
+		return mailRPCError(err)
+	}
+	f, ferr := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if ferr != nil {
+		return fmt.Errorf("cannot write %s (it must not exist yet): %w", out, ferr)
+	}
+	var total int64
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(out)
+		return err
+	}
+	for err == nil {
+		n, werr := f.Write(chunk.Data)
+		total += int64(n)
+		if werr != nil {
+			return fail(werr)
+		}
+		chunk, err = stream.Recv()
+	}
+	if err != io.EOF {
+		return fail(mailRPCError(err))
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "wrote %s (%d bytes) to %s\n", name, total, out)
+	return nil
 }
 
 func writeCheck(w io.Writer, msgs []*pb.MailMessageInfo) {

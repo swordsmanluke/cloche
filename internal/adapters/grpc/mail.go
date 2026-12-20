@@ -3,11 +3,15 @@ package grpc
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/adapters/mailfiles"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
+	"github.com/swordsmanluke/cloche/internal/safefile"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -15,6 +19,11 @@ import (
 // SetMailStore attaches the daemon's mail store. Without one the mail RPCs
 // answer FailedPrecondition.
 func (s *ClocheServer) SetMailStore(ms ports.MailStore) { s.mail = ms }
+
+// SetMailAttachmentDir sets the daemon's own directory for mail attachments.
+// SendMail copies each attached file here, so it outlives the run. Without it
+// a message with attachments is refused with FailedPrecondition.
+func (s *ClocheServer) SetMailAttachmentDir(dir string) { s.mailAttachDir = dir }
 
 func (s *ClocheServer) mailStore() (ports.MailStore, error) {
 	if s.mail == nil {
@@ -54,6 +63,9 @@ func mailMessageInfo(m domain.MailMessage) *pb.MailMessageInfo {
 			Run: m.Sender.Run, Step: m.Sender.Step},
 		Subject: m.Subject, Body: m.Body, ExpectsReply: m.ExpectsReply,
 		SentAt: m.SentAt.Format(time.RFC3339Nano), ReplyId: m.ReplyID,
+	}
+	for _, a := range m.Attachments {
+		info.Attachments = append(info.Attachments, &pb.MailAttachment{Name: a.Name, Size: a.Size})
 	}
 	if m.Read() {
 		info.ReadAt = m.ReadAt.Format(time.RFC3339Nano)
@@ -105,8 +117,22 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 	if err := sender.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	m, err := ms.SendMessage(ctx, req.GetAddress(), sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply())
+	// Unsafe attachments refuse the whole message before anything is stored.
+	var atts []domain.MailAttachment
+	if paths := req.GetAttachPaths(); len(paths) > 0 {
+		if s.mailAttachDir == "" {
+			return nil, status.Error(codes.FailedPrecondition, "mail attachment store not configured")
+		}
+		if atts, err = mailfiles.Copy(paths, s.mailAttachDir, mailfiles.Hooks{}); err != nil {
+			if errors.Is(err, safefile.ErrUnsafe) || errors.Is(err, os.ErrNotExist) {
+				return nil, status.Error(codes.InvalidArgument, "attachment refused: "+err.Error())
+			}
+			return nil, status.Error(codes.Internal, "attachment: "+err.Error())
+		}
+	}
+	m, err := ms.SendMessage(ctx, req.GetAddress(), sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply(), atts...)
 	if err != nil {
+		mailfiles.Remove(s.mailAttachDir, atts)
 		return nil, mailErr(err)
 	}
 	return mailMessageInfo(m), nil
@@ -172,8 +198,15 @@ func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMail
 	if err != nil {
 		return nil, err
 	}
+	m, err := ms.GetMessage(ctx, req.GetId())
+	if err != nil {
+		return nil, mailErr(err)
+	}
 	if err := ms.DeleteMessage(ctx, req.GetId()); err != nil {
 		return nil, mailErr(err)
+	}
+	if s.mailAttachDir != "" {
+		mailfiles.Remove(s.mailAttachDir, m.Attachments)
 	}
 	return &pb.DeleteMailMessageResponse{}, nil
 }
@@ -208,4 +241,46 @@ func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMes
 		resp.Messages = append(resp.Messages, mailMessageInfo(m))
 	}
 	return resp, nil
+}
+
+// GetMailAttachment streams one stored attachment of a message. The client
+// names the message and the attachment; it never supplies a path.
+func (s *ClocheServer) GetMailAttachment(req *pb.GetMailAttachmentRequest, stream pb.ClocheService_GetMailAttachmentServer) error {
+	ms, err := s.mailStore()
+	if err != nil {
+		return err
+	}
+	m, err := ms.GetMessage(stream.Context(), req.GetId())
+	if err != nil {
+		return mailErr(err)
+	}
+	for _, a := range m.Attachments {
+		if a.Name != req.GetName() {
+			continue
+		}
+		if s.mailAttachDir == "" {
+			return status.Error(codes.FailedPrecondition, "mail attachment store not configured")
+		}
+		f, err := mailfiles.Open(s.mailAttachDir, a)
+		if err != nil {
+			return status.Error(codes.Internal, "attachment "+a.Name+": "+err.Error())
+		}
+		defer f.Close()
+		buf := make([]byte, 256<<10)
+		for {
+			n, rerr := f.Read(buf)
+			if n > 0 {
+				if err := stream.Send(&pb.MailAttachmentChunk{Data: buf[:n]}); err != nil {
+					return err
+				}
+			}
+			if rerr == io.EOF {
+				return nil
+			}
+			if rerr != nil {
+				return status.Error(codes.Internal, "attachment "+a.Name+": "+rerr.Error())
+			}
+		}
+	}
+	return status.Errorf(codes.NotFound, "message %s has no attachment %q", req.GetId(), req.GetName())
 }

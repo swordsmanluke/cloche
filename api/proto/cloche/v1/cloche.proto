@@ -15,6 +15,7 @@ service ClocheService {
   rpc MarkMailUnread(MarkMailUnreadRequest) returns (MarkMailUnreadResponse);
   rpc ReplyToMail(ReplyToMailRequest) returns (MailMessageInfo);
   rpc DeleteMailMessage(DeleteMailMessageRequest) returns (DeleteMailMessageResponse);
+  rpc GetMailAttachment(GetMailAttachmentRequest) returns (stream MailAttachmentChunk);
   rpc RunWorkflow(RunWorkflowRequest) returns (RunWorkflowResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
   rpc StreamLogs(StreamLogsRequest) returns (stream LogEntry);
@@ -829,6 +830,13 @@ message MailMessageInfo {
   string sent_at = 8;   // RFC3339
   string read_at = 9;   // RFC3339; empty while unread
   string reply_id = 10; // empty when unanswered
+  repeated MailAttachment attachments = 11;
+}
+
+// MailAttachment is a file the daemon copied into its own store at send time.
+message MailAttachment {
+  string name = 1;
+  int64 size = 2;
 }
 
 message SendMailRequest {
@@ -837,6 +845,9 @@ message SendMailRequest {
   string subject = 3;
   string body = 4;
   bool expects_reply = 5;
+  // Absolute paths of files the daemon copies into its store before the
+  // message is stored. Any unsafe file refuses the whole message.
+  repeated string attach_paths = 6;
 }
 
 message ReadMailboxRequest {
@@ -885,4 +896,14 @@ message ListMailMessagesRequest {
 
 message ListMailMessagesResponse {
   repeated MailMessageInfo messages = 1;
+}
+
+// GetMailAttachment streams one stored attachment of a message, by name.
+message GetMailAttachmentRequest {
+  string id = 1;
+  string name = 2;
+}
+
+message MailAttachmentChunk {
+  bytes data = 1;
 }

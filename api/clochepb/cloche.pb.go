@@ -6163,6 +6163,7 @@ type MailMessageInfo struct {
 	SentAt        string                 `protobuf:"bytes,8,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`     // RFC3339
 	ReadAt        string                 `protobuf:"bytes,9,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`     // RFC3339; empty while unread
 	ReplyId       string                 `protobuf:"bytes,10,opt,name=reply_id,json=replyId,proto3" json:"reply_id,omitempty"` // empty when unanswered
+	Attachments   []*MailAttachment      `protobuf:"bytes,11,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6267,6 +6268,65 @@ func (x *MailMessageInfo) GetReplyId() string {
 	return ""
 }
 
+func (x *MailMessageInfo) GetAttachments() []*MailAttachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
+}
+
+type MailAttachment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailAttachment) Reset() {
+	*x = MailAttachment{}
+	mi := &file_cloche_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailAttachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailAttachment) ProtoMessage() {}
+
+func (x *MailAttachment) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailAttachment.ProtoReflect.Descriptor instead.
+func (*MailAttachment) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *MailAttachment) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MailAttachment) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
 type SendMailRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
@@ -6274,13 +6334,14 @@ type SendMailRequest struct {
 	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
 	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
 	ExpectsReply  bool                   `protobuf:"varint,5,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
+	AttachPaths   []string               `protobuf:"bytes,6,rep,name=attach_paths,json=attachPaths,proto3" json:"attach_paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SendMailRequest) Reset() {
 	*x = SendMailRequest{}
-	mi := &file_cloche_proto_msgTypes[93]
+	mi := &file_cloche_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6292,7 +6353,7 @@ func (x *SendMailRequest) String() string {
 func (*SendMailRequest) ProtoMessage() {}
 
 func (x *SendMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[93]
+	mi := &file_cloche_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6305,7 +6366,7 @@ func (x *SendMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendMailRequest.ProtoReflect.Descriptor instead.
 func (*SendMailRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{93}
+	return file_cloche_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *SendMailRequest) GetAddress() string {
@@ -6343,6 +6404,13 @@ func (x *SendMailRequest) GetExpectsReply() bool {
 	return false
 }
 
+func (x *SendMailRequest) GetAttachPaths() []string {
+	if x != nil {
+		return x.AttachPaths
+	}
+	return nil
+}
+
 type ReadMailboxRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
@@ -6352,7 +6420,7 @@ type ReadMailboxRequest struct {
 
 func (x *ReadMailboxRequest) Reset() {
 	*x = ReadMailboxRequest{}
-	mi := &file_cloche_proto_msgTypes[94]
+	mi := &file_cloche_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6364,7 +6432,7 @@ func (x *ReadMailboxRequest) String() string {
 func (*ReadMailboxRequest) ProtoMessage() {}
 
 func (x *ReadMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[94]
+	mi := &file_cloche_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6377,7 +6445,7 @@ func (x *ReadMailboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadMailboxRequest.ProtoReflect.Descriptor instead.
 func (*ReadMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{94}
+	return file_cloche_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ReadMailboxRequest) GetMailbox() string {
@@ -6396,7 +6464,7 @@ type ReadMailboxResponse struct {
 
 func (x *ReadMailboxResponse) Reset() {
 	*x = ReadMailboxResponse{}
-	mi := &file_cloche_proto_msgTypes[95]
+	mi := &file_cloche_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6408,7 +6476,7 @@ func (x *ReadMailboxResponse) String() string {
 func (*ReadMailboxResponse) ProtoMessage() {}
 
 func (x *ReadMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[95]
+	mi := &file_cloche_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6421,7 +6489,7 @@ func (x *ReadMailboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadMailboxResponse.ProtoReflect.Descriptor instead.
 func (*ReadMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{95}
+	return file_cloche_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ReadMailboxResponse) GetMessages() []*MailMessageInfo {
@@ -6440,7 +6508,7 @@ type GetMailMessageRequest struct {
 
 func (x *GetMailMessageRequest) Reset() {
 	*x = GetMailMessageRequest{}
-	mi := &file_cloche_proto_msgTypes[96]
+	mi := &file_cloche_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6452,7 +6520,7 @@ func (x *GetMailMessageRequest) String() string {
 func (*GetMailMessageRequest) ProtoMessage() {}
 
 func (x *GetMailMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[96]
+	mi := &file_cloche_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6465,7 +6533,7 @@ func (x *GetMailMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMailMessageRequest.ProtoReflect.Descriptor instead.
 func (*GetMailMessageRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{96}
+	return file_cloche_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *GetMailMessageRequest) GetId() string {
@@ -6484,7 +6552,7 @@ type MarkMailUnreadRequest struct {
 
 func (x *MarkMailUnreadRequest) Reset() {
 	*x = MarkMailUnreadRequest{}
-	mi := &file_cloche_proto_msgTypes[97]
+	mi := &file_cloche_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6496,7 +6564,7 @@ func (x *MarkMailUnreadRequest) String() string {
 func (*MarkMailUnreadRequest) ProtoMessage() {}
 
 func (x *MarkMailUnreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[97]
+	mi := &file_cloche_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6509,7 +6577,7 @@ func (x *MarkMailUnreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkMailUnreadRequest.ProtoReflect.Descriptor instead.
 func (*MarkMailUnreadRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{97}
+	return file_cloche_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *MarkMailUnreadRequest) GetId() string {
@@ -6527,7 +6595,7 @@ type MarkMailUnreadResponse struct {
 
 func (x *MarkMailUnreadResponse) Reset() {
 	*x = MarkMailUnreadResponse{}
-	mi := &file_cloche_proto_msgTypes[98]
+	mi := &file_cloche_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6539,7 +6607,7 @@ func (x *MarkMailUnreadResponse) String() string {
 func (*MarkMailUnreadResponse) ProtoMessage() {}
 
 func (x *MarkMailUnreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[98]
+	mi := &file_cloche_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6552,7 +6620,7 @@ func (x *MarkMailUnreadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkMailUnreadResponse.ProtoReflect.Descriptor instead.
 func (*MarkMailUnreadResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{98}
+	return file_cloche_proto_rawDescGZIP(), []int{99}
 }
 
 type ReplyToMailRequest struct {
@@ -6568,7 +6636,7 @@ type ReplyToMailRequest struct {
 
 func (x *ReplyToMailRequest) Reset() {
 	*x = ReplyToMailRequest{}
-	mi := &file_cloche_proto_msgTypes[99]
+	mi := &file_cloche_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6580,7 +6648,7 @@ func (x *ReplyToMailRequest) String() string {
 func (*ReplyToMailRequest) ProtoMessage() {}
 
 func (x *ReplyToMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[99]
+	mi := &file_cloche_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6593,7 +6661,7 @@ func (x *ReplyToMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplyToMailRequest.ProtoReflect.Descriptor instead.
 func (*ReplyToMailRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{99}
+	return file_cloche_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *ReplyToMailRequest) GetToId() string {
@@ -6640,7 +6708,7 @@ type DeleteMailMessageRequest struct {
 
 func (x *DeleteMailMessageRequest) Reset() {
 	*x = DeleteMailMessageRequest{}
-	mi := &file_cloche_proto_msgTypes[100]
+	mi := &file_cloche_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6652,7 +6720,7 @@ func (x *DeleteMailMessageRequest) String() string {
 func (*DeleteMailMessageRequest) ProtoMessage() {}
 
 func (x *DeleteMailMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[100]
+	mi := &file_cloche_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6665,7 +6733,7 @@ func (x *DeleteMailMessageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMailMessageRequest.ProtoReflect.Descriptor instead.
 func (*DeleteMailMessageRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{100}
+	return file_cloche_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *DeleteMailMessageRequest) GetId() string {
@@ -6683,7 +6751,7 @@ type DeleteMailMessageResponse struct {
 
 func (x *DeleteMailMessageResponse) Reset() {
 	*x = DeleteMailMessageResponse{}
-	mi := &file_cloche_proto_msgTypes[101]
+	mi := &file_cloche_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6695,7 +6763,7 @@ func (x *DeleteMailMessageResponse) String() string {
 func (*DeleteMailMessageResponse) ProtoMessage() {}
 
 func (x *DeleteMailMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[101]
+	mi := &file_cloche_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6708,7 +6776,7 @@ func (x *DeleteMailMessageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMailMessageResponse.ProtoReflect.Descriptor instead.
 func (*DeleteMailMessageResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{101}
+	return file_cloche_proto_rawDescGZIP(), []int{102}
 }
 
 type ListMailboxesRequest struct {
@@ -6719,7 +6787,7 @@ type ListMailboxesRequest struct {
 
 func (x *ListMailboxesRequest) Reset() {
 	*x = ListMailboxesRequest{}
-	mi := &file_cloche_proto_msgTypes[102]
+	mi := &file_cloche_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6731,7 +6799,7 @@ func (x *ListMailboxesRequest) String() string {
 func (*ListMailboxesRequest) ProtoMessage() {}
 
 func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[102]
+	mi := &file_cloche_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6744,7 +6812,7 @@ func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailboxesRequest.ProtoReflect.Descriptor instead.
 func (*ListMailboxesRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{102}
+	return file_cloche_proto_rawDescGZIP(), []int{103}
 }
 
 type ListMailboxesResponse struct {
@@ -6756,7 +6824,7 @@ type ListMailboxesResponse struct {
 
 func (x *ListMailboxesResponse) Reset() {
 	*x = ListMailboxesResponse{}
-	mi := &file_cloche_proto_msgTypes[103]
+	mi := &file_cloche_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6768,7 +6836,7 @@ func (x *ListMailboxesResponse) String() string {
 func (*ListMailboxesResponse) ProtoMessage() {}
 
 func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[103]
+	mi := &file_cloche_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6781,7 +6849,7 @@ func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailboxesResponse.ProtoReflect.Descriptor instead.
 func (*ListMailboxesResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{103}
+	return file_cloche_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ListMailboxesResponse) GetMailboxes() []*MailboxInfo {
@@ -6802,7 +6870,7 @@ type ListMailMessagesRequest struct {
 
 func (x *ListMailMessagesRequest) Reset() {
 	*x = ListMailMessagesRequest{}
-	mi := &file_cloche_proto_msgTypes[104]
+	mi := &file_cloche_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6814,7 +6882,7 @@ func (x *ListMailMessagesRequest) String() string {
 func (*ListMailMessagesRequest) ProtoMessage() {}
 
 func (x *ListMailMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[104]
+	mi := &file_cloche_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6827,7 +6895,7 @@ func (x *ListMailMessagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailMessagesRequest.ProtoReflect.Descriptor instead.
 func (*ListMailMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{104}
+	return file_cloche_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ListMailMessagesRequest) GetMailbox() string {
@@ -6846,7 +6914,7 @@ type ListMailMessagesResponse struct {
 
 func (x *ListMailMessagesResponse) Reset() {
 	*x = ListMailMessagesResponse{}
-	mi := &file_cloche_proto_msgTypes[105]
+	mi := &file_cloche_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6858,7 +6926,7 @@ func (x *ListMailMessagesResponse) String() string {
 func (*ListMailMessagesResponse) ProtoMessage() {}
 
 func (x *ListMailMessagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[105]
+	mi := &file_cloche_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6871,12 +6939,108 @@ func (x *ListMailMessagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailMessagesResponse.ProtoReflect.Descriptor instead.
 func (*ListMailMessagesResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{105}
+	return file_cloche_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ListMailMessagesResponse) GetMessages() []*MailMessageInfo {
 	if x != nil {
 		return x.Messages
+	}
+	return nil
+}
+
+type GetMailAttachmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailAttachmentRequest) Reset() {
+	*x = GetMailAttachmentRequest{}
+	mi := &file_cloche_proto_msgTypes[107]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailAttachmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailAttachmentRequest) ProtoMessage() {}
+
+func (x *GetMailAttachmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[107]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailAttachmentRequest.ProtoReflect.Descriptor instead.
+func (*GetMailAttachmentRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{107}
+}
+
+func (x *GetMailAttachmentRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GetMailAttachmentRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type MailAttachmentChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailAttachmentChunk) Reset() {
+	*x = MailAttachmentChunk{}
+	mi := &file_cloche_proto_msgTypes[108]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailAttachmentChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailAttachmentChunk) ProtoMessage() {}
+
+func (x *MailAttachmentChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[108]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailAttachmentChunk.ProtoReflect.Descriptor instead.
+func (*MailAttachmentChunk) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{108}
+}
+
+func (x *MailAttachmentChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
 	}
 	return nil
 }
@@ -7390,7 +7554,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
 	"\x04task\x18\x03 \x01(\tR\x04task\x12\x10\n" +
 	"\x03run\x18\x04 \x01(\tR\x03run\x12\x12\n" +
-	"\x04step\x18\x05 \x01(\tR\x04step\"\xa2\x02\n" +
+	"\x04step\x18\x05 \x01(\tR\x04step\"\xdf\x02\n" +
 	"\x0fMailMessageInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06thread\x18\x02 \x01(\tR\x06thread\x12\x18\n" +
@@ -7402,13 +7566,18 @@ const file_cloche_proto_rawDesc = "" +
 	"\asent_at\x18\b \x01(\tR\x06sentAt\x12\x17\n" +
 	"\aread_at\x18\t \x01(\tR\x06readAt\x12\x19\n" +
 	"\breply_id\x18\n" +
-	" \x01(\tR\areplyId\"\xad\x01\n" +
+	" \x01(\tR\areplyId\x12;\n" +
+	"\vattachments\x18\v \x03(\v2\x19.cloche.v1.MailAttachmentR\vattachments\"8\n" +
+	"\x0eMailAttachment\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\"\xd0\x01\n" +
 	"\x0fSendMailRequest\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12-\n" +
 	"\x06sender\x18\x02 \x01(\v2\x15.cloche.v1.MailSenderR\x06sender\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12\x12\n" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12#\n" +
-	"\rexpects_reply\x18\x05 \x01(\bR\fexpectsReply\".\n" +
+	"\rexpects_reply\x18\x05 \x01(\bR\fexpectsReply\x12!\n" +
+	"\fattach_paths\x18\x06 \x03(\tR\vattachPaths\".\n" +
 	"\x12ReadMailboxRequest\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\tR\amailbox\"M\n" +
 	"\x13ReadMailboxResponse\x126\n" +
@@ -7433,7 +7602,12 @@ const file_cloche_proto_rawDesc = "" +
 	"\x17ListMailMessagesRequest\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\tR\amailbox\"R\n" +
 	"\x18ListMailMessagesResponse\x126\n" +
-	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages2\xc4\x18\n" +
+	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages\">\n" +
+	"\x18GetMailAttachmentRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\")\n" +
+	"\x13MailAttachmentChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data2\xa0\x19\n" +
 	"\rClocheService\x12H\n" +
 	"\rCreateMailbox\x12\x1f.cloche.v1.CreateMailboxRequest\x1a\x16.cloche.v1.MailboxInfo\x12R\n" +
 	"\rListMailboxes\x12\x1f.cloche.v1.ListMailboxesRequest\x1a .cloche.v1.ListMailboxesResponse\x12[\n" +
@@ -7444,7 +7618,8 @@ const file_cloche_proto_rawDesc = "" +
 	"\x0eGetMailMessage\x12 .cloche.v1.GetMailMessageRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12U\n" +
 	"\x0eMarkMailUnread\x12 .cloche.v1.MarkMailUnreadRequest\x1a!.cloche.v1.MarkMailUnreadResponse\x12H\n" +
 	"\vReplyToMail\x12\x1d.cloche.v1.ReplyToMailRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12^\n" +
-	"\x11DeleteMailMessage\x12#.cloche.v1.DeleteMailMessageRequest\x1a$.cloche.v1.DeleteMailMessageResponse\x12L\n" +
+	"\x11DeleteMailMessage\x12#.cloche.v1.DeleteMailMessageRequest\x1a$.cloche.v1.DeleteMailMessageResponse\x12Z\n" +
+	"\x11GetMailAttachment\x12#.cloche.v1.GetMailAttachmentRequest\x1a\x1e.cloche.v1.MailAttachmentChunk0\x01\x12L\n" +
 	"\vRunWorkflow\x12\x1d.cloche.v1.RunWorkflowRequest\x1a\x1e.cloche.v1.RunWorkflowResponse\x12F\n" +
 	"\tGetStatus\x12\x1b.cloche.v1.GetStatusRequest\x1a\x1c.cloche.v1.GetStatusResponse\x12A\n" +
 	"\n" +
@@ -7494,7 +7669,7 @@ func file_cloche_proto_rawDescGZIP() []byte {
 	return file_cloche_proto_rawDescData
 }
 
-var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 109)
+var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
 var file_cloche_proto_goTypes = []any{
 	(*RunWorkflowRequest)(nil),        // 0: cloche.v1.RunWorkflowRequest
 	(*RunWorkflowResponse)(nil),       // 1: cloche.v1.RunWorkflowResponse
@@ -7589,25 +7764,28 @@ var file_cloche_proto_goTypes = []any{
 	(*ResolveMailAddressRequest)(nil), // 90: cloche.v1.ResolveMailAddressRequest
 	(*MailSender)(nil),                // 91: cloche.v1.MailSender
 	(*MailMessageInfo)(nil),           // 92: cloche.v1.MailMessageInfo
-	(*SendMailRequest)(nil),           // 93: cloche.v1.SendMailRequest
-	(*ReadMailboxRequest)(nil),        // 94: cloche.v1.ReadMailboxRequest
-	(*ReadMailboxResponse)(nil),       // 95: cloche.v1.ReadMailboxResponse
-	(*GetMailMessageRequest)(nil),     // 96: cloche.v1.GetMailMessageRequest
-	(*MarkMailUnreadRequest)(nil),     // 97: cloche.v1.MarkMailUnreadRequest
-	(*MarkMailUnreadResponse)(nil),    // 98: cloche.v1.MarkMailUnreadResponse
-	(*ReplyToMailRequest)(nil),        // 99: cloche.v1.ReplyToMailRequest
-	(*DeleteMailMessageRequest)(nil),  // 100: cloche.v1.DeleteMailMessageRequest
-	(*DeleteMailMessageResponse)(nil), // 101: cloche.v1.DeleteMailMessageResponse
-	(*ListMailboxesRequest)(nil),      // 102: cloche.v1.ListMailboxesRequest
-	(*ListMailboxesResponse)(nil),     // 103: cloche.v1.ListMailboxesResponse
-	(*ListMailMessagesRequest)(nil),   // 104: cloche.v1.ListMailMessagesRequest
-	(*ListMailMessagesResponse)(nil),  // 105: cloche.v1.ListMailMessagesResponse
-	nil,                               // 106: cloche.v1.RunWorkflowRequest.EnvEntry
-	nil,                               // 107: cloche.v1.ExecuteStep.ConfigEntry
-	nil,                               // 108: cloche.v1.HostWorkflowRequest.EnvEntry
+	(*MailAttachment)(nil),            // 93: cloche.v1.MailAttachment
+	(*SendMailRequest)(nil),           // 94: cloche.v1.SendMailRequest
+	(*ReadMailboxRequest)(nil),        // 95: cloche.v1.ReadMailboxRequest
+	(*ReadMailboxResponse)(nil),       // 96: cloche.v1.ReadMailboxResponse
+	(*GetMailMessageRequest)(nil),     // 97: cloche.v1.GetMailMessageRequest
+	(*MarkMailUnreadRequest)(nil),     // 98: cloche.v1.MarkMailUnreadRequest
+	(*MarkMailUnreadResponse)(nil),    // 99: cloche.v1.MarkMailUnreadResponse
+	(*ReplyToMailRequest)(nil),        // 100: cloche.v1.ReplyToMailRequest
+	(*DeleteMailMessageRequest)(nil),  // 101: cloche.v1.DeleteMailMessageRequest
+	(*DeleteMailMessageResponse)(nil), // 102: cloche.v1.DeleteMailMessageResponse
+	(*ListMailboxesRequest)(nil),      // 103: cloche.v1.ListMailboxesRequest
+	(*ListMailboxesResponse)(nil),     // 104: cloche.v1.ListMailboxesResponse
+	(*ListMailMessagesRequest)(nil),   // 105: cloche.v1.ListMailMessagesRequest
+	(*ListMailMessagesResponse)(nil),  // 106: cloche.v1.ListMailMessagesResponse
+	(*GetMailAttachmentRequest)(nil),  // 107: cloche.v1.GetMailAttachmentRequest
+	(*MailAttachmentChunk)(nil),       // 108: cloche.v1.MailAttachmentChunk
+	nil,                               // 109: cloche.v1.RunWorkflowRequest.EnvEntry
+	nil,                               // 110: cloche.v1.ExecuteStep.ConfigEntry
+	nil,                               // 111: cloche.v1.HostWorkflowRequest.EnvEntry
 }
 var file_cloche_proto_depIdxs = []int32{
-	106, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
+	109, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
 	4,   // 1: cloche.v1.GetStatusResponse.step_executions:type_name -> cloche.v1.StepExecutionStatus
 	17,  // 2: cloche.v1.ListRunsResponse.runs:type_name -> cloche.v1.RunSummary
 	17,  // 3: cloche.v1.GetProjectInfoResponse.active_runs:type_name -> cloche.v1.RunSummary
@@ -7635,102 +7813,105 @@ var file_cloche_proto_depIdxs = []int32{
 	81,  // 25: cloche.v1.DaemonMessage.host_result:type_name -> cloche.v1.HostWorkflowResult
 	84,  // 26: cloche.v1.DaemonMessage.shutdown:type_name -> cloche.v1.Shutdown
 	83,  // 27: cloche.v1.DaemonMessage.park_step:type_name -> cloche.v1.ParkStep
-	107, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
+	110, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
 	85,  // 29: cloche.v1.StepResult.token_usage:type_name -> cloche.v1.TokenUsage
 	85,  // 30: cloche.v1.StepLog.usage:type_name -> cloche.v1.TokenUsage
 	78,  // 31: cloche.v1.GetStepInputsResponse.inputs:type_name -> cloche.v1.StepInputEntry
-	108, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
+	111, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
 	91,  // 33: cloche.v1.MailMessageInfo.sender:type_name -> cloche.v1.MailSender
-	91,  // 34: cloche.v1.SendMailRequest.sender:type_name -> cloche.v1.MailSender
-	92,  // 35: cloche.v1.ReadMailboxResponse.messages:type_name -> cloche.v1.MailMessageInfo
-	91,  // 36: cloche.v1.ReplyToMailRequest.sender:type_name -> cloche.v1.MailSender
-	88,  // 37: cloche.v1.ListMailboxesResponse.mailboxes:type_name -> cloche.v1.MailboxInfo
-	92,  // 38: cloche.v1.ListMailMessagesResponse.messages:type_name -> cloche.v1.MailMessageInfo
-	89,  // 39: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
-	102, // 40: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
-	104, // 41: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
-	90,  // 42: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
-	93,  // 43: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
-	94,  // 44: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
-	96,  // 45: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
-	97,  // 46: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
-	99,  // 47: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
-	100, // 48: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
-	0,   // 49: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
-	2,   // 50: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
-	5,   // 51: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
-	7,   // 52: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
-	15,  // 53: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
-	44,  // 54: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
-	47,  // 55: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
-	50,  // 56: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
-	9,   // 57: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
-	11,  // 58: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
-	13,  // 59: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
-	18,  // 60: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
-	20,  // 61: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
-	22,  // 62: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
-	24,  // 63: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
-	86,  // 64: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
-	26,  // 65: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
-	29,  // 66: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
-	31,  // 67: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
-	34,  // 68: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
-	39,  // 69: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
-	42,  // 70: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
-	52,  // 71: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
-	54,  // 72: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
-	57,  // 73: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
-	63,  // 74: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
-	65,  // 75: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
-	67,  // 76: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
-	77,  // 77: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
-	69,  // 78: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
-	88,  // 79: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
-	103, // 80: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
-	105, // 81: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
-	88,  // 82: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
-	92,  // 83: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
-	95,  // 84: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
-	92,  // 85: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
-	98,  // 86: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
-	92,  // 87: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
-	101, // 88: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
-	1,   // 89: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
-	3,   // 90: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
-	6,   // 91: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
-	8,   // 92: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
-	16,  // 93: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
-	46,  // 94: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
-	49,  // 95: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
-	51,  // 96: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
-	10,  // 97: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
-	12,  // 98: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
-	14,  // 99: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
-	19,  // 100: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
-	21,  // 101: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
-	23,  // 102: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
-	25,  // 103: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
-	87,  // 104: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
-	28,  // 105: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
-	30,  // 106: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
-	33,  // 107: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
-	38,  // 108: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
-	41,  // 109: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
-	43,  // 110: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
-	53,  // 111: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
-	55,  // 112: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
-	58,  // 113: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
-	64,  // 114: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
-	66,  // 115: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
-	68,  // 116: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
-	79,  // 117: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
-	70,  // 118: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
-	79,  // [79:119] is the sub-list for method output_type
-	39,  // [39:79] is the sub-list for method input_type
-	39,  // [39:39] is the sub-list for extension type_name
-	39,  // [39:39] is the sub-list for extension extendee
-	0,   // [0:39] is the sub-list for field type_name
+	93,  // 34: cloche.v1.MailMessageInfo.attachments:type_name -> cloche.v1.MailAttachment
+	91,  // 35: cloche.v1.SendMailRequest.sender:type_name -> cloche.v1.MailSender
+	92,  // 36: cloche.v1.ReadMailboxResponse.messages:type_name -> cloche.v1.MailMessageInfo
+	91,  // 37: cloche.v1.ReplyToMailRequest.sender:type_name -> cloche.v1.MailSender
+	88,  // 38: cloche.v1.ListMailboxesResponse.mailboxes:type_name -> cloche.v1.MailboxInfo
+	92,  // 39: cloche.v1.ListMailMessagesResponse.messages:type_name -> cloche.v1.MailMessageInfo
+	89,  // 40: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
+	103, // 41: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
+	105, // 42: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
+	90,  // 43: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
+	94,  // 44: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
+	95,  // 45: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
+	97,  // 46: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
+	98,  // 47: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
+	100, // 48: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
+	101, // 49: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
+	107, // 50: cloche.v1.ClocheService.GetMailAttachment:input_type -> cloche.v1.GetMailAttachmentRequest
+	0,   // 51: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
+	2,   // 52: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
+	5,   // 53: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
+	7,   // 54: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
+	15,  // 55: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
+	44,  // 56: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
+	47,  // 57: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
+	50,  // 58: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
+	9,   // 59: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
+	11,  // 60: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
+	13,  // 61: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
+	18,  // 62: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
+	20,  // 63: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
+	22,  // 64: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
+	24,  // 65: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
+	86,  // 66: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
+	26,  // 67: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
+	29,  // 68: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
+	31,  // 69: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
+	34,  // 70: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
+	39,  // 71: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
+	42,  // 72: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
+	52,  // 73: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
+	54,  // 74: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
+	57,  // 75: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
+	63,  // 76: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
+	65,  // 77: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
+	67,  // 78: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
+	77,  // 79: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
+	69,  // 80: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
+	88,  // 81: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
+	104, // 82: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
+	106, // 83: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
+	88,  // 84: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
+	92,  // 85: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
+	96,  // 86: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
+	92,  // 87: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
+	99,  // 88: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
+	92,  // 89: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
+	102, // 90: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
+	108, // 91: cloche.v1.ClocheService.GetMailAttachment:output_type -> cloche.v1.MailAttachmentChunk
+	1,   // 92: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
+	3,   // 93: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
+	6,   // 94: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
+	8,   // 95: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
+	16,  // 96: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
+	46,  // 97: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
+	49,  // 98: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
+	51,  // 99: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
+	10,  // 100: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
+	12,  // 101: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
+	14,  // 102: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
+	19,  // 103: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
+	21,  // 104: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
+	23,  // 105: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
+	25,  // 106: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
+	87,  // 107: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
+	28,  // 108: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
+	30,  // 109: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
+	33,  // 110: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
+	38,  // 111: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
+	41,  // 112: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
+	43,  // 113: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
+	53,  // 114: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
+	55,  // 115: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
+	58,  // 116: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
+	64,  // 117: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
+	66,  // 118: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
+	68,  // 119: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
+	79,  // 120: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
+	70,  // 121: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
+	81,  // [81:122] is the sub-list for method output_type
+	40,  // [40:81] is the sub-list for method input_type
+	40,  // [40:40] is the sub-list for extension type_name
+	40,  // [40:40] is the sub-list for extension extendee
+	0,   // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_cloche_proto_init() }
@@ -7769,7 +7950,7 @@ func file_cloche_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cloche_proto_rawDesc), len(file_cloche_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   109,
+			NumMessages:   112,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

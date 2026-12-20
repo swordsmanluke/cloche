@@ -31,8 +31,10 @@ type MailStore interface {
 	// ResolveAddress returns the one mailbox an address points at.
 	ResolveAddress(ctx context.Context, address string) (domain.Mailbox, error)
 	// SendMessage stores a new message in a new thread and returns it with
-	// its daemon-assigned id and thread. The address must exist.
-	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
+	// its daemon-assigned id and thread. The address must exist. The
+	// attachments are files already copied into the daemon's store; the store
+	// records them with the message and never touches the files.
+	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, attachments ...domain.MailAttachment) (domain.MailMessage, error)
 	// ReadMailbox returns the mailbox's unread messages, oldest first, and
 	// marks them read in the same operation.
 	ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error)

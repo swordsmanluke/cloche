@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -152,7 +153,7 @@ func TestMail_SendStoresFields(t *testing.T) {
 			t.Errorf("sent at %v, want %v", got.SentAt, want.SentAt)
 		}
 		got.SentAt, want.SentAt = want.SentAt, got.SentAt
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("round trip:\n got %+v\nwant %+v", got, want)
 		}
 		if got.Read() || got.ReplyID != "" || got.SentAt.IsZero() {
@@ -461,5 +462,40 @@ func TestListMessages_LeavesReadStateAlone(t *testing.T) {
 	}
 	if _, err := s.ListMessages(ctx, "zzz"); !errors.Is(err, ports.ErrMailNotFound) {
 		t.Errorf("unknown mailbox err = %v", err)
+	}
+}
+
+func TestMail_Attachments(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
+	atts := []domain.MailAttachment{{Name: "x.txt", Size: 3, Ref: "r1/x.txt"}, {Name: "y.bin", Size: 0, Ref: "r2/y.bin"}}
+	with, err := s.SendMessage(ctx, "@a", human, "with", "b", false, atts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := s.SendMessage(ctx, "@a", human, "other", "b", false, domain.MailAttachment{Name: "z", Size: 1, Ref: "r3/z"})
+	plain := mustSend(t, s, "@a", "plain")
+
+	got, _ := s.GetMessage(ctx, with.ID)
+	if len(got.Attachments) != 2 || got.Attachments[0] != atts[0] || got.Attachments[1] != atts[1] {
+		t.Errorf("attachments = %+v", got.Attachments)
+	}
+	if p, _ := s.GetMessage(ctx, plain.ID); len(p.Attachments) != 0 {
+		t.Errorf("plain message has attachments: %+v", p.Attachments)
+	}
+	list, _ := s.ListMessages(ctx, "a")
+	if len(list) != 3 || len(list[0].Attachments) != 2 {
+		t.Errorf("list attachments lost: %+v", list)
+	}
+	read, _ := s.ReadMailbox(ctx, "a")
+	if len(read[0].Attachments) != 2 {
+		t.Errorf("read attachments lost")
+	}
+	if err := s.DeleteMessage(ctx, with.ID); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := s.GetMessage(ctx, other.ID); len(o.Attachments) != 1 {
+		t.Errorf("deleting one message touched another's attachments: %+v", o.Attachments)
 	}
 }
