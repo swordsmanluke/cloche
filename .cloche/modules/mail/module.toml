@@ -1,0 +1,6 @@
+name        = "mail"
+description = "qa backend over cloche mail: post questions to a qa mailbox, wait for a person's answers, read them later"
+interface   = "qa"
+exports     = ["ask", "ask-async", "await-answer", "read-answer"]
+requires    = ["cloche", "jq"]
+credentials = []

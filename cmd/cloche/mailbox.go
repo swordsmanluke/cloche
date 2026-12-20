@@ -16,6 +16,7 @@ import (
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/module"
 )
 
 // errMailboxExists reports that the mailbox is already there. Projects may
@@ -119,6 +120,31 @@ var knownMailboxNamesFunc = func() (map[string]bool, bool) {
 		}
 	}
 	return known, true
+}
+
+// mailboxLookupFunc returns the lookup validate uses to check the qa mailbox of
+// `bind qa = mail`, or nil when the daemon cannot be reached (the check is then
+// skipped with a warning). Replaced in tests.
+var mailboxLookupFunc = func() module.MailboxLookup {
+	conn, err := dialDaemon()
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := pb.NewClocheServiceClient(conn).ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if err != nil {
+		return nil
+	}
+	kinds := map[string]string{}
+	for _, mb := range resp.GetMailboxes() {
+		kinds[mb.GetName()] = mb.GetType()
+	}
+	return func(name string) (string, bool, error) {
+		kind, ok := kinds[name]
+		return kind, ok, nil
+	}
 }
 
 // validateMailBlockWarnings reports each address a workflow's mail block names

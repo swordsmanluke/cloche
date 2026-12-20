@@ -1,7 +1,9 @@
 package module_test
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -510,4 +512,103 @@ func TestCheck_ModuleMayNotExportABuiltin(t *testing.T) {
 	loadByBlock(t, dir)
 	rep = module.Check(dir, parseProject(t, dir, map[string]string{"override.cloche": override}), builtin.Lookup)
 	assert.Empty(t, rep.Errors)
+}
+
+// onlyMailbox keeps the findings about the qa mailbox: a scratch project also
+// lacks the module's binaries and the caller's kv, which these tests do not
+// cover.
+func onlyMailbox(rep *module.Report) *module.Report {
+	keep := func(in []string) (out []string) {
+		for _, s := range in {
+			if strings.Contains(s, "mailbox") && !strings.Contains(s, "requires kv:") {
+				out = append(out, s)
+			}
+		}
+		return
+	}
+	return &module.Report{Errors: keep(rep.Errors), Warnings: keep(rep.Warnings)}
+}
+
+func TestCheckWithMailboxes(t *testing.T) {
+	boxes := map[string]string{"questions": "qa", "general": "general"}
+	lookup := func(name string) (string, bool, error) {
+		kind, ok := boxes[name]
+		return kind, ok, nil
+	}
+	const callMain = `workflow main {
+  step ask {
+    workflow_name = "ask"
+    %s
+    results = [success, fail]
+  }
+  ask:success -> done
+  ask:fail -> abort
+}
+`
+	run := func(t *testing.T, projectCloche, with string, lk module.MailboxLookup) *module.Report {
+		dir := t.TempDir()
+		src, err := filepath.Abs(filepath.Join("..", "..", ".cloche", "modules", "mail"))
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche", "modules"), 0o755))
+		require.NoError(t, exec.Command("cp", "-R", src, filepath.Join(dir, ".cloche", "modules", "mail")).Run())
+		proj := parseProject(t, dir, map[string]string{
+			module.ProjectFile: projectCloche,
+			"main.cloche":      fmt.Sprintf(callMain, with),
+		})
+		return onlyMailbox(module.CheckWithMailboxes(dir, proj, nil, lk))
+	}
+	const named = "bind qa = mail { env.QA_MAILBOX = \"questions\" }\n"
+
+	t.Run("a qa mailbox is fine", func(t *testing.T) {
+		rep := run(t, named, "", lookup)
+		assert.Empty(t, rep.Errors)
+		assert.Empty(t, rep.Warnings)
+	})
+	t.Run("not named", func(t *testing.T) {
+		rep := run(t, "bind qa = mail\n", "", lookup)
+		require.Len(t, rep.Errors, 1, rep.Errors)
+		assert.Contains(t, rep.Errors[0], `env.QA_MAILBOX = "<mailbox>"`)
+	})
+	t.Run("named by the module block", func(t *testing.T) {
+		rep := run(t, "module mail { env.QA_MAILBOX = \"questions\" }\nbind qa = mail\n", "", lookup)
+		assert.Empty(t, rep.Errors)
+	})
+	t.Run("missing", func(t *testing.T) {
+		rep := run(t, "bind qa = mail { env.QA_MAILBOX = \"ghost\" }\n", "", lookup)
+		require.Len(t, rep.Errors, 1, rep.Errors)
+		assert.Contains(t, rep.Errors[0], `"ghost" does not exist`)
+		assert.Contains(t, rep.Errors[0], "cloche mail create ghost --type qa")
+	})
+	t.Run("not a qa mailbox", func(t *testing.T) {
+		rep := run(t, "bind qa = mail { env.QA_MAILBOX = \"general\" }\n", "", lookup)
+		require.Len(t, rep.Errors, 1, rep.Errors)
+		assert.Contains(t, rep.Errors[0], "is a general mailbox, not a qa mailbox")
+	})
+	t.Run("a step's with override is checked too", func(t *testing.T) {
+		rep := run(t, named, "with {\n      env.QA_MAILBOX = \"general\"\n    }", lookup)
+		require.Len(t, rep.Errors, 1, rep.Errors)
+		assert.Contains(t, rep.Errors[0], `step "ask": with env.QA_MAILBOX`)
+		assert.Empty(t, run(t, named, "with {\n      env.QA_MAILBOX = \"questions\"\n    }", lookup).Errors)
+	})
+	t.Run("no daemon: not named is still an error, the rest is skipped", func(t *testing.T) {
+		rep := run(t, "bind qa = mail { env.QA_MAILBOX = \"ghost\" }\n", "", nil)
+		assert.Empty(t, rep.Errors)
+		assert.True(t, anyContains(rep.Warnings, "cannot be checked"), rep.Warnings)
+		assert.NotEmpty(t, run(t, "bind qa = mail\n", "", nil).Errors)
+	})
+	t.Run("lookup failure is a warning", func(t *testing.T) {
+		rep := run(t, named, "", func(string) (string, bool, error) { return "", false, fmt.Errorf("boom") })
+		assert.Empty(t, rep.Errors)
+		assert.True(t, anyContains(rep.Warnings, "boom"), rep.Warnings)
+	})
+	t.Run("saga is never checked", func(t *testing.T) {
+		dir := t.TempDir()
+		src, err := filepath.Abs(filepath.Join("..", "..", ".cloche", "modules", "saga"))
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche", "modules"), 0o755))
+		require.NoError(t, exec.Command("cp", "-R", src, filepath.Join(dir, ".cloche", "modules", "saga")).Run())
+		proj := parseProject(t, dir, map[string]string{module.ProjectFile: "bind qa = saga { env.SAGA_PROJECT = \"p\" }\n"})
+		rep := onlyMailbox(module.CheckWithMailboxes(dir, proj, nil, func(string) (string, bool, error) { t.Error("looked up"); return "", false, nil }))
+		assert.Empty(t, rep.Errors)
+	})
 }
