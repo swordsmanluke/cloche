@@ -1732,9 +1732,11 @@ func dialDaemon() (*grpc.ClientConn, error) {
 // interceptor installed. Every connection that may reach a mail RPC (main()'s
 // own, and dialDaemon's) goes through here.
 func dialDaemonAddr(addr string) (*grpc.ClientConn, error) {
+	proof := lazyHumanProof(config.MailKeyPath)
 	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(mailIdentityInterceptor(os.Getenv, lazyHumanProof(config.MailKeyPath))))
+		grpc.WithChainUnaryInterceptor(mailIdentityInterceptor(os.Getenv, proof)),
+		grpc.WithChainStreamInterceptor(mailIdentityStreamInterceptor(os.Getenv, proof)))
 }
 
 func cmdGet(args []string) {

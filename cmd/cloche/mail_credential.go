@@ -31,17 +31,31 @@ func lazyHumanProof(keyPath func() string) func() string {
 // other outgoing metadata is kept.
 func mailIdentityInterceptor(getenv func(string) string, humanProof func() string) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		existing, _ := metadata.FromOutgoingContext(ctx)
-		if len(existing.Get(mailid.RunKey)) == 0 && len(existing.Get(mailid.HumanKey)) == 0 {
-			id := mailid.Identify(context.Background(), getenv("CLOCHE_RUN_ID"), getenv("CLOCHE_STEP"), getenv(mailid.SecretEnv), humanProof)
-			if md, ok := metadata.FromOutgoingContext(id); ok {
-				for k, vs := range md {
-					ctx = metadata.AppendToOutgoingContext(ctx, flatten(k, vs)...)
-				}
+		return invoker(withMailIdentity(ctx, getenv, humanProof), method, req, reply, cc, opts...)
+	}
+}
+
+// mailIdentityStreamInterceptor is mailIdentityInterceptor for streaming RPCs
+// (GetMailAttachment is server-streaming).
+func mailIdentityStreamInterceptor(getenv func(string) string, humanProof func() string) grpc.StreamClientInterceptor {
+	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return streamer(withMailIdentity(ctx, getenv, humanProof), desc, cc, method, opts...)
+	}
+}
+
+// withMailIdentity returns ctx with the caller's mail credential attached
+// unless it already carries one.
+func withMailIdentity(ctx context.Context, getenv func(string) string, humanProof func() string) context.Context {
+	existing, _ := metadata.FromOutgoingContext(ctx)
+	if len(existing.Get(mailid.RunKey)) == 0 && len(existing.Get(mailid.HumanKey)) == 0 {
+		id := mailid.Identify(context.Background(), getenv("CLOCHE_RUN_ID"), getenv("CLOCHE_STEP"), getenv(mailid.SecretEnv), humanProof)
+		if md, ok := metadata.FromOutgoingContext(id); ok {
+			for k, vs := range md {
+				ctx = metadata.AppendToOutgoingContext(ctx, flatten(k, vs)...)
 			}
 		}
-		return invoker(ctx, method, req, reply, cc, opts...)
 	}
+	return ctx
 }
 
 func flatten(k string, vs []string) []string {

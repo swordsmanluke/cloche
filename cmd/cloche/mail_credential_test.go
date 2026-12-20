@@ -136,3 +136,43 @@ func TestMainStatusShowsUnreadMail(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	mustContain(t, "cloche status", string(out), "Unread mail:", "proj: 1")
 }
+
+func streamOutgoing(t *testing.T, ctx context.Context, env map[string]string, proof func() string) metadata.MD {
+	t.Helper()
+	var got metadata.MD
+	st := func(ctx context.Context, _ *grpc.StreamDesc, _ *grpc.ClientConn, _ string, _ ...grpc.CallOption) (grpc.ClientStream, error) {
+		got, _ = metadata.FromOutgoingContext(ctx)
+		return nil, nil
+	}
+	ic := mailIdentityStreamInterceptor(func(k string) string { return env[k] }, proof)
+	if _, err := ic(ctx, &grpc.StreamDesc{}, nil, "/m", st); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestStreamInterceptor_HumanProofWithoutRunID(t *testing.T) {
+	md := streamOutgoing(t, context.Background(), nil, func() string { return "proof" })
+	if v := md.Get(mailid.HumanKey); len(v) != 1 || v[0] != "proof" {
+		t.Fatalf("human proof = %v", v)
+	}
+}
+
+func TestStreamInterceptor_RunCredentialNeverReadsKey(t *testing.T) {
+	env := map[string]string{"CLOCHE_RUN_ID": "r1", "CLOCHE_STEP": "s", mailid.SecretEnv: "sec"}
+	md := streamOutgoing(t, context.Background(), env, func() string { t.Fatal("key read in a step"); return "" })
+	if v := md.Get(mailid.RunKey); len(v) != 1 || v[0] != "r1" {
+		t.Fatalf("run id = %v", v)
+	}
+}
+
+func TestStreamInterceptor_KeepsExistingCredentialAndOtherMetadata(t *testing.T) {
+	ctx := metadata.AppendToOutgoingContext(mailid.OutgoingHuman(context.Background(), "mine"), "x-other", "v")
+	md := streamOutgoing(t, ctx, nil, func() string { return "other" })
+	if v := md.Get(mailid.HumanKey); len(v) != 1 || v[0] != "mine" {
+		t.Fatalf("human = %v", v)
+	}
+	if v := md.Get("x-other"); len(v) != 1 || v[0] != "v" {
+		t.Fatalf("other = %v", v)
+	}
+}
