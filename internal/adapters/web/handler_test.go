@@ -2718,3 +2718,20 @@ func TestAPITrackerPhase_RejectsBadSignalSource(t *testing.T) {
 		require.Empty(t, tp.slot, "the phase must not run for source %q", src)
 	}
 }
+
+func TestStaticRevalidates(t *testing.T) {
+	h, _ := setupHandler(t)
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/static/style.css", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	etag := w.Header().Get("ETag")
+	assert.NotEmpty(t, etag)
+	assert.Contains(t, w.Header().Get("Cache-Control"), "no-cache")
+
+	req := httptest.NewRequest("GET", "/static/style.css", nil)
+	req.Header.Set("If-None-Match", etag)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusNotModified, w.Code)
+}

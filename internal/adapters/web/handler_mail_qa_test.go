@@ -472,3 +472,24 @@ func TestMailFileHeaders_EveryKindIsLockedDown(t *testing.T) {
 	}
 	assert.Contains(t, mailFileHeaders("a.mp4").Get("Content-Security-Policy"), "sandbox")
 }
+
+// The Q&A rules (including .qa-other's width: 100%) were once swallowed by an
+// unclosed @media block, so on desktop widths the notes box fell back to the
+// textarea default of 20 columns. Braces must balance and every .qa-other rule
+// must sit at the top level of the stylesheet.
+func TestStyleCSS_BracesBalancedAndQAOtherTopLevel(t *testing.T) {
+	css, err := os.ReadFile("static/style.css")
+	require.NoError(t, err)
+	depth, found := 0, false
+	for n, line := range strings.Split(string(css), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), ".rd .qa-other") {
+			found = true
+			assert.Equal(t, 0, depth, "line %d: .qa-other rule nested inside an open block (unclosed @media?)", n+1)
+			assert.Contains(t, line, "width: 100%")
+		}
+		depth += strings.Count(line, "{") - strings.Count(line, "}")
+		require.GreaterOrEqual(t, depth, 0, "line %d: unmatched }", n+1)
+	}
+	assert.True(t, found)
+	assert.Equal(t, 0, depth, "unbalanced braces in style.css")
+}
