@@ -44,6 +44,12 @@ run, and that controls who may read.
 | D12 | Agents read only their own mailbox by default. Each project gets a mailbox named after it, readable by any agent in that project. A workflow can carry a mailbox config naming further mailboxes its steps may read. Humans can read every mailbox. |
 | D13 | A `mail` module implements the `qa` interface, so `bind qa = mail` and `bind qa = saga` are interchangeable. The question workflow is built in the module first. |
 | D14 | Opening a message in the web UI marks it read, including in a mailbox agents read. The UI has a button to mark a message unread again. |
+| D15 | Agents can send to any address. |
+| D16 | Addresses come from config files. An agent does not choose an address at run time. |
+| D17 | The `qa` interface gains an optional mailbox name. Mail uses it; Saga does not need it. |
+| D18 | A project's mailbox is named after its repository, or after a mailbox name set in its config. (Stated as "likely the best option".) |
+| D19 | Search covers question and answer text. |
+| D20 | No size or count caps on attachments or messages: the store is local. Copying content out to design docs and deleting messages are manual and up to the user. |
 
 ## 1. Model
 
@@ -70,7 +76,9 @@ addresses. Created through the CLI or the web UI; the type is fixed at creation 
 **Types are strict.** A Q&A mailbox refuses a message with no question batch. A general
 mailbox refuses a question batch. Each view then has one shape to render.
 
-**Default mailbox.** Each project gets a general mailbox named after the project (D12).
+**Default mailbox.** Each project gets a general mailbox (D12). Its name is the
+repository's name, or a mailbox name set in the project's config, which is also how two
+projects with the same repository name are told apart (D18).
 
 ## 2. Access
 
@@ -78,7 +86,8 @@ mailbox refuses a question batch. Each view then has one shape to render.
 - **Agent steps: reading and searching.** A step may read and search its project's own
   mailbox, plus the mailboxes named in its workflow's mailbox config. Everything else is
   refused (D12).
-- **Agent steps: sending.** Not yet decided: see open question 1.
+- **Agent steps: sending.** Any address is allowed (D15). The address is written in
+  config, never picked by the agent (D16): see section 5.
 
 Agent-to-agent mail (D3) is out of scope. The sender field and the access rules leave room
 for it.
@@ -105,13 +114,18 @@ directory. The daemon keeps its own copy, so an attachment outlives the run.
 - **Answered** is separate from read. A waiting poll step on a Q&A message checks for
   answers, not read state.
 - **Search.** Returns earlier messages with their replies and answers and does not change
-  read state. An agent can search exactly the mailboxes it may read. A judge (D11) is an
+  read state. It covers subject and body, question text and answer text (D19); attachment
+  contents are not searched. An agent can search exactly the mailboxes it may read. A judge (D11) is an
   agent step that searches before sending.
-- **Retention.** Nothing is deleted automatically (D10).
+- **Retention.** Nothing is deleted automatically (D10), and there are no caps (D20). A
+  human can delete a message by hand.
 
 ## 5. Sending and waiting
 
-- An agent step sends with `clo mail send @address` and gets the message id.
+- The address is config, not agent output (D16). The agent writes the message, and the
+  workflow sends it to the address its config names. This is the shape `ask` already has:
+  the agent writes a question file and the `ask` step posts it. (How a general message is
+  sent, as a module workflow or a step field, is open question 1.)
 - To wait, the step ends with a result wired to a poll step. The poll stays pending until
   the reply or the answers exist, and they become input to the next step (D2).
 - Sending has no other effect (D4). A workflow that must stop on an alert wires that
@@ -123,9 +137,10 @@ A module with `interface = "qa"` and the four workflows `ask`, `ask-async`, `awa
 and `read-answer`, with the same `kv:` inputs and `out:` outputs as the saga module.
 Nothing about questions is hardcoded in the daemon (D13).
 
-The module needs a Q&A mailbox to post to. Proposed, not yet confirmed: the bind names the
-address, and the default is a Q&A mailbox created per project on first use. The project's
-own default mailbox cannot serve, because it is a general one.
+The module needs a Q&A mailbox to post to. The `qa` interface gains an optional mailbox
+name (D17), set in config on the bind, the workflow or the step like any other `with`
+value. The saga module ignores it. The project's own default mailbox cannot serve, because
+it is a general one.
 
 The saga module runs a judge step inside `ask`. Under D11 the mail module has no judge of
 its own; a workflow that wants one adds an agent step before `ask`.
@@ -133,7 +148,7 @@ its own; a workflow that wants one adds an agent step before `ask`.
 ## 7. Human interfaces
 
 **CLI (v0.5).** `cloche mail` for mailboxes (create, list), and for messages (list, show,
-read, search, reply, send, mark unread). `clo mail` in containers for send, read and
+read, search, reply, send, mark unread, delete). `clo mail` in containers for read and
 search. `cloche status` shows unread counts per mailbox, and a message that expects a
 reply appears under "Needs you".
 
@@ -149,10 +164,10 @@ mailbox agents read; search. Needs mockups before tickets.
 
 ## Open questions
 
-1. **Who may send where.** D12 covers reading. May an agent step send to any address, or
-   only to addresses its workflow names?
-2. **The module's Q&A mailbox.** Is a per-project Q&A mailbox created on first use the
-   right default (section 6)?
-3. **Project mailbox name clash.** D7 makes names daemon-wide and D12 names a project's
-   mailbox after the project. Two projects with the same directory name would share one.
-4. **Attachment limits.** Size and count limits, and whether attachments are searchable.
+1. **Sending a general message.** D16 rules out an agent passing the address. Is sending a
+   workflow of the `mail` module (the agent writes a message file, a `send` step posts it
+   to the configured address), or a field on the step?
+2. **No mailbox named.** What `ask` does under `bind qa = mail` when config names no
+   mailbox, or names one that does not exist or is not a Q&A mailbox.
+3. **Same name, nothing configured.** What happens when two projects share a repository
+   name and neither sets a mailbox name (D18).
