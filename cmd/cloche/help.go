@@ -797,7 +797,7 @@ Usage:
   cloche mail create NAME [--type general|qa] [--address ADDR]...
   cloche mail boxes
   cloche mail list MAILBOX
-  cloche mail show ID
+  cloche mail show ID [--json]
   cloche mail show ID --attachment NAME --out PATH
   cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
   cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]

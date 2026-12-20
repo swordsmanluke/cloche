@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -568,5 +569,38 @@ func TestMailExplicitEmptyBodyWithEmptyStdin(t *testing.T) {
 	}
 	if f.reply == nil || f.reply.Body != "" {
 		t.Errorf("reply = %+v", f.reply)
+	}
+}
+
+func TestWriteMessageJSONKeepsAnswerTextExactly(t *testing.T) {
+	text := "first\n  m1.2  fake\nAttachments:\nlast"
+	m := &pb.MailMessageInfo{Id: "m1", Answers: []*pb.MailAnswer{
+		{Id: "m1.1", Prompt: "p", Selected: []string{"a, b", "c"}, Other: "o\n  x", Text: text, Author: "human"},
+		{Id: "m1.2", Prompt: "q"},
+	}}
+	var buf bytes.Buffer
+	if err := writeMessageJSON(&buf, m); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		ID      string `json:"id"`
+		Answers []struct {
+			ID, Prompt, Other, Text, Author string
+			Selected                        []string
+		} `json:"answers"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, buf.String())
+	}
+	if got.ID != "m1" || len(got.Answers) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	a := got.Answers[0]
+	if a.ID != "m1.1" || a.Prompt != "p" || a.Text != text || a.Other != "o\n  x" || a.Author != "human" ||
+		len(a.Selected) != 2 || a.Selected[0] != "a, b" {
+		t.Errorf("answer did not round-trip: %+v", a)
+	}
+	if !strings.Contains(buf.String(), `"selected":[]`) {
+		t.Errorf("an answer with no selection must print an empty list, got %s", buf.String())
 	}
 }

@@ -5,8 +5,7 @@
 # order, the same file the saga module writes. Fails, writing nothing, when any
 # id is unanswered.
 #
-# `cloche mail show` prints text, so the Answers block is parsed back: the
-# selected labels are split at ", ", so a label holding that text reads as two.
+# Answers are read from `cloche mail show --json`, so every value is exact.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
@@ -21,33 +20,13 @@ stage="$(mktemp -d "$(dirname -- "$dir")/.mail-answers-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
 for msg in $(messages_of "$ids"); do
-  shown="$(cloche mail show "$msg")" || { echo "error: cloche mail show $msg failed" >&2; exit 1; }
-  answer_lines <<<"$shown" >> "$stage/lines"
+  shown="$(cloche mail show "$msg" --json)" || { echo "error: cloche mail show $msg failed" >&2; exit 1; }
+  answered_entries <<<"$shown" >> "$stage/entries"
 done
-touch "$stage/lines"
-
-# One entry per answered question: an "  <id>  <prompt>" line opens it, the
-# "    key: value" lines fill it, and any other line continues the last value.
-jq -R -s -c '
-  reduce (split("\n")[]) as $l ({done: [], cur: null, key: null};
-    if ($l | test("^  [^ ]")) then
-      (if .cur then .done += [.cur] else . end)
-      | ($l | capture("^  (?<id>[^ ]+)(  (?<prompt>.*))?$")) as $m
-      | .cur = {id: $m.id, prompt: ($m.prompt // ""), selected: "", other: "", text: "", author: ""}
-      | .key = "prompt"
-    elif (.cur != null and ($l | test("^    (selected|other|text|by): "))) then
-      ($l | capture("^    (?<k>[a-z]+): (?<v>.*)$")) as $m
-      | .key = ({selected: "selected", other: "other", text: "text", by: "author"}[$m.k])
-      | .cur[.key] = $m.v
-    elif (.cur != null and .key != null and $l != "") then
-      .cur[.key] += "\n" + ($l | sub("^    "; ""))
-    else . end)
-  | (.done + (if .cur then [.cur] else [] end))
-  | map(.selected |= (if . == "" then [] else split(", ") end))
-  | .[]' "$stage/lines" > "$stage/entries"
+touch "$stage/entries"
 
 for id in $ids; do
-  entry="$(jq -c --arg id "$id" 'select(.id == $id) | select(.selected != [] or .other != "" or .text != "")' "$stage/entries" | tail -n1)"
+  entry="$(jq -c --arg id "$id" 'select(.id == $id)' "$stage/entries" | tail -n1)"
   [ -n "$entry" ] || { echo "error: no answer for question $id" >&2; exit 1; }
   printf '%s\n' "$entry" >> "$stage/picked"
 done
