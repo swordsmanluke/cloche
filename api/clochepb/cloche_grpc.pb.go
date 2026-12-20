@@ -22,6 +22,7 @@ const (
 	ClocheService_CreateMailbox_FullMethodName      = "/cloche.v1.ClocheService/CreateMailbox"
 	ClocheService_ListMailboxes_FullMethodName      = "/cloche.v1.ClocheService/ListMailboxes"
 	ClocheService_ListMailMessages_FullMethodName   = "/cloche.v1.ClocheService/ListMailMessages"
+	ClocheService_SearchMail_FullMethodName         = "/cloche.v1.ClocheService/SearchMail"
 	ClocheService_ResolveMailAddress_FullMethodName = "/cloche.v1.ClocheService/ResolveMailAddress"
 	ClocheService_SendMail_FullMethodName           = "/cloche.v1.ClocheService/SendMail"
 	ClocheService_ReadMailbox_FullMethodName        = "/cloche.v1.ClocheService/ReadMailbox"
@@ -70,6 +71,7 @@ type ClocheServiceClient interface {
 	CreateMailbox(ctx context.Context, in *CreateMailboxRequest, opts ...grpc.CallOption) (*MailboxInfo, error)
 	ListMailboxes(ctx context.Context, in *ListMailboxesRequest, opts ...grpc.CallOption) (*ListMailboxesResponse, error)
 	ListMailMessages(ctx context.Context, in *ListMailMessagesRequest, opts ...grpc.CallOption) (*ListMailMessagesResponse, error)
+	SearchMail(ctx context.Context, in *SearchMailRequest, opts ...grpc.CallOption) (*SearchMailResponse, error)
 	ResolveMailAddress(ctx context.Context, in *ResolveMailAddressRequest, opts ...grpc.CallOption) (*MailboxInfo, error)
 	SendMail(ctx context.Context, in *SendMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
 	ReadMailbox(ctx context.Context, in *ReadMailboxRequest, opts ...grpc.CallOption) (*ReadMailboxResponse, error)
@@ -184,6 +186,16 @@ func (c *clocheServiceClient) ListMailMessages(ctx context.Context, in *ListMail
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListMailMessagesResponse)
 	err := c.cc.Invoke(ctx, ClocheService_ListMailMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) SearchMail(ctx context.Context, in *SearchMailRequest, opts ...grpc.CallOption) (*SearchMailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchMailResponse)
+	err := c.cc.Invoke(ctx, ClocheService_SearchMail_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -611,6 +623,7 @@ type ClocheServiceServer interface {
 	CreateMailbox(context.Context, *CreateMailboxRequest) (*MailboxInfo, error)
 	ListMailboxes(context.Context, *ListMailboxesRequest) (*ListMailboxesResponse, error)
 	ListMailMessages(context.Context, *ListMailMessagesRequest) (*ListMailMessagesResponse, error)
+	SearchMail(context.Context, *SearchMailRequest) (*SearchMailResponse, error)
 	ResolveMailAddress(context.Context, *ResolveMailAddressRequest) (*MailboxInfo, error)
 	SendMail(context.Context, *SendMailRequest) (*MailMessageInfo, error)
 	ReadMailbox(context.Context, *ReadMailboxRequest) (*ReadMailboxResponse, error)
@@ -709,6 +722,9 @@ func (UnimplementedClocheServiceServer) ListMailboxes(context.Context, *ListMail
 }
 func (UnimplementedClocheServiceServer) ListMailMessages(context.Context, *ListMailMessagesRequest) (*ListMailMessagesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListMailMessages not implemented")
+}
+func (UnimplementedClocheServiceServer) SearchMail(context.Context, *SearchMailRequest) (*SearchMailResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SearchMail not implemented")
 }
 func (UnimplementedClocheServiceServer) ResolveMailAddress(context.Context, *ResolveMailAddressRequest) (*MailboxInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveMailAddress not implemented")
@@ -898,6 +914,24 @@ func _ClocheService_ListMailMessages_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ClocheServiceServer).ListMailMessages(ctx, req.(*ListMailMessagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_SearchMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchMailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).SearchMail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_SearchMail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).SearchMail(ctx, req.(*SearchMailRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1586,6 +1620,10 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListMailMessages",
 			Handler:    _ClocheService_ListMailMessages_Handler,
+		},
+		{
+			MethodName: "SearchMail",
+			Handler:    _ClocheService_SearchMail_Handler,
 		},
 		{
 			MethodName: "ResolveMailAddress",

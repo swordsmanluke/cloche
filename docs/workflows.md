@@ -880,7 +880,7 @@ another project's.
 
 - `send` — the addresses `clo mail send` (and `cloche mail send` in a host step) may send to. Sending to
   anything else, including the project's own mailbox, is refused.
-- `read` — mailboxes `clo mail check` may read, in addition to the project's own mailbox, which is always
+- `read` — mailboxes `clo mail check` and `clo mail search` may read, in addition to the project's own mailbox, which is always
   readable without being listed. Reading any other mailbox is refused.
 
 A refusal is an error naming the workflow's `mail` block. Listing a mailbox in `send` does not let a step read it, nor

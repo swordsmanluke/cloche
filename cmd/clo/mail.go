@@ -19,6 +19,7 @@ import (
 type mailClient interface {
 	SendMail(ctx context.Context, in *pb.SendMailRequest, opts ...grpc.CallOption) (*pb.MailMessageInfo, error)
 	ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, opts ...grpc.CallOption) (*pb.ReadMailboxResponse, error)
+	SearchMail(ctx context.Context, in *pb.SearchMailRequest, opts ...grpc.CallOption) (*pb.SearchMailResponse, error)
 }
 
 // mailEnv is the step identity clo mail sends. The daemon resolves the
@@ -45,7 +46,7 @@ func cmdMail(args []string) {
 	}
 }
 
-const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply]\n       clo mail check [MAILBOX]"
+const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply]\n       clo mail check [MAILBOX]\n       clo mail search WORDS... [--mailbox MAILBOX]"
 
 // mailCommand runs "clo mail send|check". The daemon enforces the workflow's
 // mail block and answers a refusal with an error naming it.
@@ -59,6 +60,8 @@ func mailCommand(ctx context.Context, client mailClient, args []string, in io.Re
 		return mailSend(ctx, client, args[1:], in, w)
 	case "check":
 		return mailCheck(ctx, client, args[1:], w)
+	case "search":
+		return mailSearch(ctx, client, args[1:], w)
 	}
 	return fmt.Errorf("unknown mail subcommand %q\n%s", args[0], mailUsage)
 }
@@ -158,4 +161,63 @@ func formatSender(s *pb.MailSender) string {
 		parts = append(parts, s.Task)
 	}
 	return strings.Join(append(parts, s.Run, s.Step), "/")
+}
+
+// mailSearch prints earlier mail matching the words, with replies and answers,
+// from the mailboxes the step may read. It does not mark anything read.
+func mailSearch(ctx context.Context, client mailClient, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("clo mail search", flag.ContinueOnError)
+	box := fs.String("mailbox", "", "")
+	words, err := parseInterleaved(fs, args)
+	if err != nil || len(words) == 0 {
+		return fmt.Errorf("%s", mailUsage)
+	}
+	resp, err := client.SearchMail(ctx, &pb.SearchMailRequest{Query: strings.Join(words, " "), Mailbox: *box})
+	if err != nil {
+		return rpcMessage(err)
+	}
+	if len(resp.Hits) == 0 {
+		fmt.Fprintln(w, "no results")
+		return nil
+	}
+	for i, h := range resp.Hits {
+		if i > 0 {
+			fmt.Fprintln(w, "\n----------------------------------------")
+		}
+		fmt.Fprintf(w, "Mailbox: %s\n", h.Mailbox)
+		writeSearchMessage(w, h.Message)
+		for _, r := range h.Replies {
+			fmt.Fprintln(w, "\n  >> reply")
+			writeSearchMessage(w, r)
+		}
+	}
+	return nil
+}
+
+func writeSearchMessage(w io.Writer, m *pb.MailMessageInfo) {
+	fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nSubject: %s\n", m.Id, formatSender(m.Sender), m.Subject)
+	if strings.TrimSpace(m.Body) != "" {
+		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
+	}
+	if q := m.Questions; q != nil {
+		fmt.Fprintf(w, "\nQuestions: %s\n", q.Title)
+		for _, qu := range q.Questions {
+			fmt.Fprintf(w, "  %s  %s\n", qu.Id, qu.Prompt)
+		}
+	}
+	if len(m.Answers) > 0 {
+		fmt.Fprintln(w, "\nAnswers:")
+		for _, a := range m.Answers {
+			fmt.Fprintf(w, "  %s  %s\n", a.Id, a.Prompt)
+			if len(a.Selected) > 0 {
+				fmt.Fprintf(w, "    selected: %s\n", strings.Join(a.Selected, ", "))
+			}
+			if a.Other != "" {
+				fmt.Fprintf(w, "    other: %s\n", a.Other)
+			}
+			if a.Text != "" {
+				fmt.Fprintf(w, "    text: %s\n", a.Text)
+			}
+		}
+	}
 }

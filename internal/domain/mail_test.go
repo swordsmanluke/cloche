@@ -197,3 +197,73 @@ func TestMailAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchMailMatchesSubjectAndBodyCaseInsensitively(t *testing.T) {
+	msgs := []MailMessage{
+		{ID: "a", Subject: "Deploy window", Body: "Friday evening"},
+		{ID: "b", Subject: "Lunch", Body: "pizza"},
+	}
+	if hits := SearchMail(msgs, "FRIDAY"); len(hits) != 1 || hits[0].Message.ID != "a" {
+		t.Fatalf("body search = %+v", hits)
+	}
+	if hits := SearchMail(msgs, "deploy"); len(hits) != 1 {
+		t.Fatalf("subject search = %+v", hits)
+	}
+	if hits := SearchMail(msgs, ""); len(hits) != 0 {
+		t.Fatalf("empty query = %+v", hits)
+	}
+}
+
+func TestSearchMailIgnoresAttachmentContents(t *testing.T) {
+	// Attach names a file; only the prompt is text. The file's contents are not
+	// available to the matcher, and the file name is not searched either.
+	msgs := []MailMessage{{ID: "a", Subject: "s", Questions: &QuestionBatch{Title: "t",
+		Questions: []Question{{ID: "q1", Prompt: "which?", Attach: "diagram.png"}}}}}
+	if hits := SearchMail(msgs, "diagram"); len(hits) != 0 {
+		t.Fatalf("attachment matched: %+v", hits)
+	}
+}
+
+func TestSearchMailFindsThreadByReplyText(t *testing.T) {
+	msgs := []MailMessage{
+		{ID: "a", Thread: "a", Subject: "Question", Body: "ok?", ReplyID: "b"},
+		{ID: "b", Thread: "a", Subject: "Re: Question", Body: "approved by ops"},
+		{ID: "c", Thread: "c", Subject: "Other"},
+	}
+	hits := SearchMail(msgs, "approved")
+	if len(hits) != 1 || hits[0].Message.ID != "a" || len(hits[0].Replies) != 1 || hits[0].Replies[0].ID != "b" {
+		t.Fatalf("hits = %+v", hits)
+	}
+}
+
+func TestSearchMailMatchesQuestionAndAnswerText(t *testing.T) {
+	msgs := []MailMessage{{ID: "a", Subject: "s",
+		Questions: &QuestionBatch{Title: "t", Questions: []Question{{ID: "q1", Prompt: "Which database?"}}},
+		Answers:   []Answer{{ID: "q1", Selected: []string{"postgres"}, Text: "because of jsonb"}}}}
+	for _, q := range []string{"database", "jsonb", "postgres", "database jsonb"} {
+		hits := SearchMail(msgs, q)
+		if len(hits) != 1 || len(hits[0].Message.Answers) != 1 {
+			t.Errorf("query %q: hits = %+v", q, hits)
+		}
+	}
+	if hits := SearchMail(msgs, "mysql"); len(hits) != 0 {
+		t.Errorf("unexpected hit %+v", hits)
+	}
+}
+
+func TestReadableMailboxesAgreeWithMailAccess(t *testing.T) {
+	cfg := MailConfig{Read: []string{"@notes", "proj", "other"}, Declared: true}
+	got := ReadableMailboxes(cfg, "@proj")
+	want := []string{"proj", "notes", "other"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i, n := range want {
+		if got[i] != n {
+			t.Fatalf("got %v want %v", got, want)
+		}
+		if err := MailAccess("wf", cfg, "@proj", MailRead, n); err != nil {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}

@@ -5915,7 +5915,7 @@ type MailboxInfo struct {
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"` // "general" or "qa"
 	Addresses     []string               `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"`
-	Unread        int32                  `protobuf:"varint,4,opt,name=unread,proto3" json:"unread,omitempty"`
+	Unread        int32                  `protobuf:"varint,4,opt,name=unread,proto3" json:"unread,omitempty"` // unread messages; set by ListMailboxes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7438,6 +7438,167 @@ func (x *MailAttachmentChunk) GetData() []byte {
 	return nil
 }
 
+// SearchMail returns the threads of earlier messages whose subject, body,
+// question text or answer text contain every word of the query, each with its
+// replies and answers. It does not change read state. An empty mailbox means
+// every mailbox the caller may read: all of them for a human, the project
+// mailbox and the workflow's listed read mailboxes for a step.
+type SearchMailRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Mailbox       string                 `protobuf:"bytes,2,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchMailRequest) Reset() {
+	*x = SearchMailRequest{}
+	mi := &file_cloche_proto_msgTypes[114]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchMailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchMailRequest) ProtoMessage() {}
+
+func (x *SearchMailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[114]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchMailRequest.ProtoReflect.Descriptor instead.
+func (*SearchMailRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{114}
+}
+
+func (x *SearchMailRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SearchMailRequest) GetMailbox() string {
+	if x != nil {
+		return x.Mailbox
+	}
+	return ""
+}
+
+type SearchMailHit struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	Message       *MailMessageInfo       `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Replies       []*MailMessageInfo     `protobuf:"bytes,3,rep,name=replies,proto3" json:"replies,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchMailHit) Reset() {
+	*x = SearchMailHit{}
+	mi := &file_cloche_proto_msgTypes[115]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchMailHit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchMailHit) ProtoMessage() {}
+
+func (x *SearchMailHit) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[115]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchMailHit.ProtoReflect.Descriptor instead.
+func (*SearchMailHit) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{115}
+}
+
+func (x *SearchMailHit) GetMailbox() string {
+	if x != nil {
+		return x.Mailbox
+	}
+	return ""
+}
+
+func (x *SearchMailHit) GetMessage() *MailMessageInfo {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *SearchMailHit) GetReplies() []*MailMessageInfo {
+	if x != nil {
+		return x.Replies
+	}
+	return nil
+}
+
+type SearchMailResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hits          []*SearchMailHit       `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchMailResponse) Reset() {
+	*x = SearchMailResponse{}
+	mi := &file_cloche_proto_msgTypes[116]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchMailResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchMailResponse) ProtoMessage() {}
+
+func (x *SearchMailResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[116]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchMailResponse.ProtoReflect.Descriptor instead.
+func (*SearchMailResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{116}
+}
+
+func (x *SearchMailResponse) GetHits() []*SearchMailHit {
+	if x != nil {
+		return x.Hits
+	}
+	return nil
+}
+
 var File_cloche_proto protoreflect.FileDescriptor
 
 const file_cloche_proto_rawDesc = "" +
@@ -8033,11 +8194,22 @@ const file_cloche_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\")\n" +
 	"\x13MailAttachmentChunk\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data2\xe8\x19\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"C\n" +
+	"\x11SearchMailRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x18\n" +
+	"\amailbox\x18\x02 \x01(\tR\amailbox\"\x95\x01\n" +
+	"\rSearchMailHit\x12\x18\n" +
+	"\amailbox\x18\x01 \x01(\tR\amailbox\x124\n" +
+	"\amessage\x18\x02 \x01(\v2\x1a.cloche.v1.MailMessageInfoR\amessage\x124\n" +
+	"\areplies\x18\x03 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\areplies\"B\n" +
+	"\x12SearchMailResponse\x12,\n" +
+	"\x04hits\x18\x01 \x03(\v2\x18.cloche.v1.SearchMailHitR\x04hits2\xb3\x1a\n" +
 	"\rClocheService\x12H\n" +
 	"\rCreateMailbox\x12\x1f.cloche.v1.CreateMailboxRequest\x1a\x16.cloche.v1.MailboxInfo\x12R\n" +
 	"\rListMailboxes\x12\x1f.cloche.v1.ListMailboxesRequest\x1a .cloche.v1.ListMailboxesResponse\x12[\n" +
-	"\x10ListMailMessages\x12\".cloche.v1.ListMailMessagesRequest\x1a#.cloche.v1.ListMailMessagesResponse\x12R\n" +
+	"\x10ListMailMessages\x12\".cloche.v1.ListMailMessagesRequest\x1a#.cloche.v1.ListMailMessagesResponse\x12I\n" +
+	"\n" +
+	"SearchMail\x12\x1c.cloche.v1.SearchMailRequest\x1a\x1d.cloche.v1.SearchMailResponse\x12R\n" +
 	"\x12ResolveMailAddress\x12$.cloche.v1.ResolveMailAddressRequest\x1a\x16.cloche.v1.MailboxInfo\x12B\n" +
 	"\bSendMail\x12\x1a.cloche.v1.SendMailRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12L\n" +
 	"\vReadMailbox\x12\x1d.cloche.v1.ReadMailboxRequest\x1a\x1e.cloche.v1.ReadMailboxResponse\x12N\n" +
@@ -8097,7 +8269,7 @@ func file_cloche_proto_rawDescGZIP() []byte {
 	return file_cloche_proto_rawDescData
 }
 
-var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 117)
+var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 120)
 var file_cloche_proto_goTypes = []any{
 	(*RunWorkflowRequest)(nil),        // 0: cloche.v1.RunWorkflowRequest
 	(*RunWorkflowResponse)(nil),       // 1: cloche.v1.RunWorkflowResponse
@@ -8213,12 +8385,15 @@ var file_cloche_proto_goTypes = []any{
 	(*ListMailMessagesResponse)(nil),  // 111: cloche.v1.ListMailMessagesResponse
 	(*GetMailAttachmentRequest)(nil),  // 112: cloche.v1.GetMailAttachmentRequest
 	(*MailAttachmentChunk)(nil),       // 113: cloche.v1.MailAttachmentChunk
-	nil,                               // 114: cloche.v1.RunWorkflowRequest.EnvEntry
-	nil,                               // 115: cloche.v1.ExecuteStep.ConfigEntry
-	nil,                               // 116: cloche.v1.HostWorkflowRequest.EnvEntry
+	(*SearchMailRequest)(nil),         // 114: cloche.v1.SearchMailRequest
+	(*SearchMailHit)(nil),             // 115: cloche.v1.SearchMailHit
+	(*SearchMailResponse)(nil),        // 116: cloche.v1.SearchMailResponse
+	nil,                               // 117: cloche.v1.RunWorkflowRequest.EnvEntry
+	nil,                               // 118: cloche.v1.ExecuteStep.ConfigEntry
+	nil,                               // 119: cloche.v1.HostWorkflowRequest.EnvEntry
 }
 var file_cloche_proto_depIdxs = []int32{
-	114, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
+	117, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
 	4,   // 1: cloche.v1.GetStatusResponse.step_executions:type_name -> cloche.v1.StepExecutionStatus
 	17,  // 2: cloche.v1.ListRunsResponse.runs:type_name -> cloche.v1.RunSummary
 	17,  // 3: cloche.v1.GetProjectInfoResponse.active_runs:type_name -> cloche.v1.RunSummary
@@ -8246,11 +8421,11 @@ var file_cloche_proto_depIdxs = []int32{
 	81,  // 25: cloche.v1.DaemonMessage.host_result:type_name -> cloche.v1.HostWorkflowResult
 	84,  // 26: cloche.v1.DaemonMessage.shutdown:type_name -> cloche.v1.Shutdown
 	83,  // 27: cloche.v1.DaemonMessage.park_step:type_name -> cloche.v1.ParkStep
-	115, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
+	118, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
 	85,  // 29: cloche.v1.StepResult.token_usage:type_name -> cloche.v1.TokenUsage
 	85,  // 30: cloche.v1.StepLog.usage:type_name -> cloche.v1.TokenUsage
 	78,  // 31: cloche.v1.GetStepInputsResponse.inputs:type_name -> cloche.v1.StepInputEntry
-	116, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
+	119, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
 	91,  // 33: cloche.v1.MailMessageInfo.sender:type_name -> cloche.v1.MailSender
 	95,  // 34: cloche.v1.MailMessageInfo.questions:type_name -> cloche.v1.MailQuestionBatch
 	96,  // 35: cloche.v1.MailMessageInfo.answers:type_name -> cloche.v1.MailAnswer
@@ -8264,95 +8439,100 @@ var file_cloche_proto_depIdxs = []int32{
 	91,  // 43: cloche.v1.ReplyToMailRequest.sender:type_name -> cloche.v1.MailSender
 	88,  // 44: cloche.v1.ListMailboxesResponse.mailboxes:type_name -> cloche.v1.MailboxInfo
 	92,  // 45: cloche.v1.ListMailMessagesResponse.messages:type_name -> cloche.v1.MailMessageInfo
-	89,  // 46: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
-	108, // 47: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
-	110, // 48: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
-	90,  // 49: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
-	99,  // 50: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
-	100, // 51: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
-	102, // 52: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
-	103, // 53: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
-	105, // 54: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
-	106, // 55: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
-	97,  // 56: cloche.v1.ClocheService.AnswerMail:input_type -> cloche.v1.AnswerMailRequest
-	112, // 57: cloche.v1.ClocheService.GetMailAttachment:input_type -> cloche.v1.GetMailAttachmentRequest
-	0,   // 58: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
-	2,   // 59: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
-	5,   // 60: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
-	7,   // 61: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
-	15,  // 62: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
-	44,  // 63: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
-	47,  // 64: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
-	50,  // 65: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
-	9,   // 66: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
-	11,  // 67: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
-	13,  // 68: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
-	18,  // 69: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
-	20,  // 70: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
-	22,  // 71: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
-	24,  // 72: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
-	86,  // 73: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
-	26,  // 74: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
-	29,  // 75: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
-	31,  // 76: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
-	34,  // 77: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
-	39,  // 78: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
-	42,  // 79: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
-	52,  // 80: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
-	54,  // 81: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
-	57,  // 82: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
-	63,  // 83: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
-	65,  // 84: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
-	67,  // 85: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
-	77,  // 86: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
-	69,  // 87: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
-	88,  // 88: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
-	109, // 89: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
-	111, // 90: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
-	88,  // 91: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
-	92,  // 92: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
-	101, // 93: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
-	92,  // 94: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
-	104, // 95: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
-	92,  // 96: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
-	107, // 97: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
-	92,  // 98: cloche.v1.ClocheService.AnswerMail:output_type -> cloche.v1.MailMessageInfo
-	113, // 99: cloche.v1.ClocheService.GetMailAttachment:output_type -> cloche.v1.MailAttachmentChunk
-	1,   // 100: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
-	3,   // 101: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
-	6,   // 102: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
-	8,   // 103: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
-	16,  // 104: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
-	46,  // 105: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
-	49,  // 106: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
-	51,  // 107: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
-	10,  // 108: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
-	12,  // 109: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
-	14,  // 110: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
-	19,  // 111: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
-	21,  // 112: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
-	23,  // 113: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
-	25,  // 114: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
-	87,  // 115: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
-	28,  // 116: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
-	30,  // 117: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
-	33,  // 118: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
-	38,  // 119: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
-	41,  // 120: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
-	43,  // 121: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
-	53,  // 122: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
-	55,  // 123: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
-	58,  // 124: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
-	64,  // 125: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
-	66,  // 126: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
-	68,  // 127: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
-	79,  // 128: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
-	70,  // 129: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
-	88,  // [88:130] is the sub-list for method output_type
-	46,  // [46:88] is the sub-list for method input_type
-	46,  // [46:46] is the sub-list for extension type_name
-	46,  // [46:46] is the sub-list for extension extendee
-	0,   // [0:46] is the sub-list for field type_name
+	92,  // 46: cloche.v1.SearchMailHit.message:type_name -> cloche.v1.MailMessageInfo
+	92,  // 47: cloche.v1.SearchMailHit.replies:type_name -> cloche.v1.MailMessageInfo
+	115, // 48: cloche.v1.SearchMailResponse.hits:type_name -> cloche.v1.SearchMailHit
+	89,  // 49: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
+	108, // 50: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
+	110, // 51: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
+	114, // 52: cloche.v1.ClocheService.SearchMail:input_type -> cloche.v1.SearchMailRequest
+	90,  // 53: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
+	99,  // 54: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
+	100, // 55: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
+	102, // 56: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
+	103, // 57: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
+	105, // 58: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
+	106, // 59: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
+	97,  // 60: cloche.v1.ClocheService.AnswerMail:input_type -> cloche.v1.AnswerMailRequest
+	112, // 61: cloche.v1.ClocheService.GetMailAttachment:input_type -> cloche.v1.GetMailAttachmentRequest
+	0,   // 62: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
+	2,   // 63: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
+	5,   // 64: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
+	7,   // 65: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
+	15,  // 66: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
+	44,  // 67: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
+	47,  // 68: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
+	50,  // 69: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
+	9,   // 70: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
+	11,  // 71: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
+	13,  // 72: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
+	18,  // 73: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
+	20,  // 74: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
+	22,  // 75: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
+	24,  // 76: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
+	86,  // 77: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
+	26,  // 78: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
+	29,  // 79: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
+	31,  // 80: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
+	34,  // 81: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
+	39,  // 82: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
+	42,  // 83: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
+	52,  // 84: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
+	54,  // 85: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
+	57,  // 86: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
+	63,  // 87: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
+	65,  // 88: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
+	67,  // 89: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
+	77,  // 90: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
+	69,  // 91: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
+	88,  // 92: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
+	109, // 93: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
+	111, // 94: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
+	116, // 95: cloche.v1.ClocheService.SearchMail:output_type -> cloche.v1.SearchMailResponse
+	88,  // 96: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
+	92,  // 97: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
+	101, // 98: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
+	92,  // 99: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
+	104, // 100: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
+	92,  // 101: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
+	107, // 102: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
+	92,  // 103: cloche.v1.ClocheService.AnswerMail:output_type -> cloche.v1.MailMessageInfo
+	113, // 104: cloche.v1.ClocheService.GetMailAttachment:output_type -> cloche.v1.MailAttachmentChunk
+	1,   // 105: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
+	3,   // 106: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
+	6,   // 107: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
+	8,   // 108: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
+	16,  // 109: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
+	46,  // 110: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
+	49,  // 111: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
+	51,  // 112: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
+	10,  // 113: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
+	12,  // 114: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
+	14,  // 115: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
+	19,  // 116: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
+	21,  // 117: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
+	23,  // 118: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
+	25,  // 119: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
+	87,  // 120: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
+	28,  // 121: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
+	30,  // 122: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
+	33,  // 123: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
+	38,  // 124: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
+	41,  // 125: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
+	43,  // 126: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
+	53,  // 127: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
+	55,  // 128: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
+	58,  // 129: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
+	64,  // 130: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
+	66,  // 131: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
+	68,  // 132: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
+	79,  // 133: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
+	70,  // 134: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
+	92,  // [92:135] is the sub-list for method output_type
+	49,  // [49:92] is the sub-list for method input_type
+	49,  // [49:49] is the sub-list for extension type_name
+	49,  // [49:49] is the sub-list for extension extendee
+	0,   // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_cloche_proto_init() }
@@ -8391,7 +8571,7 @@ func file_cloche_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cloche_proto_rawDesc), len(file_cloche_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   117,
+			NumMessages:   120,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

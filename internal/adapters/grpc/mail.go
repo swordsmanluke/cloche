@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
@@ -481,6 +482,61 @@ func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMes
 	resp := &pb.ListMailMessagesResponse{}
 	for _, m := range msgs {
 		resp.Messages = append(resp.Messages, mailMessageInfo(m))
+	}
+	return resp, nil
+}
+
+// SearchMail finds earlier messages, with their replies and answers, without
+// changing read state. A step searches exactly the mailboxes it may read; a
+// human searches all of them.
+func (s *ClocheServer) SearchMail(ctx context.Context, req *pb.SearchMailRequest) (*pb.SearchMailResponse, error) {
+	ms, err := s.mailStore()
+	if err != nil {
+		return nil, err
+	}
+	caller, err := s.callerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.GetQuery()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "mail search needs a query")
+	}
+	var boxes []string
+	implicit := req.GetMailbox() == ""
+	switch {
+	case !implicit:
+		if err := caller.authorize(domain.MailRead, req.GetMailbox()); err != nil {
+			return nil, err
+		}
+		boxes = []string{req.GetMailbox()}
+	case caller != nil:
+		boxes = domain.ReadableMailboxes(caller.cfg, caller.projectMailbox)
+	default:
+		all, err := ms.ListMailboxes(ctx)
+		if err != nil {
+			return nil, mailErr(err)
+		}
+		for _, mb := range all {
+			boxes = append(boxes, mb.Name)
+		}
+	}
+	resp := &pb.SearchMailResponse{}
+	for _, name := range boxes {
+		msgs, err := ms.ListMessages(ctx, name)
+		if err != nil {
+			// A listed or project mailbox that does not exist yet has nothing to find.
+			if implicit && errors.Is(err, ports.ErrMailNotFound) {
+				continue
+			}
+			return nil, mailErr(err)
+		}
+		for _, h := range domain.SearchMail(msgs, req.GetQuery()) {
+			hit := &pb.SearchMailHit{Mailbox: name, Message: mailMessageInfo(h.Message)}
+			for _, r := range h.Replies {
+				hit.Replies = append(hit.Replies, mailMessageInfo(r))
+			}
+			resp.Hits = append(resp.Hits, hit)
+		}
 	}
 	return resp, nil
 }
