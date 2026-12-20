@@ -217,7 +217,17 @@ func TestMailbox_SubmitRefusals(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "is not one of its options")
 	w = post(h, qaBox+"/m-1/answer", url.Values{})
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	assert.Contains(t, w.Body.String(), "Answer at least one question")
+	assert.Contains(t, w.Body.String(), "is not answered")
+	assert.Empty(t, f.answered, "nothing stored")
+	// A partial submit is refused and names the unanswered question.
+	w = post(h, qaBox+"/m-1/answer", url.Values{"sel-m-1.1": {"A block"}})
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	assert.Contains(t, w.Body.String(), `question &#34;What does send print?&#34; is not answered`)
+	assert.Empty(t, f.answered, "nothing stored")
+	// Whitespace-only other text is not an answer.
+	w = post(h, qaBox+"/m-1/answer", url.Values{"sel-m-1.1": {"A block"}, "other-m-1.2": {"   "}})
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	assert.Contains(t, w.Body.String(), "is not answered")
 	assert.Empty(t, f.answered, "nothing stored")
 	// The page keeps what was typed.
 	w = post(h, qaBox+"/m-1/answer", url.Values{"other-m-1.2": {"my note"}, "sel-m-1.1": {"bogus"}})
