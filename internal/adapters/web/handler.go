@@ -294,7 +294,7 @@ type Handler struct {
 	mailWrite           MailAnswerer            // mailbox page writes; nil = read-only
 	mailFiles           MailFileOpener          // stored mail attachments; nil = none
 	pages               map[string]*template.Template
-	protos              map[string]*template.Template // never executed; see page
+	protos              map[string]*pageTemplate // pooled clones of never-executed templates; see pageTemplate
 	mux                 *http.ServeMux
 	patterns            []string // every registered mux pattern, for tests
 }
@@ -316,7 +316,8 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 
 	pages := map[string]*template.Template{}
-	protos := map[string]*template.Template{}
+	protoSets := map[string]*template.Template{}
+	protos := map[string]*pageTemplate{}
 	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "mail_qa", "mail_new_mailbox", "mail_new", "mailbox", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
@@ -327,7 +328,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 			return nil, fmt.Errorf("parse %s: %w", page, err)
 		}
 		pages[page] = clone
-		protos[page], err = clone.Clone()
+		protoSets[page], err = clone.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone %s: %w", page, err)
 		}
@@ -343,6 +344,9 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	}
 	for _, opt := range opts {
 		opt(h)
+	}
+	for page, set := range protoSets {
+		protos[page] = h.newPageTemplate(set)
 	}
 	if h.daemonInfo.StartedAt.IsZero() {
 		h.daemonInfo.StartedAt = time.Now()
