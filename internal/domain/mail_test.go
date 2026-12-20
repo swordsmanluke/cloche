@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMailboxType_Parse(t *testing.T) {
@@ -278,6 +279,28 @@ func TestMailbox_Validate_ReservedNames(t *testing.T) {
 	for _, name := range []string{"news", "new-mail", "inbox"} {
 		if err := (Mailbox{Name: name, Type: MailboxGeneral, Addresses: []string{"@x"}}).Validate(); err != nil {
 			t.Errorf("%q: unexpected error %v", name, err)
+		}
+	}
+}
+
+func TestMailMessage_AwaitingReply(t *testing.T) {
+	qa := &QuestionBatch{}
+	answered := time.Now()
+	tests := []struct {
+		name string
+		m    MailMessage
+		want bool
+	}{
+		{"general expects, no reply", MailMessage{ExpectsReply: true}, true},
+		{"general expects, replied", MailMessage{ExpectsReply: true, ReplyID: "m-2"}, false},
+		{"qa expects, unanswered", MailMessage{ExpectsReply: true, Questions: qa}, true},
+		{"qa expects, answered", MailMessage{ExpectsReply: true, Questions: qa, AnsweredAt: answered}, false},
+		{"not expecting", MailMessage{}, false},
+		{"qa not expecting, unanswered", MailMessage{Questions: qa}, false},
+	}
+	for _, tc := range tests {
+		if got := tc.m.AwaitingReply(); got != tc.want {
+			t.Errorf("%s: AwaitingReply = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

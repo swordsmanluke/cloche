@@ -642,3 +642,19 @@ func TestMailDeleteMailboxRefusalNamesCount(t *testing.T) {
 		t.Error("force sent without the flag")
 	}
 }
+
+func TestMailShow_ExpectsReplyClearedByAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		answered string
+		want     bool
+	}{{"", true}, {"2026-12-20T10:00:00Z", false}} {
+		f := &fakeMailClient{msg: &pb.MailMessageInfo{Id: "m-1", Address: "@q", ExpectsReply: true, AnsweredAt: tc.answered}}
+		out, err := runMail(f, "", "show", "m-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out, "Expects: a reply"); got != tc.want {
+			t.Errorf("answered=%q: Expects line = %v, want %v\n%s", tc.answered, got, tc.want, out)
+		}
+	}
+}

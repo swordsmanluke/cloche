@@ -432,3 +432,17 @@ func TestMailbox_DeleteNonEmptyNeedsTheExplicitChoice(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, doReq(h, "POST", "/mail/nope/delete", url.Values{}).Code)
 }
+
+func TestAwaitingReply_AnsweredQAMessageCountsAsReplied(t *testing.T) {
+	qa := &domain.QuestionBatch{}
+	chain := func(m domain.MailMessage) []domain.MailMessage { return []domain.MailMessage{m} }
+	if !awaitingReply(chain(domain.MailMessage{ExpectsReply: true})) {
+		t.Error("unreplied general message should await a reply")
+	}
+	if !awaitingReply(chain(domain.MailMessage{ExpectsReply: true, Questions: qa})) {
+		t.Error("unanswered qa message should await a reply")
+	}
+	if awaitingReply(chain(domain.MailMessage{ExpectsReply: true, Questions: qa, AnsweredAt: time.Now()})) {
+		t.Error("answered qa message should not await a reply")
+	}
+}

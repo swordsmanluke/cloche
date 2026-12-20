@@ -1018,3 +1018,36 @@ func TestDeleteMailbox_ForceRemovesEverythingOfThatMailboxOnly(t *testing.T) {
 		t.Errorf("answered message survived: %v", err)
 	}
 }
+
+func TestMail_ListUnansweredRequests_QAAnswered(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	q := sendQuestion(t, s) // expects a reply
+	gen, err := s.SendMessage(ctx, "@gen", agent, "deploy?", "", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func() []string {
+		got, err := s.ListUnansweredRequests(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range got {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	if got := ids(); !reflect.DeepEqual(got, []string{gen.ID, q.ID}) && !reflect.DeepEqual(got, []string{q.ID, gen.ID}) {
+		t.Fatalf("before answering: %v", got)
+	}
+	if _, err := s.AnswerMessage(ctx, q.ID, []domain.Answer{
+		{ID: q.ID + ".1", Prompt: "A?", Selected: []string{"x"}, Author: "human"},
+		{ID: q.ID + ".2", Prompt: "B?", Text: "free", Author: "human"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); !reflect.DeepEqual(got, []string{gen.ID}) {
+		t.Fatalf("after answering the qa message: %v", got)
+	}
+}

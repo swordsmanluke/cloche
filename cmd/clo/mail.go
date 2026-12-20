@@ -179,7 +179,7 @@ func mailCheck(ctx context.Context, client mailClient, args []string, w io.Write
 			fmt.Fprintln(w, "\n----------------------------------------")
 		}
 		fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nTo:      %s\nSubject: %s\n", m.Id, formatSender(m.Sender), m.Address, m.Subject)
-		if m.ExpectsReply {
+		if m.ExpectsReply && m.AnsweredAt == "" {
 			fmt.Fprintln(w, "Expects: a reply")
 		}
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
