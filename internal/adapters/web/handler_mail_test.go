@@ -1,0 +1,155 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/swordsmanluke/cloche/internal/domain"
+)
+
+// fakeMail is a read-only mail source. It has no way to mark mail read.
+type fakeMail struct {
+	boxes []domain.Mailbox
+	msgs  map[string][]domain.MailMessage
+}
+
+func (f fakeMail) ListMailboxes(context.Context) ([]domain.Mailbox, error) { return f.boxes, nil }
+func (f fakeMail) ListMessages(_ context.Context, name string) ([]domain.MailMessage, error) {
+	return f.msgs[name], nil
+}
+
+func mailMsg(subject string, sentMin int, read bool) domain.MailMessage {
+	m := domain.MailMessage{Subject: subject, SentAt: time.Date(2026, 12, 20, 10, sentMin, 0, 0, time.UTC)}
+	if read {
+		m.ReadAt = m.SentAt.Add(time.Second)
+	}
+	return m
+}
+
+func twoBoxes() fakeMail {
+	return fakeMail{
+		boxes: []domain.Mailbox{
+			{Name: "alerts", Type: domain.MailboxGeneral, Addresses: []string{"@alerts", "@ops"}},
+			{Name: "cloche questions", Type: domain.MailboxQA, Addresses: []string{"@cloche-questions"}},
+			{Name: "empty", Type: domain.MailboxGeneral, Addresses: []string{"@empty"}},
+		},
+		msgs: map[string][]domain.MailMessage{
+			"alerts":           {mailMsg("old", 1, false), mailMsg("Suite red", 2, true), mailMsg("unread one", 0, false)},
+			"cloche questions": {mailMsg("Batch 4", 5, false), mailMsg("Batch 5", 6, false), mailMsg("Batch 3", 3, false)},
+		},
+	}
+}
+
+var navCount = regexp.MustCompile(`<a href="/mail"[^>]*>Mail(?: <span class="pill p-warn mail-count">(\d+)</span>)?</a>`)
+
+func TestHeader_MailBetweenProjectsAndSystemOnEveryPage(t *testing.T) {
+	h, store := setupHandler(t)
+	seedRunWithProject(t, store, "m-1", "develop", domain.RunStateSucceeded, "/home/user/myproj")
+	WithMailSource(twoBoxes())(h)
+	for _, path := range []string{"/", "/trends", "/projects", "/system", "/myproj", "/myproj/workflows", "/mail"} {
+		code, body := getPage(t, h, path)
+		require.Equal(t, http.StatusOK, code, path)
+		p, m, s := strings.Index(body, `href="/projects"`), strings.Index(body, `href="/mail"`), strings.Index(body, `href="/system"`)
+		assert.True(t, p >= 0 && p < m && m < s, "Mail sits between Projects and System on %s", path)
+		sub := navCount.FindStringSubmatch(body)
+		require.NotNil(t, sub, path)
+		assert.Equal(t, "5", sub[1], "unread count on %s", path)
+	}
+}
+
+func TestHeader_MailCurrentPageAndNoCount(t *testing.T) {
+	h, _ := setupHandler(t)
+	_, body := getPage(t, h, "/mail")
+	assert.Contains(t, body, `<a href="/mail" aria-current="page">Mail</a>`)
+	assert.NotContains(t, body, "mail-count")
+
+	// all read
+	WithMailSource(fakeMail{
+		boxes: []domain.Mailbox{{Name: "a", Type: domain.MailboxGeneral, Addresses: []string{"@a"}}},
+		msgs:  map[string][]domain.MailMessage{"a": {mailMsg("x", 1, true)}},
+	})(h)
+	_, body = getPage(t, h, "/")
+	assert.Contains(t, body, `href="/mail"`)
+	assert.NotContains(t, body, "mail-count")
+}
+
+func TestTotalUnread(t *testing.T) {
+	assert.Equal(t, 0, totalUnread(nil))
+	assert.Equal(t, 0, totalUnread([]mailCard{{Unread: 0}}))
+	assert.Equal(t, 5, totalUnread([]mailCard{{Unread: 2}, {Unread: 0}, {Unread: 3}}))
+}
+
+func TestMailCards(t *testing.T) {
+	src := twoBoxes()
+	cards, err := buildMailCards(context.Background(), src)
+	require.NoError(t, err)
+	require.Len(t, cards, 3)
+	assert.Equal(t, mailCard{Name: "alerts", Href: "/mail/alerts", Addresses: "@alerts, @ops", Type: "General", Unread: 2, Subject: "Suite red"}, cards[0])
+	assert.Equal(t, "Q&A", cards[1].Type)
+	assert.Equal(t, "/mail/cloche%20questions", cards[1].Href)
+	assert.Equal(t, 3, cards[1].Unread)
+	assert.Equal(t, "Batch 5", cards[1].Subject)
+	assert.Equal(t, 0, cards[2].Unread)
+	assert.Equal(t, "", cards[2].Subject)
+}
+
+func TestMailPage_CardsLinksAndNewButtons(t *testing.T) {
+	h, _ := setupHandler(t)
+	WithMailSource(twoBoxes())(h)
+	code, body := getPage(t, h, "/mail")
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, 3, strings.Count(body, `class="mail-card"`))
+	assert.Contains(t, body, `href="/mail/alerts"`)
+	assert.Contains(t, body, `href="/mail/cloche%20questions"`)
+	assert.Contains(t, body, "@alerts, @ops")
+	assert.Contains(t, body, "General")
+	assert.Contains(t, body, "Q&amp;A")
+	assert.Contains(t, body, "Suite red")
+	assert.Contains(t, body, "Batch 5")
+	assert.Contains(t, body, `class="mail-card mail-new" href="/mail/new-mailbox"`)
+	assert.Contains(t, body, `class="btn btn-primary" href="/mail/new"`)
+	assert.NotContains(t, body, "No mailboxes")
+}
+
+func TestMailPage_EmptyState(t *testing.T) {
+	for name, src := range map[string]MailSource{"no mailboxes": fakeMail{}, "no source": nil} {
+		h, _ := setupHandler(t)
+		if src != nil {
+			WithMailSource(src)(h)
+		}
+		code, body := getPage(t, h, "/mail")
+		require.Equal(t, http.StatusOK, code, name)
+		assert.Contains(t, body, "No mailboxes", name)
+		assert.NotContains(t, body, `class="mail-card"`, name)
+		assert.Contains(t, body, `href="/mail/new-mailbox"`, name)
+		assert.Contains(t, body, `href="/mail/new"`, name)
+	}
+}
+
+// The mail routes sit on the same mux as every other page; the pages have no
+// auth layer in this package, so there is none to bypass.
+func TestMailRouteRegistered(t *testing.T) {
+	h, _ := setupHandler(t)
+	assert.Contains(t, h.patterns, "GET /mail")
+}
+
+func TestMailPage_UsesOnlySharedStyle(t *testing.T) {
+	tpl, err := os.ReadFile("templates/mail.html")
+	require.NoError(t, err)
+	assert.NotContains(t, string(tpl), "<style")
+	assert.NotContains(t, string(tpl), "style=")
+	assert.NotRegexp(t, `#[0-9a-fA-F]{3,6}\b`, string(tpl))
+	css, err := os.ReadFile("static/style.css")
+	require.NoError(t, err)
+	i := strings.Index(string(css), "/* Mail page */")
+	require.True(t, i >= 0, "mail CSS section")
+	section := string(css)[i:]
+	assert.NotRegexp(t, `#[0-9a-fA-F]{3,6}\b`, section)
+}

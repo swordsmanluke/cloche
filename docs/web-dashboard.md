@@ -324,15 +324,24 @@ pages render a placeholder under the new header (see [Redesign pages](#redesign-
 
 ### Redesign pages
 
-`/` (Status), `/trends` (Trends), `/projects` (Projects) and `/system` (System) are the pages of the redesign in
+`/` (Status), `/trends` (Trends), `/projects` (Projects), `/mail` (Mail) and `/system` (System) are the pages of the redesign in
 `docs/design/web-redesign.md`. They share one header — the `cloche` wordmark and a nav of
-Status, Trends, Projects and System, the current item bold with a 2px accent underline and
+Status, Trends, Projects, Mail and System (Mail shows the total unread count beside it when above zero), the current item bold with a 2px accent underline and
 `aria-current="page"` — and the shared classes in `static/style.css` (`.btn`, `.lnk`,
 `.pill`, `.panel`, `.row`, `.mono`, `.num`), all scoped to the `.rd` root.
 A project in a directory named
 `trends`, `projects`, `system` or `_system` gets the suffixed slug `parent--base` (for example
 `/acme--trends`), the form used for duplicate names, so those four paths always belong to
 the pages. Old links to `/system` for either of them change.
+
+### Mail page
+
+`GET /mail` lists every mailbox as a card: its addresses, its type (General or Q&A), its unread
+count and the subject of its newest message, linking to the mailbox page `/mail/{mailbox}`. A
+dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox` and
+`/mail/new`. With no mailbox the page shows an empty state. It reads the mail store through a
+read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
+it has no auth of its own.
 
 ### Run page step output
 

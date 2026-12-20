@@ -8,6 +8,7 @@ design is in `docs/design/web-redesign.md`; this page lists the URLs and which a
 | `/` | Status: engine strip, Needs attention, Running, Recent | Engine strip built on live daemon data; Running table and queued rows built (from real run data); Needs attention built on the attention cache of every project (see below); Recent panel built on real data from `/api/recent-runs` (see below) |
 | `/trends` | Trends: grid of nine cards, pass rate by day | Pickers, nine cards (Work, Engine, Host) and pass rate by day built, from run history (sample data when there is none) and the samples the daemon records; cards link to `/trends/{measure}` detail pages, which come later |
 | `/{project}/tasks/{task}/runs/{run}` | Run page: header, outcome banner, facts, Attempts table, Steps table and step detail | Built on real run data (steps, inputs, output, system log) |
+| `/mail` | Mail: grid of mailbox cards (address, type, unread count, latest subject), a dashed New mailbox card, a New mail button; empty state when there is no mailbox (CLOCHE-A475) | Built on the mail store, read-only. Cards link to `/mail/{mailbox}`; New mailbox is `/mail/new-mailbox` and New mail `/mail/new` (later tickets, may 404). Search is a later ticket |
 | `/system` | System: daemon, projects, workflows, modules, containers, host | Header and Projects table built on live daemon data, with real loop start/stop; Retained containers built on the run store and Docker, with real deletes; Host built on live host readings. Workflows and modules are on the project pages |
 | `/{project}` | Project page, Tasks tab: the Status page's Needs attention, Running and Recent sections for this project (`templates/task_sections.html`, `handler_project_tasks.go`) | Built |
 | `/{project}/{repo}` | Project page, Tasks tab filtered to one repository (multi-repo projects only); any other second segment redirects to `/{project}/tasks/{task}` | Built |
@@ -146,8 +147,8 @@ Each of the three sections reports its own read failure, with `cloche doctor` an
 
 ## Shared header
 
-Status, Trends and System share a header: the `cloche` wordmark, then the nav Status, Trends,
-System. The current item is bold with a 2px accent underline and `aria-current="page"`; each
+Status, Trends, Projects, Mail and System share a header: the `cloche` wordmark, then the nav Status, Trends,
+Projects, Mail, System. Mail carries the total unread count of all mailboxes in a `.pill p-warn` beside it when above zero, and nothing when zero (CLOCHE-A479); the count is drawn by the header template itself (`mailUnread`), so every page shows it. The current item is bold with a 2px accent underline and `aria-current="page"`; each
 item is at least 44px tall and shows a focus ring on Tab. The project pages show it too, with
 no item current (this supersedes CLOCHE-Q309, which kept it off the console).
 
