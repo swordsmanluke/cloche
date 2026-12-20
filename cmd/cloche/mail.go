@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -81,12 +82,17 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		return nil
 	case "show":
 		var attName, out string
+		var asJSON bool
 		pos, _, err := parseMailArgs("show", rest, func(fs *flag.FlagSet) {
 			fs.StringVar(&attName, "attachment", "", "")
 			fs.StringVar(&out, "out", "", "")
-		}, 1, "ID [--attachment NAME --out PATH]")
+			fs.BoolVar(&asJSON, "json", false, "")
+		}, 1, "ID [--json | --attachment NAME --out PATH]")
 		if err != nil {
 			return err
+		}
+		if asJSON && (attName != "" || out != "") {
+			return fmt.Errorf("usage: cloche mail show ID --json cannot be combined with --attachment or --out")
 		}
 		if attName != "" || out != "" {
 			if attName == "" || out == "" {
@@ -97,6 +103,9 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		m, err := client.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: pos[0]})
 		if err != nil {
 			return mailRPCError(err)
+		}
+		if asJSON {
+			return writeMessageJSON(w, m)
 		}
 		writeMessage(w, m)
 		return nil
@@ -467,6 +476,69 @@ func writeMessage(w io.Writer, m *pb.MailMessageInfo) {
 		}
 		fmt.Fprintf(w, "Write one out with: cloche mail show %s --attachment NAME --out PATH\n", m.Id)
 	}
+}
+
+// The JSON shape of `cloche mail show --json`: explicit, lowercase-keyed
+// structs so scripts can rely on it.
+type mailJSON struct {
+	ID           string             `json:"id"`
+	Thread       string             `json:"thread"`
+	Address      string             `json:"address"`
+	Sender       string             `json:"sender"`
+	Subject      string             `json:"subject"`
+	Body         string             `json:"body"`
+	ExpectsReply bool               `json:"expects_reply"`
+	SentAt       string             `json:"sent_at"`
+	ReadAt       string             `json:"read_at"`
+	ReplyID      string             `json:"reply_id"`
+	AnsweredAt   string             `json:"answered_at"`
+	Questions    []mailQuestionJSON `json:"questions"`
+	Answers      []mailAnswerJSON   `json:"answers"`
+	Attachments  []mailAttachJSON   `json:"attachments"`
+}
+
+type mailQuestionJSON struct {
+	ID     string `json:"id"`
+	Prompt string `json:"prompt"`
+	Detail string `json:"detail"`
+}
+
+type mailAnswerJSON struct {
+	ID       string   `json:"id"`
+	Prompt   string   `json:"prompt"`
+	Selected []string `json:"selected"`
+	Other    string   `json:"other"`
+	Text     string   `json:"text"`
+	By       string   `json:"by"`
+}
+
+type mailAttachJSON struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// writeMessageJSON prints m as one JSON object, answers exact.
+func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
+	j := mailJSON{
+		ID: m.Id, Thread: m.Thread, Address: m.Address, Sender: formatMailSender(m.Sender),
+		Subject: m.Subject, Body: m.Body, ExpectsReply: m.ExpectsReply, SentAt: m.SentAt,
+		ReadAt: m.ReadAt, ReplyID: m.ReplyId, AnsweredAt: m.AnsweredAt,
+		Questions: []mailQuestionJSON{}, Answers: []mailAnswerJSON{}, Attachments: []mailAttachJSON{},
+	}
+	for _, q := range m.GetQuestions().GetQuestions() {
+		j.Questions = append(j.Questions, mailQuestionJSON{ID: q.Id, Prompt: q.Prompt, Detail: q.Detail})
+	}
+	for _, a := range m.Answers {
+		sel := a.Selected
+		if sel == nil {
+			sel = []string{}
+		}
+		j.Answers = append(j.Answers, mailAnswerJSON{ID: a.Id, Prompt: a.Prompt, Selected: sel, Other: a.Other, Text: a.Text, By: a.Author})
+	}
+	for _, a := range m.Attachments {
+		j.Attachments = append(j.Attachments, mailAttachJSON{Name: a.Name, Size: int64(a.Size)})
+	}
+	return json.NewEncoder(w).Encode(j)
 }
 
 func writeQuestions(w io.Writer, b *pb.MailQuestionBatch) {

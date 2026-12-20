@@ -411,7 +411,7 @@ cloche mail create questions --type qa
 Question ids are `<message id>.<n>`. A person answers in the UI or with `cloche mail answer`. When `QA_MAILBOX` is
 unset, or names a mailbox that does not exist or is not a `qa` mailbox, `ask` and `ask-async` fail before posting,
 with an error naming the fix, and `cloche validate` reports it (the existence check needs the daemon; without it
-validate warns). The module reads answers from the text of `cloche mail show`, so an option label that contains `, ` reads as two.
+validate warns). The module reads answers from `cloche mail show --json`, so labels and multi-line text come back exactly.
 
 Requires `cloche` and `jq` on the host `PATH`. See the module README.
 

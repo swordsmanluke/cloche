@@ -1,6 +1,7 @@
 package module_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,20 +46,18 @@ case "$cmd" in
     cp "$file" "$s/msgs/m$n.json"
     echo "sent m$n to $addr" ;;
   show)
+    # Only --json: a script that still parses the text output fails here.
+    [ "${2:-}" = --json ] || { echo "stub cloche: mail show without --json is unsupported" >&2; exit 2; }
     f="$s/msgs/$1.json"; [ -e "$f" ] || { echo "no such message: $1" >&2; exit 1; }
-    printf 'ID:      %s\nSubject: %s\nThread:  %s\n' "$1" "$(jq -r .title "$f")" "$1"
-    printf '\nQuestions: %s\n' "$(jq -r .title "$f")"
-    jq -r --arg m "$1" '.questions | to_entries[] | "\n  \($m).\(.key + 1)  \(.value.prompt)"' "$f"
-    answers=""
     for i in $(seq "$(jq '.questions | length' "$f")"); do
       a="$s/ans/$1.$i"; [ -e "$a" ] || continue
-      answers="$answers  $1.$i  $(jq -r ".questions[$((i - 1))].prompt" "$f")"$'\n'"    text: $(sed -n 2p "$a")"$'\n'"    by: $(sed -n 1p "$a")"$'\n'
-    done
-    [ -z "$answers" ] || printf '\nAnswers:\n%s' "$answers" ;;
+      jq -c --arg id "$1.$i" --arg p "$(jq -r ".questions[$((i - 1))].prompt" "$f")" '{id: $id, prompt: $p, selected, other, text, by}' "$a"
+    done | jq -s --arg id "$1" --arg t "$(jq -r .title "$f")" '{id: $id, thread: $id, subject: $t, answers: .}' ;;
   _answer)
     who="$2"; [ "$who" != judge ] || who=agent
-    if [ "$who" = agent ] && [ "$(sed -n 1p "$s/ans/$1" 2>/dev/null)" = human ]; then exit 0; fi
-    printf '%s\n%s\n' "$who" "$3" > "$s/ans/$1" ;;
+    if [ "$who" = agent ] && [ "$(jq -r .by "$s/ans/$1" 2>/dev/null)" = human ]; then exit 0; fi
+    jq -n --arg by "$who" --arg text "$3" --argjson sel "${4:-[]}" --arg other "${5:-}" \
+      '{by: $by, text: $text, selected: $sel, other: $other}' > "$s/ans/$1" ;;
   *) echo "stub cloche: unsupported: mail $cmd" >&2; exit 2 ;;
 esac
 `
@@ -103,6 +102,16 @@ func newMailBackend(t *testing.T) *mailBackend {
 
 func (b *mailBackend) Answer(id, who, text string) error {
 	cmd := exec.Command(filepath.Join(b.dir, "bin", "cloche"), "mail", "_answer", id, who, text)
+	cmd.Env = append(os.Environ(), b.Env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("answer: %v: %s", err, out)
+	}
+	return nil
+}
+
+// AnswerWith answers a question with selected labels and an other text too.
+func (b *mailBackend) AnswerWith(id, who, text, selectedJSON, other string) error {
+	cmd := exec.Command(filepath.Join(b.dir, "bin", "cloche"), "mail", "_answer", id, who, text, selectedJSON, other)
 	cmd.Env = append(os.Environ(), b.Env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("answer: %v: %s", err, out)
@@ -233,6 +242,36 @@ func TestMailModule_WaitPollsUntilEveryQuestionIsAnswered(t *testing.T) {
 	_, out, err = b.runScript("wait.sh", map[string]string{"question_ids": ids})
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "CLOCHE_RESULT:answered")
+}
+
+func TestMailModule_ReadAnswersAreExact(t *testing.T) {
+	b := newMailBackend(t)
+	kv, out, err := b.post(`{"title":"T","questions":[{"prompt":"a"},{"prompt":"b"}]}`)
+	require.NoError(t, err, out)
+	text := "line one\n    by: sneaky\nAnswers:\n  m1.2  fake"
+	require.NoError(t, b.AnswerWith("m1.1", "human", text, `["x, y","z"]`, "o\nther"))
+	require.NoError(t, b.Answer("m1.2", "human", "plain"))
+	kv, out, err = b.runScript("read.sh", map[string]string{"question_ids": kv["question_ids"]})
+	require.NoError(t, err, out)
+	data, err := os.ReadFile(filepath.Join(b.ProjectDir, kv["answers_path"]))
+	require.NoError(t, err)
+	var got []struct {
+		ID       string   `json:"id"`
+		Prompt   string   `json:"prompt"`
+		Selected []string `json:"selected"`
+		Other    string   `json:"other"`
+		Text     string   `json:"text"`
+		Author   string   `json:"author"`
+	}
+	require.NoError(t, json.Unmarshal(data, &got))
+	require.Len(t, got, 2)
+	assert.Equal(t, []string{"x, y", "z"}, got[0].Selected)
+	assert.Equal(t, text, got[0].Text)
+	assert.Equal(t, "o\nther", got[0].Other)
+	assert.Equal(t, "human", got[0].Author)
+	assert.Equal(t, "a", got[0].Prompt)
+	assert.Equal(t, []string{}, got[1].Selected)
+	assert.Equal(t, "plain", got[1].Text)
 }
 
 func TestMailModule_AskAndAskAsyncAgreeOnIDs(t *testing.T) {

@@ -191,13 +191,6 @@ qa_address() {
 # <message>.<n>.
 message_of() { printf '%s\n' "${1%.*}"; }
 
-# answer_lines — reads `cloche mail show` output on stdin and prints its
-# Answers block: "  <id>  <prompt>" then indented "selected:", "other:",
-# "text:" and "by:" lines (see writeMessage in cmd/cloche/mail.go).
-answer_lines() {
-  awk '/^Answers:$/ { on = 1; next } /^Attachments:$/ { on = 0 } on'
-}
-
 # messages_of <ids> — the distinct messages the question ids belong to.
 messages_of() {
   local id
@@ -209,8 +202,8 @@ messages_of() {
 open_questions() {
   local msg shown answered="" id
   for msg in $(messages_of "$1"); do
-    shown="$(cloche mail show "$msg")" || { echo "error: cloche mail show $msg failed" >&2; return 1; }
-    answered="$answered"$'\n'"$(answer_lines <<<"$shown" | awk '/^  [^ ]/ { print $1 }')"
+    shown="$(cloche mail show "$msg" --json)" || { echo "error: cloche mail show $msg failed" >&2; return 1; }
+    answered="$answered"$'\n'"$(jq -r '.answers[].id' <<<"$shown")"
   done
   for id in $1; do
     grep -qxF -- "$id" <<<"$answered" || printf '%s\n' "$id"

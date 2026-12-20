@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -568,5 +569,64 @@ func TestMailExplicitEmptyBodyWithEmptyStdin(t *testing.T) {
 	}
 	if f.reply == nil || f.reply.Body != "" {
 		t.Errorf("reply = %+v", f.reply)
+	}
+}
+
+func TestMailShow_JSON(t *testing.T) {
+	f := &fakeMailClient{msg: &pb.MailMessageInfo{
+		Id: "m-1", Thread: "t-1", Address: "@qa", Sender: &pb.MailSender{Human: "ann"}, Subject: "ask",
+		Questions: &pb.MailQuestionBatch{Title: "Pick", Questions: []*pb.MailQuestion{{Id: "m-1.1", Prompt: "Which db?"}, {Id: "m-1.2", Prompt: "Why?"}}},
+		Answers: []*pb.MailAnswer{
+			{Id: "m-1.1", Prompt: "Which db?", Selected: []string{"a, b", "c"}, Other: "o\nx", Text: "line1\nline2: x\n\n  indented", Author: "ann"},
+			{Id: "m-1.2", Prompt: "Why?", Text: "t"},
+		},
+	}}
+	out, err := runMail(f, "", "show", "m-1", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		ID      string `json:"id"`
+		Thread  string `json:"thread"`
+		Subject string `json:"subject"`
+		Answers []struct {
+			ID       string   `json:"id"`
+			Prompt   string   `json:"prompt"`
+			Selected []string `json:"selected"`
+			Other    string   `json:"other"`
+			Text     string   `json:"text"`
+			By       string   `json:"by"`
+		} `json:"answers"`
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if dec.More() {
+		t.Errorf("more than one JSON value:\n%s", out)
+	}
+	if got.ID != "m-1" || got.Thread != "t-1" || got.Subject != "ask" || len(got.Answers) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	a := got.Answers[0]
+	if a.ID != "m-1.1" || a.Prompt != "Which db?" || strings.Join(a.Selected, "|") != "a, b|c" || a.Other != "o\nx" || a.Text != "line1\nline2: x\n\n  indented" || a.By != "ann" {
+		t.Errorf("answer = %+v", a)
+	}
+	if !strings.Contains(out, `"selected":[]`) && !strings.Contains(out, `"selected": []`) {
+		t.Errorf("empty selected must be [], not null:\n%s", out)
+	}
+	if strings.Join(f.calls, ",") != "GetMailMessage" {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestMailShow_JSONWithAttachmentFlagsIsUsageError(t *testing.T) {
+	f := &fakeMailClient{msg: &pb.MailMessageInfo{Id: "m-1"}}
+	_, err := runMail(f, "", "show", "m-1", "--json", "--attachment", "a", "--out", "b")
+	if err == nil || !strings.Contains(err.Error(), "--json") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls %v", f.calls)
 	}
 }
