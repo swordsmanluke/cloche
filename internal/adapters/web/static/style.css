@@ -1008,3 +1008,7 @@ h2 {
 .rd .sk-opt { flex: 1; height: 18px; border: 1px solid var(--ln-strong); border-radius: 3px; }
 .rd .sk-opt.sk-on { border-color: var(--ac); background: var(--pnl2); }
 .rd .mail-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.rd .mail-form { display: flex; flex-direction: column; gap: 12px; max-width: 640px; padding: 16px; background: var(--pnl); border: 1px solid var(--ln); border-radius: var(--radius); }
+.rd .mail-form label { display: flex; flex-direction: column; gap: 4px; color: var(--tx2); font-size: 12px; }
+.rd .mail-form .attn-input { width: 100%; box-sizing: border-box; }
+.rd .mail-form-actions { display: flex; justify-content: flex-end; gap: 8px; }

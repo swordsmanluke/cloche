@@ -361,6 +361,18 @@ the daemon passes its store) and redirects to `/mail/{name}`. A bad type or empt
 or address that is taken is a 409 whose message names it. Either way the form comes back with the name,
 type and chips as submitted.
 
+### New mail page
+
+`GET /mail/new` is the form for writing mail: a ← Mail link back, a mailbox picker, subject,
+message, attachments, Cancel and Send. Only general mailboxes are offered; a Q&A mailbox takes
+question batches only and a POST naming one is refused. `?mailbox=name` pre-selects a mailbox.
+The picker adds "agents in cloche read it" beside a mailbox when projects' workflows read it
+(`WithMailReaders`). `POST /mail/new` (multipart) sends through `WithMailSender`: the files are
+copied into the daemon's attachment store as `cloche mail send --attach` does, the sender is the
+local user as a human, and the response is a 303 to `/mail/{mailbox}`. A problem (no mailbox,
+subject or message, a failed send, files over 64 MB in all) re-shows the form with what was typed
+and a message saying how to fix it.
+
 ### Run page step output
 
 The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's
