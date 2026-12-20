@@ -339,7 +339,8 @@ the pages. Old links to `/system` for either of them change.
 `GET /mail` lists every mailbox as a card: its addresses, its type (General or Q&A), its unread
 count and the subject of its newest message, linking to the mailbox page `/mail/{mailbox}`. A
 dashed **New mailbox** card and a **New mail** button link to `/mail/new-mailbox` and
-`/mail/new`. With no mailbox the page shows an empty state. It reads the mail store through a
+`/mail/new`; because mailbox pages live at `/mail/{mailbox}`, the names `new` and `new-mailbox`
+are reserved and `Mailbox.Validate()` rejects them. With no mailbox the page shows an empty state. It reads the mail store through a
 read-only source (`WithMailSource`), so loading it never marks mail read. Like the other pages
 it has no auth of its own.
 
