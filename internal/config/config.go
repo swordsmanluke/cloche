@@ -138,6 +138,12 @@ type BudgetConfig struct {
 	EmergencyOverflow  bool    `toml:"emergency_overflow"`
 }
 
+// MailConfig is the project's [mail] table.
+type MailConfig struct {
+	// Name is the project's mailbox. Empty means the repository's name.
+	Name string `toml:"name"`
+}
+
 type Config struct {
 	Active        bool                `toml:"active"`
 	Daemon        DaemonConfig        `toml:"daemon"`
@@ -146,6 +152,7 @@ type Config struct {
 	Git           GitConfig           `toml:"git"`
 	Attention     AttentionConfig     `toml:"attention"`
 	Budget        BudgetConfig        `toml:"budget"`
+	Mail          MailConfig          `toml:"mail"`
 	Repositories  []RepositoryConfig  `toml:"repositories"`
 	Components    []ComponentConfig   `toml:"components"`
 }
