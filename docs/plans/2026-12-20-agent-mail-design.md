@@ -1,0 +1,158 @@
+# Agent mail
+
+Status: Draft. Decisions below were made by Lucas in conversation on 2026-12-18 to
+2026-12-20 (GitHub issue #55). Not yet approved as a whole; no tickets created.
+
+Agents send mail to a cloche address and can wait for a reply. Humans read, answer and
+send mail from the CLI and the dashboard. The long-term goal is a Saga-like interface
+inside cloche for answering agent questions, with the mail store as the searchable record
+of what was asked and decided.
+
+Design only.
+
+## What exists today
+
+- **Questions.** The `qa` interface (`ask`, `ask-async`, `await-answer`, `read-answer`) is
+  filled by the `saga` module (`docs/modules.md`, "Asking questions"). A step writes a
+  question file, `ask` posts it and waits at a poll step, and the answers come back as a
+  file. Cloche itself does not know how to ask a question.
+- **Signals.** Inbound only: `POST /api/projects/{name}/signals` starts
+  `handle-notification`.
+- **"Needs you".** Attention items derived by `internal/attention`. An agent cannot put a
+  free-form message there.
+- **KV store.** `clo get` / `clo set`, scoped to a run, attempt or task. No addressing, no
+  read state, no reply.
+
+What is missing: a durable, addressed message store that the daemon owns, that outlives a
+run, and that controls who may read.
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| D1 | Mail is built alongside the `qa` interface, not as a replacement for `ask`. The goal is to end up with a Saga-like interface inside cloche. |
+| D2 | Waiting for a reply is a poll step. No agent process blocks on a reply. |
+| D3 | v1 is agent-to-human and human-to-agent. Agent-to-agent mail is set aside. |
+| D4 | Mail only carries the message. Sending never pauses the loop or a run; the workflow decides. |
+| D5 | Messages carry structured questions and attachments, enough to replicate Saga's Q&A format. |
+| D6 | The backend and CLI ship first (v0.5). v1 needs the web UI, which is how the feature is validated and used. |
+| D7 | Addresses are daemon-wide, not per project. |
+| D8 | There is one read mechanism. Forwarding by a poll step reads the same way a human or an agent does. "Read" and "read by a human" are not tracked separately. |
+| D9 | A mailbox has a type, set when it is created: general or Q&A. The web UI shows a reading view or an answering view accordingly. |
+| D10 | Messages are never deleted automatically. Read mail and its replies stay searchable. |
+| D11 | A judge is an ordinary agent step that searches earlier mail before a question is sent. No special handling. |
+| D12 | Agents read only their own mailbox by default. Each project gets a mailbox named after it, readable by any agent in that project. A workflow can carry a mailbox config naming further mailboxes its steps may read. Humans can read every mailbox. |
+| D13 | A `mail` module implements the `qa` interface, so `bind qa = mail` and `bind qa = saga` are interchangeable. The question workflow is built in the module first. |
+| D14 | Opening a message in the web UI marks it read, including in a mailbox agents read. The UI has a button to mark a message unread again. |
+
+## 1. Model
+
+**Mailbox.** Daemon-wide, stored by the daemon. Fields: name, type (`general` or `qa`),
+addresses. Created through the CLI or the web UI; the type is fixed at creation (D9).
+
+**Address.** `@name`. Points at exactly one mailbox; a mailbox can have several addresses.
+
+**Message.**
+
+| Field | Notes |
+|---|---|
+| id | Daemon-assigned. |
+| thread | A reply joins the thread of the message it answers. |
+| address | The address it was sent to. |
+| sender | A human, or the project, task, run and step that sent it. Recorded on every message, since one mailbox collects from every project (D7). |
+| subject, body | Text. |
+| questions | Q&A mailboxes only: the question batch (section 3). |
+| attachments | Files copied into the daemon's store at send time (section 3). |
+| expects reply | Set by the sender. |
+| read at | Empty until read (section 4). |
+| reply / answers | The reply message, or the answers to a question batch. |
+
+**Types are strict.** A Q&A mailbox refuses a message with no question batch. A general
+mailbox refuses a question batch. Each view then has one shape to render.
+
+**Default mailbox.** Each project gets a general mailbox named after the project (D12).
+
+## 2. Access
+
+- **Humans** read, search, answer and send to every mailbox.
+- **Agent steps: reading and searching.** A step may read and search its project's own
+  mailbox, plus the mailboxes named in its workflow's mailbox config. Everything else is
+  refused (D12).
+- **Agent steps: sending.** Not yet decided: see open question 1.
+
+Agent-to-agent mail (D3) is out of scope. The sender field and the access rules leave room
+for it.
+
+## 3. Questions and attachments
+
+A Q&A message carries the question batch the `qa` interface already defines
+(`docs/modules.md`): `title`, `context`, `docs`, and `questions`, each with `prompt`,
+`detail`, `options`, `docs` and `attach`. Its answers are the same answers file: a list of
+`{id, prompt, selected, other, text, author}` in id order. An agent's output is therefore
+the same whether the workflow binds `qa` to Saga or to mail (D5, D13).
+
+Attachments follow the existing file-safety rules for question files: regular files only,
+no symlinks, copied without following links, since a container can write the run
+directory. The daemon keeps its own copy, so an attachment outlives the run.
+
+## 4. Reading, forwarding and search
+
+- **Read.** Reading returns a mailbox's unread messages and marks them read in the same
+  operation. A human in the UI, `cloche mail read`, an agent's `clo mail read` and a
+  forwarding poll step all use it (D8). A forwarder therefore never sees a message twice.
+- **Opening in the UI** marks a message read (D14). A "mark unread" action puts it back,
+  for the case where a human opened mail an agent still needs.
+- **Answered** is separate from read. A waiting poll step on a Q&A message checks for
+  answers, not read state.
+- **Search.** Returns earlier messages with their replies and answers and does not change
+  read state. An agent can search exactly the mailboxes it may read. A judge (D11) is an
+  agent step that searches before sending.
+- **Retention.** Nothing is deleted automatically (D10).
+
+## 5. Sending and waiting
+
+- An agent step sends with `clo mail send @address` and gets the message id.
+- To wait, the step ends with a result wired to a poll step. The poll stays pending until
+  the reply or the answers exist, and they become input to the next step (D2).
+- Sending has no other effect (D4). A workflow that must stop on an alert wires that
+  itself.
+
+## 6. The `mail` module
+
+A module with `interface = "qa"` and the four workflows `ask`, `ask-async`, `await-answer`
+and `read-answer`, with the same `kv:` inputs and `out:` outputs as the saga module.
+Nothing about questions is hardcoded in the daemon (D13).
+
+The module needs a Q&A mailbox to post to. Proposed, not yet confirmed: the bind names the
+address, and the default is a Q&A mailbox created per project on first use. The project's
+own default mailbox cannot serve, because it is a general one.
+
+The saga module runs a judge step inside `ask`. Under D11 the mail module has no judge of
+its own; a workflow that wants one adds an agent step before `ask`.
+
+## 7. Human interfaces
+
+**CLI (v0.5).** `cloche mail` for mailboxes (create, list), and for messages (list, show,
+read, search, reply, send, mark unread). `clo mail` in containers for send, read and
+search. `cloche status` shows unread counts per mailbox, and a message that expects a
+reply appears under "Needs you".
+
+**Web UI (v1).** A mailbox list with unread counts; a reading view for general mailboxes
+with reply and mark-unread; an answering view for Q&A mailboxes; composing mail to a
+mailbox agents read; search. Needs mockups before tickets.
+
+## 8. Phases (tickets not yet created)
+
+- **v0.5:** store and model, mailbox creation, access checks, `cloche mail` and `clo mail`,
+  attachments, search, the poll-step wait, the `mail` module, status counts.
+- **v1:** the web UI.
+
+## Open questions
+
+1. **Who may send where.** D12 covers reading. May an agent step send to any address, or
+   only to addresses its workflow names?
+2. **The module's Q&A mailbox.** Is a per-project Q&A mailbox created on first use the
+   right default (section 6)?
+3. **Project mailbox name clash.** D7 makes names daemon-wide and D12 names a project's
+   mailbox after the project. Two projects with the same directory name would share one.
+4. **Attachment limits.** Size and count limits, and whether attachments are searchable.
