@@ -179,7 +179,7 @@ func TestMailSearch_NoResultsAndNoWords(t *testing.T) {
 func TestMailSend_Attach(t *testing.T) {
 	f := &fakeMail{}
 	var out bytes.Buffer
-	err := mailCommand(context.Background(), f, []string{"send", "--attach", "a.txt", "@alerts", "--subject", "s", "--body", "b", "--attach", "b/c.txt"}, strings.NewReader(""), &out, env)
+	err := mailCommand(context.Background(), f, []string{"send", "--attach", ".cloche/runs/run-7/a.txt", "@alerts", "--subject", "s", "--body", "b", "--attach", "/workspace/.cloche/runs/run-7/b/c.txt"}, strings.NewReader(""), &out, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,5 +192,43 @@ func TestMailSend_Attach(t *testing.T) {
 	}
 	if len(f.sent.AttachPaths) != 0 {
 		t.Fatalf("AttachPaths = %v", f.sent.AttachPaths)
+	}
+}
+
+func TestMailSend_AttachRejected(t *testing.T) {
+	for _, p := range []string{"src/a.txt", "/etc/passwd", "/workspace/.cloche/runs/other/a.txt"} {
+		f := &fakeMail{}
+		err := mailCommand(context.Background(), f, []string{"send", "@alerts", "--subject", "s", "--body", "b", "--attach", p}, strings.NewReader(""), &bytes.Buffer{}, env)
+		if err == nil || f.sent != nil {
+			t.Errorf("%s: err=%v sent=%v", p, err, f.sent)
+		}
+	}
+	f := &fakeMail{}
+	err := mailCommand(context.Background(), f, []string{"send", "@alerts", "--subject", "s", "--body", "b", "--attach", "a.txt"}, strings.NewReader(""), &bytes.Buffer{}, mailEnv{})
+	if err == nil || !strings.Contains(err.Error(), "CLOCHE_RUN_ID") || f.sent != nil {
+		t.Errorf("no run id: err=%v sent=%v", err, f.sent)
+	}
+}
+
+func TestMapAttachPath(t *testing.T) {
+	ok := map[string]string{
+		".cloche/runs/run-77/out/a.txt":                 "out/a.txt",
+		"./.cloche/runs/run-77/a.txt":                   "a.txt",
+		"/workspace/.cloche/runs/run-77/out/a.txt":      "out/a.txt",
+		"/workspace/.cloche/runs/run-77/x/../out/a.txt": "out/a.txt",
+	}
+	for in, want := range ok {
+		if got, err := mapAttachPath("run-77", in); err != nil || got != want {
+			t.Errorf("%q = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"src/a.txt", "../x", "a.txt", ".cloche/runs/run-77", "/workspace/.cloche/runs/run-77", "/workspace/.cloche/runs/run-77/../run-78/a",
+		"/workspace/.cloche/runs/run-7/a", "/etc/passwd", "/workspace/.cloche/runs/run-77/../../../etc/passwd", ""} {
+		if got, err := mapAttachPath("run-77", in); err == nil {
+			t.Errorf("%q accepted: %q", in, got)
+		}
+	}
+	if _, err := mapAttachPath("", "a"); err == nil {
+		t.Error("empty run id accepted")
 	}
 }

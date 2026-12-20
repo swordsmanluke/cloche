@@ -2033,9 +2033,11 @@ The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, 
 a message is that run's project, task, run and step and cannot be chosen by the step. When a run has
 several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step cannot show, reply to,
 mark or delete a message by id, or list or create mailboxes. If `body` is absent, `send` reads it from
-standard input. `--attach FILE` (repeatable) attaches a file from the run's own directory
-(`.cloche/runs/<task>/`): a relative path is relative to that
-directory, an absolute one must lie inside it. The daemon copies it at send time, so it outlives the run. A path
+standard input. `--attach FILE` (repeatable) attaches a file from the run's own directory, the one mounted in the
+container at `/workspace/.cloche/runs/$CLOCHE_RUN_ID/` (`.cloche/runs/<run-id>/` on the host). `clo`
+maps the path before sending: a relative path is relative to the step's working directory (`/workspace`), an
+absolute one must lie inside that run directory, and any other path is refused by `clo`; it sends the path
+relative to the run directory, and the daemon resolves it there. The daemon copies it at send time, so it outlives the run. A path
 outside the run directory, or reached through a symlinked parent, is refused with one error that does not say
 whether the file exists; symlinks and non-regular files are refused too, naming the file.
 
