@@ -318,7 +318,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	pages := map[string]*template.Template{}
 	protoSets := map[string]*template.Template{}
 	protos := map[string]*pageTemplate{}
-	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "mail_qa", "mail_new_mailbox", "mail_new", "mailbox", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
+	for _, page := range []string{"project_tasks", "project_workflows", "project_modules", "status", "system", "projects", "mail", "mail_qa", "mail_new_mailbox", "mail_new", "mail_delete_mailbox", "mailbox", "task", "trends", "trends_detail", "trends_detail_samples", "run"} {
 		clone, err := base.Clone()
 		if err != nil {
 			return nil, fmt.Errorf("clone layout for %s: %w", page, err)
@@ -386,6 +386,8 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("POST /mail/{name}/{id}/answer", h.handleQAAnswer)
 	h.route("GET /mail-files/{id}/{name}", h.handleMailFile)
 	h.route("POST /mail/{name}/{id}/delete", h.handleMailDelete)
+	h.route("GET /mail/{name}/delete", h.handleDeleteMailboxPage)
+	h.route("POST /mail/{name}/delete", h.handleDeleteMailbox)
 	h.route("POST /mail/{name}/{id}/reply", h.handleMailReply)
 	h.route("GET /mail/{name}/{id}/attachments/{n}", h.handleMailAttachment)
 	h.route("GET /system", h.handleSystem)

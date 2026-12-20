@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 )
@@ -20,8 +21,26 @@ var (
 	ErrMailInvalid = errors.New("invalid mail")
 )
 
+// MailboxNotEmptyError is returned by DeleteMailbox without force when the
+// mailbox still holds messages. Callers read the count with errors.As.
+type MailboxNotEmptyError struct {
+	Name     string
+	Messages int
+}
+
+func (e *MailboxNotEmptyError) Error() string {
+	return fmt.Sprintf("mailbox %q holds %d message(s)", e.Name, e.Messages)
+}
+
+// DeletedMailbox describes what DeleteMailbox removed. Attachments are the
+// stored files' records; the store never touches the files themselves.
+type DeletedMailbox struct {
+	Messages    int
+	Attachments []domain.MailAttachment
+}
+
 // MailStore is the daemon-owned store of mailboxes, addresses and messages.
-// Nothing in it is deleted except by DeleteMessage.
+// Nothing in it is deleted except by DeleteMessage and DeleteMailbox.
 type MailStore interface {
 	// CreateMailbox creates a mailbox with all its addresses, or nothing.
 	// A taken name or address wraps ErrMailExists.
@@ -59,6 +78,11 @@ type MailStore interface {
 	// at the same address. A message has at most one reply.
 	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
 	DeleteMessage(ctx context.Context, id string) error
+	// DeleteMailbox deletes a mailbox with its addresses. A mailbox that
+	// holds messages is refused with *MailboxNotEmptyError unless force is
+	// set; with force its messages, replies, answers and attachment rows go
+	// too, in one transaction. An unknown name wraps ErrMailNotFound.
+	DeleteMailbox(ctx context.Context, name string, force bool) (DeletedMailbox, error)
 	// ListUnansweredRequests returns a summary of every message that expects
 	// a reply and has none, read or unread, ordered by mailbox name then
 	// oldest first. It loads no bodies and changes no state.

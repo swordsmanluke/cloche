@@ -18,11 +18,12 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/mailid"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 // mailSubcommands lists the subcommands of "cloche mail", in help order.
-var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answer", "check", "search", "reply", "unread", "delete"}
+var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answer", "check", "search", "reply", "unread", "delete", "delete-mailbox"}
 
 // cmdMail runs "cloche mail" against the daemon as the current OS user. Inside
 // a workflow step (CLOCHE_RUN_ID set) it carries the run identity, and the
@@ -154,6 +155,27 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 			return mailRPCError(err)
 		}
 		fmt.Fprintf(w, "deleted %s\n", pos[0])
+		return nil
+	case "delete-mailbox":
+		var withMessages bool
+		pos, _, err := parseMailArgs("delete-mailbox", rest, func(fs *flag.FlagSet) {
+			fs.BoolVar(&withMessages, "with-messages", false, "")
+		}, 1, "NAME")
+		if err != nil {
+			return err
+		}
+		resp, err := client.DeleteMailbox(ctx, &pb.DeleteMailboxRequest{Name: pos[0], Force: withMessages})
+		if err != nil {
+			if s, ok := status.FromError(err); ok && s.Code() == codes.FailedPrecondition {
+				return fmt.Errorf("%s; add --with-messages to delete the mailbox together with its messages, replies, answers and attachments", s.Message())
+			}
+			return mailRPCError(err)
+		}
+		if n := resp.GetMessagesDeleted(); n > 0 {
+			fmt.Fprintf(w, "deleted mailbox %s and its %d message(s)\n", pos[0], n)
+		} else {
+			fmt.Fprintf(w, "deleted mailbox %s\n", pos[0])
+		}
 		return nil
 	default:
 		return fmt.Errorf("unknown mail subcommand: %s (valid: %s)", args[0], valid)

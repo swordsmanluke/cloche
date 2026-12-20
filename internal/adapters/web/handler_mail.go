@@ -28,6 +28,9 @@ type MailSource interface {
 	MarkUnread(ctx context.Context, id string) error
 	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
 	DeleteMessage(ctx context.Context, id string) error
+	// DeleteMailbox deletes a mailbox; one that holds messages is refused
+	// with *ports.MailboxNotEmptyError unless force is set.
+	DeleteMailbox(ctx context.Context, name string, force bool) (ports.DeletedMailbox, error)
 	// MailboxSummaries is the cheap read for the cards and the header: one
 	// entry per mailbox that has mail, with no message bodies.
 	MailboxSummaries(ctx context.Context) ([]MailboxSummary, error)

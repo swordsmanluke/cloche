@@ -446,3 +446,51 @@ func TestMailGRPC_ListMailboxesReportsUnread(t *testing.T) {
 		t.Errorf("unread = %+v", boxes.Mailboxes)
 	}
 }
+
+func TestMailGRPC_DeleteMailbox(t *testing.T) {
+	srv := newMailServer(t)
+	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "store"))
+	ctx := humanCtx()
+	for _, n := range []string{"empty", "full"} {
+		if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: n, Type: "general", Addresses: []string{"@" + n}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := srv.DeleteMailbox(ctx, &pb.DeleteMailboxRequest{Name: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.DeleteMailbox(ctx, &pb.DeleteMailboxRequest{Name: "empty"})
+	wantCode(t, err, codes.NotFound)
+
+	run := t.TempDir()
+	f := filepath.Join(run, "notes.txt")
+	os.WriteFile(f, []byte("hello"), 0o644)
+	for i := 0; i < 2; i++ {
+		req := &pb.SendMailRequest{Address: "@full", Sender: rpcHuman, Subject: "s"}
+		if i == 0 {
+			req.AttachPaths = []string{f}
+		}
+		if _, err := srv.SendMail(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = srv.DeleteMailbox(ctx, &pb.DeleteMailboxRequest{Name: "full"})
+	wantCode(t, err, codes.FailedPrecondition)
+	if !strings.Contains(err.Error(), "2 message") {
+		t.Errorf("error lacks the count: %v", err)
+	}
+	if l, _ := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "full"}); len(l.Messages) != 2 {
+		t.Fatalf("refusal deleted messages")
+	}
+	resp, err := srv.DeleteMailbox(ctx, &pb.DeleteMailboxRequest{Name: "full", Force: true})
+	if err != nil || resp.MessagesDeleted != 2 {
+		t.Fatalf("force: %v, %v", resp, err)
+	}
+	if entries, _ := os.ReadDir(srv.mailAttachDir); len(entries) != 0 {
+		t.Errorf("attachment files left: %v", entries)
+	}
+	boxes, _ := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if len(boxes.Mailboxes) != 0 {
+		t.Errorf("mailboxes left: %v", boxes.Mailboxes)
+	}
+}

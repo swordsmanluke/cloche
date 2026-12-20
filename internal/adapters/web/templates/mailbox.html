@@ -7,6 +7,7 @@
             <a class="lnk" href="/mail">← Mail</a>
             <h1 class="mail-addr">{{if .Addresses}}{{.Addresses}}{{else}}{{.Name}}{{end}}</h1>
             {{if .Type}}<span class="pill p-mute">{{.Type}}</span>{{end}}
+            {{if not .NotFound}}<a class="btn" href="/mail/{{.Name}}/delete">Delete mailbox</a>{{end}}
         </div>
         {{if .Error}}<p role="alert" class="mail-error">{{.Error}}</p>{{end}}
         {{if not .NotFound}}

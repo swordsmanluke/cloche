@@ -30,6 +30,7 @@ const (
 	ClocheService_MarkMailUnread_FullMethodName     = "/cloche.v1.ClocheService/MarkMailUnread"
 	ClocheService_ReplyToMail_FullMethodName        = "/cloche.v1.ClocheService/ReplyToMail"
 	ClocheService_DeleteMailMessage_FullMethodName  = "/cloche.v1.ClocheService/DeleteMailMessage"
+	ClocheService_DeleteMailbox_FullMethodName      = "/cloche.v1.ClocheService/DeleteMailbox"
 	ClocheService_AnswerMail_FullMethodName         = "/cloche.v1.ClocheService/AnswerMail"
 	ClocheService_GetMailAttachment_FullMethodName  = "/cloche.v1.ClocheService/GetMailAttachment"
 	ClocheService_RunWorkflow_FullMethodName        = "/cloche.v1.ClocheService/RunWorkflow"
@@ -79,6 +80,7 @@ type ClocheServiceClient interface {
 	MarkMailUnread(ctx context.Context, in *MarkMailUnreadRequest, opts ...grpc.CallOption) (*MarkMailUnreadResponse, error)
 	ReplyToMail(ctx context.Context, in *ReplyToMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
 	DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error)
+	DeleteMailbox(ctx context.Context, in *DeleteMailboxRequest, opts ...grpc.CallOption) (*DeleteMailboxResponse, error)
 	// AnswerMail records the answers to a question batch. It is separate from
 	// reading: reading a question never answers it.
 	AnswerMail(ctx context.Context, in *AnswerMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
@@ -266,6 +268,16 @@ func (c *clocheServiceClient) DeleteMailMessage(ctx context.Context, in *DeleteM
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteMailMessageResponse)
 	err := c.cc.Invoke(ctx, ClocheService_DeleteMailMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) DeleteMailbox(ctx context.Context, in *DeleteMailboxRequest, opts ...grpc.CallOption) (*DeleteMailboxResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteMailboxResponse)
+	err := c.cc.Invoke(ctx, ClocheService_DeleteMailbox_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -631,6 +643,7 @@ type ClocheServiceServer interface {
 	MarkMailUnread(context.Context, *MarkMailUnreadRequest) (*MarkMailUnreadResponse, error)
 	ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error)
 	DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error)
+	DeleteMailbox(context.Context, *DeleteMailboxRequest) (*DeleteMailboxResponse, error)
 	// AnswerMail records the answers to a question batch. It is separate from
 	// reading: reading a question never answers it.
 	AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error)
@@ -746,6 +759,9 @@ func (UnimplementedClocheServiceServer) ReplyToMail(context.Context, *ReplyToMai
 }
 func (UnimplementedClocheServiceServer) DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteMailMessage not implemented")
+}
+func (UnimplementedClocheServiceServer) DeleteMailbox(context.Context, *DeleteMailboxRequest) (*DeleteMailboxResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteMailbox not implemented")
 }
 func (UnimplementedClocheServiceServer) AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method AnswerMail not implemented")
@@ -1058,6 +1074,24 @@ func _ClocheService_DeleteMailMessage_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, req.(*DeleteMailMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_DeleteMailbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMailboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).DeleteMailbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_DeleteMailbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).DeleteMailbox(ctx, req.(*DeleteMailboxRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1652,6 +1686,10 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteMailMessage",
 			Handler:    _ClocheService_DeleteMailMessage_Handler,
+		},
+		{
+			MethodName: "DeleteMailbox",
+			Handler:    _ClocheService_DeleteMailbox_Handler,
 		},
 		{
 			MethodName: "AnswerMail",

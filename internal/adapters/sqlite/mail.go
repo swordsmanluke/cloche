@@ -598,6 +598,68 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 	return tx.Commit()
 }
 
+// DeleteMailbox implements ports.MailStore.
+func (s *Store) DeleteMailbox(ctx context.Context, name string, force bool) (ports.DeletedMailbox, error) {
+	var out ports.DeletedMailbox
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	var typ string
+	err = tx.QueryRowContext(ctx, `SELECT type FROM mailboxes WHERE name = ?`, name).Scan(&typ)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, fmt.Errorf("mailbox %q: %w", name, ports.ErrMailNotFound)
+	}
+	if err != nil {
+		return out, err
+	}
+	const inBox = `address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)`
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_messages WHERE `+inBox, name).Scan(&out.Messages); err != nil {
+		return out, err
+	}
+	if out.Messages > 0 && !force {
+		return ports.DeletedMailbox{}, &ports.MailboxNotEmptyError{Name: name, Messages: out.Messages}
+	}
+	if out.Messages > 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT name, size, ref FROM mail_attachments
+			WHERE message_id IN (SELECT id FROM mail_messages WHERE `+inBox+`) ORDER BY message_id, pos`, name)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var a domain.MailAttachment
+			if err := rows.Scan(&a.Name, &a.Size, &a.Ref); err != nil {
+				rows.Close()
+				return out, err
+			}
+			out.Attachments = append(out.Attachments, a)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return out, err
+		}
+		rows.Close()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM mail_attachments
+			WHERE message_id IN (SELECT id FROM mail_messages WHERE `+inBox+`)`, name); err != nil {
+			return out, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM mail_messages WHERE `+inBox, name); err != nil {
+			return out, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mailbox_addresses WHERE mailbox = ?`, name); err != nil {
+		return out, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mailboxes WHERE name = ?`, name); err != nil {
+		return out, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ports.DeletedMailbox{}, err
+	}
+	return out, nil
+}
+
 // ListUnansweredRequests implements ports.MailStore.
 func (s *Store) ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyRequest, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT a.mailbox, m.id, m.subject, m.sent_at

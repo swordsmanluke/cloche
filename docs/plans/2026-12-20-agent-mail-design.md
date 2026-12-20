@@ -165,7 +165,7 @@ its own; a workflow that wants one adds an agent step before `ask`.
 ## 7. Human interfaces
 
 **CLI (v0.5).** `cloche mail` for mailboxes (create, list), and for messages (list, show,
-check, search, reply, send, mark unread, delete). `clo mail` in containers for send,
+check, search, reply, send, mark unread, delete), and for deleting a mailbox (host only; one that holds messages is refused unless explicitly deleted with them, D10, D20). `clo mail` in containers for send,
 check and search. `cloche status` shows unread counts per mailbox, and a message that expects a
 reply appears under "Needs you".
 

@@ -497,6 +497,28 @@ func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMail
 	return &pb.DeleteMailMessageResponse{}, nil
 }
 
+func (s *ClocheServer) DeleteMailbox(ctx context.Context, req *pb.DeleteMailboxRequest) (*pb.DeleteMailboxResponse, error) {
+	if err := s.humanOnly(ctx, "deleting a mailbox"); err != nil {
+		return nil, err
+	}
+	ms, err := s.mailStore()
+	if err != nil {
+		return nil, err
+	}
+	res, err := ms.DeleteMailbox(ctx, req.GetName(), req.GetForce())
+	var notEmpty *ports.MailboxNotEmptyError
+	if errors.As(err, &notEmpty) {
+		return nil, status.Error(codes.FailedPrecondition, notEmpty.Error())
+	}
+	if err != nil {
+		return nil, mailErr(err)
+	}
+	if s.mailAttachDir != "" {
+		mailfiles.Remove(s.mailAttachDir, res.Attachments)
+	}
+	return &pb.DeleteMailboxResponse{MessagesDeleted: int32(res.Messages)}, nil
+}
+
 func (s *ClocheServer) ListMailboxes(ctx context.Context, _ *pb.ListMailboxesRequest) (*pb.ListMailboxesResponse, error) {
 	if err := s.humanOnly(ctx, "listing mailboxes"); err != nil {
 		return nil, err

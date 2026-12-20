@@ -329,6 +329,9 @@ func TestMailbox_AnswersRoundTripThroughTheRealStore(t *testing.T) {
 func (f *qaFake) ReplyToMessage(context.Context, string, domain.Sender, string, string, bool) (domain.MailMessage, error) {
 	return domain.MailMessage{}, errors.New("not used")
 }
+func (f *qaFake) DeleteMailbox(context.Context, string, bool) (ports.DeletedMailbox, error) {
+	return ports.DeletedMailbox{}, errors.New("not used")
+}
 func (f *qaFake) DeleteMessage(context.Context, string) error { return errors.New("not used") }
 
 func (f *qaFake) MailboxSummaries(context.Context) ([]MailboxSummary, error) {

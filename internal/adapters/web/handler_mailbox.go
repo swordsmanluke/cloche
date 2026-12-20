@@ -478,3 +478,70 @@ func (h *Handler) handleMailAttachment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": a.Name}))
 	http.ServeContent(w, r, a.Name, time.Time{}, f)
 }
+
+type deleteMailboxPage struct {
+	Title         string
+	HeaderPickers bool
+	Name          string
+	Addresses     string
+	Messages      int
+	Action, Back  string
+	Error         string
+	NotFound      bool
+}
+
+func (h *Handler) renderDeleteMailbox(w http.ResponseWriter, r *http.Request, name, errMsg string, code int) {
+	data := deleteMailboxPage{Title: "Delete mailbox", Name: name, Error: errMsg,
+		Action: mailboxHref(name) + "/delete", Back: mailboxHref(name)}
+	mb, msgs, status := h.findMailbox(r.Context(), name)
+	switch {
+	case status == http.StatusNotFound:
+		data.NotFound, data.Error, code = true, "No such mailbox.", http.StatusNotFound
+		data.Back = "/mail"
+	case status != http.StatusOK:
+		data.NotFound, data.Error, code = true, "Could not read the mailbox.", status
+	default:
+		data.Addresses, data.Messages = strings.Join(mb.Addresses, ", "), len(msgs)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	if err := h.page(r, "mail_delete_mailbox").ExecuteTemplate(w, "layout", data); err != nil {
+		log.Printf("web: render delete mailbox: %v", err)
+	}
+}
+
+// handleDeleteMailboxPage is the confirmation: it names the mailbox and its
+// message count, and a mailbox with messages needs the explicit checkbox.
+func (h *Handler) handleDeleteMailboxPage(w http.ResponseWriter, r *http.Request) {
+	h.renderDeleteMailbox(w, r, r.PathValue("name"), "", http.StatusOK)
+}
+
+func (h *Handler) handleDeleteMailbox(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if h.mail == nil {
+		http.Error(w, "no such mailbox", http.StatusNotFound)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	res, err := h.mail.DeleteMailbox(r.Context(), name, r.PostForm.Get("with_messages") != "")
+	var notEmpty *ports.MailboxNotEmptyError
+	switch {
+	case errors.As(err, &notEmpty):
+		h.renderDeleteMailbox(w, r, name, fmt.Sprintf("Mailbox %q holds %d message(s) and was not deleted. Tick the box to delete it together with them.", name, notEmpty.Messages), http.StatusConflict)
+		return
+	case errors.Is(err, ports.ErrMailNotFound):
+		h.renderDeleteMailbox(w, r, name, "", http.StatusNotFound)
+		return
+	case err != nil:
+		log.Printf("web: delete mailbox %q: %v", name, err)
+		http.Error(w, "could not delete the mailbox", http.StatusInternalServerError)
+		return
+	}
+	if h.mailAttachDir != "" {
+		mailfiles.Remove(h.mailAttachDir, res.Attachments)
+	}
+	http.Redirect(w, r, "/mail", http.StatusSeeOther)
+}

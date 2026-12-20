@@ -87,6 +87,31 @@ func (f *fakeMail) ReplyToMessage(_ context.Context, to string, sender domain.Se
 	return m, nil
 }
 
+func (f *fakeMail) DeleteMailbox(_ context.Context, name string, force bool) (ports.DeletedMailbox, error) {
+	f.calls = append(f.calls, "deletebox:"+name)
+	var res ports.DeletedMailbox
+	idx := -1
+	for i, b := range f.boxes {
+		if b.Name == name {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return res, ports.ErrMailNotFound
+	}
+	msgs := f.msgs[name]
+	if len(msgs) > 0 && !force {
+		return res, &ports.MailboxNotEmptyError{Name: name, Messages: len(msgs)}
+	}
+	res.Messages = len(msgs)
+	for _, m := range msgs {
+		res.Attachments = append(res.Attachments, m.Attachments...)
+	}
+	delete(f.msgs, name)
+	f.boxes = append(f.boxes[:idx:idx], f.boxes[idx+1:]...)
+	return res, nil
+}
+
 func (f *fakeMail) DeleteMessage(_ context.Context, id string) error {
 	f.calls = append(f.calls, "delete:"+id)
 	box, i := f.find(id)
