@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -860,5 +861,44 @@ func TestMail_MailboxSummaries(t *testing.T) {
 	}
 	if got := get()["ops"]; got.Unread != 0 || got.NewestSubject != "second" {
 		t.Fatalf("after read, ops = %+v (read mail still has a newest subject)", got)
+	}
+}
+
+// sent_at is RFC3339Nano text with trailing zeros trimmed, so "…05Z" sorts
+// after "…05.1Z" as text; the newest subject must follow time, not text.
+func TestMail_MailboxSummaries_NewestSubjectFractionalSecond(t *testing.T) {
+	s := newMailStore(t)
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@ops")
+	at := func(ts string) {
+		t.Helper()
+		v, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mailNow = func() time.Time { return v }
+	}
+	newest := func() string {
+		t.Helper()
+		got, err := s.MailboxSummaries(context.Background())
+		if err != nil || len(got) != 1 {
+			t.Fatalf("MailboxSummaries = %v, %v", got, err)
+		}
+		return got[0].NewestSubject
+	}
+
+	at("2026-01-01T12:00:05Z")
+	mustSend(t, s, "@ops", "whole")
+	at("2026-01-01T12:00:05.1Z")
+	mustSend(t, s, "@ops", "frac")
+	if got := newest(); got != "frac" {
+		t.Fatalf("whole then fractional: newest = %q, want frac", got)
+	}
+
+	at("2026-01-01T12:00:15.1Z")
+	mustSend(t, s, "@ops", "frac2")
+	at("2026-01-01T12:00:15Z")
+	mustSend(t, s, "@ops", "whole2")
+	if got := newest(); got != "frac2" {
+		t.Fatalf("fractional then older whole: newest = %q, want frac2", got)
 	}
 }
