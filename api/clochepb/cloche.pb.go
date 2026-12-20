@@ -5810,6 +5810,7 @@ type MailboxInfo struct {
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
 	Addresses     []string               `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Unread        int32                  `protobuf:"varint,4,opt,name=unread,proto3" json:"unread,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5863,6 +5864,13 @@ func (x *MailboxInfo) GetAddresses() []string {
 		return x.Addresses
 	}
 	return nil
+}
+
+func (x *MailboxInfo) GetUnread() int32 {
+	if x != nil {
+		return x.Unread
+	}
+	return 0
 }
 
 type CreateMailboxRequest struct {
@@ -7645,11 +7653,12 @@ const file_cloche_proto_rawDesc = "" +
 	"\rgrace_expired\x18\a \x01(\bR\fgraceExpired\x12 \n" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x12\x1d\n" +
 	"\n" +
-	"read_error\x18\t \x01(\tR\treadError\"S\n" +
+	"read_error\x18\t \x01(\tR\treadError\"k\n" +
 	"\vMailboxInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +
-	"\taddresses\x18\x03 \x03(\tR\taddresses\"\\\n" +
+	"\taddresses\x18\x03 \x03(\tR\taddresses\x12\x16\n" +
+	"\x06unread\x18\x04 \x01(\x05R\x06unread\"\\\n" +
 	"\x14CreateMailboxRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +

@@ -247,9 +247,15 @@ func (s *ClocheServer) ListMailboxes(ctx context.Context, _ *pb.ListMailboxesReq
 	if err != nil {
 		return nil, mailErr(err)
 	}
+	unread, err := ms.UnreadCounts(ctx)
+	if err != nil {
+		return nil, mailErr(err)
+	}
 	resp := &pb.ListMailboxesResponse{}
 	for _, mb := range boxes {
-		resp.Mailboxes = append(resp.Mailboxes, mailboxInfo(mb))
+		info := mailboxInfo(mb)
+		info.Unread = int32(unread[mb.Name])
+		resp.Mailboxes = append(resp.Mailboxes, info)
 	}
 	return resp, nil
 }
@@ -277,17 +283,9 @@ func (s *ClocheServer) mailReplyItems(ctx context.Context) []attention.Item {
 	if s.mail == nil {
 		return nil
 	}
-	boxes, err := s.mail.ListMailboxes(ctx)
+	pending, err := s.mail.ListUnansweredRequests(ctx)
 	if err != nil {
 		return nil
 	}
-	var all []attention.MailBox
-	for _, mb := range boxes {
-		msgs, err := s.mail.ListMessages(ctx, mb.Name)
-		if err != nil {
-			continue
-		}
-		all = append(all, attention.MailBox{Name: mb.Name, Messages: msgs})
-	}
-	return attention.ComputeMailReplies(all)
+	return attention.ComputeMailReplies(pending)
 }

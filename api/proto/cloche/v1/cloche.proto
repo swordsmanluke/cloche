@@ -800,6 +800,7 @@ message MailboxInfo {
   string name = 1;
   string type = 2;               // "general" or "qa"
   repeated string addresses = 3;
+  int32 unread = 4;              // unread messages; set by ListMailboxes
 }
 
 message CreateMailboxRequest {

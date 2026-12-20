@@ -2,12 +2,15 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -285,4 +288,68 @@ func TestMailGRPC_QuestionBatches(t *testing.T) {
 	wantCode(t, err, codes.AlreadyExists)
 	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: "nope"})
 	wantCode(t, err, codes.NotFound)
+}
+
+// noScanStore fails the test if status-path code lists whole mailboxes.
+type noScanStore struct {
+	ports.MailStore
+	t *testing.T
+}
+
+func (n noScanStore) ListMessages(context.Context, string) ([]domain.MailMessage, error) {
+	n.t.Error("ListMessages called: mail was scanned")
+	return nil, nil
+}
+
+func (n noScanStore) ListMailboxes(context.Context) ([]domain.Mailbox, error) {
+	n.t.Error("ListMailboxes called: mail was scanned")
+	return nil, nil
+}
+
+func TestMailGRPC_ReplyItemsDoNotScanMail(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
+	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "deploy?", ExpectsReply: true})
+	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "fyi"})
+
+	srv.SetMailStore(noScanStore{MailStore: srv.mail, t: t})
+	items := srv.mailReplyItems(ctx)
+	if len(items) != 1 || !strings.Contains(items[0].Reason, `mailbox ops: "deploy?"`) {
+		t.Fatalf("items = %+v", items)
+	}
+	srv.SetMailStore(nil)
+	if got := srv.mailReplyItems(ctx); got != nil {
+		t.Fatalf("nil store gave %+v", got)
+	}
+}
+
+type failingMailStore struct{ ports.MailStore }
+
+func (failingMailStore) ListUnansweredRequests(context.Context) ([]domain.MailReplyRequest, error) {
+	return nil, errors.New("boom")
+}
+
+func TestMailGRPC_ReplyItemsStoreError(t *testing.T) {
+	srv := newMailServer(t)
+	srv.SetMailStore(failingMailStore{srv.mail})
+	if got := srv.mailReplyItems(context.Background()); got != nil {
+		t.Fatalf("store error gave %+v", got)
+	}
+}
+
+func TestMailGRPC_ListMailboxesReportsUnread(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ask", Type: "general", Addresses: []string{"@ask"}})
+	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "a"})
+	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "b"})
+	boxes, err := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if err != nil || len(boxes.Mailboxes) != 2 {
+		t.Fatalf("ListMailboxes = %+v, %v", boxes, err)
+	}
+	if boxes.Mailboxes[0].Name != "ask" || boxes.Mailboxes[0].Unread != 0 || boxes.Mailboxes[1].Unread != 2 {
+		t.Errorf("unread = %+v", boxes.Mailboxes)
+	}
 }

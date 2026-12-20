@@ -646,3 +646,90 @@ func TestMail_MigrationKeepsOldRows(t *testing.T) {
 		t.Fatalf("old row = %+v, %v", g, err)
 	}
 }
+
+func TestMail_ListUnansweredRequests(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@ops", "@oncall")
+	mustMailbox(t, s, "dev", domain.MailboxGeneral, "@dev")
+	send := func(addr, subj string, expects bool) domain.MailMessage {
+		m, err := s.SendMessage(ctx, addr, agent, subj, "body", expects, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if got, err := s.ListUnansweredRequests(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("empty = %v, %v", got, err)
+	}
+	q1 := send("@ops", "deploy?", true)
+	send("@ops", "fyi", false)
+	q2 := send("@oncall", "page?", true)
+	q3 := send("@dev", "merge?", true)
+	if _, err := s.ReadMailbox(ctx, "ops"); err != nil { // read still counts
+		t.Fatal(err)
+	}
+
+	got, err := s.ListUnansweredRequests(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ Mailbox, ID, Subject string }
+	var rows []row
+	for _, r := range got {
+		if r.SentAt.IsZero() {
+			t.Errorf("SentAt unset: %+v", r)
+		}
+		rows = append(rows, row{r.Mailbox, r.ID, r.Subject})
+	}
+	want := []row{{"dev", q3.ID, "merge?"}, {"ops", q1.ID, "deploy?"}, {"ops", q2.ID, "page?"}}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("got %+v, want %+v", rows, want)
+	}
+
+	if _, err := s.ReplyToMessage(ctx, q1.ID, human, "re", "yes", false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.ListUnansweredRequests(ctx)
+	if len(got) != 2 || got[1].ID != q2.ID {
+		t.Fatalf("after reply: %+v", got)
+	}
+}
+
+func TestMail_UnreadCounts(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@ops", "@oncall")
+	mustMailbox(t, s, "dev", domain.MailboxGeneral, "@dev")
+	mustMailbox(t, s, "idle", domain.MailboxGeneral, "@idle")
+	a := mustSend(t, s, "@ops", "a")
+	mustSend(t, s, "@oncall", "b")
+	mustSend(t, s, "@dev", "c")
+
+	counts := func() map[string]int {
+		c, err := s.UnreadCounts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if got, want := counts(), map[string]int{"ops": 2, "dev": 1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("counts = %v, want %v (empty mailboxes are absent)", got, want)
+	}
+	counts() // querying marks nothing read
+	if got := counts(); got["ops"] != 2 {
+		t.Fatalf("query marked mail read: %v", got)
+	}
+	if _, err := s.ReadMailbox(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := counts(), map[string]int{"dev": 1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after read = %v, want %v", got, want)
+	}
+	if err := s.MarkUnread(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := counts(), map[string]int{"ops": 1, "dev": 1}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after MarkUnread = %v, want %v", got, want)
+	}
+}
