@@ -22,14 +22,17 @@ type fakeMailClient struct {
 
 	calls []string
 
-	create *pb.CreateMailboxRequest
-	send   *pb.SendMailRequest
-	answer *pb.AnswerMailRequest
-	reply  *pb.ReplyToMailRequest
-	unread *pb.MarkMailUnreadRequest
-	del    *pb.DeleteMailMessageRequest
-	search *pb.SearchMailRequest
-	hits   []*pb.SearchMailHit
+	create  *pb.CreateMailboxRequest
+	send    *pb.SendMailRequest
+	answer  *pb.AnswerMailRequest
+	reply   *pb.ReplyToMailRequest
+	unread  *pb.MarkMailUnreadRequest
+	del     *pb.DeleteMailMessageRequest
+	delBox  *pb.DeleteMailboxRequest
+	boxMsgs int32
+	boxErr  error
+	search  *pb.SearchMailRequest
+	hits    []*pb.SearchMailHit
 
 	boxes    []*pb.MailboxInfo
 	messages []*pb.MailMessageInfo
@@ -74,6 +77,14 @@ func (f *fakeMailClient) DeleteMailMessage(_ context.Context, in *pb.DeleteMailM
 	return &pb.DeleteMailMessageResponse{}, f.err
 }
 
+func (f *fakeMailClient) DeleteMailbox(_ context.Context, in *pb.DeleteMailboxRequest, _ ...grpc.CallOption) (*pb.DeleteMailboxResponse, error) {
+	f.calls, f.delBox = append(f.calls, "DeleteMailbox"), in
+	if f.boxErr != nil {
+		return nil, f.boxErr
+	}
+	return &pb.DeleteMailboxResponse{MessagesDeleted: f.boxMsgs}, f.err
+}
+
 func (f *fakeMailClient) AnswerMail(_ context.Context, in *pb.AnswerMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
 	f.calls, f.answer = append(f.calls, "AnswerMail"), in
 	return &pb.MailMessageInfo{Id: in.Id}, f.err
@@ -114,6 +125,8 @@ func TestMailCreateUsageErrorsMakeNoRPC(t *testing.T) {
 		{"reply"},
 		{"unread"},
 		{"delete"},
+		{"delete-mailbox"},
+		{"delete-mailbox", "a", "b"},
 		{"check"},
 		{"list"},
 	} {
@@ -602,5 +615,30 @@ func TestWriteMessageJSONKeepsAnswerTextExactly(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `"selected":[]`) {
 		t.Errorf("an answer with no selection must print an empty list, got %s", buf.String())
+	}
+}
+
+func TestMailDeleteMailbox(t *testing.T) {
+	f := &fakeMailClient{}
+	out, err := runMail(f, "", "delete-mailbox", "proj")
+	if err != nil || f.delBox.Name != "proj" || f.delBox.Force || !strings.Contains(out, "deleted mailbox proj") {
+		t.Errorf("empty: %v %+v %q", err, f.delBox, out)
+	}
+
+	f = &fakeMailClient{boxMsgs: 3}
+	out, err = runMail(f, "", "delete-mailbox", "--with-messages", "proj")
+	if err != nil || !f.delBox.Force || !strings.Contains(out, "3 message") {
+		t.Errorf("with messages: %v %+v %q", err, f.delBox, out)
+	}
+}
+
+func TestMailDeleteMailboxRefusalNamesCount(t *testing.T) {
+	f := &fakeMailClient{boxErr: status.Error(codes.FailedPrecondition, `mailbox "proj" holds 3 message(s)`)}
+	_, err := runMail(f, "", "delete-mailbox", "proj")
+	if err == nil || !strings.Contains(err.Error(), `"proj"`) || !strings.Contains(err.Error(), "3 message") || !strings.Contains(err.Error(), "--with-messages") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.delBox.Force {
+		t.Error("force sent without the flag")
 	}
 }

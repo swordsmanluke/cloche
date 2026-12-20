@@ -232,3 +232,15 @@ func TestMapAttachPath(t *testing.T) {
 		t.Error("empty run id accepted")
 	}
 }
+
+// Deleting a mailbox is a host command: clo has no such subcommand.
+func TestMail_NoDeleteMailbox(t *testing.T) {
+	f := &fakeMail{}
+	err := mailCommand(context.Background(), f, []string{"delete-mailbox", "proj"}, strings.NewReader(""), &bytes.Buffer{}, env)
+	if err == nil || !strings.Contains(err.Error(), "unknown mail subcommand") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(mailUsage, "delete") {
+		t.Errorf("usage lists delete: %s", mailUsage)
+	}
+}

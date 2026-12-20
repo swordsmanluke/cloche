@@ -16,6 +16,7 @@ service ClocheService {
   rpc MarkMailUnread(MarkMailUnreadRequest) returns (MarkMailUnreadResponse);
   rpc ReplyToMail(ReplyToMailRequest) returns (MailMessageInfo);
   rpc DeleteMailMessage(DeleteMailMessageRequest) returns (DeleteMailMessageResponse);
+  rpc DeleteMailbox(DeleteMailboxRequest) returns (DeleteMailboxResponse);
   // AnswerMail records the answers to a question batch. It is separate from
   // reading: reading a question never answers it.
   rpc AnswerMail(AnswerMailRequest) returns (MailMessageInfo);
@@ -927,6 +928,16 @@ message DeleteMailMessageRequest {
 }
 
 message DeleteMailMessageResponse {}
+
+message DeleteMailboxRequest {
+  string name = 1;
+  // force deletes the mailbox together with its messages.
+  bool force = 2;
+}
+
+message DeleteMailboxResponse {
+  int32 messages_deleted = 1;
+}
 
 message ListMailboxesRequest {}
 

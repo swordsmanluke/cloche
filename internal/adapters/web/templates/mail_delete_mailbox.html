@@ -1,0 +1,29 @@
+{{define "content"}}
+<div class="rd">
+    {{template "header" .}}
+    <main class="rd-main">
+        <div class="mail-newbox-title">
+            <a class="mail-back" href="{{.Back}}">← {{.Name}}</a>
+            <h1>Delete mailbox {{.Name}}</h1>
+        </div>
+        {{if .NotFound}}<p role="alert" class="mail-error">{{.Error}}</p>
+        {{else}}
+        <form method="post" action="{{.Action}}" class="mail-form">
+            {{if .Error}}<p role="alert" class="mail-error">{{.Error}}</p>{{end}}
+            <p>Delete the mailbox <strong>{{.Name}}</strong> and its addresses ({{.Addresses}})? The addresses can be used again afterwards.</p>
+            {{if .Messages}}
+            <p>It holds <strong>{{.Messages}}</strong> message{{if ne .Messages 1}}s{{end}}. The store is the record of what was asked and decided, so they are not deleted unless you choose to.</p>
+            <label class="mail-field">
+                <input type="checkbox" name="with_messages" value="1">
+                <span>Delete the mailbox together with its {{.Messages}} message{{if ne .Messages 1}}s{{end}}, replies, answers and attachments</span>
+            </label>
+            {{end}}
+            <div class="mail-actions">
+                <a class="btn" href="{{.Back}}">Cancel</a>
+                <button class="btn" type="submit">Delete mailbox</button>
+            </div>
+        </form>
+        {{end}}
+    </main>
+</div>
+{{end}}

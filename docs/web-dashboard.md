@@ -403,6 +403,12 @@ message on the right. Rows are reply threads, newest first.
   (`POST .../{id}/reply`) stores the reply in the thread as a message from the human and shows it
   there. An empty reply or a message that already has a reply is refused with a message on the
   page. A Q&A mailbox shows its messages without a reply box, and a direct `POST` to it is refused with 409 and stores nothing; its answering view is a later ticket.
+- **Delete mailbox** (a control on the mailbox's own page, not on the Mail grid) opens
+  `GET /mail/{name}/delete`, a confirmation that names the mailbox and states its message count.
+  A mailbox with messages also shows a checkbox, "Delete the mailbox together with its N messages,
+  replies, answers and attachments"; `POST /mail/{name}/delete` without it is refused with the
+  count and deletes nothing (design D10, D20). On success the stored attachment files are removed
+  and the page redirects to `/mail`, where the card is gone.
 - An unknown mailbox or message is a 404; a mailbox with no mail shows an empty state.
 
 The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page.test.js`.

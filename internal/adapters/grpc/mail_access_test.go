@@ -140,6 +140,11 @@ func TestMailAgent_OtherRPCsAreHumanOnly(t *testing.T) {
 	wantCode(t, err, codes.PermissionDenied)
 	_, err = srv.DeleteMailMessage(c, &pb.DeleteMailMessageRequest{Id: m.Id})
 	wantCode(t, err, codes.PermissionDenied)
+	_, err = srv.DeleteMailbox(c, &pb.DeleteMailboxRequest{Name: "secret", Force: true})
+	wantCode(t, err, codes.PermissionDenied)
+	if _, err := srv.mail.GetMailbox(context.Background(), "secret"); err != nil {
+		t.Errorf("mailbox deleted by an agent: %v", err)
+	}
 	_, err = srv.ListMailboxes(c, &pb.ListMailboxesRequest{})
 	wantCode(t, err, codes.PermissionDenied)
 	_, err = srv.CreateMailbox(c, &pb.CreateMailboxRequest{Name: "x", Type: "general", Addresses: []string{"@x"}})

@@ -1771,6 +1771,7 @@ cloche mail search WORDS... [--mailbox MAILBOX]
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
 cloche mail delete ID
+cloche mail delete-mailbox NAME [--with-messages]
 ```
 
 Mail is stored by the daemon, so every subcommand needs a running daemon. A mailbox has a
@@ -1791,6 +1792,7 @@ an address points at exactly one mailbox. A human may use every mailbox. Humans 
 | `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. A message in a `qa` mailbox cannot be replied to (it takes only question batches); use `cloche mail answer`. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
 | `cloche mail delete` | Delete a message. Nothing is ever deleted automatically. |
+| `cloche mail delete-mailbox` | Delete a mailbox and its addresses, which can then be reused. A mailbox that holds messages is refused, with the count, because the store is the record of what was asked and decided; `--with-messages` deletes it together with its messages, replies, answers and attachments. Host only: not on `clo`, and refused for an agent step. A project's own mailbox may be deleted; `cloche init` creates it again, and `cloche validate` reports a workflow `mail` block that still names a deleted mailbox. |
 
 When `--body` is absent, `send` and `reply` read the body from standard input.
 

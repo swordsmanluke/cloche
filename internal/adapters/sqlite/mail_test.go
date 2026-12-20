@@ -902,3 +902,119 @@ func TestMail_MailboxSummaries_NewestSubjectFractionalSecond(t *testing.T) {
 		t.Fatalf("fractional then older whole: newest = %q, want frac2", got)
 	}
 }
+
+func rowCount(t *testing.T, s *Store, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := s.read.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestDeleteMailbox_EmptyFreesNameAndAddresses(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	mustMailbox(t, s, "proj", domain.MailboxGeneral, "@proj", "@proj-alt")
+	res, err := s.DeleteMailbox(ctx, "proj", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Messages != 0 {
+		t.Errorf("messages = %d", res.Messages)
+	}
+	if l, _ := s.ListMailboxes(ctx); len(l) != 0 {
+		t.Errorf("mailboxes left: %+v", l)
+	}
+	if _, err := s.ResolveAddress(ctx, "@proj"); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("address still resolves: %v", err)
+	}
+	mustMailbox(t, s, "proj", domain.MailboxGeneral, "@proj", "@proj-alt")
+	if _, err := s.DeleteMailbox(ctx, "nope", false); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestDeleteMailbox_NonEmptyRefusedWithCount(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	mustMailbox(t, s, "proj", domain.MailboxGeneral, "@proj", "@proj-alt")
+	mustSend(t, s, "@proj", "one")
+	mustSend(t, s, "@proj", "two")
+	mustSend(t, s, "@proj-alt", "three")
+	_, err := s.DeleteMailbox(ctx, "proj", false)
+	var ne *ports.MailboxNotEmptyError
+	if !errors.As(err, &ne) || ne.Messages != 3 || ne.Name != "proj" {
+		t.Fatalf("err = %v", err)
+	}
+	if l, _ := s.ListMessages(ctx, "proj"); len(l) != 3 {
+		t.Errorf("messages after refusal = %d", len(l))
+	}
+	if _, err := s.GetMailbox(ctx, "proj"); err != nil {
+		t.Errorf("mailbox gone after refusal: %v", err)
+	}
+}
+
+func TestDeleteMailbox_ForceRemovesEverythingOfThatMailboxOnly(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	mustMailbox(t, s, "proj", domain.MailboxGeneral, "@proj")
+	mustMailbox(t, s, "ask", domain.MailboxQA, "@ask")
+	mustMailbox(t, s, "other", domain.MailboxGeneral, "@other")
+	att := domain.MailAttachment{Name: "x.txt", Size: 3, Ref: "r1/x.txt"}
+	first, err := s.SendMessage(ctx, "@proj", human, "s", "b", true, nil, att)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplyToMessage(ctx, first.ID, agent, "re", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.SendMessage(ctx, "@ask", agent, "q", "b", false, qaBatch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerMessage(ctx, q.ID, []domain.Answer{{ID: q.ID + ".1", Prompt: "A?", Selected: []string{"x"}, Author: "human"}, {ID: q.ID + ".2", Prompt: "B?", Text: "t", Author: "human"}}); err != nil {
+		t.Fatal(err)
+	}
+	keep, err := s.SendMessage(ctx, "@other", human, "keep", "b", false, nil, domain.MailAttachment{Name: "k", Size: 1, Ref: "k/k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := s.DeleteMailbox(ctx, "proj", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Messages != 2 || len(res.Attachments) != 1 || res.Attachments[0] != att {
+		t.Errorf("result = %+v", res)
+	}
+	if _, err := s.GetMailbox(ctx, "proj"); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("mailbox: %v", err)
+	}
+	if n := rowCount(t, s, `SELECT COUNT(*) FROM mail_messages WHERE address = '@proj'`); n != 0 {
+		t.Errorf("messages left: %d", n)
+	}
+	if n := rowCount(t, s, `SELECT COUNT(*) FROM mail_attachments WHERE message_id = ?`, first.ID); n != 0 {
+		t.Errorf("attachments left: %d", n)
+	}
+	if n := rowCount(t, s, `SELECT COUNT(*) FROM mailbox_addresses WHERE mailbox = 'proj'`); n != 0 {
+		t.Errorf("addresses left: %d", n)
+	}
+	// the other mailboxes are untouched, including the answered question
+	if _, err := s.GetMessage(ctx, keep.ID); err != nil {
+		t.Errorf("other message: %v", err)
+	}
+	if got, err := s.GetMessage(ctx, q.ID); err != nil || len(got.Answers) != 2 {
+		t.Errorf("qa message: %+v %v", got, err)
+	}
+	if n := rowCount(t, s, `SELECT COUNT(*) FROM mail_attachments`); n != 1 {
+		t.Errorf("attachment rows = %d, want the other mailbox's 1", n)
+	}
+	// deleting the answered mailbox with force removes its answers with it
+	if _, err := s.DeleteMailbox(ctx, "ask", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetMessage(ctx, q.ID); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("answered message survived: %v", err)
+	}
+}

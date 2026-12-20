@@ -807,6 +807,7 @@ Usage:
   cloche mail reply ID [--subject S] [--body B] [--expects-reply]
   cloche mail unread ID
   cloche mail delete ID
+  cloche mail delete-mailbox NAME [--with-messages]
 
 Mailboxes are daemon-wide; an address (@name) points at exactly one mailbox.
 create defaults to type general and to the single address @NAME. list shows a
@@ -818,7 +819,9 @@ and never changes read state. unread puts a message back. A message has at most 
 reply. send and reply record you (the OS user) as sender; when --body is
 absent the body is read from stdin. A qa mailbox takes a question batch
 (--questions, the question-file format) and answer records its answers
-(--answers, the answers-file format); reading never answers. A human may use
+(--answers, the answers-file format); reading never answers. delete-mailbox
+removes a mailbox and its addresses; one that holds messages is refused, with
+the count, unless --with-messages deletes them too. It is not on clo. A human may use
 every mailbox.
 
 Environment:

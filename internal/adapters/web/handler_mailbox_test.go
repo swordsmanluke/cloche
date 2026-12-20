@@ -366,3 +366,69 @@ func TestMailboxDocsMentionThePage(t *testing.T) {
 		assert.NoError(t, cmd.Run(), "%s mentions the /mail/{name} mailbox page", doc)
 	}
 }
+
+func TestMailbox_PageHasDeleteMailboxControlOnItsOwnPage(t *testing.T) {
+	h := mailHandler(t, inbox())
+	for _, p := range []string{"/mail/alerts", "/mail/empty", "/mail/qa%20box"} {
+		_, body := getPage(t, h, p)
+		assert.Contains(t, body, "Delete mailbox", p)
+		assert.Contains(t, body, `href="`+strings.TrimSuffix(p, "")+`/delete"`, p)
+	}
+	_, grid := getPage(t, h, "/mail")
+	assert.NotContains(t, grid, "Delete mailbox")
+	assert.NotContains(t, grid, "/delete")
+}
+
+func TestMailbox_DeleteConfirmationNamesMailboxAndCount(t *testing.T) {
+	h := mailHandler(t, inbox())
+	code, body := getPage(t, h, "/mail/alerts/delete")
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, "<strong>alerts</strong>")
+	assert.Contains(t, body, "<strong>3</strong> messages")
+	assert.Contains(t, body, `name="with_messages"`)
+	assert.Contains(t, body, `action="/mail/alerts/delete"`)
+
+	code, body = getPage(t, h, "/mail/empty/delete")
+	require.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, "<strong>empty</strong>")
+	assert.NotContains(t, body, "with_messages")
+
+	code, _ = getPage(t, h, "/mail/nope/delete")
+	assert.Equal(t, http.StatusNotFound, code)
+}
+
+func TestMailbox_DeleteEmptyRedirectsToMailWithoutCard(t *testing.T) {
+	f := inbox()
+	h := mailHandler(t, f)
+	w := doReq(h, "POST", "/mail/empty/delete", url.Values{})
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/mail", w.Header().Get("Location"))
+	_, grid := getPage(t, h, "/mail")
+	assert.NotContains(t, grid, `href="/mail/empty"`)
+	assert.Contains(t, grid, `href="/mail/alerts"`)
+}
+
+func TestMailbox_DeleteNonEmptyNeedsTheExplicitChoice(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "ab"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ab", "out.log"), []byte("x"), 0o600))
+	f := inbox()
+	h := mailHandler(t, f, WithMailAttachmentDir(dir))
+
+	w := doReq(h, "POST", "/mail/alerts/delete", url.Values{})
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "holds 3 message")
+	assert.Len(t, f.msgs["alerts"], 3, "nothing deleted")
+	_, err := os.Stat(filepath.Join(dir, "ab"))
+	assert.NoError(t, err, "files kept")
+
+	w = doReq(h, "POST", "/mail/alerts/delete", url.Values{"with_messages": {"1"}})
+	require.Equal(t, http.StatusSeeOther, w.Code)
+	assert.Equal(t, "/mail", w.Header().Get("Location"))
+	_, grid := getPage(t, h, "/mail")
+	assert.NotContains(t, grid, `href="/mail/alerts"`)
+	_, err = os.Stat(filepath.Join(dir, "ab"))
+	assert.True(t, os.IsNotExist(err), "attachment files removed")
+
+	assert.Equal(t, http.StatusNotFound, doReq(h, "POST", "/mail/nope/delete", url.Values{}).Code)
+}

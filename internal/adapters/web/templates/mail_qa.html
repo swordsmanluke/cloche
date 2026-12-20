@@ -7,6 +7,7 @@
             <h1 class="mail-addr">{{.Name}}</h1>
             <span class="pill p-info">{{.Type}}</span>
             <span class="mail-addrs">{{.Addresses}}</span>
+            <a class="btn" href="/mail/{{.Name}}/delete">Delete mailbox</a>
         </div>
         {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
         <div class="qa-layout">
