@@ -16,6 +16,12 @@ import (
 // TestMain stubs the beads CLI hooks so tests never shell out to a real bd.
 // Tests that exercise the bootstrap install their own recording stubs.
 func TestMain(m *testing.M) {
+	// Re-exec hook: run the real main() with the child's own args, before any
+	// stubs are installed. Only set by tests that drive main() end to end.
+	if os.Getenv("CLOCHE_TEST_RUN_MAIN") == "1" {
+		main()
+		os.Exit(0)
+	}
 	bdLookPathFunc = func() (string, error) { return "", fmt.Errorf("bd not found (test stub)") }
 	bdRunFunc = func(args ...string) (string, error) { return "", fmt.Errorf("bd disabled (test stub)") }
 	// Never reach a real daemon from tests.

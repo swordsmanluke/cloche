@@ -187,7 +187,7 @@ func main() {
 		addr = config.DefaultAddr()
 	}
 
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := dialDaemonAddr(addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to connect: %v\n", err)
 		os.Exit(1)
@@ -1725,6 +1725,13 @@ func dialDaemon() (*grpc.ClientConn, error) {
 	if addr == "" {
 		addr = config.DefaultAddr()
 	}
+	return dialDaemonAddr(addr)
+}
+
+// dialDaemonAddr connects to the daemon at addr with the mail credential
+// interceptor installed. Every connection that may reach a mail RPC (main()'s
+// own, and dialDaemon's) goes through here.
+func dialDaemonAddr(addr string) (*grpc.ClientConn, error) {
 	return grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithChainUnaryInterceptor(mailIdentityInterceptor(os.Getenv, lazyHumanProof(config.MailKeyPath))))
