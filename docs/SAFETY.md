@@ -313,7 +313,7 @@ send is therefore limited by its workflow, not by the step:
   (`Unauthenticated`), never treated as a human. A step proves its run with `CLOCHE_RUN_SECRET`, an HMAC of the run
   id under a daemon key, set in the step's environment (passed to a container without appearing on the process
   list). The daemon accepts a run id only with that run's secret, so a step cannot claim another run's id or omit
-  its own. A human proves themselves with a value derived from the same key, which `cloche mail` reads from
+  its own. A human proves themselves with a value derived from the same key, which the `cloche` CLI (`mail`, `init`, `validate`, `status`, `mailbox`) reads from
   `~/.config/cloche/mail-key` (mode 0600) when it runs outside a step. The key file is never copied or mounted
   into containers, so a container step cannot present the human proof, and `env -u CLOCHE_RUN_ID cloche mail ...`
   is refused.
