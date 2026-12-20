@@ -173,7 +173,7 @@ func (w *importWorld) setup() error {
 	}
 	w.files = map[string]string{}
 	w.homeFiles = map[string]string{}
-	w.env = []string{"PATH=" + w.binDir, "HOME=" + w.home, "TERM=xterm", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+	w.env = withDaemonAddr([]string{"PATH=" + w.binDir, "HOME=" + w.home, "TERM=xterm", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"})
 	w.rules = []*promptRule{
 		{marker: "Build the initial workflow from them", answer: "y"},
 		{marker: "Which agent should build the workflow?", answer: "1"},
