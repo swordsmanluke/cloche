@@ -1775,7 +1775,7 @@ cloche mail delete ID
 
 Mail is stored by the daemon, so every subcommand needs a running daemon. A mailbox has a
 name, a type (`general` or `qa`, fixed at creation) and one or more addresses (`@name`);
-an address points at exactly one mailbox. A human may use every mailbox. The access check is advisory: a request with no run metadata is treated as a human, and a step can claim another run's id, so it limits a well-behaved step, not hostile code in a step (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)).
+an address points at exactly one mailbox. A human may use every mailbox. Humans are identified by the daemon's mail key (read by `cloche` from `~/.config/cloche/mail-key`) and steps by a per-run secret in `CLOCHE_RUN_SECRET`; a request with neither is refused (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)).
 
 | Subcommand | What it does |
 |------------|--------------|
@@ -2042,7 +2042,7 @@ outside the run directory, or reached through a symlinked parent, is refused wit
 whether the file exists; symlinks and non-regular files are refused too, naming the file.
 
 `clo` reads `CLOCHE_ADDR`, `CLOCHE_TASK_ID`, `CLOCHE_ATTEMPT_ID`, and `CLOCHE_RUN_ID`
-from the environment. The Docker adapter sets all four automatically.
+from the environment, and `CLOCHE_RUN_SECRET` (the per-run mail credential). The Docker adapter sets them automatically.
 
 `clo get` uses the same scope fallback as `cloche get`: per-run → attempt-scoped →
 task-scoped. Values written at task scope before a run starts are visible to container

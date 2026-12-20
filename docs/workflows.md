@@ -884,7 +884,7 @@ another project's.
   readable without being listed. Reading any other mailbox is refused.
 
 A refusal is an error naming the workflow's `mail` block. If the project's `.cloche` file holding the block cannot be read or parsed, the error is that read or parse error, with the file path, not a "not listed" refusal. Listing a mailbox in `send` does not let a step read it, nor
-the reverse. The check is advisory: it limits a well-behaved step, not hostile code in a step (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)). `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-kv-cli).
+the reverse. Callers are identified by a per-run secret or the human mail key, so a step cannot pass as a human or another run, but a host-workflow step runs as your user (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)). `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-kv-cli).
 
 ## Service Blocks
 

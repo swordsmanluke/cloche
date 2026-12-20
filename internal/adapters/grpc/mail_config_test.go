@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +71,7 @@ func TestMailAgent_SendUnparsableBlockRefusedWithParseError(t *testing.T) {
 	srv := newAgentMailServer(t)
 	dir := t.TempDir()
 	writeCloche(t, dir, "dev.cloche", brokenCloche)
-	err := srv.store.CreateRun(context.Background(), &domain.Run{ID: "run-2", WorkflowName: "dev", State: domain.RunStateRunning,
+	err := srv.store.CreateRun(humanCtx(), &domain.Run{ID: "run-2", WorkflowName: "dev", State: domain.RunStateRunning,
 		ActiveSteps: []string{"build"}, ProjectDir: dir, TaskID: "t"})
 	if err != nil {
 		t.Fatal(err)

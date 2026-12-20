@@ -10,11 +10,13 @@ import (
 	"github.com/swordsmanluke/cloche/internal/mailid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
-// agentCtx is the context of a clo/cloche call made by a step of run runID.
+// agentCtx is the context of a clo/cloche call made by a step of run runID,
+// carrying that run's secret.
 func agentCtx(runID string, kv ...string) context.Context {
-	md := metadata.Pairs(mailid.RunKey, runID)
+	md := metadata.Pairs(mailid.RunKey, runID, mailid.SecretKey, testMailKey.RunSecret(runID))
 	for i := 0; i+1 < len(kv); i += 2 {
 		md.Append(kv[i], kv[i+1])
 	}
@@ -27,7 +29,7 @@ func agentCtx(runID string, kv ...string) context.Context {
 func newAgentMailServer(t *testing.T) *ClocheServer {
 	t.Helper()
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	for _, n := range []string{"proj", "alerts", "notes", "secret"} {
 		if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: n, Type: "general", Addresses: []string{"@" + n}}); err != nil {
 			t.Fatal(err)
@@ -80,7 +82,7 @@ func TestMailAgent_SendUnlistedRefused(t *testing.T) {
 
 func TestMailAgent_Check(t *testing.T) {
 	srv := newAgentMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	for _, a := range []string{"@proj", "@notes", "@secret"} {
 		if _, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: a, Sender: rpcHuman, Subject: "to " + a}); err != nil {
 			t.Fatal(err)
@@ -123,7 +125,10 @@ func TestMailAgent_Check(t *testing.T) {
 
 func TestMailAgent_OtherRPCsAreHumanOnly(t *testing.T) {
 	srv := newAgentMailServer(t)
-	m, _ := srv.SendMail(context.Background(), &pb.SendMailRequest{Address: "@secret", Sender: rpcHuman})
+	m, serr := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: "@secret", Sender: rpcHuman})
+	if serr != nil {
+		t.Fatal(serr)
+	}
 	c := agentCtx("run-1")
 	_, err := srv.GetMailMessage(c, &pb.GetMailMessageRequest{Id: m.Id})
 	wantCode(t, err, codes.PermissionDenied)
@@ -143,6 +148,10 @@ func TestMailAgent_RunIdentity(t *testing.T) {
 	srv := newAgentMailServer(t)
 	_, err := srv.SendMail(agentCtx("nope"), &pb.SendMailRequest{Address: "@alerts"})
 	wantCode(t, err, codes.NotFound)
+	m1, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: "@alerts"})
+	if err != nil || m1.Sender.Run != "run-1" || m1.Sender.Step != "build" {
+		t.Fatalf("%+v, %v", m1, err)
+	}
 
 	// two active steps: the caller must say which one, and it must be active
 	srv.store.CreateRun(context.Background(), &domain.Run{ID: "run-2", WorkflowName: "dev", State: domain.RunStateRunning,
@@ -169,18 +178,119 @@ func TestMailAgent_EmptyBlock(t *testing.T) {
 	wantCode(t, err, codes.PermissionDenied)
 }
 
-// A request with no run metadata is treated as a human with every mailbox.
-// This is the behaviour docs/SAFETY.md documents as advisory; a later fix that
-// identifies humans positively must change this test and the doc together.
-func TestMailAgent_NoMetadataIsHuman(t *testing.T) {
+// A request with no run metadata and no human proof is not a human.
+func TestMailAgent_NoCredentialIsRefused(t *testing.T) {
 	srv := newAgentMailServer(t)
 	c, err := srv.callerFromContext(context.Background())
-	if c != nil || err != nil {
-		t.Fatalf("callerFromContext = %v, %v; want nil, nil", c, err)
+	if c != nil {
+		t.Fatalf("caller = %+v", c)
 	}
-	// @secret is not in the workflow's mail block; a run-less request may send to it.
-	if _, err := srv.SendMail(context.Background(), &pb.SendMailRequest{Address: "@secret", Subject: "s",
+	wantCode(t, err, codes.Unauthenticated)
+	_, err = srv.SendMail(context.Background(), &pb.SendMailRequest{Address: "@secret", Subject: "s",
+		Sender: &pb.MailSender{Human: "alice"}})
+	wantCode(t, err, codes.Unauthenticated)
+	msgs, _ := srv.mail.ListMessages(humanCtx(), "secret")
+	if len(msgs) != 0 {
+		t.Fatal("refused send stored a message")
+	}
+}
+
+func TestMailHuman_ProofIsFullAccess(t *testing.T) {
+	srv := newAgentMailServer(t)
+	c, err := srv.callerFromContext(humanCtx())
+	if err != nil || c == nil || !c.human {
+		t.Fatalf("callerFromContext = %+v, %v", c, err)
+	}
+	// @secret is not in the workflow's mail block; a human may send to it.
+	if _, err := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: "@secret", Subject: "s",
 		Sender: &pb.MailSender{Human: "alice"}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMailHuman_WrongProofRefused(t *testing.T) {
+	srv := newAgentMailServer(t)
+	for name, md := range map[string]metadata.MD{
+		"wrong proof":         metadata.Pairs(mailid.HumanKey, "guess"),
+		"run secret as proof": metadata.Pairs(mailid.HumanKey, testMailKey.RunSecret("run-1")),
+		"proof, other key":    metadata.Pairs(mailid.HumanKey, mailid.Key("other").HumanProof()),
+	} {
+		_, err := srv.callerFromContext(metadata.NewIncomingContext(context.Background(), md))
+		if status.Code(err) != codes.Unauthenticated {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// No key installed: nothing is accepted, not even an empty proof.
+	srv.SetMailKey(nil)
+	if _, err := srv.callerFromContext(humanCtx()); err == nil {
+		t.Error("accepted with no key")
+	}
+	if _, err := srv.callerFromContext(metadata.NewIncomingContext(context.Background(), metadata.Pairs(mailid.HumanKey, ""))); err == nil {
+		t.Error("empty proof accepted with no key")
+	}
+}
+
+// A step that claims a run id without that run's secret is neither that run
+// nor a human, even when it also sends the human header.
+func TestMailAgent_RunSecretBindsIdentity(t *testing.T) {
+	srv := newAgentMailServer(t)
+	srv.store.CreateRun(context.Background(), &domain.Run{ID: "run-2", WorkflowName: "dev", State: domain.RunStateRunning,
+		ActiveSteps: []string{"a"}, ProjectDir: "/work/proj", TaskID: "t"})
+	in := func(kv ...string) context.Context {
+		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(kv...))
+	}
+	bad := map[string]context.Context{
+		"id only":               in(mailid.RunKey, "run-1"),
+		"other run's secret":    in(mailid.RunKey, "run-2", mailid.SecretKey, testMailKey.RunSecret("run-1")),
+		"wrong secret":          in(mailid.RunKey, "run-1", mailid.SecretKey, "guess"),
+		"empty secret":          in(mailid.RunKey, "run-1", mailid.SecretKey, ""),
+		"human proof as secret": in(mailid.RunKey, "run-1", mailid.SecretKey, testMailKey.HumanProof()),
+		"id + human proof":      in(mailid.RunKey, "run-1", mailid.HumanKey, testMailKey.HumanProof()),
+	}
+	for name, ctx := range bad {
+		_, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@alerts", Subject: "s"})
+		if status.Code(err) != codes.Unauthenticated {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), testMailKey.RunSecret("run-1")) {
+			t.Errorf("%s: error reveals the secret", name)
+		}
+	}
+	msgs, _ := srv.mail.ListMessages(humanCtx(), "alerts")
+	if len(msgs) != 0 {
+		t.Fatal("refused sends stored mail")
+	}
+	// run-2's own secret works for run-2.
+	if m, err := srv.SendMail(agentCtx("run-2"), &pb.SendMailRequest{Address: "@alerts", Subject: "s"}); err != nil || m.Sender.Run != "run-2" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+// Every mail RPC refuses an unidentified caller.
+func TestMailAgent_EveryRPCRefusesNoCredential(t *testing.T) {
+	srv := newAgentMailServer(t)
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"send": func() error {
+			_, e := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@alerts", Subject: "s"})
+			return e
+		},
+		"read": func() error { _, e := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "notes"}); return e },
+		"list": func() error {
+			_, e := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "notes"})
+			return e
+		},
+		"search": func() error { _, e := srv.SearchMail(ctx, &pb.SearchMailRequest{Query: "x"}); return e },
+		"boxes":  func() error { _, e := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{}); return e },
+		"create": func() error {
+			_, e := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "n", Type: "general"})
+			return e
+		},
+	}
+	for name, f := range calls {
+		if status.Code(f()) != codes.Unauthenticated {
+			t.Errorf("%s: not refused", name)
+		}
 	}
 }

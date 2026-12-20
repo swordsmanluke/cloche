@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,7 @@ func newRunAttachServer(t *testing.T) (*ClocheServer, string) {
 	srv := newAgentMailServer(t)
 	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "store"))
 	proj := t.TempDir()
-	err := srv.store.CreateRun(context.Background(), &domain.Run{ID: "run-att", WorkflowName: "dev", State: domain.RunStateRunning,
+	err := srv.store.CreateRun(humanCtx(), &domain.Run{ID: "run-att", WorkflowName: "dev", State: domain.RunStateRunning,
 		ActiveSteps: []string{"build"}, ProjectDir: proj, TaskID: "task-9"})
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +40,7 @@ func assertNothingStored(t *testing.T, srv *ClocheServer) {
 	if entries, _ := os.ReadDir(srv.mailAttachDir); len(entries) != 0 {
 		t.Errorf("attachment store not empty: %v", entries)
 	}
-	resp, err := srv.ReadMailbox(context.Background(), &pb.ReadMailboxRequest{Mailbox: "alerts"})
+	resp, err := srv.ReadMailbox(humanCtx(), &pb.ReadMailboxRequest{Mailbox: "alerts"})
 	if err != nil || len(resp.Messages) != 0 {
 		t.Errorf("message stored: %v, %v", resp, err)
 	}
@@ -83,7 +82,7 @@ func TestMailGRPC_ContainerAttachSurvivesRunDir(t *testing.T) {
 	if err := os.RemoveAll(runDir); err != nil {
 		t.Fatal(err)
 	}
-	cs := &chunkStream{ctx: context.Background()}
+	cs := &chunkStream{ctx: humanCtx()}
 	if err := srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: sent.Id, Name: "report.txt"}, cs); err != nil || string(cs.data) != "hello" {
 		t.Fatalf("GetMailAttachment = %q, %v", cs.data, err)
 	}
@@ -161,7 +160,7 @@ func TestMailGRPC_ContainerAttachUsesRunIDNotTaskID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := &chunkStream{ctx: context.Background()}
+	cs := &chunkStream{ctx: humanCtx()}
 	if err := srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: sent.Id, Name: "a.txt"}, cs); err != nil || string(cs.data) != "hi" {
 		t.Fatalf("GetMailAttachment = %q, %v", cs.data, err)
 	}

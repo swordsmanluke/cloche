@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
@@ -12,7 +11,7 @@ import (
 // the proj message so one is read and the rest unread.
 func seedSearchMail(t *testing.T, srv *ClocheServer) {
 	t.Helper()
-	h := context.Background()
+	h := humanCtx()
 	for _, mb := range []string{"proj", "notes", "secret", "alerts"} {
 		if _, err := srv.SendMail(h, &pb.SendMailRequest{Address: "@" + mb, Subject: "about " + mb, Body: "the zebra plan",
 			Sender: &pb.MailSender{Human: "lucas"}}); err != nil {
@@ -36,7 +35,7 @@ func unreadCounts(t *testing.T, srv *ClocheServer) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	for _, mb := range []string{"proj", "notes", "secret", "alerts"} {
-		msgs, err := srv.mail.ListMessages(context.Background(), mb)
+		msgs, err := srv.mail.ListMessages(humanCtx(), mb)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,14 +95,14 @@ func TestSearchMail_AgentNamedMailboxMustBeReadable(t *testing.T) {
 func TestSearchMail_HumanSearchesAllMailboxes(t *testing.T) {
 	srv := newAgentMailServer(t)
 	seedSearchMail(t, srv)
-	resp, err := srv.SearchMail(context.Background(), &pb.SearchMailRequest{Query: "zebra"})
+	resp, err := srv.SearchMail(humanCtx(), &pb.SearchMailRequest{Query: "zebra"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := hitBoxes(resp); len(got) != 4 || !got["secret"] {
 		t.Fatalf("human hits from %v, want all four", got)
 	}
-	one, err := srv.SearchMail(context.Background(), &pb.SearchMailRequest{Query: "zebra", Mailbox: "secret"})
+	one, err := srv.SearchMail(humanCtx(), &pb.SearchMailRequest{Query: "zebra", Mailbox: "secret"})
 	if err != nil || len(one.Hits) != 1 {
 		t.Fatalf("named search = %+v, %v", one, err)
 	}
@@ -111,7 +110,7 @@ func TestSearchMail_HumanSearchesAllMailboxes(t *testing.T) {
 
 func TestSearchMail_FindsReplyAndLeavesUnreadAlone(t *testing.T) {
 	srv := newAgentMailServer(t)
-	h := context.Background()
+	h := humanCtx()
 	m, err := srv.SendMail(h, &pb.SendMailRequest{Address: "@notes", Subject: "q", Body: "ok?", ExpectsReply: true, Sender: &pb.MailSender{Human: "lucas"}})
 	if err != nil {
 		t.Fatal(err)

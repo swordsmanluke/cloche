@@ -26,8 +26,9 @@ type mailClient interface {
 // mailEnv is the step identity clo mail sends. The daemon resolves the
 // project, task, workflow and step from the run; none of it is trusted from here.
 type mailEnv struct {
-	RunID string
-	Step  string
+	RunID  string
+	Step   string
+	Secret string // CLOCHE_RUN_SECRET: proves this step belongs to RunID
 }
 
 func cmdMail(args []string) {
@@ -40,7 +41,7 @@ func cmdMail(args []string) {
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := mailCommand(ctx, pb.NewClocheServiceClient(conn), args, os.Stdin, os.Stdout, mailEnv{RunID: runID, Step: os.Getenv("CLOCHE_STEP")})
+	err := mailCommand(ctx, pb.NewClocheServiceClient(conn), args, os.Stdin, os.Stdout, mailEnv{RunID: runID, Step: os.Getenv("CLOCHE_STEP"), Secret: os.Getenv(mailid.SecretEnv)})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -55,7 +56,7 @@ func mailCommand(ctx context.Context, client mailClient, args []string, in io.Re
 	if len(args) == 0 {
 		return fmt.Errorf("%s", mailUsage)
 	}
-	ctx = mailid.Outgoing(ctx, env.RunID, env.Step)
+	ctx = mailid.Outgoing(ctx, env.RunID, env.Step, env.Secret)
 	switch args[0] {
 	case "send":
 		return mailSend(ctx, client, args[1:], in, w, env.RunID)

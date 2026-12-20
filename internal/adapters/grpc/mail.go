@@ -90,6 +90,9 @@ func scanWorkflowMail(projectDir, workflow string) (domain.MailConfig, error) {
 
 // mailCaller is a step's identity and mail permissions.
 type mailCaller struct {
+	// human is a positively identified human: every mailbox, any sender name.
+	// Only callerFromContext sets it, after checking the human proof.
+	human          bool
 	sender         domain.Sender
 	workflow       string
 	cfg            domain.MailConfig
@@ -99,20 +102,35 @@ type mailCaller struct {
 	runDir string
 }
 
-// callerFromContext returns nil when the request carries no run metadata, and
-// callers treat nil as a human with every mailbox (D12). Nil means "no run
-// metadata", not "verified human": a step can omit the metadata, or claim
-// another run's id, so the mail block is advisory (see docs/SAFETY.md, Agent
-// mail). Otherwise it resolves the run on the server.
+// SetMailKey installs the key that run secrets and the human proof are checked
+// against. Without one every mail request is refused.
+func (s *ClocheServer) SetMailKey(k mailid.Key) { s.mailKey = k }
+
+// callerFromContext identifies the caller of a mail RPC. A human presents the
+// human proof (read from a file containers do not get); a step presents its
+// run id with that run's secret. Anything else is refused: the result is never
+// nil without an error, and a run id alone is never enough.
 func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
-	runs := md.Get(mailid.RunKey)
-	if len(runs) == 0 || runs[0] == "" {
-		return nil, nil
+	first := func(k string) string {
+		if v := md.Get(k); len(v) > 0 {
+			return v[0]
+		}
+		return ""
 	}
-	run, err := s.store.GetRun(ctx, runs[0])
+	runID := first(mailid.RunKey)
+	if runID == "" {
+		if s.mailKey.VerifyHuman(first(mailid.HumanKey)) {
+			return &mailCaller{human: true}, nil
+		}
+		return nil, status.Error(codes.Unauthenticated, "mail: caller not identified; run cloche as the daemon's user, or send from a workflow step")
+	}
+	if !s.mailKey.VerifyRun(runID, first(mailid.SecretKey)) {
+		return nil, status.Error(codes.Unauthenticated, "mail: run credential missing or wrong for this run")
+	}
+	run, err := s.store.GetRun(ctx, runID)
 	if err != nil || run == nil {
-		return nil, status.Errorf(codes.NotFound, "mail: no run %q", runs[0])
+		return nil, status.Errorf(codes.NotFound, "mail: no run %q", runID)
 	}
 	step := ""
 	if hint := md.Get(mailid.StepKey); len(hint) > 0 && hint[0] != "" {
@@ -156,10 +174,13 @@ func mountedRunDir(projectDir, runID string) string {
 	return runcontext.RunDir(projectDir, runID)
 }
 
-// authorize refuses what the caller's workflow does not allow. A nil caller
-// is a human.
+// authorize refuses what the caller's workflow does not allow. A human is
+// refused nothing.
 func (c *mailCaller) authorize(action domain.MailAction, target string) error {
 	if c == nil {
+		return status.Error(codes.Unauthenticated, "mail: caller not identified")
+	}
+	if c.human {
 		return nil
 	}
 	if err := domain.MailAccess(c.workflow, c.cfg, c.projectMailbox, action, target); err != nil {
@@ -174,7 +195,7 @@ func (s *ClocheServer) humanOnly(ctx context.Context, what string) error {
 	if err != nil {
 		return err
 	}
-	if c != nil {
+	if !c.human {
 		return status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may only send and check mail (not %s); see the workflow's mail block", c.workflow, what))
 	}
 	return nil
@@ -343,7 +364,7 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 		return nil, err
 	}
 	sender := mailSender(req.GetSender())
-	if caller != nil {
+	if !caller.human {
 		if err := caller.authorize(domain.MailSend, req.GetAddress()); err != nil {
 			return nil, err
 		}
@@ -358,7 +379,7 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 		if s.mailAttachDir == "" {
 			return nil, status.Error(codes.FailedPrecondition, "mail attachment store not configured")
 		}
-		if caller != nil {
+		if !caller.human {
 			// A container may name only files in its own run directory; the
 			// daemon would otherwise read any host file for it.
 			if paths, err = resolveRunAttachments(caller.runDir, paths); err != nil {
@@ -390,7 +411,7 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 		return nil, err
 	}
 	mailbox := req.GetMailbox()
-	if caller != nil && mailbox == "" {
+	if !caller.human && mailbox == "" {
 		mailbox = caller.projectMailbox
 	}
 	if err := caller.authorize(domain.MailRead, mailbox); err != nil {
@@ -547,7 +568,7 @@ func (s *ClocheServer) SearchMail(ctx context.Context, req *pb.SearchMailRequest
 			return nil, err
 		}
 		boxes = []string{req.GetMailbox()}
-	case caller != nil:
+	case !caller.human:
 		boxes = domain.ReadableMailboxes(caller.cfg, caller.projectMailbox)
 	default:
 		all, err := ms.ListMailboxes(ctx)

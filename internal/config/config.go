@@ -455,6 +455,10 @@ func SignalTokenDir() string {
 	return filepath.Join(StateDir(), "signal-tokens")
 }
 
+// MailKeyPath is the file holding the daemon's mail key (0600): the root of the
+// human proof and the per-run secrets. Containers never get it.
+func MailKeyPath() string { return filepath.Join(StateDir(), "mail-key") }
+
 // DefaultDBPath returns the default database path: ~/.config/cloche/cloche.db
 func DefaultDBPath() string {
 	return filepath.Join(StateDir(), "cloche.db")

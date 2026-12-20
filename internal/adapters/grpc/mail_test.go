@@ -3,6 +3,8 @@ package grpc
 import (
 	"context"
 	"errors"
+	"github.com/swordsmanluke/cloche/internal/mailid"
+	"google.golang.org/grpc/metadata"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +28,16 @@ func newMailServer(t *testing.T) *ClocheServer {
 	t.Cleanup(func() { store.Close() })
 	srv := NewClocheServer(store, nil)
 	srv.SetMailStore(store)
+	srv.SetMailKey(testMailKey)
 	return srv
+}
+
+var testMailKey = mailid.Key("test-mail-key")
+
+// humanCtx is the context of a call from a human on the host: it carries the
+// human proof.
+func humanCtx() context.Context {
+	return metadata.NewIncomingContext(context.Background(), metadata.Pairs(mailid.HumanKey, testMailKey.HumanProof()))
 }
 
 func wantCode(t *testing.T, err error, code codes.Code) {
@@ -43,7 +54,7 @@ var (
 
 func TestMailGRPC_Lifecycle(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 
 	mb, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops", "@oncall"}})
 	if err != nil || mb.Name != "ops" || mb.Type != "general" || len(mb.Addresses) != 2 {
@@ -98,7 +109,7 @@ func TestMailGRPC_Lifecycle(t *testing.T) {
 
 func TestMailGRPC_ErrorCodes(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "general", Addresses: []string{"@a"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +149,7 @@ func TestMailGRPC_ErrorCodes(t *testing.T) {
 
 func TestMailGRPC_ConcurrentRead(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "general", Addresses: []string{"@a"}})
 	const n = 30
 	for i := 0; i < n; i++ {
@@ -180,7 +191,7 @@ func TestMailGRPC_ConcurrentRead(t *testing.T) {
 
 func TestMailGRPC_ListDoesNotMarkRead(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ask", Type: "qa", Addresses: []string{"@ask"}})
 	m, _ := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "s"})
@@ -199,13 +210,15 @@ func TestMailGRPC_ListDoesNotMarkRead(t *testing.T) {
 	}
 	_, err = srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "zzz"})
 	wantCode(t, err, codes.NotFound)
-	_, err = NewClocheServer(nil, nil).ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	nomail := NewClocheServer(nil, nil)
+	nomail.SetMailKey(testMailKey)
+	_, err = nomail.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
 	wantCode(t, err, codes.FailedPrecondition)
 }
 
 func TestMailGRPC_GetAttentionMailReply(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
 	q, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "deploy?", ExpectsReply: true})
 	if err != nil {
@@ -246,7 +259,7 @@ func TestMailGRPC_GetAttentionMailReply(t *testing.T) {
 
 func TestMailGRPC_QuestionBatches(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "qa", Type: "qa", Addresses: []string{"@qa"}})
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "gen", Type: "general", Addresses: []string{"@gen"}})
 	batch := &pb.MailQuestionBatch{Title: "T", Questions: []*pb.MailQuestion{{Prompt: "A?"}, {Prompt: "B?"}}}
@@ -307,7 +320,7 @@ func (c *chunkStream) Send(m *pb.MailAttachmentChunk) error {
 func TestMailGRPC_Attachments(t *testing.T) {
 	srv := newMailServer(t)
 	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "store"))
-	ctx := context.Background()
+	ctx := humanCtx()
 	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +368,7 @@ func TestMailGRPC_Attachments(t *testing.T) {
 
 func TestMailGRPC_ReplyToQAMailboxRefused(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "qa", Type: "qa", Addresses: []string{"@qa"}})
 	batch := &pb.MailQuestionBatch{Title: "T", Questions: []*pb.MailQuestion{{Prompt: "A?"}}}
 	sent, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@qa", Sender: rpcHuman, Subject: "s", Questions: batch})
@@ -388,7 +401,7 @@ func (n noScanStore) ListMailboxes(context.Context) ([]domain.Mailbox, error) {
 
 func TestMailGRPC_ReplyItemsDoNotScanMail(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
 	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "deploy?", ExpectsReply: true})
 	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcAgent, Subject: "fyi"})
@@ -413,14 +426,14 @@ func (failingMailStore) ListUnansweredRequests(context.Context) ([]domain.MailRe
 func TestMailGRPC_ReplyItemsStoreError(t *testing.T) {
 	srv := newMailServer(t)
 	srv.SetMailStore(failingMailStore{srv.mail})
-	if got := srv.mailReplyItems(context.Background()); got != nil {
+	if got := srv.mailReplyItems(humanCtx()); got != nil {
 		t.Fatalf("store error gave %+v", got)
 	}
 }
 
 func TestMailGRPC_ListMailboxesReportsUnread(t *testing.T) {
 	srv := newMailServer(t)
-	ctx := context.Background()
+	ctx := humanCtx()
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
 	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ask", Type: "general", Addresses: []string{"@ask"}})
 	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "a"})

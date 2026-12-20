@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/mailid"
 	"google.golang.org/grpc/status"
@@ -28,12 +29,21 @@ var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answe
 // daemon applies the workflow's mail block exactly as for clo mail.
 func cmdMail(ctx context.Context, client pb.ClocheServiceClient, args []string) {
 	user := currentUserName()
-	if runID := os.Getenv("CLOCHE_RUN_ID"); runID != "" {
+	runID := os.Getenv("CLOCHE_RUN_ID")
+	if runID != "" {
 		// The daemon replaces the sender with the run's identity; the name
 		// here only has to be non-empty.
 		user = "step"
-		ctx = mailid.Outgoing(ctx, runID, os.Getenv("CLOCHE_STEP"))
 	}
+	// A step proves its run with CLOCHE_RUN_SECRET; a human on the host proves
+	// it with the mail key file, which a step never reads.
+	ctx = mailid.Identify(ctx, runID, os.Getenv("CLOCHE_STEP"), os.Getenv(mailid.SecretEnv), func() string {
+		k, err := mailid.LoadKey(config.MailKeyPath())
+		if err != nil {
+			return ""
+		}
+		return k.HumanProof()
+	})
 	if err := mailCommand(ctx, client, args, os.Stdin, os.Stdout, user); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)

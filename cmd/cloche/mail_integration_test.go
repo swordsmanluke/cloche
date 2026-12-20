@@ -15,9 +15,13 @@ import (
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/mailid"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+var integrationMailKey = mailid.Key("integration-key")
 
 // newMailDaemon runs a real gRPC server over the real sqlite store, in process.
 func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
@@ -29,6 +33,7 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 	t.Cleanup(func() { store.Close() })
 	srv := grpcadapter.NewClocheServer(store, nil)
 	srv.SetMailStore(store)
+	srv.SetMailKey(integrationMailKey)
 	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "mail-attachments"))
 
 	lis := bufconn.Listen(1 << 20)
@@ -50,7 +55,7 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 func mail(t *testing.T, c pb.ClocheServiceClient, args ...string) string {
 	t.Helper()
 	var out strings.Builder
-	if err := mailCommand(context.Background(), c, args, strings.NewReader(""), &out, "lucas"); err != nil {
+	if err := mailCommand(mailid.OutgoingHuman(context.Background(), integrationMailKey.HumanProof()), c, args, strings.NewReader(""), &out, "lucas"); err != nil {
 		t.Fatalf("mail %v: %v", args, err)
 	}
 	return out.String()
@@ -108,7 +113,7 @@ func TestMailAgainstDaemon_Sequence(t *testing.T) {
 
 	mustContain(t, "delete", mail(t, c, "delete", id), id)
 	var out strings.Builder
-	if err := mailCommand(context.Background(), c, []string{"show", id}, strings.NewReader(""), &out, "lucas"); err == nil {
+	if err := mailCommand(mailid.OutgoingHuman(context.Background(), integrationMailKey.HumanProof()), c, []string{"show", id}, strings.NewReader(""), &out, "lucas"); err == nil {
 		t.Error("show after delete: no error")
 	}
 }
@@ -134,6 +139,7 @@ func TestMailAgainstDaemon_StepAccess(t *testing.T) {
 	t.Cleanup(func() { store.Close() })
 	srv := grpcadapter.NewClocheServer(store, nil)
 	srv.SetMailStore(store)
+	srv.SetMailKey(integrationMailKey)
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
 	pb.RegisterClocheServiceServer(gs, srv)
@@ -172,7 +178,7 @@ func TestMailAgainstDaemon_StepAccess(t *testing.T) {
 
 	stepMail := func(args ...string) (string, error) {
 		var out strings.Builder
-		ctx := mailid.Outgoing(context.Background(), "run-1", "")
+		ctx := mailid.Outgoing(context.Background(), "run-1", "", integrationMailKey.RunSecret("run-1"))
 		err := mailCommand(ctx, c, args, strings.NewReader(""), &out, "step")
 		return out.String(), err
 	}
@@ -229,10 +235,35 @@ func TestMailAgainstDaemon_UnsafeAttachmentRefused(t *testing.T) {
 		t.Skip(err)
 	}
 	var out strings.Builder
-	err := mailCommand(context.Background(), c, []string{"send", "@ops", "--subject", "s", "--body", "b", "--attach", target, "--attach", link},
+	err := mailCommand(mailid.OutgoingHuman(context.Background(), integrationMailKey.HumanProof()), c, []string{"send", "@ops", "--subject", "s", "--body", "b", "--attach", target, "--attach", link},
 		strings.NewReader(""), &out, "lucas")
 	if err == nil || !strings.Contains(err.Error(), "sneaky.txt") {
 		t.Fatalf("want an error naming sneaky.txt, got %v", err)
 	}
 	mustContain(t, "list", mail(t, c, "list", "ops"), "no messages")
+}
+
+// A spoofed call over a real connection is refused: no credential, a run id
+// alone, and another run's secret; the right secret and the human proof pass.
+func TestMailDaemon_RefusesSpoofedCallers(t *testing.T) {
+	c := newMailDaemon(t)
+	mail(t, c, "create", "secret")
+	send := func(ctx context.Context) error {
+		_, err := c.SendMail(ctx, &pb.SendMailRequest{Address: "@secret", Subject: "s", Sender: &pb.MailSender{Human: "x"}})
+		return err
+	}
+	bg := context.Background()
+	for name, ctx := range map[string]context.Context{
+		"no metadata":      bg,
+		"run id only":      mailid.Outgoing(bg, "run-1", "", ""),
+		"other run secret": mailid.Outgoing(bg, "run-1", "", integrationMailKey.RunSecret("run-2")),
+		"bad human proof":  mailid.OutgoingHuman(bg, "nope"),
+	} {
+		if status.Code(send(ctx)) != codes.Unauthenticated {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+	if err := send(mailid.OutgoingHuman(bg, integrationMailKey.HumanProof())); err != nil {
+		t.Fatalf("human: %v", err)
+	}
 }
