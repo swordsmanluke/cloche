@@ -110,7 +110,7 @@ func (h *Handler) handleSamplesDetail(w http.ResponseWriter, r *http.Request, m 
 		v.Panels[0].Chart.Changes = marks
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["trends_detail_samples"].ExecuteTemplate(w, "layout", v); err != nil {
+	if err := h.page(r, "trends_detail_samples").ExecuteTemplate(w, "layout", v); err != nil {
 		log.Printf("web: trends detail: %v", err)
 	}
 }

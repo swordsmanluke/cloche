@@ -24,7 +24,8 @@ type memMail struct {
 	created int
 }
 
-func (m *memMail) ListMailboxes(context.Context) ([]domain.Mailbox, error) { return m.boxes, nil }
+func (m *memMail) ListMailboxes(context.Context) ([]domain.Mailbox, error)    { return m.boxes, nil }
+func (m *memMail) MailboxSummaries(context.Context) ([]MailboxSummary, error) { return nil, nil }
 func (m *memMail) ListMessages(context.Context, string) ([]domain.MailMessage, error) {
 	return nil, nil
 }

@@ -361,7 +361,7 @@ func (h *Handler) now() time.Time {
 	return time.Now()
 }
 
-func (h *Handler) renderQAMailbox(w http.ResponseWriter, status int, mb domain.Mailbox, current string, view func(msgs []domain.MailMessage) *qaBatchView) {
+func (h *Handler) renderQAMailbox(w http.ResponseWriter, r *http.Request, status int, mb domain.Mailbox, current string, view func(msgs []domain.MailMessage) *qaBatchView) {
 	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
 	msgs, err := h.mail.ListMessages(context.Background(), mb.Name)
 	if err != nil {
@@ -374,7 +374,7 @@ func (h *Handler) renderQAMailbox(w http.ResponseWriter, status int, mb domain.M
 	page.Rows = buildQARows(mb.Name, msgs, current, h.now())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := h.pages["mail_qa"].ExecuteTemplate(w, "layout", page); err != nil {
+	if err := h.page(r, "mail_qa").ExecuteTemplate(w, "layout", page); err != nil {
 		log.Printf("web: render mailbox: %v", err)
 	}
 }
@@ -386,7 +386,7 @@ func (h *Handler) handleQAMailbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.renderQAMailbox(w, http.StatusOK, mb, "", nil)
+	h.renderQAMailbox(w, r, http.StatusOK, mb, "", nil)
 }
 
 // batchOf finds the batch message of this mailbox, so one mailbox's URL can
@@ -425,7 +425,7 @@ func (h *Handler) handleQABatch(w http.ResponseWriter, r *http.Request) {
 			m.ReadAt = h.now()
 		}
 	}
-	h.renderQAMailbox(w, http.StatusOK, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
+	h.renderQAMailbox(w, r, http.StatusOK, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
 		v := buildBatchView(mb.Name, m, nil, h.now())
 		return &v
 	})
@@ -450,7 +450,7 @@ func (h *Handler) handleQAAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refuse := func(status int, msg string, form *qaForm) {
-		h.renderQAMailbox(w, status, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
+		h.renderQAMailbox(w, r, status, mb, m.ID, func([]domain.MailMessage) *qaBatchView {
 			v := buildBatchView(mb.Name, m, form, h.now())
 			v.Error = msg
 			return &v

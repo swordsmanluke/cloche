@@ -419,7 +419,7 @@ func (h *Handler) handleRunPage(w http.ResponseWriter, r *http.Request, taskID, 
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["run"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "run").ExecuteTemplate(w, "layout", data); err != nil {
 		fmt.Fprintf(w, "<!-- template error: %v -->", err)
 	}
 }

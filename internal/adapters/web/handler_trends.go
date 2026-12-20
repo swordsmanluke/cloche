@@ -259,7 +259,7 @@ func (h *Handler) loadTrends(r *http.Request) (TrendsQuery, TrendsData) {
 func (h *Handler) handleTrends(w http.ResponseWriter, r *http.Request) {
 	q, data := h.loadTrends(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["trends"].ExecuteTemplate(w, "layout", buildTrendsView(q, data)); err != nil {
+	if err := h.page(r, "trends").ExecuteTemplate(w, "layout", buildTrendsView(q, data)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

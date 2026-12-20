@@ -74,7 +74,7 @@ func (h *Handler) renderSystemWith(w http.ResponseWriter, r *http.Request, statu
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := h.pages["system"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "system").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: system page: %v", err)
 	}
 }

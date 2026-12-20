@@ -67,3 +67,11 @@ type MailStore interface {
 	// Mailboxes with none are absent. It does not mark anything read.
 	UnreadCounts(ctx context.Context) (map[string]int, error)
 }
+
+// MailboxSummary is a mailbox's unread count and the subject of its newest
+// message, read or not. A mailbox without mail may be absent from a result.
+type MailboxSummary struct {
+	Mailbox       string
+	Unread        int
+	NewestSubject string
+}

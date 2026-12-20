@@ -336,7 +336,7 @@ func (h *Handler) renderMailbox(w http.ResponseWriter, r *http.Request, name str
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	if err := h.pages["mailbox"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "mailbox").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: render mailbox: %v", err)
 	}
 }

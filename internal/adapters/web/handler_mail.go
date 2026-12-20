@@ -2,12 +2,14 @@ package web
 
 import (
 	"context"
+	"html/template"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
 // MailSource is what the Mail pages use. Only the mailbox page's open step
@@ -22,7 +24,13 @@ type MailSource interface {
 	MarkUnread(ctx context.Context, id string) error
 	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
 	DeleteMessage(ctx context.Context, id string) error
+	// MailboxSummaries is the cheap read for the cards and the header: one
+	// entry per mailbox that has mail, with no message bodies.
+	MailboxSummaries(ctx context.Context) ([]MailboxSummary, error)
 }
+
+// MailboxSummary is a mailbox's unread count and newest subject.
+type MailboxSummary = ports.MailboxSummary
 
 // WithMailSource sets where the Mail page and the header's unread count read
 // mail. Without one the page shows no mailboxes and the header no count.
@@ -53,59 +61,62 @@ func mailTypeLabel(t domain.MailboxType) string {
 // mailboxHref is the one URL of a mailbox's page.
 func mailboxHref(name string) string { return "/mail/" + url.PathEscape(name) }
 
-// totalUnread is the count the header's Mail item shows.
-func totalUnread(cards []mailCard) int {
-	n := 0
-	for _, c := range cards {
-		n += c.Unread
-	}
-	return n
-}
-
-// buildMailCards makes one card per mailbox from its messages.
+// buildMailCards makes one card per mailbox from the mailboxes and their
+// summaries. It never loads a message.
 func buildMailCards(ctx context.Context, src MailSource) ([]mailCard, error) {
 	boxes, err := src.ListMailboxes(ctx)
 	if err != nil {
 		return nil, err
 	}
+	sums, err := src.MailboxSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]MailboxSummary, len(sums))
+	for _, s := range sums {
+		byName[s.Mailbox] = s
+	}
 	cards := make([]mailCard, 0, len(boxes))
 	for _, mb := range boxes {
-		msgs, err := src.ListMessages(ctx, mb.Name)
-		if err != nil {
-			return nil, err
-		}
-		c := mailCard{
+		sum := byName[mb.Name]
+		cards = append(cards, mailCard{
 			Name: mb.Name, Href: mailboxHref(mb.Name),
 			Addresses: strings.Join(mb.Addresses, ", "), Type: mailTypeLabel(mb.Type),
-		}
-		var newest *domain.MailMessage
-		for i := range msgs {
-			if !msgs[i].Read() {
-				c.Unread++
-			}
-			if newest == nil || !msgs[i].SentAt.Before(newest.SentAt) {
-				newest = &msgs[i]
-			}
-		}
-		if newest != nil {
-			c.Subject = newest.Subject
-		}
-		cards = append(cards, c)
+			Unread: sum.Unread, Subject: sum.NewestSubject,
+		})
 	}
 	return cards, nil
 }
 
 // mailUnread is the header's count; zero when there is no source or it fails.
-func (h *Handler) mailUnread() int {
+// It only needs the summaries, not the mailboxes or any message.
+func (h *Handler) mailUnread(ctx context.Context) int {
 	if h.mail == nil {
 		return 0
 	}
-	cards, err := buildMailCards(context.Background(), h.mail)
+	sums, err := h.mail.MailboxSummaries(ctx)
 	if err != nil {
 		log.Printf("web: mail count: %v", err)
 		return 0
 	}
-	return totalUnread(cards)
+	n := 0
+	for _, s := range sums {
+		n += s.Unread
+	}
+	return n
+}
+
+// page returns the template of a page with the header's mail count bound to
+// the request's context. Pages are cloned from templates that were never
+// executed, because html/template refuses to clone or re-bind funcs after.
+func (h *Handler) page(r *http.Request, name string) *template.Template {
+	t, err := h.protos[name].Clone()
+	if err != nil {
+		log.Printf("web: clone %s: %v", name, err)
+		return h.pages[name]
+	}
+	ctx := r.Context()
+	return t.Funcs(template.FuncMap{"mailUnread": func() int { return h.mailUnread(ctx) }})
 }
 
 type mailPage struct {
@@ -126,7 +137,7 @@ func (h *Handler) handleMail(w http.ResponseWriter, r *http.Request) {
 		data.Cards = cards
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := h.pages["mail"].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, "mail").ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: render mail: %v", err)
 	}
 }

@@ -196,7 +196,7 @@ func (h *Handler) renderProjectPageWith(w http.ResponseWriter, r *http.Request, 
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := h.pages[page].ExecuteTemplate(w, "layout", data); err != nil {
+	if err := h.page(r, page).ExecuteTemplate(w, "layout", data); err != nil {
 		log.Printf("web: project page %s: %v", slug, err)
 	}
 }

@@ -320,3 +320,24 @@ func (f *qaFake) ReplyToMessage(context.Context, string, domain.Sender, string, 
 	return domain.MailMessage{}, errors.New("not used")
 }
 func (f *qaFake) DeleteMessage(context.Context, string) error { return errors.New("not used") }
+
+func (f *qaFake) MailboxSummaries(context.Context) ([]MailboxSummary, error) {
+	var out []MailboxSummary
+	for _, mb := range f.boxes {
+		s := MailboxSummary{Mailbox: mb.Name}
+		var newest *domain.MailMessage
+		for i := range f.msgs {
+			if !f.msgs[i].Read() {
+				s.Unread++
+			}
+			if newest == nil || !f.msgs[i].SentAt.Before(newest.SentAt) {
+				newest = &f.msgs[i]
+			}
+		}
+		if newest != nil {
+			s.NewestSubject = newest.Subject
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
