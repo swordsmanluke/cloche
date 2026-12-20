@@ -179,7 +179,16 @@ reply appears under "Needs you".
 | CLOCHE-A478 | New mail is written on a page of its own, with a link back to Mail. |
 | CLOCHE-A479 | The Mail nav item carries the unread count on every page. The Status page's Needs attention panel also lists each open question batch and each message that expects a reply. |
 
-Not yet designed: the form for creating a mailbox (name, type, addresses).
+Creating a mailbox, decided in Saga on 2026-12-20 (batch CLOCHE-B134, with mockups):
+
+| Ruling | Decision |
+|---|---|
+| CLOCHE-A480 | The New mailbox form is a page of its own, with a link back to Mail. |
+| CLOCHE-A481 | The type is chosen from two cards, General and Q&A, each with a one-line description and a small sketch of its view. The form says the type cannot be changed after creation. |
+| CLOCHE-A482 | Addresses are entered as chips in one field. |
+
+The mockups showed the mailbox's own name as an address that cannot be removed. That was
+an assumption in the mockups and was not ruled on separately.
 
 ## 8. Phases
 
