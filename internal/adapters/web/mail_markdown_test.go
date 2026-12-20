@@ -44,3 +44,16 @@ func TestRenderMarkdown_FencedCodeAndNumbered(t *testing.T) {
 	assert.Contains(t, out, "<pre><code>a &lt;b&gt; c</code></pre>")
 	assert.Contains(t, out, "<ol><li>x</li><li>y</li></ol>")
 }
+
+func TestRenderMarkdown_CodeSpanInLinkText(t *testing.T) {
+	out := string(renderMarkdown("[`foo`](https://x)", attURL))
+	assert.NotContains(t, out, "\x00")
+	assert.Contains(t, out, `<a href="https://x" rel="noopener noreferrer"><code>foo</code></a>`)
+}
+
+func TestRenderMarkdown_CodeSpanInImageAlt(t *testing.T) {
+	out := string(renderMarkdown("![a `foo` b](shot.png)", attURL))
+	assert.NotContains(t, out, "\x00")
+	assert.Contains(t, out, `alt="a foo b"`)
+	assert.NotContains(t, out, "&lt;code&gt;")
+}
