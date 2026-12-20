@@ -1761,7 +1761,7 @@ daemon is otherwise healthy (version <version>)` instead of a generic connection
 cloche mail create NAME [--type general|qa] [--address ADDR]...
 cloche mail boxes
 cloche mail list MAILBOX
-cloche mail show ID
+cloche mail show ID [--json]
 cloche mail show ID --attachment NAME --out PATH
 cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
 cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
@@ -1782,7 +1782,7 @@ an address points at exactly one mailbox. A human may use every mailbox.
 | `cloche mail create` | Create a mailbox. `--type` defaults to `general`. With no `--address`, the address is `@NAME`. `--address` may repeat. |
 | `cloche mail boxes` | List mailboxes with their type and addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
-| `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
+| `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. `--json` prints the id and the answers as one JSON object instead (what the mail qa module reads). With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
 | `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) or with an empty stdin it is an error; an explicit `--body ""` is allowed. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -81,10 +82,12 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		return nil
 	case "show":
 		var attName, out string
+		var asJSON bool
 		pos, _, err := parseMailArgs("show", rest, func(fs *flag.FlagSet) {
 			fs.StringVar(&attName, "attachment", "", "")
 			fs.StringVar(&out, "out", "", "")
-		}, 1, "ID [--attachment NAME --out PATH]")
+			fs.BoolVar(&asJSON, "json", false, "")
+		}, 1, "ID [--json] [--attachment NAME --out PATH]")
 		if err != nil {
 			return err
 		}
@@ -97,6 +100,9 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		m, err := client.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: pos[0]})
 		if err != nil {
 			return mailRPCError(err)
+		}
+		if asJSON {
+			return writeMessageJSON(w, m)
 		}
 		writeMessage(w, m)
 		return nil
@@ -418,6 +424,37 @@ func writeMessageList(w io.Writer, msgs []*pb.MailMessageInfo) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Id, state, formatMailSender(m.Sender), m.Subject)
 	}
 	tw.Flush()
+}
+
+// writeMessageJSON prints the parts of a message a script reads back: its id
+// and its answers, with every value exact (the text form is for people, and
+// cannot tell a multi-line answer from the lines around it).
+func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
+	type answer struct {
+		ID       string   `json:"id"`
+		Prompt   string   `json:"prompt"`
+		Selected []string `json:"selected"`
+		Other    string   `json:"other"`
+		Text     string   `json:"text"`
+		Author   string   `json:"author"`
+	}
+	doc := struct {
+		ID      string   `json:"id"`
+		Answers []answer `json:"answers"`
+	}{ID: m.Id, Answers: []answer{}}
+	for _, a := range m.Answers {
+		sel := a.Selected
+		if sel == nil {
+			sel = []string{}
+		}
+		doc.Answers = append(doc.Answers, answer{a.Id, a.Prompt, sel, a.Other, a.Text, a.Author})
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
 }
 
 func writeMessage(w io.Writer, m *pb.MailMessageInfo) {

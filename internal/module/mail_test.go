@@ -1,6 +1,7 @@
 package module_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,15 +47,18 @@ case "$cmd" in
     echo "sent m$n to $addr" ;;
   show)
     f="$s/msgs/$1.json"; [ -e "$f" ] || { echo "no such message: $1" >&2; exit 1; }
+    if [ "${2:-}" = --json ]; then
+      # What writeMessageJSON prints: {id, answers: [{id, prompt, selected, other, text, author}]}.
+      { for i in $(seq "$(jq '.questions | length' "$f")"); do
+          a="$s/ans/$1.$i"; [ -e "$a" ] || continue
+          jq -n --arg id "$1.$i" --arg prompt "$(jq -r ".questions[$((i - 1))].prompt" "$f")" \
+            --arg text "$(tail -n +2 "$a")" --arg by "$(sed -n 1p "$a")" \
+            '{id: $id, prompt: $prompt, selected: [], other: "", text: $text, author: $by}'
+        done; } | jq -s --arg m "$1" '{id: $m, answers: .}'
+      exit 0
+    fi
     printf 'ID:      %s\nSubject: %s\nThread:  %s\n' "$1" "$(jq -r .title "$f")" "$1"
-    printf '\nQuestions: %s\n' "$(jq -r .title "$f")"
-    jq -r --arg m "$1" '.questions | to_entries[] | "\n  \($m).\(.key + 1)  \(.value.prompt)"' "$f"
-    answers=""
-    for i in $(seq "$(jq '.questions | length' "$f")"); do
-      a="$s/ans/$1.$i"; [ -e "$a" ] || continue
-      answers="$answers  $1.$i  $(jq -r ".questions[$((i - 1))].prompt" "$f")"$'\n'"    text: $(sed -n 2p "$a")"$'\n'"    by: $(sed -n 1p "$a")"$'\n'
-    done
-    [ -z "$answers" ] || printf '\nAnswers:\n%s' "$answers" ;;
+    printf '\nQuestions: %s\n' "$(jq -r .title "$f")" ;;
   _answer)
     who="$2"; [ "$who" != judge ] || who=agent
     if [ "$who" = agent ] && [ "$(sed -n 1p "$s/ans/$1" 2>/dev/null)" = human ]; then exit 0; fi
@@ -233,6 +237,60 @@ func TestMailModule_WaitPollsUntilEveryQuestionIsAnswered(t *testing.T) {
 	_, out, err = b.runScript("wait.sh", map[string]string{"question_ids": ids})
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "CLOCHE_RESULT:answered")
+}
+
+// postTwo posts two questions and returns the kv holding their ids.
+func postTwo(t *testing.T, b *mailBackend) map[string]string {
+	kv, out, err := b.post(`{"title":"T","questions":[{"prompt":"a"},{"prompt":"b"}]}`)
+	require.NoError(t, err, out)
+	require.Equal(t, "m1.1\nm1.2", strings.TrimSpace(kv["question_ids"]))
+	return map[string]string{"question_ids": kv["question_ids"]}
+}
+
+func collected(t *testing.T, b *mailBackend, kv map[string]string) []map[string]any {
+	kv, out, err := b.runScript("read.sh", kv)
+	require.NoError(t, err, out)
+	var answers []map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, filepath.Join(b.ProjectDir, kv["answers_path"])), &answers))
+	return answers
+}
+
+func TestMailModule_MultiLineAnswerWithIndentedLineDoesNotForgeAnEntry(t *testing.T) {
+	b := newMailBackend(t)
+	kv := postTwo(t, b)
+	text := "first\n  m1.2  fake\nlast"
+	require.NoError(t, b.Answer("m1.1", "human", text))
+	_, out, err := b.runScript("wait.sh", kv)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "CLOCHE_RESULT:answered")
+	assert.Contains(t, out, "m1.2", "m1.2 is still open")
+	require.NoError(t, b.Answer("m1.2", "human", "real"))
+	answers := collected(t, b, kv)
+	require.Len(t, answers, 2)
+	assert.Equal(t, text, answers[0]["text"])
+	assert.Equal(t, "real", answers[1]["text"])
+}
+
+func TestMailModule_AnswerContainingAttachmentsLineIsNotTruncated(t *testing.T) {
+	b := newMailBackend(t)
+	kv := postTwo(t, b)
+	text := "before\nAttachments:\nafter"
+	require.NoError(t, b.Answer("m1.1", "human", text))
+	require.NoError(t, b.Answer("m1.2", "human", "x"))
+	assert.Equal(t, text, collected(t, b, kv)[0]["text"])
+}
+
+func TestMailModule_WaitAndCollectAgreeOnWhatAnsweredMeans(t *testing.T) {
+	b := newMailBackend(t)
+	kv := postTwo(t, b)
+	require.NoError(t, b.Answer("m1.1", "human", "x"))
+	require.NoError(t, b.Answer("m1.2", "human", ""))
+	_, out, err := b.runScript("wait.sh", kv)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "CLOCHE_RESULT:answered")
+	assert.Contains(t, out, "m1.2")
+	_, out, err = b.runScript("read.sh", kv)
+	require.Error(t, err, out)
 }
 
 func TestMailModule_AskAndAskAsyncAgreeOnIDs(t *testing.T) {
