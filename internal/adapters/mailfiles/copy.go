@@ -103,7 +103,7 @@ func uniqueName(base string, used map[string]bool) string {
 // ignored.
 func Remove(storeDir string, atts []domain.MailAttachment) {
 	for _, a := range atts {
-		if d := filepath.Dir(a.Ref); d != "." && d != "" && !strings.Contains(d, "..") {
+		if d := filepath.Dir(a.Ref); d != "." && d != "" && !hasDotDotElement(d) {
 			os.RemoveAll(filepath.Join(storeDir, d))
 		}
 	}
@@ -112,8 +112,19 @@ func Remove(storeDir string, atts []domain.MailAttachment) {
 // Open opens a stored attachment for reading. The ref must be one Copy
 // produced: a relative path with no ".." element.
 func Open(storeDir string, a domain.MailAttachment) (*os.File, error) {
-	if filepath.IsAbs(a.Ref) || a.Ref == "" || strings.Contains(a.Ref, "..") {
+	if filepath.IsAbs(a.Ref) || a.Ref == "" || hasDotDotElement(a.Ref) {
 		return nil, fmt.Errorf("attachment %q has an invalid store reference", a.Name)
 	}
 	return os.Open(filepath.Join(storeDir, filepath.FromSlash(a.Ref)))
+}
+
+// hasDotDotElement reports whether any path element of ref is "..". A name that
+// merely contains two dots, like "a..b.txt", is fine.
+func hasDotDotElement(ref string) bool {
+	for _, e := range strings.FieldsFunc(ref, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if e == ".." {
+			return true
+		}
+	}
+	return false
 }
