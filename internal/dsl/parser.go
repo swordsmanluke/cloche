@@ -533,6 +533,51 @@ func (p *Parser) parseContract(wf *domain.Workflow) error {
 	return nil
 }
 
+// parseMail parses `mail { send = ["a"]  read = ["b"] }`. Both keys take a
+// list of strings, each may appear once, and the block may appear once.
+func (p *Parser) parseMail(wf *domain.Workflow) error {
+	line, col := p.current.Line, p.current.Col
+	if wf.Mail.Declared {
+		return fmt.Errorf("line %d col %d: workflow %q has more than one mail block", line, col, wf.Name)
+	}
+	wf.Mail.Declared = true
+	p.advance() // consume "mail"
+	if _, err := p.expect(TokenLBrace); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for p.current.Type != TokenRBrace && p.current.Type != TokenEOF {
+		key, err := p.expect(TokenIdent)
+		if err != nil {
+			return fmt.Errorf("expected mail field (send or read): %w", err)
+		}
+		if key.Literal != "send" && key.Literal != "read" {
+			return fmt.Errorf("line %d col %d: unknown mail field %q (expected send or read)", key.Line, key.Col, key.Literal)
+		}
+		if seen[key.Literal] {
+			return fmt.Errorf("line %d col %d: mail block sets %s more than once", key.Line, key.Col, key.Literal)
+		}
+		seen[key.Literal] = true
+		if _, err := p.expect(TokenEquals); err != nil {
+			return err
+		}
+		if p.current.Type != TokenLBracket {
+			return fmt.Errorf("line %d col %d: mail %s must be a list of strings, such as %s = [\"alerts\"]", p.current.Line, p.current.Col, key.Literal, key.Literal)
+		}
+		values, err := p.parseStringList()
+		if err != nil {
+			return fmt.Errorf("mail %s: %w", key.Literal, err)
+		}
+		if key.Literal == "send" {
+			wf.Mail.Send = values
+		} else {
+			wf.Mail.Read = values
+		}
+	}
+	_, err := p.expect(TokenRBrace)
+	return err
+}
+
 // parseWith parses a step's `with { }` block.
 func (p *Parser) parseWith(step *domain.Step) error {
 	p.advance() // consume "with"
@@ -691,6 +736,10 @@ func (p *Parser) parseWorkflow() (*domain.Workflow, error) {
 				return nil, err
 			}
 			wf.Services = append(wf.Services, svc)
+		} else if p.current.Type == TokenIdent && p.current.Literal == "mail" && p.peek.Type == TokenLBrace {
+			if err := p.parseMail(wf); err != nil {
+				return nil, err
+			}
 		} else if p.current.Type == TokenIdent && p.peek.Type == TokenLBrace {
 			if err := p.parseWorkflowConfig(wf); err != nil {
 				return nil, err

@@ -1771,6 +1771,10 @@ an address points at exactly one mailbox. A human may use every mailbox.
 
 When `--body` is absent, `send` and `reply` read the body from standard input.
 
+Run from a workflow step (`CLOCHE_RUN_ID` is set, as it is for host agent and script steps), `cloche mail`
+is an agent's command, not a human's: it follows the same [access rules as `clo mail`](#clo-in-container-kv-cli),
+and the sender recorded is the step's project, task, run and step.
+
 ### `cloche workflow`
 
 ```
@@ -1814,6 +1818,7 @@ Checks performed:
 - **workflow_name timeout fit** (warning, all workflows only) — a `workflow_name` step's explicit `timeout` is checked against the target workflow's own step timeouts summed; if the explicit timeout is shorter, the sub-workflow could be killed before its own steps can time out. The sum includes poll step timeouts, although [waiting at a poll step does not count](workflows.md#waiting-inside-a-called-workflow) against the caller, so the warning can be ignored when only a poll step accounts for the difference.
 - **Modules, binds and contracts** (all workflows only) — only [loaded modules](modules.md#loaded-and-ignored-modules) are checked beyond parsing; a `module` block must be at the top level of `project.cloche`, name an installed module, appear once and hold only literal `env.X` settings (one that sets a credential warns); each `module.toml` parses, its `exports` exist and it has a README; `requires` binaries are on `PATH` (error; `cloche doctor` checks this too); bind targets exist and a bare target is not ambiguous between a module and a project workflow; no module exports a built-in workflow name; a call is not left with two interface-bound providers in one scope; an interface bind (`bind qa = …`, `bind tasks = …`) targets a module that declares that `interface`, and no workflow is named like an interface a loaded module declares; a bind setting that names a module credential warns; for each `workflow_name` step the bound workflow's `contract` is checked against what is available at that point (`success`/`fail` wired; `kv:` inputs seeded, supplied by `with`, or declared as `out:` upstream — an input only a script step might write is a warning, an input nothing could provide is an error; an `env:` input not supplied by a `module` block, bind settings, `with` or the caller's contract is a warning; `out.<key>` remaps must name declared outs).
 - **Interface providers** (all workflows only) — loaded modules declaring the same `interface` are compared with the one that [defines it](modules.md#compatibility-between-providers): a missing export, extra `kv:` input or unwritten `out:` is a warning. A call whose winning interface bind points at a module lacking the called workflow is an error.
+- **Mail block** (warning) — a workflow's [`mail` block](workflows.md#mail-blocks) names an address that no mailbox has. Skipped when the daemon cannot be reached.
 - **Shared mailbox** (warning) — the project's [mailbox](#mail) is also another registered project's. Skipped when the daemon cannot be reached.
 - **Module warnings** — exported workflow without a contract, vendored module content that no longer matches the `modules.lock` hash, and `credentials` not set in the environment or `CLOCHE_EXTRA_ENV`.
 
@@ -1987,8 +1992,21 @@ clo set <key> <value>      Set a key
 clo set <key> -            Read value from stdin (trailing newlines trimmed)
 clo set <key> -f <file>    Set a key from file contents
 clo keys                   List all keys in the current run namespace
+clo mail send ADDRESS --subject S [--body B] [--expects-reply]
+                           Send mail to an address the workflow's mail block lists
+clo mail check [MAILBOX]   Print unread mail and mark it read; the project mailbox by default
 clo -v / --version / version   Print version
 ```
+
+`clo mail` sends and reads mail from a step. Which mailboxes a step may use is set by the
+workflow's [`mail` block](workflows.md#mail-blocks): it may check its project's own mailbox without
+listing it, plus the mailboxes under `read`; it may send only to the addresses under `send`. Anything
+else is refused with an error naming the workflow's `mail` block, and nothing is sent or marked read.
+The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, so the sender recorded on
+a message is that run's project, task, run and step and cannot be chosen by the step. When a run has
+several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step cannot show, reply to,
+mark or delete a message by id, or list or create mailboxes. If `body` is absent, `send` reads it from
+standard input.
 
 `clo` reads `CLOCHE_ADDR`, `CLOCHE_TASK_ID`, `CLOCHE_ATTEMPT_ID`, and `CLOCHE_RUN_ID`
 from the environment. The Docker adapter sets all four automatically.

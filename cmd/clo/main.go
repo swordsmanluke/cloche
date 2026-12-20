@@ -9,6 +9,8 @@
 //	clo set <key> -            Read value from stdin
 //	clo set <key> -f <file>    Set a key from file contents
 //	clo keys                   List all keys in the current attempt namespace
+//	clo mail send ADDRESS --subject S [--body B] [--expects-reply]
+//	clo mail check [MAILBOX]   Unread mail; the project mailbox by default
 //	clo -v / clo --version     Print version
 package main
 
@@ -43,6 +45,8 @@ func main() {
 		cmdSet(os.Args[2:])
 	case "keys":
 		cmdKeys()
+	case "mail":
+		cmdMail(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", os.Args[1])
 		printUsage()
@@ -57,6 +61,8 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  set <key> -            Read value from stdin\n")
 	fmt.Fprintf(os.Stderr, "  set <key> -f <file>    Set a key from file contents\n")
 	fmt.Fprintf(os.Stderr, "  keys                   List all keys\n")
+	fmt.Fprintf(os.Stderr, "  mail send ADDRESS --subject S [--body B]   Send mail to an address the workflow lists\n")
+	fmt.Fprintf(os.Stderr, "  mail check [MAILBOX]   Unread mail of the project mailbox or a listed one\n")
 	fmt.Fprintf(os.Stderr, "  -v / --version         Print version\n")
 }
 

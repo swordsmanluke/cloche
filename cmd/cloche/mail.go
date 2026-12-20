@@ -12,15 +12,25 @@ import (
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"google.golang.org/grpc/status"
 )
 
 // mailSubcommands lists the subcommands of "cloche mail", in help order.
 var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "check", "reply", "unread", "delete"}
 
-// cmdMail runs "cloche mail" against the daemon as the current OS user.
+// cmdMail runs "cloche mail" against the daemon as the current OS user. Inside
+// a workflow step (CLOCHE_RUN_ID set) it carries the run identity, and the
+// daemon applies the workflow's mail block exactly as for clo mail.
 func cmdMail(ctx context.Context, client pb.ClocheServiceClient, args []string) {
-	if err := mailCommand(ctx, client, args, os.Stdin, os.Stdout, currentUserName()); err != nil {
+	user := currentUserName()
+	if runID := os.Getenv("CLOCHE_RUN_ID"); runID != "" {
+		// The daemon replaces the sender with the run's identity; the name
+		// here only has to be non-empty.
+		user = "step"
+		ctx = mailid.Outgoing(ctx, runID, os.Getenv("CLOCHE_STEP"))
+	}
+	if err := mailCommand(ctx, client, args, os.Stdin, os.Stdout, user); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}

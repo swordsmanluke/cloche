@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
-	"os/exec"
 	"path/filepath"
-	"strings"
+	"sort"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -65,46 +63,72 @@ var registeredProjectsFunc = func() []string {
 	return dirs
 }
 
-// repositoryName names the repository checked out in dir: the last element
-// of its origin URL, so checkouts of one repository agree, or the directory's
-// base name when there is no origin.
-func repositoryName(dir string) string {
-	if out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output(); err == nil {
-		if n := repoNameFromURL(strings.TrimSpace(string(out))); n != "" {
-			return n
+// knownMailboxNamesFunc returns every mailbox name and address on the daemon,
+// without a leading "@"; ok is false when the daemon cannot be reached, so
+// nothing is reported. Replaced in tests.
+var knownMailboxNamesFunc = func() (map[string]bool, bool) {
+	conn, err := dialDaemon()
+	if err != nil {
+		return nil, false
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := pb.NewClocheServiceClient(conn).ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if err != nil {
+		return nil, false
+	}
+	known := map[string]bool{}
+	for _, mb := range resp.GetMailboxes() {
+		known[domain.MailName(mb.GetName())] = true
+		for _, a := range mb.GetAddresses() {
+			known[domain.MailName(a)] = true
 		}
 	}
-	return filepath.Base(dir)
+	return known, true
 }
 
-func repoNameFromURL(raw string) string {
-	raw = strings.TrimRight(raw, "/")
-	if u, err := url.Parse(raw); err == nil && u.Path != "" {
-		raw = u.Path
+// validateMailBlockWarnings reports each address a workflow's mail block names
+// that no mailbox has. known is every mailbox name and address; the project's
+// own mailbox is always fine. Workflows are reported in name order.
+func validateMailBlockWarnings(workflows map[string]*workflowFileInfo, projectMailbox string, known map[string]bool) []string {
+	names := make([]string, 0, len(workflows))
+	for n := range workflows {
+		names = append(names, n)
 	}
-	if i := strings.LastIndexAny(raw, "/:"); i >= 0 {
-		raw = raw[i+1:]
+	sort.Strings(names)
+	var warns []string
+	for _, n := range names {
+		wfi := workflows[n]
+		for _, list := range []struct {
+			key   string
+			items []string
+		}{{"send", wfi.workflow.Mail.Send}, {"read", wfi.workflow.Mail.Read}} {
+			for _, a := range list.items {
+				if known[domain.MailName(a)] || domain.MailName(a) == domain.MailName(projectMailbox) {
+					continue
+				}
+				warns = append(warns, fmt.Sprintf("%s: workflow %q: mail block %s names %q, which no mailbox has (create it with 'cloche mail create')", wfi.file, n, list.key, a))
+			}
+		}
 	}
-	return strings.TrimSuffix(raw, ".git")
+	return warns
 }
+
+// repositoryName and projectMailboxName live in internal/config so the
+// daemon, which enforces mail access, names a project's mailbox the same way.
+func repositoryName(dir string) string { return config.RepositoryName(dir) }
+
+func repoNameFromURL(raw string) string { return config.RepoNameFromURL(raw) }
 
 // projectMailboxName is the project's mailbox: the name set under [mail], or
 // the repository's name. init and validate both use it.
 func projectMailboxName(projectDir string, cfg *config.Config) string {
-	if cfg != nil && cfg.Mail.Name != "" {
-		return cfg.Mail.Name
-	}
-	return repositoryName(projectDir)
+	return config.ProjectMailboxName(projectDir, cfg)
 }
 
 // projectMailboxNameOf loads dir's config and returns its mailbox name.
-func projectMailboxNameOf(dir string) string {
-	cfg, err := config.Load(dir)
-	if err != nil {
-		cfg = nil
-	}
-	return projectMailboxName(dir, cfg)
-}
+func projectMailboxNameOf(dir string) string { return config.ProjectMailbox(dir) }
 
 // createProjectMailbox creates the project's mailbox. An existing mailbox is
 // fine; an unreachable daemon is reported but never fails init.

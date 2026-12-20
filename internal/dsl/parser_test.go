@@ -1539,3 +1539,56 @@ func TestParseDescriptionErrors(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
+
+func TestParse_MailBlock(t *testing.T) {
+	wf, err := dsl.Parse(`workflow dev {
+  mail {
+    send = ["alerts", "design-review"]
+    read = ["dev-notes"]
+  }
+  step a {
+    run = "true"
+    results = [done]
+  }
+  a:done -> done
+}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alerts", "design-review"}, wf.Mail.Send)
+	assert.Equal(t, []string{"dev-notes"}, wf.Mail.Read)
+	assert.True(t, wf.Mail.Declared)
+
+	wf, err = dsl.Parse(`workflow dev {
+  step a {
+    run = "true"
+    results = [done]
+  }
+  a:done -> done
+}`)
+	require.NoError(t, err)
+	assert.Empty(t, wf.Mail.Send)
+	assert.Empty(t, wf.Mail.Read)
+	assert.False(t, wf.Mail.Declared)
+}
+
+func TestParse_MailBlockErrors(t *testing.T) {
+	wrap := func(body string) string {
+		return `workflow dev {
+  ` + body + `
+  step a {
+    run = "true"
+    results = [done]
+  }
+  a:done -> done
+}`
+	}
+	for name, c := range map[string]struct{ body, want string }{
+		"unknown key":   {`mail { cc = ["x"] }`, "unknown mail field"},
+		"non-list":      {`mail { send = "alerts" }`, "must be a list"},
+		"duplicate key": {`mail { send = ["a"] send = ["b"] }`, "more than once"},
+		"two blocks":    {`mail { send = ["a"] } mail { read = ["b"] }`, "more than one mail block"},
+	} {
+		_, err := dsl.Parse(wrap(c.body))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), c.want, name)
+	}
+}

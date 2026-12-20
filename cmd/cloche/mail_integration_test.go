@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	grpcadapter "github.com/swordsmanluke/cloche/internal/adapters/grpc"
 	"github.com/swordsmanluke/cloche/internal/adapters/sqlite"
+	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/mailid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -115,4 +119,78 @@ func firstID(t *testing.T, list string) string {
 		t.Fatalf("list has no rows:\n%s", list)
 	}
 	return strings.Fields(lines[1])[0]
+}
+
+// TestMailAgainstDaemon_StepAccess runs a step's mail commands against a real
+// daemon: the workflow's mail block is read from the project's files and the
+// run is looked up in the store.
+func TestMailAgainstDaemon_StepAccess(t *testing.T) {
+	store, err := sqlite.NewStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	srv := grpcadapter.NewClocheServer(store, nil)
+	srv.SetMailStore(store)
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	pb.RegisterClocheServiceServer(gs, srv)
+	go gs.Serve(lis)
+	t.Cleanup(gs.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	c := pb.NewClocheServiceClient(conn)
+
+	projectDir := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(filepath.Join(projectDir, ".cloche"), 0o755)
+	os.WriteFile(filepath.Join(projectDir, ".cloche", "dev.cloche"), []byte(`workflow dev {
+  mail {
+    send = ["x"]
+  }
+  step build {
+    run = "true"
+    results = [done]
+  }
+  build:done -> done
+}
+`), 0o644)
+	if err := store.CreateRun(context.Background(), &domain.Run{ID: "run-1", WorkflowName: "dev", State: domain.RunStateRunning,
+		ActiveSteps: []string{"build"}, ProjectDir: projectDir, TaskID: "task-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"proj", "x", "y"} {
+		mail(t, c, "create", n)
+	}
+	mail(t, c, "send", "@proj", "--subject", "for the project", "--body", "hello")
+
+	stepMail := func(args ...string) (string, error) {
+		var out strings.Builder
+		ctx := mailid.Outgoing(context.Background(), "run-1", "")
+		err := mailCommand(ctx, c, args, strings.NewReader(""), &out, "step")
+		return out.String(), err
+	}
+
+	if _, err := stepMail("send", "@x", "--subject", "s", "--body", "b"); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := store.ListMessages(context.Background(), "x")
+	if len(msgs) != 1 || msgs[0].Sender != (domain.Sender{Project: "proj", Task: "task-1", Run: "run-1", Step: "build"}) {
+		t.Fatalf("stored = %+v", msgs)
+	}
+	_, err = stepMail("send", "@y", "--subject", "s", "--body", "b")
+	if err == nil || !strings.Contains(err.Error(), "mail block") {
+		t.Fatalf("send to unlisted: %v", err)
+	}
+	out, err := stepMail("check", "proj")
+	if err != nil || !strings.Contains(out, "for the project") {
+		t.Fatalf("check project: %q, %v", out, err)
+	}
+	if _, err := stepMail("check", "y"); err == nil || !strings.Contains(err.Error(), "mail block") {
+		t.Fatalf("check unlisted: %v", err)
+	}
 }

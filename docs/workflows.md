@@ -860,6 +860,32 @@ workflow develop {
 }
 ```
 
+## Mail Blocks
+
+A workflow lists the mailboxes its steps may use in a `mail` block:
+
+```
+workflow dev {
+  mail {
+    send = ["alerts", "design-review"]
+    read = ["dev-notes"]
+  }
+  ...
+}
+```
+
+Both keys take a list of strings and each may appear once; the block may appear once per workflow. Entries
+are mailbox names or addresses (`"alerts"` and `"@alerts"` are the same). Any mailbox may be listed, including
+another project's.
+
+- `send` — the addresses `clo mail send` (and `cloche mail send` in a host step) may send to. Sending to
+  anything else, including the project's own mailbox, is refused.
+- `read` — mailboxes `clo mail check` may read, in addition to the project's own mailbox, which is always
+  readable without being listed. Reading any other mailbox is refused.
+
+A refusal is an error naming the workflow's `mail` block. Listing a mailbox in `send` does not let a step read it, nor
+the reverse. `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-kv-cli).
+
 ## Service Blocks
 
 A container workflow can declare support containers, such as a database for its tests,
