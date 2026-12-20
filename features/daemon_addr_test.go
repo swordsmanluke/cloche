@@ -1,6 +1,7 @@
 package features_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -56,24 +57,28 @@ func TestDaemonAddrIsolated(t *testing.T) {
 // package, so a new test cannot silently fall back to the default daemon
 // address. It reads the files with filepath.Glob and fails if it cannot.
 func TestNoExplicitEnvWithoutDaemonAddr(t *testing.T) {
-	names, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatalf("glob test files: %v", err)
-	}
-	if len(names) == 0 {
-		t.Fatal("no *_test.go files found: the guard cannot check anything")
-	}
 	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, n := range names {
-		f, err := parser.ParseFile(fset, n, nil, 0)
+	// Each directory is its own package: identifiers and helpers resolve
+	// within it only.
+	for _, pattern := range []string{"*_test.go", "../cmd/cloche/*_test.go", "../test/integration/*_test.go"} {
+		names, err := filepath.Glob(pattern)
 		if err != nil {
-			t.Fatalf("parse %s: %v", n, err)
+			t.Fatalf("glob %s: %v", pattern, err)
 		}
-		files = append(files, f)
-	}
-	for _, p := range envSitesWithoutDaemonAddr(fset, files, "daemon_addr_test.go") {
-		t.Error(p)
+		if len(names) == 0 {
+			t.Fatalf("no files match %s: the guard cannot check anything", pattern)
+		}
+		var files []*ast.File
+		for _, n := range names {
+			f, err := parser.ParseFile(fset, n, nil, parser.ParseComments)
+			if err != nil {
+				t.Fatalf("parse %s: %v", n, err)
+			}
+			files = append(files, f)
+		}
+		for _, p := range envSitesWithoutDaemonAddr(fset, files, "daemon_addr_test.go") {
+			t.Error(p)
+		}
 	}
 }
 
@@ -82,19 +87,21 @@ func TestNoExplicitEnvWithoutDaemonAddr(t *testing.T) {
 func TestEnvGuardDetectsUnsafeSites(t *testing.T) {
 	check := func(src string) []string {
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, "x_test.go", src, 0)
+		f, err := parser.ParseFile(fset, "x_test.go", src, parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return envSitesWithoutDaemonAddr(fset, []*ast.File{f}, "")
 	}
 	bad := map[string]string{
-		"assign":       `package p; func f() { cmd.Env = []string{"PATH=x"} }`,
-		"field":        `package p; func f() { _ = &exec.Cmd{Env: []string{"A=1"}} }`,
-		"tuple":        `package p; func f() { cmd.Dir, cmd.Env = d, env }`,
-		"var":          `package p; func f() { env := []string{"A=1"}; cmd.Env = env }`,
-		"helper":       `package p; func h() []string { return nil }; func f() { cmd.Env = h() }`,
-		"mention only": `package p; var _ = "CLOCHE_ADDR"; func f() { cmd.Env = []string{"PATH=x"} }`,
+		"assign":           `package p; func f() { cmd.Env = []string{"PATH=x"} }`,
+		"field":            `package p; func f() { _ = &exec.Cmd{Env: []string{"A=1"}} }`,
+		"tuple":            `package p; func f() { cmd.Dir, cmd.Env = d, env }`,
+		"var":              `package p; func f() { env := []string{"A=1"}; cmd.Env = env }`,
+		"helper":           `package p; func h() []string { return nil }; func f() { cmd.Env = h() }`,
+		"other func var":   `package p; func a() { env := withDaemonAddr(nil); _ = env }; func b() { env := []string{"A=1"}; cmd.Env = env }`,
+		"other func field": `package p; func a() { x.Env = os.Environ() }; func b() { env := []string{"A=1"}; cmd.Env = env }`,
+		"mention only":     `package p; var _ = "CLOCHE_ADDR"; func f() { cmd.Env = []string{"PATH=x"} }`,
 	}
 	for name, src := range bad {
 		if len(check(src)) == 0 {
@@ -102,11 +109,12 @@ func TestEnvGuardDetectsUnsafeSites(t *testing.T) {
 		}
 	}
 	good := map[string]string{
-		"helper":  `package p; func f() { cmd.Env = withDaemonAddr([]string{"A=1"}) }`,
-		"environ": `package p; func f() { cmd.Env = append(os.Environ(), "A=1") }`,
-		"field":   `package p; func f() { _ = &exec.Cmd{Env: withDaemonAddr(nil)} }`,
-		"var":     `package p; func f() { env := withDaemonAddr(nil); cmd.Env = env }`,
-		"method":  `package p; func (w *W) env() []string { return withDaemonAddr(nil) }; func f() { cmd.Env = w.env("x") }`,
+		"helper":    `package p; func f() { cmd.Env = withDaemonAddr([]string{"A=1"}) }`,
+		"environ":   `package p; func f() { cmd.Env = append(os.Environ(), "A=1") }`,
+		"field":     `package p; func f() { _ = &exec.Cmd{Env: withDaemonAddr(nil)} }`,
+		"var":       `package p; func f() { env := withDaemonAddr(nil); cmd.Env = env }`,
+		"annotated": "package p\nfunc f() {\n\t// daemon-addr:ok asserts on an empty env\n\tcmd.Env = []string{}\n}",
+		"method":    `package p; func (w *W) env() []string { return withDaemonAddr(nil) }; func f() { cmd.Env = w.env("x") }`,
 	}
 	for name, src := range good {
 		if p := check(src); len(p) != 0 {
@@ -115,38 +123,63 @@ func TestEnvGuardDetectsUnsafeSites(t *testing.T) {
 	}
 }
 
+// daemonAddrOKMarker annotates an Env site that is deliberately not derived
+// from os.Environ() or withDaemonAddr (for example a test that asserts on an
+// empty environment). It goes on the site's line or the line above, followed
+// by the reason.
+const daemonAddrOKMarker = "daemon-addr:ok"
+
 // envSitesWithoutDaemonAddr lists every Env assignment or `Env:` field in
-// files whose value is not derived from os.Environ() or withDaemonAddr.
+// files whose value is not derived from os.Environ() or withDaemonAddr, or
+// annotated with daemonAddrOKMarker. Identifiers resolve only within the
+// enclosing top-level function (and package-level vars); a helper is looked
+// up by name only when it is called, and then resolves in its own scope.
 // skipFile names a file (base name) that is not checked.
 func envSitesWithoutDaemonAddr(fset *token.FileSet, files []*ast.File, skipFile string) []string {
-	funcs := map[string][]ast.Node{}   // func/method name -> bodies
-	assigns := map[string][]ast.Expr{} // identifier or field name -> assigned values
-	for _, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
+	type scope map[string][]ast.Expr // identifier or field name -> assigned values
+	funcs := map[string][]*ast.FuncDecl{}
+	scopes := map[ast.Node]scope{} // *ast.FuncDecl, or nil key for package level
+	pkg := scope{}
+	add := func(s scope, name string, v ast.Expr) { s[name] = append(s[name], v) }
+	collect := func(s scope, root ast.Node) {
+		ast.Inspect(root, func(n ast.Node) bool {
 			switch x := n.(type) {
-			case *ast.FuncDecl:
-				if x.Body != nil {
-					funcs[x.Name.Name] = append(funcs[x.Name.Name], x.Body)
-				}
 			case *ast.AssignStmt:
 				if len(x.Lhs) == len(x.Rhs) {
 					for i, l := range x.Lhs {
-						assigns[exprName(l)] = append(assigns[exprName(l)], x.Rhs[i])
+						add(s, exprName(l), x.Rhs[i])
 					}
 				}
 			case *ast.ValueSpec:
 				if len(x.Names) == len(x.Values) {
 					for i, id := range x.Names {
-						assigns[id.Name] = append(assigns[id.Name], x.Values[i])
+						add(s, id.Name, x.Values[i])
 					}
 				}
 			}
 			return true
 		})
 	}
-	var derived func(n ast.Node, seen map[string]bool) bool
-	derived = func(n ast.Node, seen map[string]bool) bool {
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				funcs[fd.Name.Name] = append(funcs[fd.Name.Name], fd)
+				if fd.Body != nil {
+					s := scope{}
+					collect(s, fd.Body)
+					scopes[fd] = s
+				}
+			} else {
+				collect(pkg, d)
+			}
+		}
+	}
+	var derived func(n ast.Node, cur *ast.FuncDecl, seen map[string]bool) bool
+	derived = func(n ast.Node, cur *ast.FuncDecl, seen map[string]bool) bool {
 		ok := false
+		key := func(kind, name string) string {
+			return fmt.Sprintf("%s:%p:%s", kind, cur, name)
+		}
 		ast.Inspect(n, func(m ast.Node) bool {
 			if ok {
 				return false
@@ -160,18 +193,25 @@ func envSitesWithoutDaemonAddr(fset *token.FileSet, files []*ast.File, skipFile 
 				}
 				if name != "" && !seen["f:"+name] {
 					seen["f:"+name] = true
-					for _, b := range funcs[name] {
-						if derived(b, seen) {
+					for _, fd := range funcs[name] {
+						if fd.Body != nil && derived(fd.Body, fd, seen) {
 							ok = true
 						}
 					}
 				}
 			case *ast.Ident:
-				if !seen["v:"+x.Name] {
-					seen["v:"+x.Name] = true
-					for _, e := range assigns[x.Name] {
-						if derived(e, seen) {
+				if !seen[key("v", x.Name)] {
+					seen[key("v", x.Name)] = true
+					for _, e := range scopes[cur][x.Name] {
+						if derived(e, cur, seen) {
 							ok = true
+						}
+					}
+					if cur != nil {
+						for _, e := range pkg[x.Name] {
+							if derived(e, nil, seen) {
+								ok = true
+							}
 						}
 					}
 				}
@@ -181,33 +221,49 @@ func envSitesWithoutDaemonAddr(fset *token.FileSet, files []*ast.File, skipFile 
 		return ok
 	}
 	var problems []string
-	report := func(pos token.Pos, v ast.Expr) {
-		if !derived(v, map[string]bool{}) {
-			problems = append(problems, fset.Position(pos).String()+
-				": command Env is not derived from os.Environ() or withDaemonAddr(...)")
-		}
-	}
 	for _, f := range files {
 		if skipFile != "" && filepath.Base(fset.Position(f.Pos()).Filename) == skipFile {
 			continue
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch x := n.(type) {
-			case *ast.AssignStmt:
-				if len(x.Lhs) == len(x.Rhs) {
-					for i, l := range x.Lhs {
-						if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "Env" {
-							report(l.Pos(), x.Rhs[i])
-						}
-					}
-				}
-			case *ast.KeyValueExpr:
-				if id, ok := x.Key.(*ast.Ident); ok && id.Name == "Env" {
-					report(x.Pos(), x.Value)
+		annotated := map[int]bool{}
+		for _, cg := range f.Comments {
+			for _, c := range cg.List {
+				if strings.Contains(c.Text, daemonAddrOKMarker) {
+					line := fset.Position(c.Pos()).Line
+					annotated[line], annotated[line+1] = true, true
 				}
 			}
-			return true
-		})
+		}
+		check := func(cur *ast.FuncDecl, n ast.Node) {
+			ast.Inspect(n, func(n ast.Node) bool {
+				report := func(pos token.Pos, v ast.Expr) {
+					if annotated[fset.Position(pos).Line] || derived(v, cur, map[string]bool{}) {
+						return
+					}
+					problems = append(problems, fset.Position(pos).String()+
+						": command Env is not derived from os.Environ() or withDaemonAddr(...)")
+				}
+				switch x := n.(type) {
+				case *ast.AssignStmt:
+					if len(x.Lhs) == len(x.Rhs) {
+						for i, l := range x.Lhs {
+							if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "Env" {
+								report(l.Pos(), x.Rhs[i])
+							}
+						}
+					}
+				case *ast.KeyValueExpr:
+					if id, ok := x.Key.(*ast.Ident); ok && id.Name == "Env" {
+						report(x.Pos(), x.Value)
+					}
+				}
+				return true
+			})
+		}
+		for _, d := range f.Decls {
+			fd, _ := d.(*ast.FuncDecl)
+			check(fd, d)
+		}
 	}
 	return problems
 }

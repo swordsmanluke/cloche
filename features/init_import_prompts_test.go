@@ -83,6 +83,7 @@ func startPty(bin string, args, env []string, dir string, rules []*promptRule) (
 		return nil, err
 	}
 	cmd := exec.Command(bin, args...)
+	// daemon-addr:ok env is startPty's parameter; callers pass w.env, built with withDaemonAddr at setup.
 	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -300,6 +301,7 @@ func (w *importWorld) runCloche(args []string, tty bool, extraEnv ...string) err
 	w.started = time.Now()
 	if !tty {
 		cmd := exec.Command(bin, args...)
+		// daemon-addr:ok w.env is built with withDaemonAddr in the world setup.
 		cmd.Dir, cmd.Env = w.proj, env
 		out, err := cmd.CombinedOutput()
 		w.output, w.exitErr, w.ran = string(out), err, true
@@ -415,6 +417,7 @@ func initImportPromptsScenarios(ctx *godog.ScenarioContext) {
 			return err
 		}
 		cmd := exec.Command(bin, "validate")
+		// daemon-addr:ok w.env is built with withDaemonAddr in the world setup.
 		cmd.Dir, cmd.Env = w.proj, w.env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("cloche validate failed: %v\n%s", err, out)
