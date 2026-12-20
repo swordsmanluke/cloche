@@ -171,3 +171,28 @@ func TestMailGRPC_ConcurrentRead(t *testing.T) {
 		}
 	}
 }
+
+func TestMailGRPC_ListDoesNotMarkRead(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}})
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ask", Type: "qa", Addresses: []string{"@ask"}})
+	m, _ := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "s"})
+
+	boxes, err := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if err != nil || len(boxes.Mailboxes) != 2 || boxes.Mailboxes[0].Name != "ask" || boxes.Mailboxes[1].Type != "general" {
+		t.Fatalf("ListMailboxes = %+v, %v", boxes, err)
+	}
+	list, err := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "ops"})
+	if err != nil || len(list.Messages) != 1 || list.Messages[0].Id != m.Id || list.Messages[0].ReadAt != "" {
+		t.Fatalf("ListMailMessages = %+v, %v", list, err)
+	}
+	read, _ := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "ops"})
+	if len(read.Messages) != 1 {
+		t.Fatalf("ReadMailbox after list = %+v", read)
+	}
+	_, err = srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "zzz"})
+	wantCode(t, err, codes.NotFound)
+	_, err = NewClocheServer(nil, nil).ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	wantCode(t, err, codes.FailedPrecondition)
+}

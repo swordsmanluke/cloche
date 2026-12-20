@@ -1737,6 +1737,38 @@ apart a fully-down daemon from one whose web dashboard listener is down (e.g. st
 retrying a bind failure): in the latter case it reports `web dashboard is down (<error>);
 daemon is otherwise healthy (version <version>)` instead of a generic connection error.
 
+### `cloche mail`
+
+```
+cloche mail create NAME [--type general|qa] [--address ADDR]...
+cloche mail boxes
+cloche mail list MAILBOX
+cloche mail show ID
+cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
+cloche mail check MAILBOX
+cloche mail reply ID [--subject S] [--body B] [--expects-reply]
+cloche mail unread ID
+cloche mail delete ID
+```
+
+Mail is stored by the daemon, so every subcommand needs a running daemon. A mailbox has a
+name, a type (`general` or `qa`, fixed at creation) and one or more addresses (`@name`);
+an address points at exactly one mailbox. A human may use every mailbox.
+
+| Subcommand | What it does |
+|------------|--------------|
+| `cloche mail create` | Create a mailbox. `--type` defaults to `general`. With no `--address`, the address is `@NAME`. `--address` may repeat. |
+| `cloche mail boxes` | List mailboxes with their type and addresses. |
+| `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. Does not change read state. |
+| `cloche mail show` | Print one message: sender, address, subject, thread, reply id and body. |
+| `cloche mail send` | Send to an address. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted. |
+| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
+| `cloche mail reply` | Reply to a message, in its thread. A message has at most one reply; a second reply is refused. |
+| `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
+| `cloche mail delete` | Delete a message. Nothing is ever deleted automatically. |
+
+When `--body` is absent, `send` and `reply` read the body from standard input.
+
 ### `cloche workflow`
 
 ```

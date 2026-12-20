@@ -411,3 +411,55 @@ func TestMail_SurvivesReopen(t *testing.T) {
 		t.Errorf("unread after reopen = %v", ids(got))
 	}
 }
+
+func TestListMailboxes(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	if got, err := s.ListMailboxes(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("empty = %v, %v", got, err)
+	}
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@oncall", "@ops")
+	mustMailbox(t, s, "ask", domain.MailboxQA, "@ask")
+	got, err := s.ListMailboxes(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ListMailboxes = %v, %v", got, err)
+	}
+	if got[0].Name != "ask" || got[0].Type != domain.MailboxQA || len(got[0].Addresses) != 1 {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Name != "ops" || got[1].Type != domain.MailboxGeneral || strings.Join(got[1].Addresses, ",") != "@oncall,@ops" {
+		t.Errorf("got[1] = %+v", got[1])
+	}
+}
+
+func TestListMessages_LeavesReadStateAlone(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@ops", "@oncall")
+	mustMailbox(t, s, "other", domain.MailboxGeneral, "@other")
+	a := mustSend(t, s, "@ops", "a")
+	if _, err := s.ReadMailbox(ctx, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	b := mustSend(t, s, "@oncall", "b")
+	mustSend(t, s, "@other", "x")
+
+	got, err := s.ListMessages(ctx, "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ids(got), ",") != a.ID+","+b.ID {
+		t.Fatalf("ids = %v, want [%s %s]", ids(got), a.ID, b.ID)
+	}
+	if !got[0].Read() || got[1].Read() {
+		t.Errorf("read state = %v, %v", got[0].Read(), got[1].Read())
+	}
+	// b is still unread afterwards.
+	unread, _ := s.ReadMailbox(ctx, "ops")
+	if len(unread) != 1 || unread[0].ID != b.ID {
+		t.Errorf("ReadMailbox after list = %v", ids(unread))
+	}
+	if _, err := s.ListMessages(ctx, "zzz"); !errors.Is(err, ports.ErrMailNotFound) {
+		t.Errorf("unknown mailbox err = %v", err)
+	}
+}

@@ -177,3 +177,35 @@ func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMail
 	}
 	return &pb.DeleteMailMessageResponse{}, nil
 }
+
+func (s *ClocheServer) ListMailboxes(ctx context.Context, _ *pb.ListMailboxesRequest) (*pb.ListMailboxesResponse, error) {
+	ms, err := s.mailStore()
+	if err != nil {
+		return nil, err
+	}
+	boxes, err := ms.ListMailboxes(ctx)
+	if err != nil {
+		return nil, mailErr(err)
+	}
+	resp := &pb.ListMailboxesResponse{}
+	for _, mb := range boxes {
+		resp.Mailboxes = append(resp.Mailboxes, mailboxInfo(mb))
+	}
+	return resp, nil
+}
+
+func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMessagesRequest) (*pb.ListMailMessagesResponse, error) {
+	ms, err := s.mailStore()
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := ms.ListMessages(ctx, req.GetMailbox())
+	if err != nil {
+		return nil, mailErr(err)
+	}
+	resp := &pb.ListMailMessagesResponse{}
+	for _, m := range msgs {
+		resp.Messages = append(resp.Messages, mailMessageInfo(m))
+	}
+	return resp, nil
+}

@@ -6,6 +6,8 @@ option go_package = "github.com/swordsmanluke/cloche/api/clochepb";
 
 service ClocheService {
   rpc CreateMailbox(CreateMailboxRequest) returns (MailboxInfo);
+  rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse);
+  rpc ListMailMessages(ListMailMessagesRequest) returns (ListMailMessagesResponse);
   rpc ResolveMailAddress(ResolveMailAddressRequest) returns (MailboxInfo);
   rpc SendMail(SendMailRequest) returns (MailMessageInfo);
   rpc ReadMailbox(ReadMailboxRequest) returns (ReadMailboxResponse);
@@ -868,3 +870,19 @@ message DeleteMailMessageRequest {
 }
 
 message DeleteMailMessageResponse {}
+
+message ListMailboxesRequest {}
+
+message ListMailboxesResponse {
+  repeated MailboxInfo mailboxes = 1;
+}
+
+// ListMailMessages returns every message of a mailbox, read and unread,
+// oldest first. It does not change read state.
+message ListMailMessagesRequest {
+  string mailbox = 1;
+}
+
+message ListMailMessagesResponse {
+  repeated MailMessageInfo messages = 1;
+}

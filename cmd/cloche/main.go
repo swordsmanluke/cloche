@@ -174,7 +174,7 @@ func main() {
 	daemonCmds := map[string]bool{
 		"run": true, "resume": true, "status": true, "logs": true, "poll": true,
 		"list": true, "stop": true, "delete": true, "loop": true, "shutdown": true,
-		"console": true, "extract": true, "failure-summary": true,
+		"console": true, "extract": true, "failure-summary": true, "mail": true,
 	}
 	if daemonCmds[os.Args[1]] && hasHelpFlag(os.Args[2:]) {
 		printSubcommandHelp(os.Args[1])
@@ -221,6 +221,8 @@ func main() {
 		cmdLoop(ctx, client, os.Args[2:])
 	case "shutdown":
 		cmdShutdown(ctx, client, os.Args[2:])
+	case "mail":
+		cmdMail(ctx, client, os.Args[2:])
 	case "console":
 		cmdConsole(client, os.Args[2:])
 	case "extract":

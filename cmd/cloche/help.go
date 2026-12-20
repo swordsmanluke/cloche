@@ -791,6 +791,38 @@ Examples:
   cloche project repos list
 `,
 
+	"mail": `cloche mail — Send, read and manage agent mail from the host
+
+Usage:
+  cloche mail create NAME [--type general|qa] [--address ADDR]...
+  cloche mail boxes
+  cloche mail list MAILBOX
+  cloche mail show ID
+  cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
+  cloche mail check MAILBOX
+  cloche mail reply ID [--subject S] [--body B] [--expects-reply]
+  cloche mail unread ID
+  cloche mail delete ID
+
+Mailboxes are daemon-wide; an address (@name) points at exactly one mailbox.
+create defaults to type general and to the single address @NAME. list shows a
+mailbox's messages, read and unread, without changing read state. check
+returns the mailbox's unread messages and marks them read, so a second check
+returns nothing new. unread puts a message back. A message has at most one
+reply. send and reply record you (the OS user) as sender; when --body is
+absent the body is read from stdin. A human may use every mailbox.
+
+Environment:
+  CLOCHE_ADDR    Daemon gRPC address (default: 0.0.0.0:50051)
+
+Examples:
+  cloche mail create ops --address @ops --address @oncall
+  cloche mail send @ops --subject "deploy done" --body "v1.2 is live"
+  echo "see attached notes" | cloche mail send @ops --subject notes
+  cloche mail check ops
+  cloche mail reply msg-1a2b3c --body "thanks"
+`,
+
 	"module": `cloche module — Install and manage workflow modules
 
 Usage:
