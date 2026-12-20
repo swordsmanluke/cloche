@@ -62,7 +62,7 @@ func mailFileHeaders(name string) http.Header {
 	switch ext {
 	case ".html", ".htm":
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'")
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
 		h.Set("Content-Type", mime.TypeByExtension(ext))
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'none'")

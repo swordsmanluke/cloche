@@ -417,7 +417,7 @@ with the error and what was typed. An answered batch shows each question with it
 **Mark unread** (`POST .../unread`) puts a batch back and returns to the mailbox.
 
 Attachments are served from `/mail-files/{id}/{name}` out of the daemon's own copy. Html is served with
-`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:` and
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'` and
 `X-Content-Type-Options: nosniff` and framed with `sandbox=""`, so it runs no script and makes no network
 request; any other non-image type is served as `text/plain` in a CSP sandbox. The page writes through
 `WithMailAnswerer` (mark read, mark unread, answer), separate from the read-only `WithMailSource`, and opens

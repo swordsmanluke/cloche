@@ -242,7 +242,7 @@ func TestMailbox_HTMLAttachmentIsFramedWithNoScriptsOrNetwork(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/mail-files/m-1/mock.html", nil))
 	require.Equal(t, 200, w.Code)
-	assert.Equal(t, "default-src 'none'; style-src 'unsafe-inline'; img-src data:", w.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'", w.Header().Get("Content-Security-Policy"))
 	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
 	assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
 
@@ -340,4 +340,11 @@ func (f *qaFake) MailboxSummaries(context.Context) ([]MailboxSummary, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+func TestMailFileHeaders_HTMLCSP(t *testing.T) {
+	csp := mailFileHeaders("x.html").Get("Content-Security-Policy")
+	for _, d := range []string{"default-src 'none'", "style-src 'unsafe-inline'", "img-src data:", "sandbox", "form-action 'none'", "frame-ancestors 'self'"} {
+		assert.Contains(t, csp, d)
+	}
 }
