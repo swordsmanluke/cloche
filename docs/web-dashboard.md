@@ -734,3 +734,10 @@ These endpoints are not called by the dashboard, the CLI or any other code in th
 
 They remain supported for now, but they are candidates for deprecation and removal in a
 future release, so external clients should not rely on them long-term.
+
+## Mail rows in Needs attention
+
+The Status page's Needs attention panel also lists each open question batch ("answer") and each
+message that expects a reply and has none ("open"), with the mailbox, subject, wait and a link
+to it in its mailbox page. They count in the panel total and disappear once answered or replied
+to. They show only when no project is picked.

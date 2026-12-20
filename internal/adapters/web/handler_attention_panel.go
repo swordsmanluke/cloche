@@ -3,12 +3,14 @@ package web
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/attention"
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // Row kinds of the Status page's "Needs attention" panel. They are the design's
@@ -19,6 +21,7 @@ const (
 	attnFailedRepeat  = "failed-repeat"
 	attnWaiting       = "waiting"
 	attnRepeatFailure = "repeat-failure"
+	attnMail          = "mail"
 )
 
 // Notes shown on actions that have no destination yet.
@@ -41,6 +44,9 @@ type attentionAction struct {
 	Key     string // attention item key, sent with mute
 }
 
+// attentionLink is a text link on a row that goes to a page.
+type attentionLink struct{ Label, Href string }
+
 // attentionRow is the view model of one row of the panel.
 type attentionRow struct {
 	Kind     string
@@ -56,6 +62,8 @@ type attentionRow struct {
 	Actions  []attentionAction
 	// Repos are the repositories of the item's run, for a project's repo sub-tabs.
 	Repos []string
+	// Link is a plain link control (a mail row's "answer" or "open"); nil for none.
+	Link *attentionLink
 
 	since time.Time
 }
@@ -199,8 +207,14 @@ func attentionActions(it attention.Item, kind, slug string) []attentionAction {
 // every project (never computing one on this request). project, when set,
 // limits it to that project slug.
 func (h *Handler) liveAttentionRows(ctx context.Context, project string) []attentionRow {
+	var rows []attentionRow
+	// Mail is daemon-wide, so it shows on the unfiltered panel only.
+	if project == "" {
+		rows = h.mailAttentionRows(ctx, time.Now())
+	}
 	if h.attentionProvider == nil {
-		return nil
+		sortAttentionRows(rows)
+		return rows
 	}
 	// The panel is best-effort: if projects cannot be listed it renders empty
 	// rather than failing the whole Status page.
@@ -209,7 +223,6 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 	slugs := projectSlugs(dirs)
 	now := time.Now()
 
-	var rows []attentionRow
 	repoCache := map[string][]string{}
 	logs := h.newLogsLinker(ctx)
 	for _, dir := range dirs {
@@ -230,7 +243,12 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 			rows = append(rows, row)
 		}
 	}
-	// Longest-waiting first; items without a start time go last.
+	sortAttentionRows(rows)
+	return rows
+}
+
+// sortAttentionRows puts the longest-waiting first; rows without a start time go last.
+func sortAttentionRows(rows []attentionRow) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i].since, rows[j].since
 		if a.IsZero() != b.IsZero() {
@@ -238,5 +256,72 @@ func (h *Handler) liveAttentionRows(ctx context.Context, project string) []atten
 		}
 		return a.Before(b)
 	})
+}
+
+// mailboxMessages is a mailbox with its messages.
+type mailboxMessages struct {
+	Box  domain.Mailbox
+	Msgs []domain.MailMessage
+}
+
+// buildMailAttentionRows lists what waits on a person: each open question
+// batch in a Q&A mailbox ("answer") and each thread of a general mailbox that
+// ends in a message expecting a reply ("open").
+func buildMailAttentionRows(boxes []mailboxMessages, now time.Time) []attentionRow {
+	var rows []attentionRow
+	add := func(box, subject, reason, label, id string, since time.Time) {
+		rows = append(rows, attentionRow{
+			Kind: attnMail, Pill: "Mail", PillCls: "p-warn", Title: subject,
+			Reason: "@" + box + " · " + reason, Age: formatAge(since, now), since: since,
+			Link: &attentionLink{Label: label, Href: mailboxHref(box) + "/" + url.PathEscape(id)},
+		})
+	}
+	for _, b := range boxes {
+		if b.Box.Type == domain.MailboxQA {
+			for _, m := range b.Msgs {
+				if m.Questions != nil && !m.Answered() {
+					n := len(m.Questions.Questions)
+					reason := fmt.Sprintf("%d questions waiting", n)
+					if n == 1 {
+						reason = "1 question waiting"
+					}
+					add(b.Box.Name, m.Subject, reason, "answer", m.ID, m.SentAt)
+				}
+			}
+			continue
+		}
+		th := newMailThreads(b.Msgs)
+		for _, id := range th.heads {
+			chain, _ := th.chain(id)
+			if !awaitingReply(chain) {
+				continue
+			}
+			last := chain[len(chain)-1]
+			add(b.Box.Name, chain[0].Subject, "expects a reply", "open", last.ID, last.SentAt)
+		}
+	}
 	return rows
+}
+
+// mailAttentionRows reads the mailboxes and builds their rows. The panel is
+// best-effort: a mail failure leaves the mail rows out.
+func (h *Handler) mailAttentionRows(ctx context.Context, now time.Time) []attentionRow {
+	if h.mail == nil {
+		return nil
+	}
+	boxes, err := h.mail.ListMailboxes(ctx)
+	if err != nil {
+		log.Printf("web: attention mail: %v", err)
+		return nil
+	}
+	var all []mailboxMessages
+	for _, mb := range boxes {
+		msgs, err := h.mail.ListMessages(ctx, mb.Name)
+		if err != nil {
+			log.Printf("web: attention mail %q: %v", mb.Name, err)
+			continue
+		}
+		all = append(all, mailboxMessages{mb, msgs})
+	}
+	return buildMailAttentionRows(all, now)
 }

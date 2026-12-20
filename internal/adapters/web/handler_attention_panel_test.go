@@ -216,3 +216,81 @@ func TestFormatAge(t *testing.T) {
 	}
 	assert.Equal(t, "", formatAge(time.Time{}, n))
 }
+
+func mailBoxes() []mailboxMessages {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	batch := &domain.QuestionBatch{Title: "b", Questions: []domain.Question{{Prompt: "a"}, {Prompt: "b"}}}
+	return []mailboxMessages{
+		{domain.Mailbox{Name: "cloche-questions", Type: domain.MailboxQA}, []domain.MailMessage{
+			{ID: "q1", Subject: "Mail block syntax", SentAt: t0.Add(-12 * time.Minute), Questions: batch},
+			{ID: "q2", Subject: "Done", SentAt: t0.Add(-time.Hour), Questions: batch, AnsweredAt: t0},
+		}},
+		{domain.Mailbox{Name: "alerts", Type: domain.MailboxGeneral}, []domain.MailMessage{
+			{ID: "m1", Subject: "Suite red", SentAt: t0.Add(-4 * time.Minute), ExpectsReply: true},
+			{ID: "m2", Subject: "FYI", SentAt: t0.Add(-time.Hour)},
+			{ID: "m3", Subject: "Replied", SentAt: t0.Add(-2 * time.Hour), ExpectsReply: true, ReplyID: "m4"},
+			{ID: "m4", Subject: "Re: Replied", SentAt: t0.Add(-time.Hour)},
+		}},
+	}
+}
+
+func TestBuildMailAttentionRows(t *testing.T) {
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	rows := buildMailAttentionRows(mailBoxes(), now)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Mail block syntax", rows[0].Title)
+	assert.Equal(t, "@cloche-questions · 2 questions waiting", rows[0].Reason)
+	assert.Equal(t, "12m ago", rows[0].Age)
+	assert.Equal(t, &attentionLink{"answer", "/mail/cloche-questions/q1"}, rows[0].Link)
+	assert.Equal(t, "Suite red", rows[1].Title)
+	assert.Equal(t, "@alerts · expects a reply", rows[1].Reason)
+	assert.Equal(t, "4m ago", rows[1].Age)
+	assert.Equal(t, &attentionLink{"open", "/mail/alerts/m1"}, rows[1].Link)
+}
+
+func mailStatusPage(t *testing.T, f *qaFake, items map[string][]attention.Item) string {
+	t.Helper()
+	h, store := setupHandler(t)
+	r := domain.NewRun("seed", "develop")
+	r.ProjectDir = "/work/alpha"
+	require.NoError(t, store.CreateRun(context.Background(), r))
+	h.attentionProvider = &mockAttentionProvider{items: items}
+	h.mail = f
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	return w.Body.String()
+}
+
+func TestStatusPage_MailRowsCountedAndGoneWhenHandled(t *testing.T) {
+	now := time.Now()
+	batch := &domain.QuestionBatch{Title: "b", Questions: []domain.Question{{Prompt: "a"}}}
+	f := &qaFake{
+		boxes: []domain.Mailbox{{Name: "qa", Type: domain.MailboxQA}},
+		msgs:  []domain.MailMessage{{ID: "q1", Subject: "Pick one", SentAt: now.Add(-30 * time.Minute), Questions: batch}},
+	}
+	other := map[string][]attention.Item{"/work/alpha": {{
+		Kind: attention.KindLongPoll, ProjectDir: "/work/alpha", Reason: "waiting", Since: now.Add(-time.Hour),
+	}}}
+
+	body := mailStatusPage(t, f, other)
+	assert.Contains(t, body, `Needs attention <span class="sec-count">2</span>`)
+	row := rowFor(t, body, "Pick one")
+	assert.Contains(t, row, `data-kind="mail"`)
+	assert.Contains(t, row, "@qa")
+	assert.Contains(t, row, `<span class="attn-age">30m ago</span>`)
+	assert.Contains(t, row, `<a class="lnk" href="/mail/qa/q1"`)
+
+	// A general mailbox's message, then both handled.
+	f.boxes = []domain.Mailbox{{Name: "alerts", Type: domain.MailboxGeneral}}
+	f.msgs = []domain.MailMessage{{ID: "m1", Subject: "Suite red", SentAt: now.Add(-4 * time.Minute), ExpectsReply: true}}
+	body = mailStatusPage(t, f, nil)
+	assert.Contains(t, body, `Needs attention <span class="sec-count">1</span>`)
+	assert.Contains(t, rowFor(t, body, "Suite red"), `href="/mail/alerts/m1"`)
+
+	f.msgs[0].ReplyID = "m2"
+	f.msgs = append(f.msgs, domain.MailMessage{ID: "m2", Subject: "Re", SentAt: now})
+	body = mailStatusPage(t, f, nil)
+	assert.Contains(t, body, `Needs attention <span class="sec-count">0</span>`)
+	assert.Contains(t, body, "Nothing needs attention.")
+}
