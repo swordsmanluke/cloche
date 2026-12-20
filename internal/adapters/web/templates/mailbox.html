@@ -44,9 +44,9 @@
                     </div>
                     <div class="mail-body">{{.Body}}</div>
                     {{if .Attachments}}
-                    <ul class="mail-atts">
-                        {{range .Attachments}}<li><a class="btn" href="{{.Href}}" download>{{.Name}} · {{.Size}}</a></li>{{end}}
-                    </ul>
+                    <div class="mail-atts">
+                        {{range .Attachments}}{{template "mail-media" .}}{{end}}
+                    </div>
                     {{end}}
                 </article>
                 {{end}}

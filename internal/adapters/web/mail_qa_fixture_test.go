@@ -49,8 +49,8 @@ func TestMailQAFixtureServer(t *testing.T) {
 	h, _ := setupHandler(t)
 	WithMailSource(f)(h)
 	WithMailAnswerer(f)(h)
-	WithMailFiles(func(a domain.MailAttachment) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader(f.files[a.Ref])), nil
+	WithMailFiles(func(a domain.MailAttachment) (io.ReadSeekCloser, error) {
+		return nopSeekCloser{strings.NewReader(f.files[a.Ref])}, nil
 	})(h)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

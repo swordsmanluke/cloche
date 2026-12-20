@@ -43,26 +43,27 @@
                     </div>
                 </header>
                 {{if .Error}}<p class="qa-error" role="alert">{{.Error}}</p>{{end}}
-                {{if or .Context .Docs}}
-                <div class="qa-context md">
+                {{if or .Context .Docs .Files}}
+                <section class="qa-panel qa-context md" aria-label="Context">
                     {{.Context}}
                     {{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}
-                </div>
+                    {{range .Files}}{{template "qa-file" .}}{{end}}
+                </section>
                 {{end}}
                 {{if .Answered}}
                 {{range .Questions}}
-                <section class="qa-q" aria-label="Question {{.N}}">
-                    <h3 class="qa-prompt">{{.N}}. {{.Prompt}}</h3>
+                <section class="qa-panel qa-q" aria-label="Question {{.N}}">
+                    <h3 class="qa-prompt"><span class="qa-num">{{.N}}.</span> {{.Prompt}}</h3>
                     {{if .Detail}}<div class="md">{{.Detail}}</div>{{end}}
                     {{template "qa-attach" .}}
-                    <p class="qa-given">{{if .Answered}}<span class="qa-given-label">Answer:</span> {{.Chosen}}{{else}}<span class="qa-given-label">Not answered</span>{{end}}</p>
+                    <div class="qa-given">{{if .Answered}}{{if .Chosen}}<p><span class="qa-given-label">Answer:</span> {{.Chosen}}</p>{{end}}{{if .Note}}<p><span class="qa-given-label">Notes:</span></p><p class="qa-note">{{.Note}}</p>{{end}}{{else}}<span class="qa-given-label">Not answered</span>{{end}}</div>
                 </section>
                 {{end}}
                 {{else}}
                 <form method="post" action="{{.Action}}">
                     {{range .Questions}}
-                    <section class="qa-q" aria-label="Question {{.N}}">
-                        <h3 class="qa-prompt">{{.N}}. {{.Prompt}}</h3>
+                    <section class="qa-panel qa-q" aria-label="Question {{.N}}">
+                        <h3 class="qa-prompt"><span class="qa-num">{{.N}}.</span> {{.Prompt}}</h3>
                         {{if .Detail}}<div class="md">{{.Detail}}</div>{{end}}
                         {{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}
                         {{template "qa-attach" .}}
@@ -80,19 +81,13 @@
                             {{end}}
                         </div>
                         {{end}}
-                        <input class="qa-other" type="text" name="other-{{.ID}}" value="{{.Other}}" placeholder="Other, or a note for the agent…" aria-label="Other answer for question {{.N}}">
+                        <textarea class="qa-other" rows="4" name="other-{{.ID}}" placeholder="Other, or a note for the agent…" aria-label="Other answer or notes for question {{.N}}">{{.Other}}</textarea>
                     </section>
                     {{end}}
                     <footer class="qa-foot">
                         {{if $.CanWrite}}<button class="btn btn-primary" type="submit">Submit answers</button>{{else}}<span class="mail-empty">Answering is not available.</span>{{end}}
                     </footer>
                 </form>
-                {{end}}
-                {{if .Files}}
-                <div class="qa-files">
-                    <h3 class="qa-prompt">Attachments</h3>
-                    {{range .Files}}{{template "qa-file" .}}{{end}}
-                </div>
                 {{end}}
             </article>
             {{else}}
@@ -105,9 +100,5 @@
 
 {{define "qa-attach"}}{{with .Attach}}{{template "qa-file" .}}{{end}}{{end}}
 
-{{define "qa-file"}}
-{{if .Frame}}<iframe class="qa-frame" sandbox="" src="{{.URL}}" title="{{.Name}}" loading="lazy"></iframe>
-{{else if .Image}}<img class="mail-img" src="{{.URL}}" alt="{{.Name}}">
-{{else}}<p><a class="lnk" href="{{.URL}}">{{.Name}}</a></p>{{end}}
-{{end}}
+{{define "qa-file"}}{{template "mail-media" .}}{{end}}
 {{define "scripts"}}<script src="/static/mail-live.js"></script>{{end}}

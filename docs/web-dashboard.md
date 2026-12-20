@@ -416,6 +416,7 @@ message on the right. Rows are reply threads, newest first.
   (`POST .../delete`) asks first with a confirmation naming the message, then removes it and its
   stored attachments. Both redirect (POST/redirect/GET).
 - The sender of a run is a link to its task, run and step; a human is plain text. Attachments are
+  shown inline by kind (as on the Q&A page; see below), and the files that are not shown inline are
   downloads at `GET /mail/{name}/{id}/attachments/{n}`, found through the message's own record in
   the store set with `WithMailAttachmentDir` (never from a client path), sent as
   `Content-Disposition: attachment`.
@@ -438,10 +439,16 @@ The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page
 has the batch list on the left (newest first, an unread dot, sender and "N questions" or "answered") and the
 open batch on the right; below 720px they stack. Listing opens nothing. `GET /mail/{mailbox}/{id}` opens a
 batch and marks it read. A batch is shown whole on one scrolling page: title, sender link (to the sending
-run's page), context and docs, then each question with its detail, its options (label, description,
-a **recommended** pill) and a free-text "other" field, and one **Submit answers**. Details, descriptions and
+run's page), then a **context panel** (context, docs and the batch's other attachments), then each question
+as its own bordered panel (number and prompt as the heading) with its detail, its options (label, description,
+a **recommended** pill) and a multiline "Other / notes" textarea (every question, resizable vertically; line
+breaks are kept in the stored answer and shown in the answered view), and one **Submit answers**. Details, descriptions and
 context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
-question's `attach` is shown as an image, a framed html mockup or a link.
+question's `attach` is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
+video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame about 70% of the
+viewport high with an **Open full size** link, anything else as a download link with name and size. The
+same rendering is used for attachments of a message in a general mailbox. `/mail-files/{id}/{name}` is served
+with `http.ServeContent`, so players can seek (range requests), plus `nosniff` and a no-script CSP.
 
 Submitting (`POST /mail/{mailbox}/{id}/answer`) stores the answers in the answers-file shape the `qa`
 interface defines (`{id, prompt, selected, other, text, author}` in id order, author `human`), checked by
@@ -453,7 +460,7 @@ with the error and what was typed. An answered batch shows each question with it
 Attachments are served from `/mail-files/{id}/{name}` out of the daemon's own copy. Html is served with
 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'` and
 `X-Content-Type-Options: nosniff` and framed with `sandbox=""`, so it runs no script and makes no network
-request; any other non-image type is served as `text/plain` in a CSP sandbox. The page writes through
+request; video and audio are served with their own type (`video/mp4`, `video/webm`, `audio/mpeg`, `audio/wav`) in a CSP sandbox, and any other non-image type as `text/plain` in a CSP sandbox. The page writes through
 `WithMailAnswerer` (mark read, mark unread, answer), separate from the read-only `WithMailSource`, and opens
 files through `WithMailFiles`. General mailboxes are not served by this page (404) until their own page lands.
 

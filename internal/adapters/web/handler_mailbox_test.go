@@ -446,3 +446,18 @@ func TestAwaitingReply_AnsweredQAMessageCountsAsReplied(t *testing.T) {
 		t.Error("answered qa message should not await a reply")
 	}
 }
+
+func TestMailbox_AttachmentsRenderByKind(t *testing.T) {
+	f := inbox()
+	f.msgs["alerts"][0].Attachments = []domain.MailAttachment{
+		{Name: "shot.png", Size: 10, Ref: "a"}, {Name: "clip.mp4", Size: 10, Ref: "b"}, {Name: "talk.mp3", Size: 10, Ref: "c"},
+		{Name: "page.html", Size: 10, Ref: "d"}, {Name: "out.txt", Size: 2048, Ref: "e"}}
+	h := mailHandler(t, f)
+	_, body := getPage(t, h, "/mail/alerts/m1")
+	assert.Contains(t, body, `<img class="mail-img" src="/mail-files/m1/shot.png"`)
+	assert.Contains(t, body, `<video class="mail-video" controls preload="metadata" src="/mail-files/m1/clip.mp4">`)
+	assert.Contains(t, body, `<audio class="mail-audio" controls preload="metadata" src="/mail-files/m1/talk.mp3">`)
+	assert.Contains(t, body, `<iframe class="qa-frame" sandbox="" src="/mail-files/m1/page.html"`)
+	assert.NotContains(t, body, "allow-scripts")
+	assert.Contains(t, body, `<a class="btn" href="/mail/alerts/m1/attachments/4" download>out.txt · 2 KB</a>`)
+}

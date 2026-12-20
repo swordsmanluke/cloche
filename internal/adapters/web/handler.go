@@ -310,7 +310,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"mailUnread": func() int { return 0 },
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html", "templates/changes.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/mail_media.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html", "templates/changes.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}
