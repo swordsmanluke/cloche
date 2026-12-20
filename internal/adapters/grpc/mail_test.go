@@ -2,9 +2,9 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
