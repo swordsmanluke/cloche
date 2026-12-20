@@ -31,6 +31,8 @@ func mailErr(err error) error {
 		return nil
 	case errors.Is(err, ports.ErrMailNotFound):
 		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ports.ErrMailInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, ports.ErrMailExists), errors.Is(err, ports.ErrMailAlreadyReplied):
 		return status.Error(codes.AlreadyExists, err.Error())
 	}
@@ -59,7 +61,64 @@ func mailMessageInfo(m domain.MailMessage) *pb.MailMessageInfo {
 	if m.Read() {
 		info.ReadAt = m.ReadAt.Format(time.RFC3339Nano)
 	}
+	if m.Questions != nil {
+		info.Questions = batchToProto(*m.Questions)
+	}
+	for _, a := range m.Answers {
+		info.Answers = append(info.Answers, answerToProto(a))
+	}
+	if m.Answered() {
+		info.AnsweredAt = m.AnsweredAt.Format(time.RFC3339Nano)
+	}
 	return info
+}
+
+func batchToProto(b domain.QuestionBatch) *pb.MailQuestionBatch {
+	out := &pb.MailQuestionBatch{Title: b.Title, Context: b.Context, Docs: b.Docs}
+	for _, q := range b.Questions {
+		pq := &pb.MailQuestion{Id: q.ID, Prompt: q.Prompt, Detail: q.Detail, Docs: q.Docs, Attach: q.Attach}
+		for _, o := range q.Options {
+			pq.Options = append(pq.Options, &pb.MailQuestionOption{Label: o.Label, Description: o.Description, Recommended: o.Recommended})
+		}
+		out.Questions = append(out.Questions, pq)
+	}
+	return out
+}
+
+func batchFromProto(b *pb.MailQuestionBatch) *domain.QuestionBatch {
+	if b == nil {
+		return nil
+	}
+	out := &domain.QuestionBatch{Title: b.GetTitle(), Context: b.GetContext(), Docs: b.GetDocs()}
+	for _, q := range b.GetQuestions() {
+		dq := domain.Question{ID: q.GetId(), Prompt: q.GetPrompt(), Detail: q.GetDetail(), Docs: q.GetDocs(), Attach: q.GetAttach()}
+		for _, o := range q.GetOptions() {
+			dq.Options = append(dq.Options, domain.QuestionOption{Label: o.GetLabel(), Description: o.GetDescription(), Recommended: o.GetRecommended()})
+		}
+		out.Questions = append(out.Questions, dq)
+	}
+	return out
+}
+
+func answerToProto(a domain.Answer) *pb.MailAnswer {
+	return &pb.MailAnswer{Id: a.ID, Prompt: a.Prompt, Selected: a.Selected, Other: a.Other, Text: a.Text, Author: a.Author}
+}
+
+func (s *ClocheServer) AnswerMail(ctx context.Context, req *pb.AnswerMailRequest) (*pb.MailMessageInfo, error) {
+	ms, err := s.mailStore()
+	if err != nil {
+		return nil, err
+	}
+	var answers []domain.Answer
+	for _, a := range req.GetAnswers() {
+		answers = append(answers, domain.Answer{ID: a.GetId(), Prompt: a.GetPrompt(), Selected: a.GetSelected(),
+			Other: a.GetOther(), Text: a.GetText(), Author: a.GetAuthor()})
+	}
+	m, err := ms.AnswerMessage(ctx, req.GetId(), answers)
+	if err != nil {
+		return nil, mailErr(err)
+	}
+	return mailMessageInfo(m), nil
 }
 
 func (s *ClocheServer) CreateMailbox(ctx context.Context, req *pb.CreateMailboxRequest) (*pb.MailboxInfo, error) {
@@ -106,7 +165,7 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 	if err := sender.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	m, err := ms.SendMessage(ctx, req.GetAddress(), sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply())
+	m, err := ms.SendMessage(ctx, req.GetAddress(), sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply(), batchFromProto(req.GetQuestions()))
 	if err != nil {
 		return nil, mailErr(err)
 	}

@@ -29,6 +29,7 @@ const (
 	ClocheService_MarkMailUnread_FullMethodName     = "/cloche.v1.ClocheService/MarkMailUnread"
 	ClocheService_ReplyToMail_FullMethodName        = "/cloche.v1.ClocheService/ReplyToMail"
 	ClocheService_DeleteMailMessage_FullMethodName  = "/cloche.v1.ClocheService/DeleteMailMessage"
+	ClocheService_AnswerMail_FullMethodName         = "/cloche.v1.ClocheService/AnswerMail"
 	ClocheService_RunWorkflow_FullMethodName        = "/cloche.v1.ClocheService/RunWorkflow"
 	ClocheService_GetStatus_FullMethodName          = "/cloche.v1.ClocheService/GetStatus"
 	ClocheService_StreamLogs_FullMethodName         = "/cloche.v1.ClocheService/StreamLogs"
@@ -75,6 +76,9 @@ type ClocheServiceClient interface {
 	MarkMailUnread(ctx context.Context, in *MarkMailUnreadRequest, opts ...grpc.CallOption) (*MarkMailUnreadResponse, error)
 	ReplyToMail(ctx context.Context, in *ReplyToMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
 	DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error)
+	// AnswerMail records the answers to a question batch. It is separate from
+	// reading: reading a question never answers it.
+	AnswerMail(ctx context.Context, in *AnswerMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
 	RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error)
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
 	StreamLogs(ctx context.Context, in *StreamLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogEntry], error)
@@ -238,6 +242,16 @@ func (c *clocheServiceClient) ReplyToMail(ctx context.Context, in *ReplyToMailRe
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MailMessageInfo)
 	err := c.cc.Invoke(ctx, ClocheService_ReplyToMail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) AnswerMail(ctx context.Context, in *AnswerMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailMessageInfo)
+	err := c.cc.Invoke(ctx, ClocheService_AnswerMail_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -583,6 +597,9 @@ type ClocheServiceServer interface {
 	MarkMailUnread(context.Context, *MarkMailUnreadRequest) (*MarkMailUnreadResponse, error)
 	ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error)
 	DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error)
+	// AnswerMail records the answers to a question batch. It is separate from
+	// reading: reading a question never answers it.
+	AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error)
 	RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error)
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
 	StreamLogs(*StreamLogsRequest, grpc.ServerStreamingServer[LogEntry]) error
@@ -688,6 +705,9 @@ func (UnimplementedClocheServiceServer) MarkMailUnread(context.Context, *MarkMai
 }
 func (UnimplementedClocheServiceServer) ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReplyToMail not implemented")
+}
+func (UnimplementedClocheServiceServer) AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnswerMail not implemented")
 }
 func (UnimplementedClocheServiceServer) DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteMailMessage not implemented")
@@ -961,6 +981,24 @@ func _ClocheService_ReplyToMail_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ClocheServiceServer).ReplyToMail(ctx, req.(*ReplyToMailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_AnswerMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AnswerMailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).AnswerMail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_AnswerMail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).AnswerMail(ctx, req.(*AnswerMailRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1536,6 +1574,10 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReplyToMail",
 			Handler:    _ClocheService_ReplyToMail_Handler,
+		},
+		{
+			MethodName: "AnswerMail",
+			Handler:    _ClocheService_AnswerMail_Handler,
 		},
 		{
 			MethodName: "DeleteMailMessage",

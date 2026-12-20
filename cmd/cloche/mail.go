@@ -18,7 +18,7 @@ import (
 )
 
 // mailSubcommands lists the subcommands of "cloche mail", in help order.
-var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "check", "reply", "unread", "delete"}
+var mailSubcommands = []string{"create", "boxes", "list", "show", "send", "answer", "check", "reply", "unread", "delete"}
 
 // cmdMail runs "cloche mail" against the daemon as the current OS user.
 func cmdMail(ctx context.Context, client pb.ClocheServiceClient, args []string) {
@@ -92,6 +92,8 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		return nil
 	case "send":
 		return mailSend(ctx, client, rest, in, w, userName)
+	case "answer":
+		return mailAnswer(ctx, client, rest, w)
 	case "reply":
 		return mailReply(ctx, client, rest, in, w, userName)
 	case "unread":
@@ -219,7 +221,11 @@ func humanSender(userName string) (*pb.MailSender, error) {
 
 func mailSend(ctx context.Context, client pb.ClocheServiceClient, args []string, in io.Reader, w io.Writer, userName string) error {
 	var mf messageFlags
-	pos, _, err := parseMailArgs("send", args, mf.define, 1, "ADDRESS --subject S [--body B] [--expects-reply]")
+	var questionsFile string
+	pos, _, err := parseMailArgs("send", args, func(fs *flag.FlagSet) {
+		mf.define(fs)
+		fs.StringVar(&questionsFile, "questions", "", "")
+	}, 1, "ADDRESS --subject S [--body B] [--expects-reply] [--questions FILE]")
 	if err != nil {
 		return err
 	}
@@ -230,15 +236,71 @@ func mailSend(ctx context.Context, client pb.ClocheServiceClient, args []string,
 	if err != nil {
 		return err
 	}
-	body, err := mf.resolveBody(in)
-	if err != nil {
+	var batch *pb.MailQuestionBatch
+	body := mf.body
+	if questionsFile != "" {
+		data, err := os.ReadFile(questionsFile)
+		if err != nil {
+			return fmt.Errorf("reading questions file: %w", err)
+		}
+		b, err := domain.ParseQuestionBatch(data)
+		if err != nil {
+			return err
+		}
+		batch = questionBatchToProto(b)
+	} else if body, err = mf.resolveBody(in); err != nil {
 		return err
 	}
-	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Sender: sender, Subject: mf.subject, Body: body, ExpectsReply: mf.expectsReply})
+	m, err := client.SendMail(ctx, &pb.SendMailRequest{Address: pos[0], Sender: sender, Subject: mf.subject, Body: body, ExpectsReply: mf.expectsReply, Questions: batch})
 	if err != nil {
 		return mailRPCError(err)
 	}
 	fmt.Fprintf(w, "sent %s to %s\n", m.Id, pos[0])
+	return nil
+}
+
+func questionBatchToProto(b domain.QuestionBatch) *pb.MailQuestionBatch {
+	out := &pb.MailQuestionBatch{Title: b.Title, Context: b.Context, Docs: b.Docs}
+	for _, q := range b.Questions {
+		pq := &pb.MailQuestion{Prompt: q.Prompt, Detail: q.Detail, Docs: q.Docs, Attach: q.Attach}
+		for _, o := range q.Options {
+			pq.Options = append(pq.Options, &pb.MailQuestionOption{Label: o.Label, Description: o.Description, Recommended: o.Recommended})
+		}
+		out.Questions = append(out.Questions, pq)
+	}
+	return out
+}
+
+// mailAnswer records the answers in an answers file against a question
+// message. It never reads the mailbox, so read state is untouched.
+func mailAnswer(ctx context.Context, client pb.ClocheServiceClient, args []string, w io.Writer) error {
+	var file string
+	pos, _, err := parseMailArgs("answer", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&file, "answers", "", "")
+	}, 1, "ID --answers FILE")
+	if err != nil {
+		return err
+	}
+	if file == "" {
+		return fmt.Errorf("usage: cloche mail answer ID --answers FILE (see 'cloche help mail')")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("reading answers file: %w", err)
+	}
+	answers, err := domain.ParseAnswers(data)
+	if err != nil {
+		return err
+	}
+	req := &pb.AnswerMailRequest{Id: pos[0]}
+	for _, a := range answers {
+		req.Answers = append(req.Answers, &pb.MailAnswer{Id: a.ID, Prompt: a.Prompt, Selected: a.Selected,
+			Other: a.Other, Text: a.Text, Author: a.Author})
+	}
+	if _, err := client.AnswerMail(ctx, req); err != nil {
+		return mailRPCError(err)
+	}
+	fmt.Fprintf(w, "recorded %d answers on %s\n", len(req.Answers), pos[0])
 	return nil
 }
 
@@ -312,6 +374,9 @@ func writeMessageList(w io.Writer, msgs []*pb.MailMessageInfo) {
 		if m.ReadAt != "" {
 			state = "read"
 		}
+		if m.AnsweredAt != "" {
+			state += ", answered"
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Id, state, formatMailSender(m.Sender), m.Subject)
 	}
 	tw.Flush()
@@ -330,7 +395,66 @@ func writeMessage(w io.Writer, m *pb.MailMessageInfo) {
 	if m.ReplyId != "" {
 		fmt.Fprintf(w, "Reply:   %s\n", m.ReplyId)
 	}
-	fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
+	if m.AnsweredAt != "" {
+		fmt.Fprintf(w, "Answered: %s\n", m.AnsweredAt)
+	}
+	if strings.TrimSpace(m.Body) != "" || m.Questions == nil {
+		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
+	}
+	if m.Questions != nil {
+		writeQuestions(w, m.Questions)
+	}
+	if len(m.Answers) > 0 {
+		fmt.Fprintln(w, "\nAnswers:")
+		for _, a := range m.Answers {
+			fmt.Fprintf(w, "  %s  %s\n", a.Id, a.Prompt)
+			if len(a.Selected) > 0 {
+				fmt.Fprintf(w, "    selected: %s\n", strings.Join(a.Selected, ", "))
+			}
+			if a.Other != "" {
+				fmt.Fprintf(w, "    other: %s\n", a.Other)
+			}
+			if a.Text != "" {
+				fmt.Fprintf(w, "    text: %s\n", a.Text)
+			}
+			if a.Author != "" {
+				fmt.Fprintf(w, "    by: %s\n", a.Author)
+			}
+		}
+	}
+}
+
+func writeQuestions(w io.Writer, b *pb.MailQuestionBatch) {
+	fmt.Fprintf(w, "\nQuestions: %s\n", b.Title)
+	if b.Context != "" {
+		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(b.Context, "\n"))
+	}
+	for _, d := range b.Docs {
+		fmt.Fprintf(w, "  doc: %s\n", d)
+	}
+	for _, q := range b.Questions {
+		fmt.Fprintf(w, "\n  %s  %s\n", q.Id, q.Prompt)
+		if q.Detail != "" {
+			fmt.Fprintf(w, "    %s\n", strings.ReplaceAll(strings.TrimRight(q.Detail, "\n"), "\n", "\n    "))
+		}
+		for _, o := range q.Options {
+			rec := ""
+			if o.Recommended {
+				rec = " (recommended)"
+			}
+			fmt.Fprintf(w, "    - %s%s", o.Label, rec)
+			if o.Description != "" {
+				fmt.Fprintf(w, ": %s", o.Description)
+			}
+			fmt.Fprintln(w)
+		}
+		for _, d := range q.Docs {
+			fmt.Fprintf(w, "    doc: %s\n", d)
+		}
+		if q.Attach != "" {
+			fmt.Fprintf(w, "    attach: %s\n", q.Attach)
+		}
+	}
 }
 
 func writeCheck(w io.Writer, msgs []*pb.MailMessageInfo) {

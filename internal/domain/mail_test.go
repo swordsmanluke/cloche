@@ -1,6 +1,11 @@
 package domain
 
-import "testing"
+import (
+	"encoding/json"
+	"reflect"
+	"sort"
+	"testing"
+)
 
 func TestMailboxType_Parse(t *testing.T) {
 	for _, ok := range []string{"general", "qa"} {
@@ -36,5 +41,121 @@ func TestSender_Validate(t *testing.T) {
 		if err := s.Validate(); err == nil {
 			t.Errorf("%+v accepted", s)
 		}
+	}
+}
+
+func fullBatch() QuestionBatch {
+	return QuestionBatch{
+		Title: "T", Context: "ctx", Docs: []string{"d1"},
+		Questions: []Question{
+			{ID: "m.1", Prompt: "A?", Detail: "det", Options: []QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: "f.txt"},
+			{ID: "m.2", Prompt: "B?"},
+		},
+	}
+}
+
+func TestQuestionBatch_ValidateAndRoundTrip(t *testing.T) {
+	b := fullBatch()
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back QuestionBatch
+	if err := json.Unmarshal(raw, &back); err != nil || !reflect.DeepEqual(b, back) {
+		t.Fatalf("round trip: %v\n%+v\n%+v", err, b, back)
+	}
+	bad := []QuestionBatch{
+		{Title: "T"},
+		{Questions: []Question{{Prompt: "p"}}},
+		{Title: "T", Questions: []Question{{}}},
+		{Title: "T", Questions: []Question{{Prompt: "p", Options: []QuestionOption{{}}}}},
+	}
+	for i, x := range bad {
+		if x.Validate() == nil {
+			t.Errorf("bad batch %d accepted", i)
+		}
+	}
+}
+
+func TestParseQuestionBatch(t *testing.T) {
+	good := `{"title":"T","backend":{"x":1},"questions":[{"prompt":"p","options":[{"label":"a"}],"attach":"f"}]}`
+	b, err := ParseQuestionBatch([]byte(good))
+	if err != nil || b.Title != "T" || len(b.Questions) != 1 || b.Questions[0].Attach != "f" {
+		t.Fatalf("got %+v, %v", b, err)
+	}
+	for _, bad := range []string{
+		``, `[]`, `{"title":"T"}`, `{"title":"T","questions":[{"prompt":"p","bogus":1}]}`,
+		`{"title":"T","questions":[{"id":"x","prompt":"p"}]}`, `{"title":"T","questions":[{"prompt":"p"}]} {}`,
+	} {
+		if _, err := ParseQuestionBatch([]byte(bad)); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestWithQuestionIDs(t *testing.T) {
+	b := QuestionBatch{Title: "T", Questions: []Question{{Prompt: "a"}, {Prompt: "b"}}}
+	got := b.WithQuestionIDs("msg-1")
+	if got.Questions[0].ID != "msg-1.1" || got.Questions[1].ID != "msg-1.2" || b.Questions[0].ID != "" {
+		t.Fatalf("ids %+v, original %+v", got, b)
+	}
+}
+
+func TestAnswer_JSONShape(t *testing.T) {
+	raw, err := json.Marshal(Answer{ID: "i", Prompt: "p", Text: "t", Author: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	keys := []string{}
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if !reflect.DeepEqual(keys, []string{"author", "id", "other", "prompt", "selected", "text"}) {
+		t.Fatalf("keys %v", keys)
+	}
+	if s, ok := m["selected"].([]any); !ok || len(s) != 0 {
+		t.Fatalf("selected = %v, want []", m["selected"])
+	}
+}
+
+func TestValidateAnswers(t *testing.T) {
+	b := fullBatch()
+	good := []Answer{{ID: "m.2", Prompt: "B?", Text: "t", Author: "h"}, {ID: "m.1", Selected: []string{"x"}}}
+	got, err := ValidateAnswers(b, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].ID != "m.1" || got[1].ID != "m.2" || got[0].Prompt != "A?" || got[1].Selected == nil {
+		t.Fatalf("got %+v", got)
+	}
+	bad := map[string][]Answer{
+		"unknown":   {{ID: "m.1"}, {ID: "m.2"}, {ID: "zz"}},
+		"duplicate": {{ID: "m.1"}, {ID: "m.1"}, {ID: "m.2"}},
+		"prompt":    {{ID: "m.1", Prompt: "other?"}, {ID: "m.2"}},
+		"missing":   {{ID: "m.1"}},
+	}
+	for name, as := range bad {
+		if _, err := ValidateAnswers(b, as); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestCheckMessageForMailbox(t *testing.T) {
+	b := fullBatch()
+	if CheckMessageForMailbox(MailboxQA, nil) == nil {
+		t.Error("qa with no batch accepted")
+	}
+	if CheckMessageForMailbox(MailboxGeneral, &b) == nil {
+		t.Error("general with batch accepted")
+	}
+	if CheckMessageForMailbox(MailboxQA, &b) != nil || CheckMessageForMailbox(MailboxGeneral, nil) != nil {
+		t.Error("valid pair refused")
 	}
 }

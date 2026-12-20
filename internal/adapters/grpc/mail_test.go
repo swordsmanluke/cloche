@@ -94,7 +94,7 @@ func TestMailGRPC_Lifecycle(t *testing.T) {
 func TestMailGRPC_ErrorCodes(t *testing.T) {
 	srv := newMailServer(t)
 	ctx := context.Background()
-	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "qa", Addresses: []string{"@a"}}); err != nil {
+	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "a", Type: "general", Addresses: []string{"@a"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -237,4 +237,52 @@ func TestMailGRPC_GetAttentionMailReply(t *testing.T) {
 	if got := mailItems(); len(got) != 0 {
 		t.Fatalf("after reply: %+v", got)
 	}
+}
+
+func TestMailGRPC_QuestionBatches(t *testing.T) {
+	srv := newMailServer(t)
+	ctx := context.Background()
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "qa", Type: "qa", Addresses: []string{"@qa"}})
+	srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "gen", Type: "general", Addresses: []string{"@gen"}})
+	batch := &pb.MailQuestionBatch{Title: "T", Questions: []*pb.MailQuestion{{Prompt: "A?"}, {Prompt: "B?"}}}
+
+	_, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@qa", Sender: rpcHuman, Subject: "s", Body: "b"})
+	wantCode(t, err, codes.InvalidArgument)
+	_, err = srv.SendMail(ctx, &pb.SendMailRequest{Address: "@gen", Sender: rpcHuman, Subject: "s", Body: "b", Questions: batch})
+	wantCode(t, err, codes.InvalidArgument)
+	for _, mb := range []string{"qa", "gen"} {
+		l, err := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: mb})
+		if err != nil || len(l.Messages) != 0 {
+			t.Fatalf("%s stored refused mail: %v, %v", mb, l, err)
+		}
+	}
+
+	sent, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@qa", Sender: rpcHuman, Subject: "s", Questions: batch})
+	if err != nil || len(sent.Questions.Questions) != 2 || sent.Questions.Questions[0].Id == "" {
+		t.Fatalf("SendMail = %+v, %v", sent, err)
+	}
+
+	// Reading and getting a question leave it unanswered.
+	got, err := srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: sent.Id})
+	if err != nil || got.Questions == nil || len(got.Answers) != 0 || got.AnsweredAt != "" {
+		t.Fatalf("GetMailMessage = %+v, %v", got, err)
+	}
+	read, err := srv.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: "qa"})
+	if err != nil || len(read.Messages) != 1 || read.Messages[0].Questions == nil ||
+		len(read.Messages[0].Answers) != 0 || read.Messages[0].AnsweredAt != "" || read.Messages[0].ReadAt == "" {
+		t.Fatalf("ReadMailbox = %+v, %v", read, err)
+	}
+
+	q := sent.Questions.Questions
+	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: sent.Id, Answers: []*pb.MailAnswer{{Id: "zz"}}})
+	wantCode(t, err, codes.InvalidArgument)
+	ans, err := srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: sent.Id, Answers: []*pb.MailAnswer{
+		{Id: q[1].Id, Text: "b"}, {Id: q[0].Id, Text: "a", Author: "ann"}}})
+	if err != nil || ans.AnsweredAt == "" || len(ans.Answers) != 2 || ans.Answers[0].Id != q[0].Id || ans.Answers[0].Prompt != "A?" {
+		t.Fatalf("AnswerMail = %+v, %v", ans, err)
+	}
+	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: sent.Id, Answers: ans.Answers})
+	wantCode(t, err, codes.AlreadyExists)
+	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: "nope"})
+	wantCode(t, err, codes.NotFound)
 }
