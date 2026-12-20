@@ -303,11 +303,14 @@ send is therefore limited by its workflow, not by the step:
   [`mail` block](workflows.md#mail-blocks). It cannot read, search, list or open a message in any other mailbox.
 - **Send.** A step may send only to the addresses under `send`. The address is written in the workflow, so an
   agent cannot choose a new recipient. Any mailbox may be listed, so review a `mail` block as you would a network allowlist.
-- **Sender.** The daemon records the project, task, run and step from the run itself; a step cannot send as a human
-  or as another run.
-- **Not a boundary against the container.** The daemon's address is reachable from inside a container and the
-  run id is in its environment, so code in a step can call the daemon as that run, but not as any other. The mail
-  block limits what that run may do. Humans using `cloche mail` outside a step may use every mailbox.
+- **Sender.** For a request that carries a run id, the daemon records the project, task, run and step from the run
+  itself, ignoring any sender the client supplies.
+- **Advisory, not a boundary.** The daemon does not identify humans positively: a request with no run metadata is
+  treated as a human with access to every mailbox. The daemon's address is reachable from inside a container and the
+  run id is in its environment, so code in a step can call the daemon directly, or run
+  `env -u CLOCHE_RUN_ID cloche mail ...`, and read, list, delete or send to any mailbox as a human. It can also
+  claim another run's id. The `mail` block therefore limits a well-behaved step, not hostile code in one. Positive
+  human identification is tracked as a follow-up.
 - Mail an agent reads is untrusted input: anyone who can send to a mailbox can put text in front of the agent that reads
   it. Do not list a mailbox under `read` for a step with credentials or network access unless you trust everyone who can send to it.
 
