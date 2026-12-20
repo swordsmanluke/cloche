@@ -686,6 +686,7 @@ func cmdStatusProject(ctx context.Context, client pb.ClocheServiceClient, w io.W
 
 	fmt.Fprintf(w, "Resumable runs: %d\n", info.GetResumableRunsCount())
 	printBudget(ctx, client, w)
+	printUnreadMail(ctx, client, w)
 
 	// Fetch runs for the past hour to compute success rate.
 	listResp, err := client.ListRuns(ctx, &pb.ListRunsRequest{ProjectDir: projectDir})
@@ -716,6 +717,7 @@ func cmdStatusGlobal(ctx context.Context, client pb.ClocheServiceClient, w io.Wr
 
 	fmt.Fprintln(w, formatRunsSummary(summarizeRuns(listResp.Runs)))
 	printBudget(ctx, client, w)
+	printUnreadMail(ctx, client, w)
 
 	// Active tasks with nested runs.
 	printActiveTasks(ctx, client, w, "")
@@ -736,6 +738,47 @@ func printBudget(ctx context.Context, client pb.ClocheServiceClient, w io.Writer
 		return
 	}
 	fmt.Fprintf(w, "Budget: %s\n", resp.Description)
+}
+
+// printUnreadMail prints the "Mail:" section: each mailbox with unread
+// messages and its count. Prints nothing when nothing is unread, or when the
+// daemon has no mail store (or can't be asked): status still shows the rest.
+func printUnreadMail(ctx context.Context, client pb.ClocheServiceClient, w io.Writer) {
+	boxes, err := client.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
+	if err != nil {
+		return
+	}
+	counts := map[string]int{}
+	var names []string
+	for _, mb := range boxes.GetMailboxes() {
+		msgs, err := client.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: mb.Name})
+		if err != nil {
+			continue
+		}
+		n := 0
+		for _, m := range msgs.GetMessages() {
+			if m.ReadAt == "" {
+				n++
+			}
+		}
+		if n > 0 {
+			counts[mb.Name] = n
+			names = append(names, mb.Name)
+		}
+	}
+	writeUnreadMail(w, names, counts)
+}
+
+// writeUnreadMail formats the unread-mail section for the mailboxes in names
+// (in order) with their counts. Nothing is written when names is empty.
+func writeUnreadMail(w io.Writer, names []string, counts map[string]int) {
+	if len(names) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "Unread mail:")
+	for _, name := range names {
+		fmt.Fprintf(w, "  %s: %d\n", name, counts[name])
+	}
 }
 
 // printNeedsYou displays the "Needs you" attention set: items requiring

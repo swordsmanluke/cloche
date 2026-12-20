@@ -6,6 +6,7 @@ import (
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
 	"google.golang.org/grpc/codes"
@@ -208,4 +209,26 @@ func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMes
 		resp.Messages = append(resp.Messages, mailMessageInfo(m))
 	}
 	return resp, nil
+}
+
+// mailReplyItems derives the daemon-wide "Needs you" items for messages that
+// expect a reply and have none. Without a mail store, or when it can't be
+// read, there are none: status must still print the rest.
+func (s *ClocheServer) mailReplyItems(ctx context.Context) []attention.Item {
+	if s.mail == nil {
+		return nil
+	}
+	boxes, err := s.mail.ListMailboxes(ctx)
+	if err != nil {
+		return nil
+	}
+	var all []attention.MailBox
+	for _, mb := range boxes {
+		msgs, err := s.mail.ListMessages(ctx, mb.Name)
+		if err != nil {
+			continue
+		}
+		all = append(all, attention.MailBox{Name: mb.Name, Messages: msgs})
+	}
+	return attention.ComputeMailReplies(all)
 }

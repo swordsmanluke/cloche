@@ -29,6 +29,24 @@ type statusMockClient struct {
 	attentionResp   *pb.GetAttentionResponse
 	occupancyResp   *pb.GetLoopOccupancyResponse
 	budgetResp      *pb.GetBudgetResponse
+	mailboxes       []string
+	mailboxMsgs     map[string][]*pb.MailMessageInfo
+	mailErr         error
+}
+
+func (m *statusMockClient) ListMailboxes(_ context.Context, _ *pb.ListMailboxesRequest, _ ...grpc.CallOption) (*pb.ListMailboxesResponse, error) {
+	if m.mailErr != nil {
+		return nil, m.mailErr
+	}
+	resp := &pb.ListMailboxesResponse{}
+	for _, n := range m.mailboxes {
+		resp.Mailboxes = append(resp.Mailboxes, &pb.MailboxInfo{Name: n})
+	}
+	return resp, nil
+}
+
+func (m *statusMockClient) ListMailMessages(_ context.Context, req *pb.ListMailMessagesRequest, _ ...grpc.CallOption) (*pb.ListMailMessagesResponse, error) {
+	return &pb.ListMailMessagesResponse{Messages: m.mailboxMsgs[req.Mailbox]}, nil
 }
 
 func (m *statusMockClient) GetBudget(_ context.Context, _ *pb.GetBudgetRequest, _ ...grpc.CallOption) (*pb.GetBudgetResponse, error) {
@@ -1069,5 +1087,85 @@ func TestStatusHelpText_DescribesRunsFigure(t *testing.T) {
 		if !strings.Contains(text, kw) {
 			t.Errorf("status help should mention %q", kw)
 		}
+	}
+}
+
+func unreadMsgs(unread, read int) []*pb.MailMessageInfo {
+	var out []*pb.MailMessageInfo
+	for i := 0; i < unread; i++ {
+		out = append(out, &pb.MailMessageInfo{Id: fmt.Sprintf("u%d", i)})
+	}
+	for i := 0; i < read; i++ {
+		out = append(out, &pb.MailMessageInfo{Id: fmt.Sprintf("r%d", i), ReadAt: "2026-12-20T10:00:00Z"})
+	}
+	return out
+}
+
+func TestCmdStatusGlobal_UnreadMailPerMailbox(t *testing.T) {
+	client := &statusMockClient{
+		listRunsResp: &pb.ListRunsResponse{},
+		mailboxes:    []string{"ask", "ops", "reviews"},
+		mailboxMsgs: map[string][]*pb.MailMessageInfo{
+			"ask":     unreadMsgs(0, 4),
+			"ops":     unreadMsgs(3, 2),
+			"reviews": unreadMsgs(1, 0),
+		},
+	}
+	var buf bytes.Buffer
+	cmdStatusGlobal(context.Background(), client, &buf)
+	out := buf.String()
+	for _, want := range []string{"Unread mail:", "  ops: 3\n", "  reviews: 1\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "ask:") {
+		t.Errorf("mailbox with no unread mail listed:\n%s", out)
+	}
+}
+
+func TestCmdStatusProject_UnreadMailPerMailbox(t *testing.T) {
+	dir := t.TempDir()
+	client := &statusMockClient{
+		projectInfoResp: &pb.GetProjectInfoResponse{Name: "p"},
+		listRunsResp:    &pb.ListRunsResponse{},
+		mailboxes:       []string{"ops"},
+		mailboxMsgs:     map[string][]*pb.MailMessageInfo{"ops": unreadMsgs(2, 0)},
+	}
+	var buf bytes.Buffer
+	cmdStatusProject(context.Background(), client, &buf, dir)
+	if out := buf.String(); !strings.Contains(out, "  ops: 2\n") {
+		t.Errorf("missing ops count in:\n%s", out)
+	}
+}
+
+func TestCmdStatusGlobal_NoMailSectionWhenNothingUnread(t *testing.T) {
+	cases := map[string]*statusMockClient{
+		"empty":     {listRunsResp: &pb.ListRunsResponse{}},
+		"all read":  {listRunsResp: &pb.ListRunsResponse{}, mailboxes: []string{"ops"}, mailboxMsgs: map[string][]*pb.MailMessageInfo{"ops": unreadMsgs(0, 2)}},
+		"rpc error": {listRunsResp: &pb.ListRunsResponse{}, mailErr: fmt.Errorf("mail store not configured")},
+	}
+	for name, client := range cases {
+		var buf bytes.Buffer
+		cmdStatusGlobal(context.Background(), client, &buf)
+		out := buf.String()
+		if strings.Contains(out, "mail") || strings.Contains(out, "Mail") {
+			t.Errorf("%s: mail section printed:\n%s", name, out)
+		}
+		if !strings.Contains(out, "succeeded") {
+			t.Errorf("%s: rest of status missing:\n%s", name, out)
+		}
+	}
+}
+
+func TestPrintNeedsYou_MailReplyItem(t *testing.T) {
+	since := time.Now().Add(-12 * time.Minute).Format(time.RFC3339)
+	client := &statusMockClient{attentionResp: &pb.GetAttentionResponse{Items: []*pb.AttentionItem{
+		{Kind: "mail-reply", Reason: `mailbox ops: "deploy?" expects a reply`, Since: since},
+	}}}
+	var buf bytes.Buffer
+	printNeedsYou(context.Background(), client, &buf, "")
+	if out := buf.String(); !strings.Contains(out, `[mail-reply] mailbox ops: "deploy?" expects a reply (12m`) {
+		t.Errorf("got:\n%s", out)
 	}
 }
