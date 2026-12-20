@@ -54,13 +54,14 @@ type ClocheServer struct {
 	// statusLookup reports a task's tracker status. nil = CloseTask and the
 	// update-task phase; tests substitute fakes (SetTaskCloser,
 	// SetTaskStatusLookup).
-	taskCloser   func(ctx context.Context, projectDir, taskID string) error
-	statusLookup host.TaskStatusLookup
-	store        ports.RunStore
-	captures     ports.CaptureStore
-	logStore     ports.LogStore
-	taskStore    ports.TaskStore // optional; creates Task records
-	mail         ports.MailStore // optional; backs the mail RPCs
+	taskCloser    func(ctx context.Context, projectDir, taskID string) error
+	statusLookup  host.TaskStatusLookup
+	store         ports.RunStore
+	captures      ports.CaptureStore
+	logStore      ports.LogStore
+	taskStore     ports.TaskStore // optional; creates Task records
+	mail          ports.MailStore // optional; backs the mail RPCs
+	mailAttachDir string          // daemon-owned store for mail attachments
 	// mailWorkflow and mailProjectBox find a step's mail block and its
 	// project's mailbox; nil = read the project's files (SetMailAccessSources).
 	mailWorkflow   func(projectDir, workflow string) (domain.MailConfig, error)

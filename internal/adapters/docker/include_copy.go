@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/swordsmanluke/cloche/internal/safefile"
 )
 
 // TarIncludeCopier streams .clocheinclude files from the live project dir into
@@ -57,7 +59,7 @@ func (TarIncludeCopier) CopyIn(ctx context.Context, srcDir, containerID string, 
 // arbitrary host file (req-a308). The file is opened with O_NOFOLLOW and
 // checked again after open, so a swap after resolution cannot slip through.
 func WriteIncludeTar(w io.Writer, projectDir string, files []string) (map[string]string, error) {
-	return writeIncludeTar(w, projectDir, files, openNoFollow, nil)
+	return writeIncludeTar(w, projectDir, files, safefile.NoFollow, nil)
 }
 
 // WriteIncludeTarWithoutNoFollow is WriteIncludeTar as it runs on a platform
@@ -104,7 +106,7 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string, openFlag int, before
 	if err != nil || !lfi.Mode().IsRegular() {
 		return "", nil // gone, a symlink, or special: never copied
 	}
-	id, err := captureIdentity(full, lfi)
+	id, err := safefile.CaptureIdentity(full, lfi)
 	if err != nil {
 		return "", nil
 	}
@@ -122,7 +124,7 @@ func addIncludeFile(tw *tar.Writer, absProject, rel string, openFlag int, before
 	}
 	// Without O_NOFOLLOW (Windows) the path may have been swapped after the
 	// Lstat: the opened file must be the one that was checked.
-	if !id.matches(f, fi) {
+	if !id.Matches(f, fi) {
 		return "", nil
 	}
 	hdr := &tar.Header{Typeflag: tar.TypeReg, Name: rel, Mode: int64(fi.Mode().Perm()), Size: fi.Size(), ModTime: fi.ModTime()}

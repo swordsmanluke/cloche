@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -28,6 +29,7 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 	t.Cleanup(func() { store.Close() })
 	srv := grpcadapter.NewClocheServer(store, nil)
 	srv.SetMailStore(store)
+	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "mail-attachments"))
 
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
@@ -193,4 +195,44 @@ func TestMailAgainstDaemon_StepAccess(t *testing.T) {
 	if _, err := stepMail("check", "y"); err == nil || !strings.Contains(err.Error(), "mail block") {
 		t.Fatalf("check unlisted: %v", err)
 	}
+}
+
+func TestMailAgainstDaemon_AttachmentOutlivesRunDir(t *testing.T) {
+	c := newMailDaemon(t)
+	mail(t, c, "create", "ops", "--address", "@ops")
+
+	run := t.TempDir()
+	payload := bytes.Repeat([]byte("log line\n"), 1<<19) // ~4.5 MB: more than one gRPC message default
+	os.WriteFile(filepath.Join(run, "result.log"), payload, 0o644)
+	out := mail(t, c, "send", "@ops", "--subject", "done", "--body", "see log", "--attach", filepath.Join(run, "result.log"))
+	id := strings.Fields(out)[1]
+	if err := os.RemoveAll(run); err != nil {
+		t.Fatal(err)
+	}
+
+	mustContain(t, "show", mail(t, c, "show", id), "result.log", "bytes")
+	dst := filepath.Join(t.TempDir(), "copy.log")
+	mail(t, c, "show", id, "--attachment", "result.log", "--out", dst)
+	if got, _ := os.ReadFile(dst); !bytes.Equal(got, payload) {
+		t.Errorf("retrieved %d bytes, want %d identical", len(got), len(payload))
+	}
+}
+
+func TestMailAgainstDaemon_UnsafeAttachmentRefused(t *testing.T) {
+	c := newMailDaemon(t)
+	mail(t, c, "create", "ops", "--address", "@ops")
+	run := t.TempDir()
+	target := filepath.Join(run, "real.txt")
+	os.WriteFile(target, []byte("x"), 0o644)
+	link := filepath.Join(run, "sneaky.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	var out strings.Builder
+	err := mailCommand(context.Background(), c, []string{"send", "@ops", "--subject", "s", "--body", "b", "--attach", target, "--attach", link},
+		strings.NewReader(""), &out, "lucas")
+	if err == nil || !strings.Contains(err.Error(), "sneaky.txt") {
+		t.Fatalf("want an error naming sneaky.txt, got %v", err)
+	}
+	mustContain(t, "list", mail(t, c, "list", "ops"), "no messages")
 }

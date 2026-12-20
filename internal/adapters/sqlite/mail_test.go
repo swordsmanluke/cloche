@@ -646,3 +646,38 @@ func TestMail_MigrationKeepsOldRows(t *testing.T) {
 		t.Fatalf("old row = %+v, %v", g, err)
 	}
 }
+
+func TestMail_Attachments(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	mustMailbox(t, s, "a", domain.MailboxGeneral, "@a")
+	atts := []domain.MailAttachment{{Name: "x.txt", Size: 3, Ref: "r1/x.txt"}, {Name: "y.bin", Size: 0, Ref: "r2/y.bin"}}
+	with, err := s.SendMessage(ctx, "@a", human, "with", "b", false, nil, atts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := s.SendMessage(ctx, "@a", human, "other", "b", false, nil, domain.MailAttachment{Name: "z", Size: 1, Ref: "r3/z"})
+	plain := mustSend(t, s, "@a", "plain")
+
+	got, _ := s.GetMessage(ctx, with.ID)
+	if len(got.Attachments) != 2 || got.Attachments[0] != atts[0] || got.Attachments[1] != atts[1] {
+		t.Errorf("attachments = %+v", got.Attachments)
+	}
+	if p, _ := s.GetMessage(ctx, plain.ID); len(p.Attachments) != 0 {
+		t.Errorf("plain message has attachments: %+v", p.Attachments)
+	}
+	list, _ := s.ListMessages(ctx, "a")
+	if len(list) != 3 || len(list[0].Attachments) != 2 {
+		t.Errorf("list attachments lost: %+v", list)
+	}
+	read, _ := s.ReadMailbox(ctx, "a")
+	if len(read[0].Attachments) != 2 {
+		t.Errorf("read attachments lost")
+	}
+	if err := s.DeleteMessage(ctx, with.ID); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := s.GetMessage(ctx, other.ID); len(o.Attachments) != 1 {
+		t.Errorf("deleting one message touched another's attachments: %+v", o.Attachments)
+	}
+}

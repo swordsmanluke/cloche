@@ -52,6 +52,14 @@ func migrateMail(db *sql.DB) error {
 			answers       TEXT NOT NULL DEFAULT '',
 			answered_at   TEXT NOT NULL DEFAULT ''
 		)`,
+		`CREATE TABLE IF NOT EXISTS mail_attachments (
+			message_id TEXT NOT NULL,
+			pos        INTEGER NOT NULL,
+			name       TEXT NOT NULL,
+			size       INTEGER NOT NULL,
+			ref        TEXT NOT NULL,
+			PRIMARY KEY (message_id, pos)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_address ON mail_messages (address, read_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_thread ON mail_messages (thread)`,
 		// A message has at most one reply.
@@ -209,7 +217,16 @@ func (s *Store) ListMessages(ctx context.Context, mailbox string) ([]domain.Mail
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].Attachments, err = loadAttachments(ctx, s.read, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // ResolveAddress implements ports.MailStore.
@@ -271,6 +288,24 @@ func scanMail(r rowScanner) (domain.MailMessage, error) {
 
 type mailQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadAttachments(ctx context.Context, q mailQuerier, id string) ([]domain.MailAttachment, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name, size, ref FROM mail_attachments WHERE message_id = ? ORDER BY pos`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MailAttachment
+	for rows.Next() {
+		var a domain.MailAttachment
+		if err := rows.Scan(&a.Name, &a.Size, &a.Ref); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func getMail(ctx context.Context, q mailQuerier, id string) (domain.MailMessage, error) {
@@ -278,6 +313,10 @@ func getMail(ctx context.Context, q mailQuerier, id string) (domain.MailMessage,
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.MailMessage{}, fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
 	}
+	if err != nil {
+		return m, err
+	}
+	m.Attachments, err = loadAttachments(ctx, q, id)
 	return m, err
 }
 
@@ -304,11 +343,20 @@ func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
 		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step,
 		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo, questions)
-	return err
+	if err != nil {
+		return err
+	}
+	for i, a := range m.Attachments {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mail_attachments (message_id, pos, name, size, ref) VALUES (?,?,?,?,?)`,
+			m.ID, i, a.Name, a.Size, a.Ref); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SendMessage implements ports.MailStore.
-func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch) (domain.MailMessage, error) {
+func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch, attachments ...domain.MailAttachment) (domain.MailMessage, error) {
 	if err := sender.Validate(); err != nil {
 		return domain.MailMessage{}, err
 	}
@@ -334,7 +382,7 @@ func (s *Store) SendMessage(ctx context.Context, address string, sender domain.S
 	}
 	id := s.mailID()
 	m := domain.MailMessage{ID: id, Thread: id, Address: address, Sender: sender, Subject: subject,
-		Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
+		Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime(), Attachments: attachments}
 	if questions != nil {
 		if err := questions.Validate(); err != nil {
 			return domain.MailMessage{}, fmt.Errorf("%v: %w", err, ports.ErrMailInvalid)
@@ -509,6 +557,9 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 		return fmt.Errorf("message %q: %w", id, ports.ErrMailNotFound)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE mail_messages SET reply_to = '' WHERE reply_to = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_attachments WHERE message_id = ?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()

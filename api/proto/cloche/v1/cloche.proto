@@ -18,6 +18,7 @@ service ClocheService {
   // AnswerMail records the answers to a question batch. It is separate from
   // reading: reading a question never answers it.
   rpc AnswerMail(AnswerMailRequest) returns (MailMessageInfo);
+  rpc GetMailAttachment(GetMailAttachmentRequest) returns (stream MailAttachmentChunk);
   rpc RunWorkflow(RunWorkflowRequest) returns (RunWorkflowResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
   rpc StreamLogs(StreamLogsRequest) returns (stream LogEntry);
@@ -835,6 +836,7 @@ message MailMessageInfo {
   MailQuestionBatch questions = 11; // Q&A mailboxes only
   repeated MailAnswer answers = 12; // in id order; empty until answered
   string answered_at = 13;          // RFC3339; empty until answered
+  repeated MailAttachment attachments = 14;
 }
 
 message MailQuestionOption {
@@ -874,6 +876,12 @@ message AnswerMailRequest {
   repeated MailAnswer answers = 2;
 }
 
+// MailAttachment is a file the daemon copied into its own store at send time.
+message MailAttachment {
+  string name = 1;
+  int64 size = 2;
+}
+
 message SendMailRequest {
   string address = 1;
   MailSender sender = 2;
@@ -881,6 +889,9 @@ message SendMailRequest {
   string body = 4;
   bool expects_reply = 5;
   MailQuestionBatch questions = 6; // required for qa mailboxes, refused for general
+  // Absolute paths of files the daemon copies into its store before the
+  // message is stored. Any unsafe file refuses the whole message.
+  repeated string attach_paths = 7;
 }
 
 message ReadMailboxRequest {
@@ -929,4 +940,14 @@ message ListMailMessagesRequest {
 
 message ListMailMessagesResponse {
   repeated MailMessageInfo messages = 1;
+}
+
+// GetMailAttachment streams one stored attachment of a message, by name.
+message GetMailAttachmentRequest {
+  string id = 1;
+  string name = 2;
+}
+
+message MailAttachmentChunk {
+  bytes data = 1;
 }

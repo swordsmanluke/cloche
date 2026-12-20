@@ -30,9 +30,15 @@ type RunWorkflowRequest struct {
 	KeepContainer bool                   `protobuf:"varint,5,opt,name=keep_container,json=keepContainer,proto3" json:"keep_container,omitempty"`
 	Title         string                 `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	IssueId       string                 `protobuf:"bytes,7,opt,name=issue_id,json=issueId,proto3" json:"issue_id,omitempty"`
-	Env           map[string]string      `protobuf:"bytes,8,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Repos         []string               `protobuf:"bytes,9,rep,name=repos,proto3" json:"repos,omitempty"`
-	BaseBranch    string                 `protobuf:"bytes,10,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	// env vars passed to a host workflow's steps; ignored for container workflow runs.
+	Env map[string]string `protobuf:"bytes,8,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// the [[repositories]] names this run needs in its containers; empty means
+	// every configured repo. Ignored when the run inherits a parent's attempt.
+	Repos []string `protobuf:"bytes,9,rep,name=repos,proto3" json:"repos,omitempty"`
+	// the branch given with `cloche run --base`; saved as the task's base
+	// branch. It must exist in every repo the run selects. Ignored when the run
+	// inherits a parent's attempt.
+	BaseBranch    string `protobuf:"bytes,10,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -138,11 +144,13 @@ func (x *RunWorkflowRequest) GetBaseBranch() string {
 }
 
 type RunWorkflowResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	BudgetWarning string                 `protobuf:"bytes,4,opt,name=budget_warning,json=budgetWarning,proto3" json:"budget_warning,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RunId     string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	TaskId    string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	AttemptId string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	// budget_warning is set when the run was started by hand while the daily
+	// usage cap is exceeded (a hand-started run is never blocked, only warned).
+	BudgetWarning string `protobuf:"bytes,4,opt,name=budget_warning,json=budgetWarning,proto3" json:"budget_warning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -206,9 +214,11 @@ func (x *RunWorkflowResponse) GetBudgetWarning() string {
 }
 
 type GetStatusRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	RunId string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// id accepts a task ID, attempt ID, or colon-delimited full step ID
+	// (task_id:attempt_id:step_name). When set, takes priority over run_id.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -270,14 +280,21 @@ type GetStatusResponse struct {
 	ContainerDeadSince string                 `protobuf:"bytes,9,opt,name=container_dead_since,json=containerDeadSince,proto3" json:"container_dead_since,omitempty"`
 	Title              string                 `protobuf:"bytes,10,opt,name=title,proto3" json:"title,omitempty"`
 	IsHost             bool                   `protobuf:"varint,11,opt,name=is_host,json=isHost,proto3" json:"is_host,omitempty"`
-	WaitingStep        string                 `protobuf:"bytes,12,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
-	LastPollAt         string                 `protobuf:"bytes,13,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
-	PollCount          int32                  `protobuf:"varint,14,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	ParkedTitle        string                 `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
-	FailedStep         string                 `protobuf:"bytes,19,opt,name=failed_step,json=failedStep,proto3" json:"failed_step,omitempty"`
-	FailedRunId        string                 `protobuf:"bytes,20,opt,name=failed_run_id,json=failedRunId,proto3" json:"failed_run_id,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Populated when state == "waiting": the poll step being polled.
+	WaitingStep string `protobuf:"bytes,12,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
+	// Populated when state == "waiting": RFC3339 timestamp of the last poll invocation.
+	LastPollAt string `protobuf:"bytes,13,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
+	// Populated when state == "waiting": number of times the poll script has been invoked.
+	PollCount int32 `protobuf:"varint,14,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
+	// Populated when state == "parked": why the run is parked (e.g. "budget").
+	ParkedTitle string `protobuf:"bytes,18,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	// For a failed task: the step that failed deepest in the latest attempt (a
+	// child run's step if one failed, else the host run's), and the run that
+	// recorded it. Empty when no failing step was recorded.
+	FailedStep    string `protobuf:"bytes,19,opt,name=failed_step,json=failedStep,proto3" json:"failed_step,omitempty"`
+	FailedRunId   string `protobuf:"bytes,20,opt,name=failed_run_id,json=failedRunId,proto3" json:"failed_run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetStatusResponse) Reset() {
@@ -438,7 +455,7 @@ type StepExecutionStatus struct {
 	InputTokens   int64                  `protobuf:"varint,5,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
 	OutputTokens  int64                  `protobuf:"varint,6,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
 	AgentName     string                 `protobuf:"bytes,7,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	Skipped       bool                   `protobuf:"varint,8,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	Skipped       bool                   `protobuf:"varint,8,opt,name=skipped,proto3" json:"skipped,omitempty"` // true when the step's skip script bypassed execution
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -530,13 +547,22 @@ func (x *StepExecutionStatus) GetSkipped() bool {
 }
 
 type StreamLogsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	StepName      string                 `protobuf:"bytes,2,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	LogType       string                 `protobuf:"bytes,3,opt,name=log_type,json=logType,proto3" json:"log_type,omitempty"`
-	Follow        bool                   `protobuf:"varint,4,opt,name=follow,proto3" json:"follow,omitempty"`
-	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
-	Id            string                 `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RunId    string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	StepName string                 `protobuf:"bytes,2,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
+	LogType  string                 `protobuf:"bytes,3,opt,name=log_type,json=logType,proto3" json:"log_type,omitempty"`
+	Follow   bool                   `protobuf:"varint,4,opt,name=follow,proto3" json:"follow,omitempty"` // When true, stream existing logs then continue tailing new lines (like tail -f).
+	// Passed via gRPC metadata header "x-cloche-follow" until proto is regenerated.
+	Limit int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"` // When > 0, display only the last N lines of output.
+	// Passed via gRPC metadata header "x-cloche-limit" until proto is regenerated.
+	// id accepts colon-delimited IDs at any level:
+	//
+	//	task_id                        — stream logs for the latest attempt of a task
+	//	task_id:attempt_id             — stream logs for a specific attempt
+	//	task_id:attempt_id:step_name   — stream logs for a specific step
+	//
+	// When set, takes priority over run_id + step_name.
+	Id            string `protobuf:"bytes,6,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -689,6 +715,9 @@ func (x *LogEntry) GetTimestamp() string {
 	return ""
 }
 
+// StopRunRequest stops all active runs for the given task.
+// Note: the field is named task_id; the wire field number 1 is preserved
+// for compatibility with older clients that sent run_id.
 type StopRunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
@@ -771,7 +800,7 @@ func (*StopRunResponse) Descriptor() ([]byte, []int) {
 
 type ShutdownRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"`
+	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"` // If false, reject shutdown when runs are active.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -814,8 +843,9 @@ func (x *ShutdownRequest) GetForce() bool {
 }
 
 type ShutdownResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	CancelledRunIds []string               `protobuf:"bytes,1,rep,name=cancelled_run_ids,json=cancelledRunIds,proto3" json:"cancelled_run_ids,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// IDs of the host runs whose contexts --force cancelled.
+	CancelledRunIds []string `protobuf:"bytes,1,rep,name=cancelled_run_ids,json=cancelledRunIds,proto3" json:"cancelled_run_ids,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -939,9 +969,9 @@ func (*DeleteContainerResponse) Descriptor() ([]byte, []int) {
 
 type ExtractRunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	AtDir         string                 `protobuf:"bytes,2,opt,name=at_dir,json=atDir,proto3" json:"at_dir,omitempty"`
-	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                    // run/task/attempt/composite
+	AtDir         string                 `protobuf:"bytes,2,opt,name=at_dir,json=atDir,proto3" json:"at_dir,omitempty"` // optional override
+	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`            // optional override
 	NoGit         bool                   `protobuf:"varint,4,opt,name=no_git,json=noGit,proto3" json:"no_git,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1008,8 +1038,8 @@ func (x *ExtractRunRequest) GetNoGit() bool {
 type ExtractRunResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TargetDir     string                 `protobuf:"bytes,1,opt,name=target_dir,json=targetDir,proto3" json:"target_dir,omitempty"`
-	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
-	CommitSha     string                 `protobuf:"bytes,3,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
+	Branch        string                 `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`                        // empty when no_git
+	CommitSha     string                 `protobuf:"bytes,3,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"` // empty when no_git
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1186,23 +1216,31 @@ func (x *ListRunsResponse) GetRuns() []*RunSummary {
 }
 
 type RunSummary struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	WorkflowName  string                 `protobuf:"bytes,2,opt,name=workflow_name,json=workflowName,proto3" json:"workflow_name,omitempty"`
-	State         string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
-	StartedAt     string                 `protobuf:"bytes,4,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	ErrorMessage  string                 `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	ContainerId   string                 `protobuf:"bytes,6,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
-	Title         string                 `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
-	IsHost        bool                   `protobuf:"varint,8,opt,name=is_host,json=isHost,proto3" json:"is_host,omitempty"`
-	ProjectDir    string                 `protobuf:"bytes,9,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	TaskId        string                 `protobuf:"bytes,10,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	WaitingStep   string                 `protobuf:"bytes,11,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
-	LastPollAt    string                 `protobuf:"bytes,12,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
-	PollCount     int32                  `protobuf:"varint,13,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	ParkedTitle   string                 `protobuf:"bytes,17,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
-	IsBuiltin     bool                   `protobuf:"varint,18,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
-	UserInitiated bool                   `protobuf:"varint,19,opt,name=user_initiated,json=userInitiated,proto3" json:"user_initiated,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RunId        string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	WorkflowName string                 `protobuf:"bytes,2,opt,name=workflow_name,json=workflowName,proto3" json:"workflow_name,omitempty"`
+	State        string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	StartedAt    string                 `protobuf:"bytes,4,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	ErrorMessage string                 `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	ContainerId  string                 `protobuf:"bytes,6,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
+	Title        string                 `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
+	IsHost       bool                   `protobuf:"varint,8,opt,name=is_host,json=isHost,proto3" json:"is_host,omitempty"`
+	ProjectDir   string                 `protobuf:"bytes,9,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	TaskId       string                 `protobuf:"bytes,10,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Populated when state == "waiting": the poll step being polled.
+	WaitingStep string `protobuf:"bytes,11,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
+	// Populated when state == "waiting": RFC3339 timestamp of the last poll invocation.
+	LastPollAt string `protobuf:"bytes,12,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
+	// Populated when state == "waiting": number of times the poll script has been invoked.
+	PollCount int32 `protobuf:"varint,13,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
+	// Populated when state == "parked": see GetStatusResponse for semantics.
+	ParkedTitle string `protobuf:"bytes,17,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	// True when workflow_name resolved to a built-in workflow (see internal/builtin)
+	// rather than one parsed from the project's .cloche files.
+	IsBuiltin bool `protobuf:"varint,18,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
+	// True when this run was dispatched by an explicit request (cloche run/resume)
+	// rather than the orchestration loop or an automated trigger.
+	UserInitiated bool `protobuf:"varint,19,opt,name=user_initiated,json=userInitiated,proto3" json:"user_initiated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1353,7 +1391,10 @@ type EnableLoopRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
 	MaxConcurrent int32                  `protobuf:"varint,2,opt,name=max_concurrent,json=maxConcurrent,proto3" json:"max_concurrent,omitempty"`
-	Once          bool                   `protobuf:"varint,3,opt,name=once,proto3" json:"once,omitempty"`
+	// When set, the loop launches at most one task and then stops itself,
+	// leaving the launched run to continue. If no task is assignable on the
+	// first pass, the loop stops without launching anything.
+	Once          bool `protobuf:"varint,3,opt,name=once,proto3" json:"once,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1650,8 +1691,9 @@ func (x *QuiesceRunsRequest) GetProjectDir() string {
 }
 
 type QuiesceRunsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ParkedCount   int32                  `protobuf:"varint,1,opt,name=parked_count,json=parkedCount,proto3" json:"parked_count,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of runs that were parked. L1: always 0 (stub). L2: real count.
+	ParkedCount   int32 `protobuf:"varint,1,opt,name=parked_count,json=parkedCount,proto3" json:"parked_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1695,9 +1737,9 @@ func (x *QuiesceRunsResponse) GetParkedCount() int32 {
 
 type GetProjectInfoRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Register      bool                   `protobuf:"varint,3,opt,name=register,proto3" json:"register,omitempty"`
+	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"` // Resolve by absolute path (default: cwd)
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                               // Resolve by project label (e.g. "cloche")
+	Register      bool                   `protobuf:"varint,3,opt,name=register,proto3" json:"register,omitempty"`                      // Also record the project in the registry (only `cloche init` sets this)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1826,11 +1868,11 @@ type GetProjectInfoResponse struct {
 	ContainerWorkflows     []string               `protobuf:"bytes,10,rep,name=container_workflows,json=containerWorkflows,proto3" json:"container_workflows,omitempty"`
 	HostWorkflows          []string               `protobuf:"bytes,11,rep,name=host_workflows,json=hostWorkflows,proto3" json:"host_workflows,omitempty"`
 	StopOnError            bool                   `protobuf:"varint,12,opt,name=stop_on_error,json=stopOnError,proto3" json:"stop_on_error,omitempty"`
-	ErrorHalted            bool                   `protobuf:"varint,13,opt,name=error_halted,json=errorHalted,proto3" json:"error_halted,omitempty"`
-	HaltError              string                 `protobuf:"bytes,14,opt,name=halt_error,json=haltError,proto3" json:"halt_error,omitempty"`
-	MaxConsecutiveFailures int32                  `protobuf:"varint,15,opt,name=max_consecutive_failures,json=maxConsecutiveFailures,proto3" json:"max_consecutive_failures,omitempty"`
+	ErrorHalted            bool                   `protobuf:"varint,13,opt,name=error_halted,json=errorHalted,proto3" json:"error_halted,omitempty"`                                    // true when loop is halted due to an unrecovered error
+	HaltError              string                 `protobuf:"bytes,14,opt,name=halt_error,json=haltError,proto3" json:"halt_error,omitempty"`                                           // the error that caused the halt
+	MaxConsecutiveFailures int32                  `protobuf:"varint,15,opt,name=max_consecutive_failures,json=maxConsecutiveFailures,proto3" json:"max_consecutive_failures,omitempty"` // halt loop after N consecutive failures
 	Repositories           []*Repository          `protobuf:"bytes,16,rep,name=repositories,proto3" json:"repositories,omitempty"`
-	ResumableRunsCount     int32                  `protobuf:"varint,17,opt,name=resumable_runs_count,json=resumableRunsCount,proto3" json:"resumable_runs_count,omitempty"`
+	ResumableRunsCount     int32                  `protobuf:"varint,17,opt,name=resumable_runs_count,json=resumableRunsCount,proto3" json:"resumable_runs_count,omitempty"` // count of runs parked/resumable (set by QuiesceRuns or daemon restart gate)
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1979,8 +2021,8 @@ func (x *GetProjectInfoResponse) GetResumableRunsCount() int32 {
 
 type PurgeProjectRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"` // Resolve by absolute path
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                               // Resolve by project label (e.g. "cloche")
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2091,8 +2133,8 @@ func (x *PurgeProjectResponse) GetRunsDeleted() int64 {
 
 type GetAttentionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	All           bool                   `protobuf:"varint,2,opt,name=all,proto3" json:"all,omitempty"`
+	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"` // resolve by absolute path
+	All           bool                   `protobuf:"varint,2,opt,name=all,proto3" json:"all,omitempty"`                                // aggregate across all projects (project_dir ignored)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2141,15 +2183,17 @@ func (x *GetAttentionRequest) GetAll() bool {
 	return false
 }
 
+// AttentionItem is one entry in the "Needs you" set: a task/run that needs a
+// human to look at it, why, since when, and what can be done about it.
 type AttentionItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // "parked" | "stale-claim" | "repeat-failure" | "long-poll" | "builtin-failures"
 	ProjectDir    string                 `protobuf:"bytes,2,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
 	TaskId        string                 `protobuf:"bytes,3,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	RunId         string                 `protobuf:"bytes,4,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	Since         string                 `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`
-	Actions       []string               `protobuf:"bytes,7,rep,name=actions,proto3" json:"actions,omitempty"`
+	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`   // one-line human-readable explanation
+	Since         string                 `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`     // RFC3339 timestamp of when this item started needing attention
+	Actions       []string               `protobuf:"bytes,7,rep,name=actions,proto3" json:"actions,omitempty"` // short action verbs that apply, e.g. "reply", "release", "retry"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2279,7 +2323,7 @@ func (x *GetAttentionResponse) GetItems() []*AttentionItem {
 
 type GetLoopOccupancyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"` // Resolve by absolute path (default: cwd)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2321,6 +2365,8 @@ func (x *GetLoopOccupancyRequest) GetProjectDir() string {
 	return ""
 }
 
+// OccupancySlot describes a single busy concurrency slot: an in-flight host
+// run currently occupying it.
 type OccupancySlot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Index         int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
@@ -2405,6 +2451,9 @@ func (x *OccupancySlot) GetStartedAt() string {
 	return ""
 }
 
+// QueuedItem describes a task or run waiting for a concurrency slot. reason
+// is "capacity" (an open task discovered but no free slot yet) or "resuming"
+// (a run that finished a poll step and is waiting to reacquire its slot).
 type QueuedItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
@@ -2473,6 +2522,8 @@ func (x *QueuedItem) GetSince() string {
 	return ""
 }
 
+// PollItem describes a poll step currently being driven asynchronously —
+// parked, not holding a concurrency slot.
 type PollItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -2645,6 +2696,10 @@ func (*ListLoopOccupancyRequest) Descriptor() ([]byte, []int) {
 	return file_cloche_proto_rawDescGZIP(), []int{39}
 }
 
+// ProjectOccupancySummary is a cheap per-project rollup for a dashboard tab
+// bar: how many slots are busy, how many things are queued, and overall
+// health. attention_count is read from the background-refreshed attention
+// cache (see internal/attention.Cache), never computed on this request.
 type ProjectOccupancySummary struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ProjectDir     string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
@@ -2810,11 +2865,15 @@ func (*GetVersionRequest) Descriptor() ([]byte, []int) {
 }
 
 type GetVersionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	WebAddr       string                 `protobuf:"bytes,2,opt,name=web_addr,json=webAddr,proto3" json:"web_addr,omitempty"`
-	WebUp         bool                   `protobuf:"varint,3,opt,name=web_up,json=webUp,proto3" json:"web_up,omitempty"`
-	WebError      string                 `protobuf:"bytes,4,opt,name=web_error,json=webError,proto3" json:"web_error,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	// Web dashboard status, so a daemon running without its configured web
+	// server (e.g. a stuck bind-failure retry loop) is visible via `cloche
+	// status` / `cloche health` instead of looking indistinguishable from
+	// healthy.
+	WebAddr       string `protobuf:"bytes,2,opt,name=web_addr,json=webAddr,proto3" json:"web_addr,omitempty"`    // configured web dashboard address (e.g. "0.0.0.0:8080"); empty if disabled
+	WebUp         bool   `protobuf:"varint,3,opt,name=web_up,json=webUp,proto3" json:"web_up,omitempty"`         // true if the web dashboard HTTP listener is currently bound and serving
+	WebError      string `protobuf:"bytes,4,opt,name=web_error,json=webError,proto3" json:"web_error,omitempty"` // last bind/serve error, set only when web_addr is non-empty and web_up is false
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2877,6 +2936,7 @@ func (x *GetVersionResponse) GetWebError() string {
 	return ""
 }
 
+// ListTasks replaces ListRuns as the primary task-oriented listing RPC.
 type ListTasksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	All           bool                   `protobuf:"varint,1,opt,name=all,proto3" json:"all,omitempty"`
@@ -2954,13 +3014,19 @@ type TaskSummary struct {
 	CreatedAt       string                 `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	LatestAttemptId string                 `protobuf:"bytes,6,opt,name=latest_attempt_id,json=latestAttemptId,proto3" json:"latest_attempt_id,omitempty"`
 	AttemptCount    int32                  `protobuf:"varint,7,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
-	WaitingStep     string                 `protobuf:"bytes,8,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
-	LastPollAt      string                 `protobuf:"bytes,9,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
-	PollCount       int32                  `protobuf:"varint,10,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
-	ParkedTitle     string                 `protobuf:"bytes,12,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
-	IsBuiltin       bool                   `protobuf:"varint,13,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Populated when status == "waiting": the poll step being polled.
+	WaitingStep string `protobuf:"bytes,8,opt,name=waiting_step,json=waitingStep,proto3" json:"waiting_step,omitempty"`
+	// Populated when status == "waiting": RFC3339 timestamp of the last poll invocation.
+	LastPollAt string `protobuf:"bytes,9,opt,name=last_poll_at,json=lastPollAt,proto3" json:"last_poll_at,omitempty"`
+	// Populated when status == "waiting": number of times the poll script has been invoked.
+	PollCount   int32  `protobuf:"varint,10,opt,name=poll_count,json=pollCount,proto3" json:"poll_count,omitempty"`
+	ParkedTitle string `protobuf:"bytes,12,opt,name=parked_title,json=parkedTitle,proto3" json:"parked_title,omitempty"`
+	// True when this task's runs are for a built-in workflow (see internal/builtin),
+	// e.g. a synthetic task created for an automatic trigger — not a
+	// user-facing work item, shown distinctly by `cloche list`.
+	IsBuiltin     bool `protobuf:"varint,13,opt,name=is_builtin,json=isBuiltin,proto3" json:"is_builtin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TaskSummary) Reset() {
@@ -3242,13 +3308,14 @@ func (x *AttemptSummary) GetEndedAt() string {
 }
 
 type GetTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	ProjectDir    string                 `protobuf:"bytes,4,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	Attempts      []*AttemptSummary      `protobuf:"bytes,5,rep,name=attempts,proto3" json:"attempts,omitempty"`
-	BaseBranch    string                 `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TaskId     string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Title      string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Status     string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	ProjectDir string                 `protobuf:"bytes,4,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
+	Attempts   []*AttemptSummary      `protobuf:"bytes,5,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	// Git branch the task's work is based on; "main" when the task sets none.
+	BaseBranch    string `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3453,6 +3520,10 @@ func (x *GetAttemptResponse) GetRunId() string {
 	return ""
 }
 
+// CompleteRequest carries the current command-line state for shell completion.
+// Words contains all tokens (including "cloche" at index 0).
+// cur_idx is the index within words of the token being completed.
+// project_dir is optional; used to enumerate workflow names.
 type CompleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Words         []string               `protobuf:"bytes,1,rep,name=words,proto3" json:"words,omitempty"`
@@ -3559,9 +3630,9 @@ func (x *CompleteResponse) GetCompletions() []string {
 
 type GetUsageRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	AgentName     string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	WindowSeconds int64                  `protobuf:"varint,3,opt,name=window_seconds,json=windowSeconds,proto3" json:"window_seconds,omitempty"`
+	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`           // empty = global
+	AgentName     string                 `protobuf:"bytes,2,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`              // empty = all agents
+	WindowSeconds int64                  `protobuf:"varint,3,opt,name=window_seconds,json=windowSeconds,proto3" json:"window_seconds,omitempty"` // 0 = all time
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3662,13 +3733,16 @@ func (x *GetUsageResponse) GetSummaries() []*UsageSummary {
 }
 
 type UsageSummary struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AgentName     string                 `protobuf:"bytes,1,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
-	InputTokens   int64                  `protobuf:"varint,2,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
-	OutputTokens  int64                  `protobuf:"varint,3,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	TotalTokens   int64                  `protobuf:"varint,4,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
-	BurnRate      float64                `protobuf:"fixed64,5,opt,name=burn_rate,json=burnRate,proto3" json:"burn_rate,omitempty"`
-	InFlight      bool                   `protobuf:"varint,6,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	AgentName    string                 `protobuf:"bytes,1,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	InputTokens  int64                  `protobuf:"varint,2,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	OutputTokens int64                  `protobuf:"varint,3,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	TotalTokens  int64                  `protobuf:"varint,4,opt,name=total_tokens,json=totalTokens,proto3" json:"total_tokens,omitempty"`
+	BurnRate     float64                `protobuf:"fixed64,5,opt,name=burn_rate,json=burnRate,proto3" json:"burn_rate,omitempty"` // tokens per hour
+	// in_flight is true when this summary includes tokens streamed from a
+	// step that is still running (not yet superseded by its final usage).
+	// Display surfaces show "~" before the burn rate when set.
+	InFlight      bool `protobuf:"varint,6,opt,name=in_flight,json=inFlight,proto3" json:"in_flight,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3745,6 +3819,8 @@ func (x *UsageSummary) GetInFlight() bool {
 	return false
 }
 
+// ConsoleInput is sent from the CLI to the daemon over the Console stream.
+// The first message must have payload set to start.
 type ConsoleInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Payload:
@@ -3826,15 +3902,15 @@ type isConsoleInput_Payload interface {
 }
 
 type ConsoleInput_Start struct {
-	Start *ConsoleStart `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+	Start *ConsoleStart `protobuf:"bytes,1,opt,name=start,proto3,oneof"` // First message: session configuration
 }
 
 type ConsoleInput_Stdin struct {
-	Stdin []byte `protobuf:"bytes,2,opt,name=stdin,proto3,oneof"`
+	Stdin []byte `protobuf:"bytes,2,opt,name=stdin,proto3,oneof"` // Subsequent: raw terminal input bytes
 }
 
 type ConsoleInput_Resize struct {
-	Resize *TerminalSize `protobuf:"bytes,3,opt,name=resize,proto3,oneof"`
+	Resize *TerminalSize `protobuf:"bytes,3,opt,name=resize,proto3,oneof"` // Terminal resize event
 }
 
 func (*ConsoleInput_Start) isConsoleInput_Payload() {}
@@ -3843,6 +3919,7 @@ func (*ConsoleInput_Stdin) isConsoleInput_Payload() {}
 
 func (*ConsoleInput_Resize) isConsoleInput_Payload() {}
 
+// ConsoleOutput is sent from the daemon to the CLI over the Console stream.
 type ConsoleOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Payload:
@@ -3924,15 +4001,15 @@ type isConsoleOutput_Payload interface {
 }
 
 type ConsoleOutput_Started struct {
-	Started *ConsoleStarted `protobuf:"bytes,1,opt,name=started,proto3,oneof"`
+	Started *ConsoleStarted `protobuf:"bytes,1,opt,name=started,proto3,oneof"` // First response: container info
 }
 
 type ConsoleOutput_Stdout struct {
-	Stdout []byte `protobuf:"bytes,2,opt,name=stdout,proto3,oneof"`
+	Stdout []byte `protobuf:"bytes,2,opt,name=stdout,proto3,oneof"` // Subsequent: raw terminal output bytes
 }
 
 type ConsoleOutput_Exited struct {
-	Exited *ConsoleExited `protobuf:"bytes,3,opt,name=exited,proto3,oneof"`
+	Exited *ConsoleExited `protobuf:"bytes,3,opt,name=exited,proto3,oneof"` // Final message: process exit status
 }
 
 func (*ConsoleOutput_Started) isConsoleOutput_Payload() {}
@@ -3941,10 +4018,11 @@ func (*ConsoleOutput_Stdout) isConsoleOutput_Payload() {}
 
 func (*ConsoleOutput_Exited) isConsoleOutput_Payload() {}
 
+// ConsoleStart is the first ConsoleInput payload, configuring the session.
 type ConsoleStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProjectDir    string                 `protobuf:"bytes,1,opt,name=project_dir,json=projectDir,proto3" json:"project_dir,omitempty"`
-	AgentCommand  string                 `protobuf:"bytes,2,opt,name=agent_command,json=agentCommand,proto3" json:"agent_command,omitempty"`
+	AgentCommand  string                 `protobuf:"bytes,2,opt,name=agent_command,json=agentCommand,proto3" json:"agent_command,omitempty"` // empty = use resolution chain
 	Rows          uint32                 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
 	Cols          uint32                 `protobuf:"varint,4,opt,name=cols,proto3" json:"cols,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4009,6 +4087,7 @@ func (x *ConsoleStart) GetCols() uint32 {
 	return 0
 }
 
+// ConsoleStarted is the first ConsoleOutput payload, sent after the container starts.
 type ConsoleStarted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ContainerId   string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
@@ -4061,6 +4140,7 @@ func (x *ConsoleStarted) GetRunId() string {
 	return ""
 }
 
+// TerminalSize carries terminal dimensions for resize events.
 type TerminalSize struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Rows          uint32                 `protobuf:"varint,1,opt,name=rows,proto3" json:"rows,omitempty"`
@@ -4113,6 +4193,7 @@ func (x *TerminalSize) GetCols() uint32 {
 	return 0
 }
 
+// ConsoleExited is the final ConsoleOutput payload, sent when the agent process exits.
 type ConsoleExited struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ExitCode      int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
@@ -4493,6 +4574,7 @@ func (x *ListContextKeysResponse) GetKeys() []string {
 	return nil
 }
 
+// AgentMessage is sent from the in-container agent to the daemon over AgentSession.
 type AgentMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Payload:
@@ -4604,27 +4686,27 @@ type isAgentMessage_Payload interface {
 }
 
 type AgentMessage_Ready struct {
-	Ready *AgentReady `protobuf:"bytes,1,opt,name=ready,proto3,oneof"`
+	Ready *AgentReady `protobuf:"bytes,1,opt,name=ready,proto3,oneof"` // agent is up, ready for commands
 }
 
 type AgentMessage_StepResult struct {
-	StepResult *StepResult `protobuf:"bytes,2,opt,name=step_result,json=stepResult,proto3,oneof"`
+	StepResult *StepResult `protobuf:"bytes,2,opt,name=step_result,json=stepResult,proto3,oneof"` // step completed with result
 }
 
 type AgentMessage_StepLog struct {
-	StepLog *StepLog `protobuf:"bytes,3,opt,name=step_log,json=stepLog,proto3,oneof"`
+	StepLog *StepLog `protobuf:"bytes,3,opt,name=step_log,json=stepLog,proto3,oneof"` // real-time log line from step
 }
 
 type AgentMessage_StepStarted struct {
-	StepStarted *StepStarted `protobuf:"bytes,4,opt,name=step_started,json=stepStarted,proto3,oneof"`
+	StepStarted *StepStarted `protobuf:"bytes,4,opt,name=step_started,json=stepStarted,proto3,oneof"` // step execution began
 }
 
 type AgentMessage_HostRequest struct {
-	HostRequest *HostWorkflowRequest `protobuf:"bytes,5,opt,name=host_request,json=hostRequest,proto3,oneof"`
+	HostRequest *HostWorkflowRequest `protobuf:"bytes,5,opt,name=host_request,json=hostRequest,proto3,oneof"` // agent requests host workflow
 }
 
 type AgentMessage_StepInput struct {
-	StepInput *StepInput `protobuf:"bytes,6,opt,name=step_input,json=stepInput,proto3,oneof"`
+	StepInput *StepInput `protobuf:"bytes,6,opt,name=step_input,json=stepInput,proto3,oneof"` // the input a step is about to run with
 }
 
 func (*AgentMessage_Ready) isAgentMessage_Payload() {}
@@ -4639,6 +4721,7 @@ func (*AgentMessage_HostRequest) isAgentMessage_Payload() {}
 
 func (*AgentMessage_StepInput) isAgentMessage_Payload() {}
 
+// DaemonMessage is sent from the daemon to the in-container agent over AgentSession.
 type DaemonMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Payload:
@@ -4740,23 +4823,23 @@ type isDaemonMessage_Payload interface {
 }
 
 type DaemonMessage_ExecuteStep struct {
-	ExecuteStep *ExecuteStep `protobuf:"bytes,1,opt,name=execute_step,json=executeStep,proto3,oneof"`
+	ExecuteStep *ExecuteStep `protobuf:"bytes,1,opt,name=execute_step,json=executeStep,proto3,oneof"` // run this step
 }
 
 type DaemonMessage_StepCancelled struct {
-	StepCancelled *StepCancelled `protobuf:"bytes,2,opt,name=step_cancelled,json=stepCancelled,proto3,oneof"`
+	StepCancelled *StepCancelled `protobuf:"bytes,2,opt,name=step_cancelled,json=stepCancelled,proto3,oneof"` // cancel in-progress step
 }
 
 type DaemonMessage_HostResult struct {
-	HostResult *HostWorkflowResult `protobuf:"bytes,3,opt,name=host_result,json=hostResult,proto3,oneof"`
+	HostResult *HostWorkflowResult `protobuf:"bytes,3,opt,name=host_result,json=hostResult,proto3,oneof"` // result of requested host workflow
 }
 
 type DaemonMessage_Shutdown struct {
-	Shutdown *Shutdown `protobuf:"bytes,4,opt,name=shutdown,proto3,oneof"`
+	Shutdown *Shutdown `protobuf:"bytes,4,opt,name=shutdown,proto3,oneof"` // graceful shutdown
 }
 
 type DaemonMessage_ParkStep struct {
-	ParkStep *ParkStep `protobuf:"bytes,5,opt,name=park_step,json=parkStep,proto3,oneof"`
+	ParkStep *ParkStep `protobuf:"bytes,5,opt,name=park_step,json=parkStep,proto3,oneof"` // park the in-progress step (reply: reserved "parked" result)
 }
 
 func (*DaemonMessage_ExecuteStep) isDaemonMessage_Payload() {}
@@ -4769,6 +4852,7 @@ func (*DaemonMessage_Shutdown) isDaemonMessage_Payload() {}
 
 func (*DaemonMessage_ParkStep) isDaemonMessage_Payload() {}
 
+// AgentReady is the first message sent by the agent to signal it is ready.
 type AgentReady struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -4821,15 +4905,16 @@ func (x *AgentReady) GetAttemptId() string {
 	return ""
 }
 
+// ExecuteStep is sent by the daemon to instruct the agent to execute a step.
 type ExecuteStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	StepName      string                 `protobuf:"bytes,1,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	StepType      string                 `protobuf:"bytes,2,opt,name=step_type,json=stepType,proto3" json:"step_type,omitempty"`
-	Config        map[string]string      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	RequestId     string                 `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Resume        bool                   `protobuf:"varint,6,opt,name=resume,proto3" json:"resume,omitempty"`
-	PrevStepName  string                 `protobuf:"bytes,7,opt,name=prev_step_name,json=prevStepName,proto3" json:"prev_step_name,omitempty"`
-	PrevStepKind  string                 `protobuf:"bytes,8,opt,name=prev_step_kind,json=prevStepKind,proto3" json:"prev_step_kind,omitempty"`
+	StepType      string                 `protobuf:"bytes,2,opt,name=step_type,json=stepType,proto3" json:"step_type,omitempty"`                                                       // "agent", "script", "poll"
+	Config        map[string]string      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // prompt, run, agent_command, etc.
+	RequestId     string                 `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                                                    // correlates with StepResult
+	Resume        bool                   `protobuf:"varint,6,opt,name=resume,proto3" json:"resume,omitempty"`                                                                          // continue existing conversation rather than starting fresh
+	PrevStepName  string                 `protobuf:"bytes,7,opt,name=prev_step_name,json=prevStepName,proto3" json:"prev_step_name,omitempty"`                                         // step whose output log feeds {{ $prev_output }}; empty when none
+	PrevStepKind  string                 `protobuf:"bytes,8,opt,name=prev_step_kind,json=prevStepKind,proto3" json:"prev_step_kind,omitempty"`                                         // "agent", "script", or empty when unknown/none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4913,13 +4998,14 @@ func (x *ExecuteStep) GetPrevStepKind() string {
 	return ""
 }
 
+// StepResult reports that a step completed.
 type StepResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
-	Output        string                 `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
-	TokenUsage    *TokenUsage            `protobuf:"bytes,4,opt,name=token_usage,json=tokenUsage,proto3" json:"token_usage,omitempty"`
-	Skipped       bool                   `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`                           // "success", "fail", custom result names
+	Output        string                 `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`                           // step output content (for output mappings)
+	TokenUsage    *TokenUsage            `protobuf:"bytes,4,opt,name=token_usage,json=tokenUsage,proto3" json:"token_usage,omitempty"` // optional token usage
+	Skipped       bool                   `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`                        // true when the step's skip script bypassed execution
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4989,12 +5075,17 @@ func (x *StepResult) GetSkipped() bool {
 	return false
 }
 
+// StepLog carries a single real-time log line from a step.
 type StepLog struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StepName      string                 `protobuf:"bytes,1,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	Line          string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
-	Timestamp     int64                  `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	Usage         *TokenUsage            `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	StepName  string                 `protobuf:"bytes,1,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
+	Line      string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
+	Timestamp int64                  `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	// usage, when set, is a running (not-yet-final) token usage total for the
+	// step so far, parsed from the agent's stream-json output as it runs. The
+	// daemon tracks this as an in-flight figure superseded by StepResult's
+	// token_usage once the step completes.
+	Usage         *TokenUsage `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5057,6 +5148,7 @@ func (x *StepLog) GetUsage() *TokenUsage {
 	return nil
 }
 
+// StepStarted signals that the agent has begun executing a step.
 type StepStarted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -5109,11 +5201,16 @@ func (x *StepStarted) GetStepName() string {
 	return ""
 }
 
+// StepInput carries the exact input a step is about to execute with, sent by
+// the agent after assembling it and before launching the step: the rendered
+// prompt for an agent step (template filled in, requirements injected), or a
+// command/environment summary for a script or poll step. The daemon stores it
+// as run metadata so the input can be inspected while the step runs.
 type StepInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	StepName      string                 `protobuf:"bytes,2,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`
-	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"` // "prompt", "script" or "poll"
 	Content       string                 `protobuf:"bytes,4,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5179,7 +5276,7 @@ func (x *StepInput) GetContent() string {
 
 type GetStepInputsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // colon-delimited id resolving to a step
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5223,10 +5320,10 @@ func (x *GetStepInputsRequest) GetId() string {
 
 type StepInputEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Attempt       int32                  `protobuf:"varint,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	Attempt       int32                  `protobuf:"varint,1,opt,name=attempt,proto3" json:"attempt,omitempty"` // 1-based execution attempt within the run
 	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Content       string                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
-	CreatedAt     string                 `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CreatedAt     string                 `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"` // RFC 3339
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5349,11 +5446,12 @@ func (x *GetStepInputsResponse) GetInputs() []*StepInputEntry {
 	return nil
 }
 
+// HostWorkflowRequest is sent by the agent to request the daemon run a host workflow.
 type HostWorkflowRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"` // agent-generated, correlates with HostWorkflowResult
 	WorkflowName  string                 `protobuf:"bytes,2,opt,name=workflow_name,json=workflowName,proto3" json:"workflow_name,omitempty"`
-	Env           map[string]string      `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Env           map[string]string      `protobuf:"bytes,3,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // env vars to pass to host workflow
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5409,10 +5507,11 @@ func (x *HostWorkflowRequest) GetEnv() map[string]string {
 	return nil
 }
 
+// HostWorkflowResult is sent by the daemon with the outcome of a requested host workflow.
 type HostWorkflowResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	Result        string                 `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"` // "success", "fail"
 	RunId         string                 `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5469,6 +5568,7 @@ func (x *HostWorkflowResult) GetRunId() string {
 	return ""
 }
 
+// StepCancelled is sent by the daemon to cancel an in-progress step.
 type StepCancelled struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -5513,6 +5613,9 @@ func (x *StepCancelled) GetRequestId() string {
 	return ""
 }
 
+// ParkStep tells cloche-agent to park the in-progress step. It terminates the
+// step subprocess and replies StepResult{result: "parked"} (a reserved result
+// name). The daemon no longer sends it; the agent still honours it.
 type ParkStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -5565,6 +5668,7 @@ func (x *ParkStep) GetStepName() string {
 	return ""
 }
 
+// Shutdown is sent by the daemon to signal the agent should exit gracefully.
 type Shutdown struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -5601,11 +5705,12 @@ func (*Shutdown) Descriptor() ([]byte, []int) {
 	return file_cloche_proto_rawDescGZIP(), []int{84}
 }
 
+// TokenUsage carries token consumption for a single agent step execution.
 type TokenUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	InputTokens   int64                  `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
 	OutputTokens  int64                  `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	AgentName     string                 `protobuf:"bytes,3,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"`
+	AgentName     string                 `protobuf:"bytes,3,opt,name=agent_name,json=agentName,proto3" json:"agent_name,omitempty"` // resolved agent command, e.g. "claude"; may be empty for old agents
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5699,15 +5804,15 @@ func (*GetBudgetRequest) Descriptor() ([]byte, []int) {
 
 type GetBudgetResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	CapPercent    float64                `protobuf:"fixed64,2,opt,name=cap_percent,json=capPercent,proto3" json:"cap_percent,omitempty"`
-	UsedPercent   float64                `protobuf:"fixed64,3,opt,name=used_percent,json=usedPercent,proto3" json:"used_percent,omitempty"`
-	Over          bool                   `protobuf:"varint,4,opt,name=over,proto3" json:"over,omitempty"`
-	ClearsAt      string                 `protobuf:"bytes,5,opt,name=clears_at,json=clearsAt,proto3" json:"clears_at,omitempty"`
-	GraceEndsAt   string                 `protobuf:"bytes,6,opt,name=grace_ends_at,json=graceEndsAt,proto3" json:"grace_ends_at,omitempty"`
-	GraceExpired  bool                   `protobuf:"varint,7,opt,name=grace_expired,json=graceExpired,proto3" json:"grace_expired,omitempty"`
-	Description   string                 `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
-	ReadError     string                 `protobuf:"bytes,9,opt,name=read_error,json=readError,proto3" json:"read_error,omitempty"`
+	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`                               // false when no [budget] cap is configured
+	CapPercent    float64                `protobuf:"fixed64,2,opt,name=cap_percent,json=capPercent,proto3" json:"cap_percent,omitempty"`      // usage_percent_per_day
+	UsedPercent   float64                `protobuf:"fixed64,3,opt,name=used_percent,json=usedPercent,proto3" json:"used_percent,omitempty"`   // share of the weekly allowance used today
+	Over          bool                   `protobuf:"varint,4,opt,name=over,proto3" json:"over,omitempty"`                                     // cap reached: launches are paused
+	ClearsAt      string                 `protobuf:"bytes,5,opt,name=clears_at,json=clearsAt,proto3" json:"clears_at,omitempty"`              // RFC3339: when the day's window clears
+	GraceEndsAt   string                 `protobuf:"bytes,6,opt,name=grace_ends_at,json=graceEndsAt,proto3" json:"grace_ends_at,omitempty"`   // RFC3339: when in-flight runs are parked (empty unless over)
+	GraceExpired  bool                   `protobuf:"varint,7,opt,name=grace_expired,json=graceExpired,proto3" json:"grace_expired,omitempty"` // in-flight runs have been parked
+	Description   string                 `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`                        // the one-line "Budget:" text
+	ReadError     string                 `protobuf:"bytes,9,opt,name=read_error,json=readError,proto3" json:"read_error,omitempty"`           // last failure reading usage, if any
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5808,7 +5913,7 @@ func (x *GetBudgetResponse) GetReadError() string {
 type MailboxInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"` // "general" or "qa"
 	Addresses     []string               `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5969,6 +6074,7 @@ func (x *ResolveMailAddressRequest) GetAddress() string {
 	return ""
 }
 
+// MailSender is a human, or the project, task, run and step of an agent.
 type MailSender struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Human         string                 `protobuf:"bytes,1,opt,name=human,proto3" json:"human,omitempty"`
@@ -6054,12 +6160,13 @@ type MailMessageInfo struct {
 	Subject       string                 `protobuf:"bytes,5,opt,name=subject,proto3" json:"subject,omitempty"`
 	Body          string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
 	ExpectsReply  bool                   `protobuf:"varint,7,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
-	SentAt        string                 `protobuf:"bytes,8,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
-	ReadAt        string                 `protobuf:"bytes,9,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
-	ReplyId       string                 `protobuf:"bytes,10,opt,name=reply_id,json=replyId,proto3" json:"reply_id,omitempty"`
-	Questions     *MailQuestionBatch     `protobuf:"bytes,11,opt,name=questions,proto3" json:"questions,omitempty"`
-	Answers       []*MailAnswer          `protobuf:"bytes,12,rep,name=answers,proto3" json:"answers,omitempty"`
-	AnsweredAt    string                 `protobuf:"bytes,13,opt,name=answered_at,json=answeredAt,proto3" json:"answered_at,omitempty"`
+	SentAt        string                 `protobuf:"bytes,8,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`              // RFC3339
+	ReadAt        string                 `protobuf:"bytes,9,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`              // RFC3339; empty while unread
+	ReplyId       string                 `protobuf:"bytes,10,opt,name=reply_id,json=replyId,proto3" json:"reply_id,omitempty"`          // empty when unanswered
+	Questions     *MailQuestionBatch     `protobuf:"bytes,11,opt,name=questions,proto3" json:"questions,omitempty"`                     // Q&A mailboxes only
+	Answers       []*MailAnswer          `protobuf:"bytes,12,rep,name=answers,proto3" json:"answers,omitempty"`                         // in id order; empty until answered
+	AnsweredAt    string                 `protobuf:"bytes,13,opt,name=answered_at,json=answeredAt,proto3" json:"answered_at,omitempty"` // RFC3339; empty until answered
+	Attachments   []*MailAttachment      `protobuf:"bytes,14,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6185,622 +6292,9 @@ func (x *MailMessageInfo) GetAnsweredAt() string {
 	return ""
 }
 
-type SendMailRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Address       string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	Sender        *MailSender            `protobuf:"bytes,2,opt,name=sender,proto3" json:"sender,omitempty"`
-	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
-	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
-	ExpectsReply  bool                   `protobuf:"varint,5,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
-	Questions     *MailQuestionBatch     `protobuf:"bytes,6,opt,name=questions,proto3" json:"questions,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SendMailRequest) Reset() {
-	*x = SendMailRequest{}
-	mi := &file_cloche_proto_msgTypes[93]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SendMailRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SendMailRequest) ProtoMessage() {}
-
-func (x *SendMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[93]
+func (x *MailMessageInfo) GetAttachments() []*MailAttachment {
 	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SendMailRequest.ProtoReflect.Descriptor instead.
-func (*SendMailRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{93}
-}
-
-func (x *SendMailRequest) GetAddress() string {
-	if x != nil {
-		return x.Address
-	}
-	return ""
-}
-
-func (x *SendMailRequest) GetSender() *MailSender {
-	if x != nil {
-		return x.Sender
-	}
-	return nil
-}
-
-func (x *SendMailRequest) GetSubject() string {
-	if x != nil {
-		return x.Subject
-	}
-	return ""
-}
-
-func (x *SendMailRequest) GetBody() string {
-	if x != nil {
-		return x.Body
-	}
-	return ""
-}
-
-func (x *SendMailRequest) GetExpectsReply() bool {
-	if x != nil {
-		return x.ExpectsReply
-	}
-	return false
-}
-
-func (x *SendMailRequest) GetQuestions() *MailQuestionBatch {
-	if x != nil {
-		return x.Questions
-	}
-	return nil
-}
-
-type ReadMailboxRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadMailboxRequest) Reset() {
-	*x = ReadMailboxRequest{}
-	mi := &file_cloche_proto_msgTypes[94]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadMailboxRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadMailboxRequest) ProtoMessage() {}
-
-func (x *ReadMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[94]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadMailboxRequest.ProtoReflect.Descriptor instead.
-func (*ReadMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{94}
-}
-
-func (x *ReadMailboxRequest) GetMailbox() string {
-	if x != nil {
-		return x.Mailbox
-	}
-	return ""
-}
-
-type ReadMailboxResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Messages      []*MailMessageInfo     `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadMailboxResponse) Reset() {
-	*x = ReadMailboxResponse{}
-	mi := &file_cloche_proto_msgTypes[95]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadMailboxResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadMailboxResponse) ProtoMessage() {}
-
-func (x *ReadMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[95]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadMailboxResponse.ProtoReflect.Descriptor instead.
-func (*ReadMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{95}
-}
-
-func (x *ReadMailboxResponse) GetMessages() []*MailMessageInfo {
-	if x != nil {
-		return x.Messages
-	}
-	return nil
-}
-
-type GetMailMessageRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GetMailMessageRequest) Reset() {
-	*x = GetMailMessageRequest{}
-	mi := &file_cloche_proto_msgTypes[96]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GetMailMessageRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetMailMessageRequest) ProtoMessage() {}
-
-func (x *GetMailMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[96]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetMailMessageRequest.ProtoReflect.Descriptor instead.
-func (*GetMailMessageRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{96}
-}
-
-func (x *GetMailMessageRequest) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-type MarkMailUnreadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MarkMailUnreadRequest) Reset() {
-	*x = MarkMailUnreadRequest{}
-	mi := &file_cloche_proto_msgTypes[97]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MarkMailUnreadRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MarkMailUnreadRequest) ProtoMessage() {}
-
-func (x *MarkMailUnreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[97]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MarkMailUnreadRequest.ProtoReflect.Descriptor instead.
-func (*MarkMailUnreadRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{97}
-}
-
-func (x *MarkMailUnreadRequest) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-type MarkMailUnreadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *MarkMailUnreadResponse) Reset() {
-	*x = MarkMailUnreadResponse{}
-	mi := &file_cloche_proto_msgTypes[98]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *MarkMailUnreadResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*MarkMailUnreadResponse) ProtoMessage() {}
-
-func (x *MarkMailUnreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[98]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use MarkMailUnreadResponse.ProtoReflect.Descriptor instead.
-func (*MarkMailUnreadResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{98}
-}
-
-type ReplyToMailRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ToId          string                 `protobuf:"bytes,1,opt,name=to_id,json=toId,proto3" json:"to_id,omitempty"`
-	Sender        *MailSender            `protobuf:"bytes,2,opt,name=sender,proto3" json:"sender,omitempty"`
-	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
-	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
-	ExpectsReply  bool                   `protobuf:"varint,5,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReplyToMailRequest) Reset() {
-	*x = ReplyToMailRequest{}
-	mi := &file_cloche_proto_msgTypes[99]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReplyToMailRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReplyToMailRequest) ProtoMessage() {}
-
-func (x *ReplyToMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[99]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReplyToMailRequest.ProtoReflect.Descriptor instead.
-func (*ReplyToMailRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{99}
-}
-
-func (x *ReplyToMailRequest) GetToId() string {
-	if x != nil {
-		return x.ToId
-	}
-	return ""
-}
-
-func (x *ReplyToMailRequest) GetSender() *MailSender {
-	if x != nil {
-		return x.Sender
-	}
-	return nil
-}
-
-func (x *ReplyToMailRequest) GetSubject() string {
-	if x != nil {
-		return x.Subject
-	}
-	return ""
-}
-
-func (x *ReplyToMailRequest) GetBody() string {
-	if x != nil {
-		return x.Body
-	}
-	return ""
-}
-
-func (x *ReplyToMailRequest) GetExpectsReply() bool {
-	if x != nil {
-		return x.ExpectsReply
-	}
-	return false
-}
-
-type DeleteMailMessageRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteMailMessageRequest) Reset() {
-	*x = DeleteMailMessageRequest{}
-	mi := &file_cloche_proto_msgTypes[100]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteMailMessageRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteMailMessageRequest) ProtoMessage() {}
-
-func (x *DeleteMailMessageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[100]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteMailMessageRequest.ProtoReflect.Descriptor instead.
-func (*DeleteMailMessageRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{100}
-}
-
-func (x *DeleteMailMessageRequest) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-type DeleteMailMessageResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteMailMessageResponse) Reset() {
-	*x = DeleteMailMessageResponse{}
-	mi := &file_cloche_proto_msgTypes[101]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteMailMessageResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteMailMessageResponse) ProtoMessage() {}
-
-func (x *DeleteMailMessageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[101]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteMailMessageResponse.ProtoReflect.Descriptor instead.
-func (*DeleteMailMessageResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{101}
-}
-
-type ListMailboxesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMailboxesRequest) Reset() {
-	*x = ListMailboxesRequest{}
-	mi := &file_cloche_proto_msgTypes[102]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMailboxesRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMailboxesRequest) ProtoMessage() {}
-
-func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[102]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMailboxesRequest.ProtoReflect.Descriptor instead.
-func (*ListMailboxesRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{102}
-}
-
-type ListMailboxesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailboxes     []*MailboxInfo         `protobuf:"bytes,1,rep,name=mailboxes,proto3" json:"mailboxes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMailboxesResponse) Reset() {
-	*x = ListMailboxesResponse{}
-	mi := &file_cloche_proto_msgTypes[103]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMailboxesResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMailboxesResponse) ProtoMessage() {}
-
-func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[103]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMailboxesResponse.ProtoReflect.Descriptor instead.
-func (*ListMailboxesResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{103}
-}
-
-func (x *ListMailboxesResponse) GetMailboxes() []*MailboxInfo {
-	if x != nil {
-		return x.Mailboxes
-	}
-	return nil
-}
-
-type ListMailMessagesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMailMessagesRequest) Reset() {
-	*x = ListMailMessagesRequest{}
-	mi := &file_cloche_proto_msgTypes[104]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMailMessagesRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMailMessagesRequest) ProtoMessage() {}
-
-func (x *ListMailMessagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[104]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMailMessagesRequest.ProtoReflect.Descriptor instead.
-func (*ListMailMessagesRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{104}
-}
-
-func (x *ListMailMessagesRequest) GetMailbox() string {
-	if x != nil {
-		return x.Mailbox
-	}
-	return ""
-}
-
-type ListMailMessagesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Messages      []*MailMessageInfo     `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListMailMessagesResponse) Reset() {
-	*x = ListMailMessagesResponse{}
-	mi := &file_cloche_proto_msgTypes[105]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListMailMessagesResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListMailMessagesResponse) ProtoMessage() {}
-
-func (x *ListMailMessagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[105]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListMailMessagesResponse.ProtoReflect.Descriptor instead.
-func (*ListMailMessagesResponse) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{105}
-}
-
-func (x *ListMailMessagesResponse) GetMessages() []*MailMessageInfo {
-	if x != nil {
-		return x.Messages
+		return x.Attachments
 	}
 	return nil
 }
@@ -6816,7 +6310,7 @@ type MailQuestionOption struct {
 
 func (x *MailQuestionOption) Reset() {
 	*x = MailQuestionOption{}
-	mi := &file_cloche_proto_msgTypes[106]
+	mi := &file_cloche_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6828,7 +6322,7 @@ func (x *MailQuestionOption) String() string {
 func (*MailQuestionOption) ProtoMessage() {}
 
 func (x *MailQuestionOption) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[106]
+	mi := &file_cloche_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6841,7 +6335,7 @@ func (x *MailQuestionOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailQuestionOption.ProtoReflect.Descriptor instead.
 func (*MailQuestionOption) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{106}
+	return file_cloche_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *MailQuestionOption) GetLabel() string {
@@ -6867,7 +6361,7 @@ func (x *MailQuestionOption) GetRecommended() bool {
 
 type MailQuestion struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // assigned by the daemon when the batch is stored
 	Prompt        string                 `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	Options       []*MailQuestionOption  `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"`
@@ -6879,7 +6373,7 @@ type MailQuestion struct {
 
 func (x *MailQuestion) Reset() {
 	*x = MailQuestion{}
-	mi := &file_cloche_proto_msgTypes[107]
+	mi := &file_cloche_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6891,7 +6385,7 @@ func (x *MailQuestion) String() string {
 func (*MailQuestion) ProtoMessage() {}
 
 func (x *MailQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[107]
+	mi := &file_cloche_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6904,7 +6398,7 @@ func (x *MailQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailQuestion.ProtoReflect.Descriptor instead.
 func (*MailQuestion) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{107}
+	return file_cloche_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *MailQuestion) GetId() string {
@@ -6961,7 +6455,7 @@ type MailQuestionBatch struct {
 
 func (x *MailQuestionBatch) Reset() {
 	*x = MailQuestionBatch{}
-	mi := &file_cloche_proto_msgTypes[108]
+	mi := &file_cloche_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6973,7 +6467,7 @@ func (x *MailQuestionBatch) String() string {
 func (*MailQuestionBatch) ProtoMessage() {}
 
 func (x *MailQuestionBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[108]
+	mi := &file_cloche_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6986,7 +6480,7 @@ func (x *MailQuestionBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailQuestionBatch.ProtoReflect.Descriptor instead.
 func (*MailQuestionBatch) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{108}
+	return file_cloche_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *MailQuestionBatch) GetTitle() string {
@@ -7017,6 +6511,7 @@ func (x *MailQuestionBatch) GetQuestions() []*MailQuestion {
 	return nil
 }
 
+// MailAnswer has the shape of an entry in the answers file.
 type MailAnswer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -7031,7 +6526,7 @@ type MailAnswer struct {
 
 func (x *MailAnswer) Reset() {
 	*x = MailAnswer{}
-	mi := &file_cloche_proto_msgTypes[109]
+	mi := &file_cloche_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7043,7 +6538,7 @@ func (x *MailAnswer) String() string {
 func (*MailAnswer) ProtoMessage() {}
 
 func (x *MailAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[109]
+	mi := &file_cloche_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7056,7 +6551,7 @@ func (x *MailAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailAnswer.ProtoReflect.Descriptor instead.
 func (*MailAnswer) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{109}
+	return file_cloche_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *MailAnswer) GetId() string {
@@ -7111,7 +6606,7 @@ type AnswerMailRequest struct {
 
 func (x *AnswerMailRequest) Reset() {
 	*x = AnswerMailRequest{}
-	mi := &file_cloche_proto_msgTypes[110]
+	mi := &file_cloche_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7123,7 +6618,7 @@ func (x *AnswerMailRequest) String() string {
 func (*AnswerMailRequest) ProtoMessage() {}
 
 func (x *AnswerMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_cloche_proto_msgTypes[110]
+	mi := &file_cloche_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7136,7 +6631,7 @@ func (x *AnswerMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerMailRequest.ProtoReflect.Descriptor instead.
 func (*AnswerMailRequest) Descriptor() ([]byte, []int) {
-	return file_cloche_proto_rawDescGZIP(), []int{110}
+	return file_cloche_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *AnswerMailRequest) GetId() string {
@@ -7149,6 +6644,788 @@ func (x *AnswerMailRequest) GetId() string {
 func (x *AnswerMailRequest) GetAnswers() []*MailAnswer {
 	if x != nil {
 		return x.Answers
+	}
+	return nil
+}
+
+// MailAttachment is a file the daemon copied into its own store at send time.
+type MailAttachment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailAttachment) Reset() {
+	*x = MailAttachment{}
+	mi := &file_cloche_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailAttachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailAttachment) ProtoMessage() {}
+
+func (x *MailAttachment) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailAttachment.ProtoReflect.Descriptor instead.
+func (*MailAttachment) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *MailAttachment) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MailAttachment) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+type SendMailRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Address      string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	Sender       *MailSender            `protobuf:"bytes,2,opt,name=sender,proto3" json:"sender,omitempty"`
+	Subject      string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	Body         string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	ExpectsReply bool                   `protobuf:"varint,5,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
+	Questions    *MailQuestionBatch     `protobuf:"bytes,6,opt,name=questions,proto3" json:"questions,omitempty"` // required for qa mailboxes, refused for general
+	// Absolute paths of files the daemon copies into its store before the
+	// message is stored. Any unsafe file refuses the whole message.
+	AttachPaths   []string `protobuf:"bytes,7,rep,name=attach_paths,json=attachPaths,proto3" json:"attach_paths,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendMailRequest) Reset() {
+	*x = SendMailRequest{}
+	mi := &file_cloche_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendMailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendMailRequest) ProtoMessage() {}
+
+func (x *SendMailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendMailRequest.ProtoReflect.Descriptor instead.
+func (*SendMailRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *SendMailRequest) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *SendMailRequest) GetSender() *MailSender {
+	if x != nil {
+		return x.Sender
+	}
+	return nil
+}
+
+func (x *SendMailRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *SendMailRequest) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *SendMailRequest) GetExpectsReply() bool {
+	if x != nil {
+		return x.ExpectsReply
+	}
+	return false
+}
+
+func (x *SendMailRequest) GetQuestions() *MailQuestionBatch {
+	if x != nil {
+		return x.Questions
+	}
+	return nil
+}
+
+func (x *SendMailRequest) GetAttachPaths() []string {
+	if x != nil {
+		return x.AttachPaths
+	}
+	return nil
+}
+
+type ReadMailboxRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadMailboxRequest) Reset() {
+	*x = ReadMailboxRequest{}
+	mi := &file_cloche_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadMailboxRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadMailboxRequest) ProtoMessage() {}
+
+func (x *ReadMailboxRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadMailboxRequest.ProtoReflect.Descriptor instead.
+func (*ReadMailboxRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *ReadMailboxRequest) GetMailbox() string {
+	if x != nil {
+		return x.Mailbox
+	}
+	return ""
+}
+
+type ReadMailboxResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Messages      []*MailMessageInfo     `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadMailboxResponse) Reset() {
+	*x = ReadMailboxResponse{}
+	mi := &file_cloche_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadMailboxResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadMailboxResponse) ProtoMessage() {}
+
+func (x *ReadMailboxResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadMailboxResponse.ProtoReflect.Descriptor instead.
+func (*ReadMailboxResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *ReadMailboxResponse) GetMessages() []*MailMessageInfo {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+type GetMailMessageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailMessageRequest) Reset() {
+	*x = GetMailMessageRequest{}
+	mi := &file_cloche_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailMessageRequest) ProtoMessage() {}
+
+func (x *GetMailMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailMessageRequest.ProtoReflect.Descriptor instead.
+func (*GetMailMessageRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *GetMailMessageRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type MarkMailUnreadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MarkMailUnreadRequest) Reset() {
+	*x = MarkMailUnreadRequest{}
+	mi := &file_cloche_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MarkMailUnreadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MarkMailUnreadRequest) ProtoMessage() {}
+
+func (x *MarkMailUnreadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MarkMailUnreadRequest.ProtoReflect.Descriptor instead.
+func (*MarkMailUnreadRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *MarkMailUnreadRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type MarkMailUnreadResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MarkMailUnreadResponse) Reset() {
+	*x = MarkMailUnreadResponse{}
+	mi := &file_cloche_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MarkMailUnreadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MarkMailUnreadResponse) ProtoMessage() {}
+
+func (x *MarkMailUnreadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MarkMailUnreadResponse.ProtoReflect.Descriptor instead.
+func (*MarkMailUnreadResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{104}
+}
+
+type ReplyToMailRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ToId          string                 `protobuf:"bytes,1,opt,name=to_id,json=toId,proto3" json:"to_id,omitempty"`
+	Sender        *MailSender            `protobuf:"bytes,2,opt,name=sender,proto3" json:"sender,omitempty"`
+	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	ExpectsReply  bool                   `protobuf:"varint,5,opt,name=expects_reply,json=expectsReply,proto3" json:"expects_reply,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplyToMailRequest) Reset() {
+	*x = ReplyToMailRequest{}
+	mi := &file_cloche_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplyToMailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplyToMailRequest) ProtoMessage() {}
+
+func (x *ReplyToMailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplyToMailRequest.ProtoReflect.Descriptor instead.
+func (*ReplyToMailRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *ReplyToMailRequest) GetToId() string {
+	if x != nil {
+		return x.ToId
+	}
+	return ""
+}
+
+func (x *ReplyToMailRequest) GetSender() *MailSender {
+	if x != nil {
+		return x.Sender
+	}
+	return nil
+}
+
+func (x *ReplyToMailRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *ReplyToMailRequest) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *ReplyToMailRequest) GetExpectsReply() bool {
+	if x != nil {
+		return x.ExpectsReply
+	}
+	return false
+}
+
+type DeleteMailMessageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteMailMessageRequest) Reset() {
+	*x = DeleteMailMessageRequest{}
+	mi := &file_cloche_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteMailMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteMailMessageRequest) ProtoMessage() {}
+
+func (x *DeleteMailMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteMailMessageRequest.ProtoReflect.Descriptor instead.
+func (*DeleteMailMessageRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{106}
+}
+
+func (x *DeleteMailMessageRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type DeleteMailMessageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteMailMessageResponse) Reset() {
+	*x = DeleteMailMessageResponse{}
+	mi := &file_cloche_proto_msgTypes[107]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteMailMessageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteMailMessageResponse) ProtoMessage() {}
+
+func (x *DeleteMailMessageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[107]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteMailMessageResponse.ProtoReflect.Descriptor instead.
+func (*DeleteMailMessageResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{107}
+}
+
+type ListMailboxesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailboxesRequest) Reset() {
+	*x = ListMailboxesRequest{}
+	mi := &file_cloche_proto_msgTypes[108]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailboxesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailboxesRequest) ProtoMessage() {}
+
+func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[108]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailboxesRequest.ProtoReflect.Descriptor instead.
+func (*ListMailboxesRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{108}
+}
+
+type ListMailboxesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mailboxes     []*MailboxInfo         `protobuf:"bytes,1,rep,name=mailboxes,proto3" json:"mailboxes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailboxesResponse) Reset() {
+	*x = ListMailboxesResponse{}
+	mi := &file_cloche_proto_msgTypes[109]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailboxesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailboxesResponse) ProtoMessage() {}
+
+func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[109]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailboxesResponse.ProtoReflect.Descriptor instead.
+func (*ListMailboxesResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{109}
+}
+
+func (x *ListMailboxesResponse) GetMailboxes() []*MailboxInfo {
+	if x != nil {
+		return x.Mailboxes
+	}
+	return nil
+}
+
+// ListMailMessages returns every message of a mailbox, read and unread,
+// oldest first. It does not change read state.
+type ListMailMessagesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailMessagesRequest) Reset() {
+	*x = ListMailMessagesRequest{}
+	mi := &file_cloche_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailMessagesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailMessagesRequest) ProtoMessage() {}
+
+func (x *ListMailMessagesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailMessagesRequest.ProtoReflect.Descriptor instead.
+func (*ListMailMessagesRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{110}
+}
+
+func (x *ListMailMessagesRequest) GetMailbox() string {
+	if x != nil {
+		return x.Mailbox
+	}
+	return ""
+}
+
+type ListMailMessagesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Messages      []*MailMessageInfo     `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailMessagesResponse) Reset() {
+	*x = ListMailMessagesResponse{}
+	mi := &file_cloche_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailMessagesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailMessagesResponse) ProtoMessage() {}
+
+func (x *ListMailMessagesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailMessagesResponse.ProtoReflect.Descriptor instead.
+func (*ListMailMessagesResponse) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *ListMailMessagesResponse) GetMessages() []*MailMessageInfo {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+// GetMailAttachment streams one stored attachment of a message, by name.
+type GetMailAttachmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailAttachmentRequest) Reset() {
+	*x = GetMailAttachmentRequest{}
+	mi := &file_cloche_proto_msgTypes[112]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailAttachmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailAttachmentRequest) ProtoMessage() {}
+
+func (x *GetMailAttachmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[112]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailAttachmentRequest.ProtoReflect.Descriptor instead.
+func (*GetMailAttachmentRequest) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{112}
+}
+
+func (x *GetMailAttachmentRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GetMailAttachmentRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type MailAttachmentChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailAttachmentChunk) Reset() {
+	*x = MailAttachmentChunk{}
+	mi := &file_cloche_proto_msgTypes[113]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailAttachmentChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailAttachmentChunk) ProtoMessage() {}
+
+func (x *MailAttachmentChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_cloche_proto_msgTypes[113]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailAttachmentChunk.ProtoReflect.Descriptor instead.
+func (*MailAttachmentChunk) Descriptor() ([]byte, []int) {
+	return file_cloche_proto_rawDescGZIP(), []int{113}
+}
+
+func (x *MailAttachmentChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
 	}
 	return nil
 }
@@ -7662,7 +7939,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
 	"\x04task\x18\x03 \x01(\tR\x04task\x12\x10\n" +
 	"\x03run\x18\x04 \x01(\tR\x03run\x12\x12\n" +
-	"\x04step\x18\x05 \x01(\tR\x04step\"\x90\x03\n" +
+	"\x04step\x18\x05 \x01(\tR\x04step\"\xed\x03\n" +
 	"\x0fMailMessageInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06thread\x18\x02 \x01(\tR\x06thread\x12\x18\n" +
@@ -7674,17 +7951,50 @@ const file_cloche_proto_rawDesc = "" +
 	"\asent_at\x18\b \x01(\tR\x06sentAt\x12\x17\n" +
 	"\aread_at\x18\t \x01(\tR\x06readAt\x12\x19\n" +
 	"\breply_id\x18\n" +
-	" \x01(\tR\areplyId\x12/\n" +
-	"\tquestions\x18\v \x01(\v2\x1c.cloche.v1.MailQuestionBatch\x12&\n" +
-	"\aanswers\x18\f \x03(\v2\x15.cloche.v1.MailAnswer\x12\x13\n" +
-	"\vanswered_at\x18\r \x01(\t\"\xde\x01\n" +
+	" \x01(\tR\areplyId\x12:\n" +
+	"\tquestions\x18\v \x01(\v2\x1c.cloche.v1.MailQuestionBatchR\tquestions\x12/\n" +
+	"\aanswers\x18\f \x03(\v2\x15.cloche.v1.MailAnswerR\aanswers\x12\x1f\n" +
+	"\vanswered_at\x18\r \x01(\tR\n" +
+	"answeredAt\x12;\n" +
+	"\vattachments\x18\x0e \x03(\v2\x19.cloche.v1.MailAttachmentR\vattachments\"n\n" +
+	"\x12MailQuestionOption\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12 \n" +
+	"\vrecommended\x18\x03 \x01(\bR\vrecommended\"\xb3\x01\n" +
+	"\fMailQuestion\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\x127\n" +
+	"\aoptions\x18\x04 \x03(\v2\x1d.cloche.v1.MailQuestionOptionR\aoptions\x12\x12\n" +
+	"\x04docs\x18\x05 \x03(\tR\x04docs\x12\x16\n" +
+	"\x06attach\x18\x06 \x01(\tR\x06attach\"\x8e\x01\n" +
+	"\x11MailQuestionBatch\x12\x14\n" +
+	"\x05title\x18\x01 \x01(\tR\x05title\x12\x18\n" +
+	"\acontext\x18\x02 \x01(\tR\acontext\x12\x12\n" +
+	"\x04docs\x18\x03 \x03(\tR\x04docs\x125\n" +
+	"\tquestions\x18\x04 \x03(\v2\x17.cloche.v1.MailQuestionR\tquestions\"\x92\x01\n" +
+	"\n" +
+	"MailAnswer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x1a\n" +
+	"\bselected\x18\x03 \x03(\tR\bselected\x12\x14\n" +
+	"\x05other\x18\x04 \x01(\tR\x05other\x12\x12\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\x12\x16\n" +
+	"\x06author\x18\x06 \x01(\tR\x06author\"T\n" +
+	"\x11AnswerMailRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12/\n" +
+	"\aanswers\x18\x02 \x03(\v2\x15.cloche.v1.MailAnswerR\aanswers\"8\n" +
+	"\x0eMailAttachment\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\"\x8c\x02\n" +
 	"\x0fSendMailRequest\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12-\n" +
 	"\x06sender\x18\x02 \x01(\v2\x15.cloche.v1.MailSenderR\x06sender\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12\x12\n" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12#\n" +
-	"\rexpects_reply\x18\x05 \x01(\bR\fexpectsReply\x12/\n" +
-	"\tquestions\x18\x06 \x01(\v2\x1c.cloche.v1.MailQuestionBatch\".\n" +
+	"\rexpects_reply\x18\x05 \x01(\bR\fexpectsReply\x12:\n" +
+	"\tquestions\x18\x06 \x01(\v2\x1c.cloche.v1.MailQuestionBatchR\tquestions\x12!\n" +
+	"\fattach_paths\x18\a \x03(\tR\vattachPaths\".\n" +
 	"\x12ReadMailboxRequest\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\tR\amailbox\"M\n" +
 	"\x13ReadMailboxResponse\x126\n" +
@@ -7709,37 +8019,12 @@ const file_cloche_proto_rawDesc = "" +
 	"\x17ListMailMessagesRequest\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\tR\amailbox\"R\n" +
 	"\x18ListMailMessagesResponse\x126\n" +
-	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages\"M\n" +
-	"\x12MailQuestionOption\x12\r\n" +
-	"\x05label\x18\x01 \x01(\t\x12\x13\n" +
-	"\vdescription\x18\x02 \x01(\t\x12\x13\n" +
-	"\vrecommended\x18\x03 \x01(\b\"\x88\x01\n" +
-	"\fMailQuestion\x12\n" +
-	"\n" +
-	"\x02id\x18\x01 \x01(\t\x12\x0e\n" +
-	"\x06prompt\x18\x02 \x01(\t\x12\x0e\n" +
-	"\x06detail\x18\x03 \x01(\t\x12.\n" +
-	"\aoptions\x18\x04 \x03(\v2\x1d.cloche.v1.MailQuestionOption\x12\f\n" +
-	"\x04docs\x18\x05 \x03(\t\x12\x0e\n" +
-	"\x06attach\x18\x06 \x01(\t\"m\n" +
-	"\x11MailQuestionBatch\x12\r\n" +
-	"\x05title\x18\x01 \x01(\t\x12\x0f\n" +
-	"\acontext\x18\x02 \x01(\t\x12\f\n" +
-	"\x04docs\x18\x03 \x03(\t\x12*\n" +
-	"\tquestions\x18\x04 \x03(\v2\x17.cloche.v1.MailQuestion\"g\n" +
-	"\n" +
-	"MailAnswer\x12\n" +
-	"\n" +
-	"\x02id\x18\x01 \x01(\t\x12\x0e\n" +
-	"\x06prompt\x18\x02 \x01(\t\x12\x10\n" +
-	"\bselected\x18\x03 \x03(\t\x12\r\n" +
-	"\x05other\x18\x04 \x01(\t\x12\f\n" +
-	"\x04text\x18\x05 \x01(\t\x12\x0e\n" +
-	"\x06author\x18\x06 \x01(\t\"G\n" +
-	"\x11AnswerMailRequest\x12\n" +
-	"\n" +
-	"\x02id\x18\x01 \x01(\t\x12&\n" +
-	"\aanswers\x18\x02 \x03(\v2\x15.cloche.v1.MailAnswer2\x8c\x19\n" +
+	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages\">\n" +
+	"\x18GetMailAttachmentRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\")\n" +
+	"\x13MailAttachmentChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data2\xe8\x19\n" +
 	"\rClocheService\x12H\n" +
 	"\rCreateMailbox\x12\x1f.cloche.v1.CreateMailboxRequest\x1a\x16.cloche.v1.MailboxInfo\x12R\n" +
 	"\rListMailboxes\x12\x1f.cloche.v1.ListMailboxesRequest\x1a .cloche.v1.ListMailboxesResponse\x12[\n" +
@@ -7750,7 +8035,10 @@ const file_cloche_proto_rawDesc = "" +
 	"\x0eGetMailMessage\x12 .cloche.v1.GetMailMessageRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12U\n" +
 	"\x0eMarkMailUnread\x12 .cloche.v1.MarkMailUnreadRequest\x1a!.cloche.v1.MarkMailUnreadResponse\x12H\n" +
 	"\vReplyToMail\x12\x1d.cloche.v1.ReplyToMailRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12^\n" +
-	"\x11DeleteMailMessage\x12#.cloche.v1.DeleteMailMessageRequest\x1a$.cloche.v1.DeleteMailMessageResponse\x12L\n" +
+	"\x11DeleteMailMessage\x12#.cloche.v1.DeleteMailMessageRequest\x1a$.cloche.v1.DeleteMailMessageResponse\x12F\n" +
+	"\n" +
+	"AnswerMail\x12\x1c.cloche.v1.AnswerMailRequest\x1a\x1a.cloche.v1.MailMessageInfo\x12Z\n" +
+	"\x11GetMailAttachment\x12#.cloche.v1.GetMailAttachmentRequest\x1a\x1e.cloche.v1.MailAttachmentChunk0\x01\x12L\n" +
 	"\vRunWorkflow\x12\x1d.cloche.v1.RunWorkflowRequest\x1a\x1e.cloche.v1.RunWorkflowResponse\x12F\n" +
 	"\tGetStatus\x12\x1b.cloche.v1.GetStatusRequest\x1a\x1c.cloche.v1.GetStatusResponse\x12A\n" +
 	"\n" +
@@ -7786,9 +8074,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\rSetContextKey\x12\x1f.cloche.v1.SetContextKeyRequest\x1a .cloche.v1.SetContextKeyResponse\x12X\n" +
 	"\x0fListContextKeys\x12!.cloche.v1.ListContextKeysRequest\x1a\".cloche.v1.ListContextKeysResponse\x12R\n" +
 	"\rGetStepInputs\x12\x1f.cloche.v1.GetStepInputsRequest\x1a .cloche.v1.GetStepInputsResponse\x12E\n" +
-	"\fAgentSession\x12\x17.cloche.v1.AgentMessage\x1a\x18.cloche.v1.DaemonMessage(\x010\x01\x12F\n" +
-	"\n" +
-	"AnswerMail\x12\x1c.cloche.v1.AnswerMailRequest\x1a\x1a.cloche.v1.MailMessageInfoB.Z,github.com/swordsmanluke/cloche/api/clochepbb\x06proto3"
+	"\fAgentSession\x12\x17.cloche.v1.AgentMessage\x1a\x18.cloche.v1.DaemonMessage(\x010\x01B.Z,github.com/swordsmanluke/cloche/api/clochepbb\x06proto3"
 
 var (
 	file_cloche_proto_rawDescOnce sync.Once
@@ -7802,7 +8088,7 @@ func file_cloche_proto_rawDescGZIP() []byte {
 	return file_cloche_proto_rawDescData
 }
 
-var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 114)
+var file_cloche_proto_msgTypes = make([]protoimpl.MessageInfo, 117)
 var file_cloche_proto_goTypes = []any{
 	(*RunWorkflowRequest)(nil),        // 0: cloche.v1.RunWorkflowRequest
 	(*RunWorkflowResponse)(nil),       // 1: cloche.v1.RunWorkflowResponse
@@ -7897,30 +8183,33 @@ var file_cloche_proto_goTypes = []any{
 	(*ResolveMailAddressRequest)(nil), // 90: cloche.v1.ResolveMailAddressRequest
 	(*MailSender)(nil),                // 91: cloche.v1.MailSender
 	(*MailMessageInfo)(nil),           // 92: cloche.v1.MailMessageInfo
-	(*SendMailRequest)(nil),           // 93: cloche.v1.SendMailRequest
-	(*ReadMailboxRequest)(nil),        // 94: cloche.v1.ReadMailboxRequest
-	(*ReadMailboxResponse)(nil),       // 95: cloche.v1.ReadMailboxResponse
-	(*GetMailMessageRequest)(nil),     // 96: cloche.v1.GetMailMessageRequest
-	(*MarkMailUnreadRequest)(nil),     // 97: cloche.v1.MarkMailUnreadRequest
-	(*MarkMailUnreadResponse)(nil),    // 98: cloche.v1.MarkMailUnreadResponse
-	(*ReplyToMailRequest)(nil),        // 99: cloche.v1.ReplyToMailRequest
-	(*DeleteMailMessageRequest)(nil),  // 100: cloche.v1.DeleteMailMessageRequest
-	(*DeleteMailMessageResponse)(nil), // 101: cloche.v1.DeleteMailMessageResponse
-	(*ListMailboxesRequest)(nil),      // 102: cloche.v1.ListMailboxesRequest
-	(*ListMailboxesResponse)(nil),     // 103: cloche.v1.ListMailboxesResponse
-	(*ListMailMessagesRequest)(nil),   // 104: cloche.v1.ListMailMessagesRequest
-	(*ListMailMessagesResponse)(nil),  // 105: cloche.v1.ListMailMessagesResponse
-	(*MailQuestionOption)(nil),        // 106: cloche.v1.MailQuestionOption
-	(*MailQuestion)(nil),              // 107: cloche.v1.MailQuestion
-	(*MailQuestionBatch)(nil),         // 108: cloche.v1.MailQuestionBatch
-	(*MailAnswer)(nil),                // 109: cloche.v1.MailAnswer
-	(*AnswerMailRequest)(nil),         // 110: cloche.v1.AnswerMailRequest
-	nil,                               // 111: cloche.v1.RunWorkflowRequest.EnvEntry
-	nil,                               // 112: cloche.v1.ExecuteStep.ConfigEntry
-	nil,                               // 113: cloche.v1.HostWorkflowRequest.EnvEntry
+	(*MailQuestionOption)(nil),        // 93: cloche.v1.MailQuestionOption
+	(*MailQuestion)(nil),              // 94: cloche.v1.MailQuestion
+	(*MailQuestionBatch)(nil),         // 95: cloche.v1.MailQuestionBatch
+	(*MailAnswer)(nil),                // 96: cloche.v1.MailAnswer
+	(*AnswerMailRequest)(nil),         // 97: cloche.v1.AnswerMailRequest
+	(*MailAttachment)(nil),            // 98: cloche.v1.MailAttachment
+	(*SendMailRequest)(nil),           // 99: cloche.v1.SendMailRequest
+	(*ReadMailboxRequest)(nil),        // 100: cloche.v1.ReadMailboxRequest
+	(*ReadMailboxResponse)(nil),       // 101: cloche.v1.ReadMailboxResponse
+	(*GetMailMessageRequest)(nil),     // 102: cloche.v1.GetMailMessageRequest
+	(*MarkMailUnreadRequest)(nil),     // 103: cloche.v1.MarkMailUnreadRequest
+	(*MarkMailUnreadResponse)(nil),    // 104: cloche.v1.MarkMailUnreadResponse
+	(*ReplyToMailRequest)(nil),        // 105: cloche.v1.ReplyToMailRequest
+	(*DeleteMailMessageRequest)(nil),  // 106: cloche.v1.DeleteMailMessageRequest
+	(*DeleteMailMessageResponse)(nil), // 107: cloche.v1.DeleteMailMessageResponse
+	(*ListMailboxesRequest)(nil),      // 108: cloche.v1.ListMailboxesRequest
+	(*ListMailboxesResponse)(nil),     // 109: cloche.v1.ListMailboxesResponse
+	(*ListMailMessagesRequest)(nil),   // 110: cloche.v1.ListMailMessagesRequest
+	(*ListMailMessagesResponse)(nil),  // 111: cloche.v1.ListMailMessagesResponse
+	(*GetMailAttachmentRequest)(nil),  // 112: cloche.v1.GetMailAttachmentRequest
+	(*MailAttachmentChunk)(nil),       // 113: cloche.v1.MailAttachmentChunk
+	nil,                               // 114: cloche.v1.RunWorkflowRequest.EnvEntry
+	nil,                               // 115: cloche.v1.ExecuteStep.ConfigEntry
+	nil,                               // 116: cloche.v1.HostWorkflowRequest.EnvEntry
 }
 var file_cloche_proto_depIdxs = []int32{
-	111, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
+	114, // 0: cloche.v1.RunWorkflowRequest.env:type_name -> cloche.v1.RunWorkflowRequest.EnvEntry
 	4,   // 1: cloche.v1.GetStatusResponse.step_executions:type_name -> cloche.v1.StepExecutionStatus
 	17,  // 2: cloche.v1.ListRunsResponse.runs:type_name -> cloche.v1.RunSummary
 	17,  // 3: cloche.v1.GetProjectInfoResponse.active_runs:type_name -> cloche.v1.RunSummary
@@ -7948,110 +8237,113 @@ var file_cloche_proto_depIdxs = []int32{
 	81,  // 25: cloche.v1.DaemonMessage.host_result:type_name -> cloche.v1.HostWorkflowResult
 	84,  // 26: cloche.v1.DaemonMessage.shutdown:type_name -> cloche.v1.Shutdown
 	83,  // 27: cloche.v1.DaemonMessage.park_step:type_name -> cloche.v1.ParkStep
-	112, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
+	115, // 28: cloche.v1.ExecuteStep.config:type_name -> cloche.v1.ExecuteStep.ConfigEntry
 	85,  // 29: cloche.v1.StepResult.token_usage:type_name -> cloche.v1.TokenUsage
 	85,  // 30: cloche.v1.StepLog.usage:type_name -> cloche.v1.TokenUsage
 	78,  // 31: cloche.v1.GetStepInputsResponse.inputs:type_name -> cloche.v1.StepInputEntry
-	113, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
+	116, // 32: cloche.v1.HostWorkflowRequest.env:type_name -> cloche.v1.HostWorkflowRequest.EnvEntry
 	91,  // 33: cloche.v1.MailMessageInfo.sender:type_name -> cloche.v1.MailSender
-	108, // 34: cloche.v1.MailMessageInfo.questions:type_name -> cloche.v1.MailQuestionBatch
-	109, // 35: cloche.v1.MailMessageInfo.answers:type_name -> cloche.v1.MailAnswer
-	91,  // 36: cloche.v1.SendMailRequest.sender:type_name -> cloche.v1.MailSender
-	108, // 37: cloche.v1.SendMailRequest.questions:type_name -> cloche.v1.MailQuestionBatch
-	92,  // 38: cloche.v1.ReadMailboxResponse.messages:type_name -> cloche.v1.MailMessageInfo
-	91,  // 39: cloche.v1.ReplyToMailRequest.sender:type_name -> cloche.v1.MailSender
-	88,  // 40: cloche.v1.ListMailboxesResponse.mailboxes:type_name -> cloche.v1.MailboxInfo
-	92,  // 41: cloche.v1.ListMailMessagesResponse.messages:type_name -> cloche.v1.MailMessageInfo
-	106, // 42: cloche.v1.MailQuestion.options:type_name -> cloche.v1.MailQuestionOption
-	107, // 43: cloche.v1.MailQuestionBatch.questions:type_name -> cloche.v1.MailQuestion
-	109, // 44: cloche.v1.AnswerMailRequest.answers:type_name -> cloche.v1.MailAnswer
-	89,  // 45: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
-	102, // 46: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
-	104, // 47: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
-	90,  // 48: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
-	93,  // 49: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
-	94,  // 50: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
-	96,  // 51: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
-	97,  // 52: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
-	99,  // 53: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
-	100, // 54: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
-	0,   // 55: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
-	2,   // 56: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
-	5,   // 57: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
-	7,   // 58: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
-	15,  // 59: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
-	44,  // 60: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
-	47,  // 61: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
-	50,  // 62: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
-	9,   // 63: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
-	11,  // 64: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
-	13,  // 65: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
-	18,  // 66: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
-	20,  // 67: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
-	22,  // 68: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
-	24,  // 69: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
-	86,  // 70: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
-	26,  // 71: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
-	29,  // 72: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
-	31,  // 73: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
-	34,  // 74: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
-	39,  // 75: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
-	42,  // 76: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
-	52,  // 77: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
-	54,  // 78: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
-	57,  // 79: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
-	63,  // 80: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
-	65,  // 81: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
-	67,  // 82: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
-	77,  // 83: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
-	69,  // 84: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
-	110, // 85: cloche.v1.ClocheService.AnswerMail:input_type -> cloche.v1.AnswerMailRequest
-	88,  // 86: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
-	103, // 87: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
-	105, // 88: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
-	88,  // 89: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
-	92,  // 90: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
-	95,  // 91: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
-	92,  // 92: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
-	98,  // 93: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
-	92,  // 94: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
-	101, // 95: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
-	1,   // 96: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
-	3,   // 97: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
-	6,   // 98: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
-	8,   // 99: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
-	16,  // 100: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
-	46,  // 101: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
-	49,  // 102: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
-	51,  // 103: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
-	10,  // 104: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
-	12,  // 105: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
-	14,  // 106: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
-	19,  // 107: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
-	21,  // 108: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
-	23,  // 109: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
-	25,  // 110: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
-	87,  // 111: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
-	28,  // 112: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
-	30,  // 113: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
-	33,  // 114: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
-	38,  // 115: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
-	41,  // 116: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
-	43,  // 117: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
-	53,  // 118: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
-	55,  // 119: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
-	58,  // 120: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
-	64,  // 121: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
-	66,  // 122: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
-	68,  // 123: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
-	79,  // 124: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
-	70,  // 125: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
-	92,  // 126: cloche.v1.ClocheService.AnswerMail:output_type -> cloche.v1.MailMessageInfo
-	86,  // [86:127] is the sub-list for method output_type
-	45,  // [45:86] is the sub-list for method input_type
-	45,  // [45:45] is the sub-list for extension type_name
-	45,  // [45:45] is the sub-list for extension extendee
-	0,   // [0:45] is the sub-list for field type_name
+	95,  // 34: cloche.v1.MailMessageInfo.questions:type_name -> cloche.v1.MailQuestionBatch
+	96,  // 35: cloche.v1.MailMessageInfo.answers:type_name -> cloche.v1.MailAnswer
+	98,  // 36: cloche.v1.MailMessageInfo.attachments:type_name -> cloche.v1.MailAttachment
+	93,  // 37: cloche.v1.MailQuestion.options:type_name -> cloche.v1.MailQuestionOption
+	94,  // 38: cloche.v1.MailQuestionBatch.questions:type_name -> cloche.v1.MailQuestion
+	96,  // 39: cloche.v1.AnswerMailRequest.answers:type_name -> cloche.v1.MailAnswer
+	91,  // 40: cloche.v1.SendMailRequest.sender:type_name -> cloche.v1.MailSender
+	95,  // 41: cloche.v1.SendMailRequest.questions:type_name -> cloche.v1.MailQuestionBatch
+	92,  // 42: cloche.v1.ReadMailboxResponse.messages:type_name -> cloche.v1.MailMessageInfo
+	91,  // 43: cloche.v1.ReplyToMailRequest.sender:type_name -> cloche.v1.MailSender
+	88,  // 44: cloche.v1.ListMailboxesResponse.mailboxes:type_name -> cloche.v1.MailboxInfo
+	92,  // 45: cloche.v1.ListMailMessagesResponse.messages:type_name -> cloche.v1.MailMessageInfo
+	89,  // 46: cloche.v1.ClocheService.CreateMailbox:input_type -> cloche.v1.CreateMailboxRequest
+	108, // 47: cloche.v1.ClocheService.ListMailboxes:input_type -> cloche.v1.ListMailboxesRequest
+	110, // 48: cloche.v1.ClocheService.ListMailMessages:input_type -> cloche.v1.ListMailMessagesRequest
+	90,  // 49: cloche.v1.ClocheService.ResolveMailAddress:input_type -> cloche.v1.ResolveMailAddressRequest
+	99,  // 50: cloche.v1.ClocheService.SendMail:input_type -> cloche.v1.SendMailRequest
+	100, // 51: cloche.v1.ClocheService.ReadMailbox:input_type -> cloche.v1.ReadMailboxRequest
+	102, // 52: cloche.v1.ClocheService.GetMailMessage:input_type -> cloche.v1.GetMailMessageRequest
+	103, // 53: cloche.v1.ClocheService.MarkMailUnread:input_type -> cloche.v1.MarkMailUnreadRequest
+	105, // 54: cloche.v1.ClocheService.ReplyToMail:input_type -> cloche.v1.ReplyToMailRequest
+	106, // 55: cloche.v1.ClocheService.DeleteMailMessage:input_type -> cloche.v1.DeleteMailMessageRequest
+	97,  // 56: cloche.v1.ClocheService.AnswerMail:input_type -> cloche.v1.AnswerMailRequest
+	112, // 57: cloche.v1.ClocheService.GetMailAttachment:input_type -> cloche.v1.GetMailAttachmentRequest
+	0,   // 58: cloche.v1.ClocheService.RunWorkflow:input_type -> cloche.v1.RunWorkflowRequest
+	2,   // 59: cloche.v1.ClocheService.GetStatus:input_type -> cloche.v1.GetStatusRequest
+	5,   // 60: cloche.v1.ClocheService.StreamLogs:input_type -> cloche.v1.StreamLogsRequest
+	7,   // 61: cloche.v1.ClocheService.StopRun:input_type -> cloche.v1.StopRunRequest
+	15,  // 62: cloche.v1.ClocheService.ListRuns:input_type -> cloche.v1.ListRunsRequest
+	44,  // 63: cloche.v1.ClocheService.ListTasks:input_type -> cloche.v1.ListTasksRequest
+	47,  // 64: cloche.v1.ClocheService.GetTask:input_type -> cloche.v1.GetTaskRequest
+	50,  // 65: cloche.v1.ClocheService.GetAttempt:input_type -> cloche.v1.GetAttemptRequest
+	9,   // 66: cloche.v1.ClocheService.Shutdown:input_type -> cloche.v1.ShutdownRequest
+	11,  // 67: cloche.v1.ClocheService.DeleteContainer:input_type -> cloche.v1.DeleteContainerRequest
+	13,  // 68: cloche.v1.ClocheService.ExtractRun:input_type -> cloche.v1.ExtractRunRequest
+	18,  // 69: cloche.v1.ClocheService.EnableLoop:input_type -> cloche.v1.EnableLoopRequest
+	20,  // 70: cloche.v1.ClocheService.DisableLoop:input_type -> cloche.v1.DisableLoopRequest
+	22,  // 71: cloche.v1.ClocheService.ResumeLoop:input_type -> cloche.v1.ResumeLoopRequest
+	24,  // 72: cloche.v1.ClocheService.QuiesceRuns:input_type -> cloche.v1.QuiesceRunsRequest
+	86,  // 73: cloche.v1.ClocheService.GetBudget:input_type -> cloche.v1.GetBudgetRequest
+	26,  // 74: cloche.v1.ClocheService.GetProjectInfo:input_type -> cloche.v1.GetProjectInfoRequest
+	29,  // 75: cloche.v1.ClocheService.PurgeProject:input_type -> cloche.v1.PurgeProjectRequest
+	31,  // 76: cloche.v1.ClocheService.GetAttention:input_type -> cloche.v1.GetAttentionRequest
+	34,  // 77: cloche.v1.ClocheService.GetLoopOccupancy:input_type -> cloche.v1.GetLoopOccupancyRequest
+	39,  // 78: cloche.v1.ClocheService.ListLoopOccupancy:input_type -> cloche.v1.ListLoopOccupancyRequest
+	42,  // 79: cloche.v1.ClocheService.GetVersion:input_type -> cloche.v1.GetVersionRequest
+	52,  // 80: cloche.v1.ClocheService.Complete:input_type -> cloche.v1.CompleteRequest
+	54,  // 81: cloche.v1.ClocheService.GetUsage:input_type -> cloche.v1.GetUsageRequest
+	57,  // 82: cloche.v1.ClocheService.Console:input_type -> cloche.v1.ConsoleInput
+	63,  // 83: cloche.v1.ClocheService.GetContextKey:input_type -> cloche.v1.GetContextKeyRequest
+	65,  // 84: cloche.v1.ClocheService.SetContextKey:input_type -> cloche.v1.SetContextKeyRequest
+	67,  // 85: cloche.v1.ClocheService.ListContextKeys:input_type -> cloche.v1.ListContextKeysRequest
+	77,  // 86: cloche.v1.ClocheService.GetStepInputs:input_type -> cloche.v1.GetStepInputsRequest
+	69,  // 87: cloche.v1.ClocheService.AgentSession:input_type -> cloche.v1.AgentMessage
+	88,  // 88: cloche.v1.ClocheService.CreateMailbox:output_type -> cloche.v1.MailboxInfo
+	109, // 89: cloche.v1.ClocheService.ListMailboxes:output_type -> cloche.v1.ListMailboxesResponse
+	111, // 90: cloche.v1.ClocheService.ListMailMessages:output_type -> cloche.v1.ListMailMessagesResponse
+	88,  // 91: cloche.v1.ClocheService.ResolveMailAddress:output_type -> cloche.v1.MailboxInfo
+	92,  // 92: cloche.v1.ClocheService.SendMail:output_type -> cloche.v1.MailMessageInfo
+	101, // 93: cloche.v1.ClocheService.ReadMailbox:output_type -> cloche.v1.ReadMailboxResponse
+	92,  // 94: cloche.v1.ClocheService.GetMailMessage:output_type -> cloche.v1.MailMessageInfo
+	104, // 95: cloche.v1.ClocheService.MarkMailUnread:output_type -> cloche.v1.MarkMailUnreadResponse
+	92,  // 96: cloche.v1.ClocheService.ReplyToMail:output_type -> cloche.v1.MailMessageInfo
+	107, // 97: cloche.v1.ClocheService.DeleteMailMessage:output_type -> cloche.v1.DeleteMailMessageResponse
+	92,  // 98: cloche.v1.ClocheService.AnswerMail:output_type -> cloche.v1.MailMessageInfo
+	113, // 99: cloche.v1.ClocheService.GetMailAttachment:output_type -> cloche.v1.MailAttachmentChunk
+	1,   // 100: cloche.v1.ClocheService.RunWorkflow:output_type -> cloche.v1.RunWorkflowResponse
+	3,   // 101: cloche.v1.ClocheService.GetStatus:output_type -> cloche.v1.GetStatusResponse
+	6,   // 102: cloche.v1.ClocheService.StreamLogs:output_type -> cloche.v1.LogEntry
+	8,   // 103: cloche.v1.ClocheService.StopRun:output_type -> cloche.v1.StopRunResponse
+	16,  // 104: cloche.v1.ClocheService.ListRuns:output_type -> cloche.v1.ListRunsResponse
+	46,  // 105: cloche.v1.ClocheService.ListTasks:output_type -> cloche.v1.ListTasksResponse
+	49,  // 106: cloche.v1.ClocheService.GetTask:output_type -> cloche.v1.GetTaskResponse
+	51,  // 107: cloche.v1.ClocheService.GetAttempt:output_type -> cloche.v1.GetAttemptResponse
+	10,  // 108: cloche.v1.ClocheService.Shutdown:output_type -> cloche.v1.ShutdownResponse
+	12,  // 109: cloche.v1.ClocheService.DeleteContainer:output_type -> cloche.v1.DeleteContainerResponse
+	14,  // 110: cloche.v1.ClocheService.ExtractRun:output_type -> cloche.v1.ExtractRunResponse
+	19,  // 111: cloche.v1.ClocheService.EnableLoop:output_type -> cloche.v1.EnableLoopResponse
+	21,  // 112: cloche.v1.ClocheService.DisableLoop:output_type -> cloche.v1.DisableLoopResponse
+	23,  // 113: cloche.v1.ClocheService.ResumeLoop:output_type -> cloche.v1.ResumeLoopResponse
+	25,  // 114: cloche.v1.ClocheService.QuiesceRuns:output_type -> cloche.v1.QuiesceRunsResponse
+	87,  // 115: cloche.v1.ClocheService.GetBudget:output_type -> cloche.v1.GetBudgetResponse
+	28,  // 116: cloche.v1.ClocheService.GetProjectInfo:output_type -> cloche.v1.GetProjectInfoResponse
+	30,  // 117: cloche.v1.ClocheService.PurgeProject:output_type -> cloche.v1.PurgeProjectResponse
+	33,  // 118: cloche.v1.ClocheService.GetAttention:output_type -> cloche.v1.GetAttentionResponse
+	38,  // 119: cloche.v1.ClocheService.GetLoopOccupancy:output_type -> cloche.v1.GetLoopOccupancyResponse
+	41,  // 120: cloche.v1.ClocheService.ListLoopOccupancy:output_type -> cloche.v1.ListLoopOccupancyResponse
+	43,  // 121: cloche.v1.ClocheService.GetVersion:output_type -> cloche.v1.GetVersionResponse
+	53,  // 122: cloche.v1.ClocheService.Complete:output_type -> cloche.v1.CompleteResponse
+	55,  // 123: cloche.v1.ClocheService.GetUsage:output_type -> cloche.v1.GetUsageResponse
+	58,  // 124: cloche.v1.ClocheService.Console:output_type -> cloche.v1.ConsoleOutput
+	64,  // 125: cloche.v1.ClocheService.GetContextKey:output_type -> cloche.v1.GetContextKeyResponse
+	66,  // 126: cloche.v1.ClocheService.SetContextKey:output_type -> cloche.v1.SetContextKeyResponse
+	68,  // 127: cloche.v1.ClocheService.ListContextKeys:output_type -> cloche.v1.ListContextKeysResponse
+	79,  // 128: cloche.v1.ClocheService.GetStepInputs:output_type -> cloche.v1.GetStepInputsResponse
+	70,  // 129: cloche.v1.ClocheService.AgentSession:output_type -> cloche.v1.DaemonMessage
+	88,  // [88:130] is the sub-list for method output_type
+	46,  // [46:88] is the sub-list for method input_type
+	46,  // [46:46] is the sub-list for extension type_name
+	46,  // [46:46] is the sub-list for extension extendee
+	0,   // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_cloche_proto_init() }
@@ -8090,7 +8382,7 @@ func file_cloche_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cloche_proto_rawDesc), len(file_cloche_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   114,
+			NumMessages:   117,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

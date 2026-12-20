@@ -99,6 +99,8 @@ type MailMessage struct {
 	// AnsweredAt is the zero time until the questions are answered. It is
 	// independent of ReadAt.
 	AnsweredAt time.Time
+	// Attachments are the files stored with the message.
+	Attachments []MailAttachment
 }
 
 // Answered reports whether the question batch has been answered.
@@ -167,4 +169,13 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// MailAttachment is a file the daemon copied into its own store when the
+// message was sent. Ref locates the copy inside the store and is meaningless
+// anywhere else; Name is what a reader asks for.
+type MailAttachment struct {
+	Name string
+	Size int64
+	Ref  string
 }

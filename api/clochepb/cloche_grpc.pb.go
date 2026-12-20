@@ -30,6 +30,7 @@ const (
 	ClocheService_ReplyToMail_FullMethodName        = "/cloche.v1.ClocheService/ReplyToMail"
 	ClocheService_DeleteMailMessage_FullMethodName  = "/cloche.v1.ClocheService/DeleteMailMessage"
 	ClocheService_AnswerMail_FullMethodName         = "/cloche.v1.ClocheService/AnswerMail"
+	ClocheService_GetMailAttachment_FullMethodName  = "/cloche.v1.ClocheService/GetMailAttachment"
 	ClocheService_RunWorkflow_FullMethodName        = "/cloche.v1.ClocheService/RunWorkflow"
 	ClocheService_GetStatus_FullMethodName          = "/cloche.v1.ClocheService/GetStatus"
 	ClocheService_StreamLogs_FullMethodName         = "/cloche.v1.ClocheService/StreamLogs"
@@ -79,6 +80,7 @@ type ClocheServiceClient interface {
 	// AnswerMail records the answers to a question batch. It is separate from
 	// reading: reading a question never answers it.
 	AnswerMail(ctx context.Context, in *AnswerMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error)
+	GetMailAttachment(ctx context.Context, in *GetMailAttachmentRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[MailAttachmentChunk], error)
 	RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error)
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
 	StreamLogs(ctx context.Context, in *StreamLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogEntry], error)
@@ -248,6 +250,16 @@ func (c *clocheServiceClient) ReplyToMail(ctx context.Context, in *ReplyToMailRe
 	return out, nil
 }
 
+func (c *clocheServiceClient) DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteMailMessageResponse)
+	err := c.cc.Invoke(ctx, ClocheService_DeleteMailMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *clocheServiceClient) AnswerMail(ctx context.Context, in *AnswerMailRequest, opts ...grpc.CallOption) (*MailMessageInfo, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MailMessageInfo)
@@ -258,15 +270,24 @@ func (c *clocheServiceClient) AnswerMail(ctx context.Context, in *AnswerMailRequ
 	return out, nil
 }
 
-func (c *clocheServiceClient) DeleteMailMessage(ctx context.Context, in *DeleteMailMessageRequest, opts ...grpc.CallOption) (*DeleteMailMessageResponse, error) {
+func (c *clocheServiceClient) GetMailAttachment(ctx context.Context, in *GetMailAttachmentRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[MailAttachmentChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeleteMailMessageResponse)
-	err := c.cc.Invoke(ctx, ClocheService_DeleteMailMessage_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[0], ClocheService_GetMailAttachment_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[GetMailAttachmentRequest, MailAttachmentChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ClocheService_GetMailAttachmentClient = grpc.ServerStreamingClient[MailAttachmentChunk]
 
 func (c *clocheServiceClient) RunWorkflow(ctx context.Context, in *RunWorkflowRequest, opts ...grpc.CallOption) (*RunWorkflowResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -290,7 +311,7 @@ func (c *clocheServiceClient) GetStatus(ctx context.Context, in *GetStatusReques
 
 func (c *clocheServiceClient) StreamLogs(ctx context.Context, in *StreamLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[LogEntry], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[0], ClocheService_StreamLogs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[1], ClocheService_StreamLogs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +540,7 @@ func (c *clocheServiceClient) GetUsage(ctx context.Context, in *GetUsageRequest,
 
 func (c *clocheServiceClient) Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleInput, ConsoleOutput], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[1], ClocheService_Console_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[2], ClocheService_Console_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +593,7 @@ func (c *clocheServiceClient) GetStepInputs(ctx context.Context, in *GetStepInpu
 
 func (c *clocheServiceClient) AgentSession(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentMessage, DaemonMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[2], ClocheService_AgentSession_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ClocheService_ServiceDesc.Streams[3], ClocheService_AgentSession_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -600,6 +621,7 @@ type ClocheServiceServer interface {
 	// AnswerMail records the answers to a question batch. It is separate from
 	// reading: reading a question never answers it.
 	AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error)
+	GetMailAttachment(*GetMailAttachmentRequest, grpc.ServerStreamingServer[MailAttachmentChunk]) error
 	RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error)
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
 	StreamLogs(*StreamLogsRequest, grpc.ServerStreamingServer[LogEntry]) error
@@ -706,11 +728,14 @@ func (UnimplementedClocheServiceServer) MarkMailUnread(context.Context, *MarkMai
 func (UnimplementedClocheServiceServer) ReplyToMail(context.Context, *ReplyToMailRequest) (*MailMessageInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReplyToMail not implemented")
 }
+func (UnimplementedClocheServiceServer) DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteMailMessage not implemented")
+}
 func (UnimplementedClocheServiceServer) AnswerMail(context.Context, *AnswerMailRequest) (*MailMessageInfo, error) {
 	return nil, status.Error(codes.Unimplemented, "method AnswerMail not implemented")
 }
-func (UnimplementedClocheServiceServer) DeleteMailMessage(context.Context, *DeleteMailMessageRequest) (*DeleteMailMessageResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method DeleteMailMessage not implemented")
+func (UnimplementedClocheServiceServer) GetMailAttachment(*GetMailAttachmentRequest, grpc.ServerStreamingServer[MailAttachmentChunk]) error {
+	return status.Error(codes.Unimplemented, "method GetMailAttachment not implemented")
 }
 func (UnimplementedClocheServiceServer) RunWorkflow(context.Context, *RunWorkflowRequest) (*RunWorkflowResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunWorkflow not implemented")
@@ -985,6 +1010,24 @@ func _ClocheService_ReplyToMail_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ClocheService_DeleteMailMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMailMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_DeleteMailMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, req.(*DeleteMailMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ClocheService_AnswerMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AnswerMailRequest)
 	if err := dec(in); err != nil {
@@ -1003,23 +1046,16 @@ func _ClocheService_AnswerMail_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
-func _ClocheService_DeleteMailMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteMailMessageRequest)
-	if err := dec(in); err != nil {
-		return nil, err
+func _ClocheService_GetMailAttachment_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(GetMailAttachmentRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
 	}
-	if interceptor == nil {
-		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: ClocheService_DeleteMailMessage_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ClocheServiceServer).DeleteMailMessage(ctx, req.(*DeleteMailMessageRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+	return srv.(ClocheServiceServer).GetMailAttachment(m, &grpc.GenericServerStream[GetMailAttachmentRequest, MailAttachmentChunk]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ClocheService_GetMailAttachmentServer = grpc.ServerStreamingServer[MailAttachmentChunk]
 
 func _ClocheService_RunWorkflow_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RunWorkflowRequest)
@@ -1576,12 +1612,12 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ClocheService_ReplyToMail_Handler,
 		},
 		{
-			MethodName: "AnswerMail",
-			Handler:    _ClocheService_AnswerMail_Handler,
-		},
-		{
 			MethodName: "DeleteMailMessage",
 			Handler:    _ClocheService_DeleteMailMessage_Handler,
+		},
+		{
+			MethodName: "AnswerMail",
+			Handler:    _ClocheService_AnswerMail_Handler,
 		},
 		{
 			MethodName: "RunWorkflow",
@@ -1693,6 +1729,11 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "GetMailAttachment",
+			Handler:       _ClocheService_GetMailAttachment_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "StreamLogs",
 			Handler:       _ClocheService_StreamLogs_Handler,

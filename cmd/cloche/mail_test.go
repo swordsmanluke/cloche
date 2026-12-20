@@ -410,3 +410,89 @@ func TestMailAnswer(t *testing.T) {
 		}
 	}
 }
+
+// chunkClient streams fixed chunks, or an error when the name is unknown.
+type chunkStream struct {
+	grpc.ClientStream
+	chunks [][]byte
+}
+
+func (c *chunkStream) Recv() (*pb.MailAttachmentChunk, error) {
+	if len(c.chunks) == 0 {
+		return nil, io.EOF
+	}
+	d := c.chunks[0]
+	c.chunks = c.chunks[1:]
+	return &pb.MailAttachmentChunk{Data: d}, nil
+}
+
+type attachClient struct {
+	fakeMailClient
+	req *pb.GetMailAttachmentRequest
+}
+
+func (a *attachClient) GetMailAttachment(_ context.Context, in *pb.GetMailAttachmentRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[pb.MailAttachmentChunk], error) {
+	a.req = in
+	if in.Name != "notes.txt" {
+		return nil, status.Error(codes.NotFound, "message m1 has no attachment \""+in.Name+"\"")
+	}
+	return &chunkStream{chunks: [][]byte{[]byte("hel"), []byte("lo")}}, nil
+}
+
+func TestMailShow_ListsAttachments(t *testing.T) {
+	f := &fakeMailClient{msg: &pb.MailMessageInfo{Id: "m1", Attachments: []*pb.MailAttachment{{Name: "notes.txt", Size: 5}, {Name: "b.bin", Size: 0}}}}
+	out, err := runMail(f, "", "show", "m1")
+	if err != nil || !strings.Contains(out, "notes.txt (5 bytes)") || !strings.Contains(out, "b.bin (0 bytes)") {
+		t.Fatalf("out %q err %v", out, err)
+	}
+}
+
+func TestMailShow_WritesAttachmentOut(t *testing.T) {
+	c := &attachClient{}
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "got.txt")
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), c, []string{"show", "m1", "--attachment", "notes.txt", "--out", dst}, strings.NewReader(""), &out, "lucas"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "hello" || c.req.Id != "m1" {
+		t.Errorf("wrote %q, req %+v", b, c.req)
+	}
+
+	// Unknown name: error names it, nothing is created.
+	miss := filepath.Join(dir, "miss.txt")
+	err := mailCommand(context.Background(), c, []string{"show", "m1", "--attachment", "nope", "--out", miss}, strings.NewReader(""), &out, "lucas")
+	if err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("err = %v", err)
+	}
+	if _, serr := os.Lstat(miss); serr == nil {
+		t.Error("file created for an unknown attachment")
+	}
+
+	// An existing path (here a symlink to a victim file) is never written through.
+	victim := filepath.Join(dir, "victim.txt")
+	os.WriteFile(victim, []byte("keep"), 0o644)
+	link := filepath.Join(dir, "link.txt")
+	if os.Symlink(victim, link) == nil {
+		err := mailCommand(context.Background(), c, []string{"show", "m1", "--attachment", "notes.txt", "--out", link}, strings.NewReader(""), &out, "lucas")
+		if err == nil {
+			t.Error("wrote through a symlink")
+		}
+		if b, _ := os.ReadFile(victim); string(b) != "keep" {
+			t.Errorf("victim overwritten: %q", b)
+		}
+	}
+	if err := mailCommand(context.Background(), c, []string{"show", "m1", "--attachment", "notes.txt"}, strings.NewReader(""), &out, "lucas"); err == nil {
+		t.Error("--attachment without --out accepted")
+	}
+}
+
+func TestMailSend_AttachPathsAreAbsolute(t *testing.T) {
+	f := &fakeMailClient{}
+	if _, err := runMail(f, "", "send", "@ops", "--subject", "s", "--body", "b", "--attach", "rel.txt", "--attach", "/abs/x.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.send.AttachPaths) != 2 || !filepath.IsAbs(f.send.AttachPaths[0]) || f.send.AttachPaths[1] != "/abs/x.txt" {
+		t.Errorf("attach paths = %v", f.send.AttachPaths)
+	}
+}

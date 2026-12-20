@@ -798,7 +798,8 @@ Usage:
   cloche mail boxes
   cloche mail list MAILBOX
   cloche mail show ID
-  cloche mail send ADDRESS --subject S [--body B] [--expects-reply]
+  cloche mail show ID --attachment NAME --out PATH
+  cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
   cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
   cloche mail answer ID --answers FILE
   cloche mail check MAILBOX

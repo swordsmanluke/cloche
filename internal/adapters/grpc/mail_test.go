@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -285,4 +287,65 @@ func TestMailGRPC_QuestionBatches(t *testing.T) {
 	wantCode(t, err, codes.AlreadyExists)
 	_, err = srv.AnswerMail(ctx, &pb.AnswerMailRequest{Id: "nope"})
 	wantCode(t, err, codes.NotFound)
+}
+
+type chunkStream struct {
+	pb.ClocheService_GetMailAttachmentServer
+	ctx  context.Context
+	data []byte
+}
+
+func (c *chunkStream) Context() context.Context { return c.ctx }
+func (c *chunkStream) Send(m *pb.MailAttachmentChunk) error {
+	c.data = append(c.data, m.Data...)
+	return nil
+}
+
+func TestMailGRPC_Attachments(t *testing.T) {
+	srv := newMailServer(t)
+	srv.SetMailAttachmentDir(filepath.Join(t.TempDir(), "store"))
+	ctx := context.Background()
+	if _, err := srv.CreateMailbox(ctx, &pb.CreateMailboxRequest{Name: "ops", Type: "general", Addresses: []string{"@ops"}}); err != nil {
+		t.Fatal(err)
+	}
+	run := t.TempDir()
+	good := filepath.Join(run, "notes.txt")
+	os.WriteFile(good, []byte("hello"), 0o644)
+	link := filepath.Join(run, "evil.txt")
+	if err := os.Symlink(good, link); err != nil {
+		t.Skip(err)
+	}
+
+	// An unsafe attachment refuses the whole message, naming the file.
+	_, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "s", AttachPaths: []string{good, link}})
+	wantCode(t, err, codes.InvalidArgument)
+	if !strings.Contains(err.Error(), "evil.txt") {
+		t.Errorf("error does not name the file: %v", err)
+	}
+	if msgs, _ := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "ops"}); len(msgs.Messages) != 0 {
+		t.Errorf("a message was stored despite the refusal: %v", msgs.Messages)
+	}
+
+	sent, err := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "s", AttachPaths: []string{good}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Attachments) != 1 || sent.Attachments[0].Name != "notes.txt" || sent.Attachments[0].Size != 5 {
+		t.Fatalf("attachments = %v", sent.Attachments)
+	}
+	os.RemoveAll(run)
+	cs := &chunkStream{ctx: ctx}
+	if err := srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: sent.Id, Name: "notes.txt"}, cs); err != nil || string(cs.data) != "hello" {
+		t.Fatalf("GetMailAttachment = %q, %v", cs.data, err)
+	}
+	wantCode(t, srv.GetMailAttachment(&pb.GetMailAttachmentRequest{Id: sent.Id, Name: "../x"}, &chunkStream{ctx: ctx}), codes.NotFound)
+
+	// Deleting the message removes its stored files.
+	if _, err := srv.DeleteMailMessage(ctx, &pb.DeleteMailMessageRequest{Id: sent.Id}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(srv.mailAttachDir)
+	if len(entries) != 0 {
+		t.Errorf("store not emptied: %v", entries)
+	}
 }

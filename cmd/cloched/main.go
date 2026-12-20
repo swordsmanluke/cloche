@@ -164,6 +164,7 @@ func main() {
 	srv.SetTaskStore(store)
 	srv.SetActivityStore(store)
 	srv.SetMailStore(store)
+	srv.SetMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments"))
 	srv.SetLogBroadcaster(broadcaster)
 	containerPool := docker.NewContainerPool(runtime)
 	containerPool.SetStartTimingsRecorder(store)

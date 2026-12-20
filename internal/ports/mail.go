@@ -38,8 +38,10 @@ type MailStore interface {
 	// its daemon-assigned id and thread. The address must exist. Types are
 	// strict: a qa mailbox needs a question batch and a general mailbox
 	// refuses one, both wrapping ErrMailInvalid. The stored batch has its
-	// question ids assigned.
-	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch) (domain.MailMessage, error)
+	// question ids assigned. The attachments are files already copied into the
+	// daemon's store; the store records them with the message and never
+	// touches the files.
+	SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch, attachments ...domain.MailAttachment) (domain.MailMessage, error)
 	// AnswerMessage records the answers to a message's question batch and
 	// returns the message. It does not touch read state. A message with no
 	// batch wraps ErrMailNotFound, one already answered wraps ErrMailExists,
