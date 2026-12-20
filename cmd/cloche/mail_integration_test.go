@@ -34,6 +34,12 @@ func newMailDaemon(t *testing.T) pb.ClocheServiceClient {
 // the address for CLOCHE_ADDR so code that dials for itself reaches it.
 func newMailDaemonAddr(t *testing.T) (pb.ClocheServiceClient, string) {
 	t.Helper()
+	return newMailDaemonAddrOpts(t)
+}
+
+// newMailDaemonAddrOpts dials with extra options, e.g. the identity interceptors.
+func newMailDaemonAddrOpts(t *testing.T, dialOpts ...grpc.DialOption) (pb.ClocheServiceClient, string) {
+	t.Helper()
 	store, err := sqlite.NewStore(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -55,9 +61,9 @@ func newMailDaemonAddr(t *testing.T) (pb.ClocheServiceClient, string) {
 	}
 	go gs.Serve(tcp)
 
-	conn, err := grpc.NewClient("passthrough:///bufnet",
+	conn, err := grpc.NewClient("passthrough:///bufnet", append([]grpc.DialOption{
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+		grpc.WithTransportCredentials(insecure.NewCredentials())}, dialOpts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,5 +304,29 @@ func TestMailAgainstDaemon_AttachmentDownloadNeedsCredential(t *testing.T) {
 	}
 	if _, serr := os.Stat(dst); serr == nil {
 		t.Error("a file was left behind")
+	}
+}
+
+func TestMailAgainstDaemon_AttachmentDownloadWithInterceptors(t *testing.T) {
+	proof := func() string { return integrationMailKey.HumanProof() }
+	getenv := func(string) string { return "" }
+	c, _ := newMailDaemonAddrOpts(t,
+		grpc.WithChainUnaryInterceptor(mailIdentityInterceptor(getenv, proof)),
+		grpc.WithChainStreamInterceptor(mailIdentityStreamInterceptor(getenv, proof)))
+	mail(t, c, "create", "ops", "--address", "@ops")
+	src := filepath.Join(t.TempDir(), "r.log")
+	if err := os.WriteFile(src, []byte("the bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Fields(mail(t, c, "send", "@ops", "--subject", "d", "--body", "b", "--attach", src))[1]
+
+	dst := filepath.Join(t.TempDir(), "copy.log")
+	var out strings.Builder
+	if err := mailCommand(context.Background(), c, []string{"show", id, "--attachment", "r.log", "--out", dst}, strings.NewReader(""), &out, "lucas"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "the bytes" {
+		t.Fatalf("downloaded %q, %v", got, err)
 	}
 }
