@@ -457,3 +457,17 @@ func TestLogMaxBytes(t *testing.T) {
 		t.Error("unset should disable rotation")
 	}
 }
+
+func TestMailConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := Load(dir)
+	assert.NoError(t, err)
+	assert.Equal(t, "", cfg.Mail.Name)
+
+	assert.NoError(t, os.MkdirAll(filepath.Join(dir, ".cloche"), 0o755))
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, ".cloche", "config.toml"), []byte("[mail]\nname = \"x\"\n"), 0o644))
+	cfg, err = Load(dir)
+	assert.NoError(t, err)
+	assert.Equal(t, "x", cfg.Mail.Name)
+	assert.Empty(t, UndecodedKeys(dir))
+}

@@ -1238,7 +1238,9 @@ structure if missing, creates or updates `.cloche/config.toml` (setting
 `active = true`), adds `.gitignore` entries for runtime state, and registers
 the project with the daemon, so it is listed before its first run. If the daemon
 is not running, init still succeeds and reports the project as not registered; it
-is registered on the next `cloche init`. Other commands (`cloche status`,
+is registered on the next `cloche init`. Init also creates the project's general
+mailbox (see [`[mail]`](#mail)); an existing mailbox is shared, and an unreachable
+daemon only prints a note. Other commands (`cloche status`,
 `cloche project`, the loop) never register a project, so a purged project stays
 purged.
 
@@ -1780,6 +1782,7 @@ Checks performed:
 - **workflow_name timeout fit** (warning, all workflows only) — a `workflow_name` step's explicit `timeout` is checked against the target workflow's own step timeouts summed; if the explicit timeout is shorter, the sub-workflow could be killed before its own steps can time out. The sum includes poll step timeouts, although [waiting at a poll step does not count](workflows.md#waiting-inside-a-called-workflow) against the caller, so the warning can be ignored when only a poll step accounts for the difference.
 - **Modules, binds and contracts** (all workflows only) — only [loaded modules](modules.md#loaded-and-ignored-modules) are checked beyond parsing; a `module` block must be at the top level of `project.cloche`, name an installed module, appear once and hold only literal `env.X` settings (one that sets a credential warns); each `module.toml` parses, its `exports` exist and it has a README; `requires` binaries are on `PATH` (error; `cloche doctor` checks this too); bind targets exist and a bare target is not ambiguous between a module and a project workflow; no module exports a built-in workflow name; a call is not left with two interface-bound providers in one scope; an interface bind (`bind qa = …`, `bind tasks = …`) targets a module that declares that `interface`, and no workflow is named like an interface a loaded module declares; a bind setting that names a module credential warns; for each `workflow_name` step the bound workflow's `contract` is checked against what is available at that point (`success`/`fail` wired; `kv:` inputs seeded, supplied by `with`, or declared as `out:` upstream — an input only a script step might write is a warning, an input nothing could provide is an error; an `env:` input not supplied by a `module` block, bind settings, `with` or the caller's contract is a warning; `out.<key>` remaps must name declared outs).
 - **Interface providers** (all workflows only) — loaded modules declaring the same `interface` are compared with the one that [defines it](modules.md#compatibility-between-providers): a missing export, extra `kv:` input or unwritten `out:` is a warning. A call whose winning interface bind points at a module lacking the called workflow is an error.
+- **Shared mailbox** (warning) — the project's [mailbox](#mail) is also another registered project's. Skipped when the daemon cannot be reached.
 - **Module warnings** — exported workflow without a contract, vendored module content that no longer matches the `modules.lock` hash, and `credentials` not set in the environment or `CLOCHE_EXTRA_ENV`.
 
 Exits 0 and prints "All configuration valid." on success. Exits 1 and prints each error with file path on failure. Warnings (e.g. the timeout fit check, or a project workflow calling a user-only workflow) print to stderr with a `WARNING:` prefix but do not affect the exit code.
@@ -2352,6 +2355,22 @@ its task claim like any other failed run). Threads the old version stored stay i
 database, unread; `cloche project purge` still deletes a project's rows. Runs parked by
 the daily budget (or `cloche loop stop --hard`) are not touched, and `cloche resume`
 works as before.
+
+### `[mail]`
+
+Each project has a general mailbox, created by `cloche init` (agent mail). It is
+named after the repository (the last element of the `origin` URL, or the
+directory name when there is no origin), unless `name` is set. A user override
+file can change it.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `name` | _(repository name)_ | Name of the project's mailbox. |
+
+Two projects, or two checkouts of one repository, may share a mailbox; nothing is
+refused. `cloche validate` prints a warning when the project's mailbox is also
+another registered project's. If the daemon is down, `cloche init` skips creating
+the mailbox and says so; run it again once the daemon is up.
 
 ### `[git]`
 

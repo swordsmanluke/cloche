@@ -1088,6 +1088,7 @@ func cmdInit(args []string) {
 	}
 
 	registerWithDaemon(os.Stderr, cwd)
+	createProjectMailbox(os.Stderr, cwd)
 
 	if newProject {
 		workflowFile := filepath.Join(clocheDir, workflow+".cloche")

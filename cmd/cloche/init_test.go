@@ -20,6 +20,8 @@ func TestMain(m *testing.M) {
 	bdRunFunc = func(args ...string) (string, error) { return "", fmt.Errorf("bd disabled (test stub)") }
 	// Never reach a real daemon from tests.
 	registerProjectFunc = func(string) error { return fmt.Errorf("daemon disabled (test stub)") }
+	registeredProjectsFunc = func() []string { return nil }
+	createMailboxFunc = func(string) error { return nil }
 	os.Exit(m.Run())
 }
 

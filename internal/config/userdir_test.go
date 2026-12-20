@@ -206,3 +206,11 @@ func TestUserDirForPlainFallbackWarnsOnce(t *testing.T) {
 		t.Errorf("messages = %v, want a second one naming /b/app", *msgs)
 	}
 }
+
+func TestUserOverrideChangesMailName(t *testing.T) {
+	proj := setup(t, "[mail]\nname = \"proj\"\n", "[mail]\nname = \"mine\"\n")
+	cfg, err := Load(proj)
+	if err != nil || cfg.Mail.Name != "mine" {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+}
