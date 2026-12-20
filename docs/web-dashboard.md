@@ -411,8 +411,8 @@ question's `attach` is shown as an image, a framed html mockup or a link.
 
 Submitting (`POST /mail/{mailbox}/{id}/answer`) stores the answers in the answers-file shape the `qa`
 interface defines (`{id, prompt, selected, other, text, author}` in id order, author `human`), checked by
-`domain.ValidateAnswers`, so a waiting `ask` step continues and `read-answer` returns them. A question may be
-left open, not all of them; an unknown option or a batch already answered is refused and the page is redrawn
+`domain.ValidateAnswers`, so a waiting `ask` step continues and `read-answer` returns them. Every question must be
+answered (an option or other text), as `ask` waits for all of them; an unknown option or a batch already answered is refused and the page is redrawn
 with the error and what was typed. An answered batch shows each question with its answer, read-only.
 **Mark unread** (`POST .../unread`) puts a batch back and returns to the mailbox.
 

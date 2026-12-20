@@ -303,13 +303,13 @@ func readQAForm(b domain.QuestionBatch, vals url.Values) *qaForm {
 }
 
 // parseAnswers turns the form into answers in the answers-file shape, checked
-// by the same domain code `ask` and `read-answer` use. A question may be left
-// open (empty selection and no other text) but not every one. A selection must
-// name one of the question's options.
+// by the same domain code `ask` and `read-answer` use. Every question needs an
+// answer (a selection or other text): the qa interface has `ask` wait until
+// every question is answered.
+// A selection must name one of the question's options.
 func parseAnswers(b domain.QuestionBatch, vals url.Values) ([]domain.Answer, error) {
 	f := readQAForm(b, vals)
 	var out []domain.Answer
-	any := false
 	for _, q := range b.Questions {
 		labels := map[string]bool{}
 		for _, o := range q.Options {
@@ -322,13 +322,10 @@ func parseAnswers(b domain.QuestionBatch, vals url.Values) ([]domain.Answer, err
 			}
 			sel = append(sel, s)
 		}
-		if len(sel) > 0 || f.other[q.ID] != "" {
-			any = true
+		if len(sel) == 0 && f.other[q.ID] == "" {
+			return nil, fmt.Errorf("question %q is not answered: pick an option or write an answer", q.Prompt)
 		}
 		out = append(out, domain.Answer{ID: q.ID, Prompt: q.Prompt, Selected: sel, Other: f.other[q.ID], Author: qaAnswerAuthor})
-	}
-	if !any {
-		return nil, errors.New("Answer at least one question before submitting.")
 	}
 	return domain.ValidateAnswers(b, out)
 }
