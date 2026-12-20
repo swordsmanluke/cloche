@@ -392,7 +392,7 @@ message on the right. Rows are reply threads, newest first.
 - In a general mailbox the reply box is always open under the thread. Sending
   (`POST .../{id}/reply`) stores the reply in the thread as a message from the human and shows it
   there. An empty reply or a message that already has a reply is refused with a message on the
-  page. A Q&A mailbox shows its messages without a reply box; its answering view is a later ticket.
+  page. A Q&A mailbox shows its messages without a reply box, and a direct `POST` to it is refused with 409 and stores nothing; its answering view is a later ticket.
 - An unknown mailbox or message is a 404; a mailbox with no mail shows an empty state.
 
 The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page.test.js`.

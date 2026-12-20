@@ -357,9 +357,9 @@ func showHref(name, id string) string {
 }
 
 // inMailbox checks the message is one of the mailbox's.
-func (h *Handler) inMailbox(w http.ResponseWriter, r *http.Request) (name, id string, msgs []domain.MailMessage, ok bool) {
+func (h *Handler) inMailbox(w http.ResponseWriter, r *http.Request) (name, id string, mb domain.Mailbox, msgs []domain.MailMessage, ok bool) {
 	name, id = r.PathValue("name"), r.PathValue("id")
-	_, msgs, status := h.findMailbox(r.Context(), name)
+	mb, msgs, status := h.findMailbox(r.Context(), name)
 	if status != http.StatusOK {
 		http.Error(w, "no such mailbox", status)
 		return
@@ -368,11 +368,11 @@ func (h *Handler) inMailbox(w http.ResponseWriter, r *http.Request) (name, id st
 		http.Error(w, "no such message", http.StatusNotFound)
 		return
 	}
-	return name, id, msgs, true
+	return name, id, mb, msgs, true
 }
 
 func (h *Handler) handleMailMarkUnread(w http.ResponseWriter, r *http.Request) {
-	name, id, _, ok := h.inMailbox(w, r)
+	name, id, _, _, ok := h.inMailbox(w, r)
 	if !ok {
 		return
 	}
@@ -385,7 +385,7 @@ func (h *Handler) handleMailMarkUnread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMailDelete(w http.ResponseWriter, r *http.Request) {
-	name, id, msgs, ok := h.inMailbox(w, r)
+	name, id, _, msgs, ok := h.inMailbox(w, r)
 	if !ok {
 		return
 	}
@@ -413,8 +413,12 @@ func mailHuman() string {
 }
 
 func (h *Handler) handleMailReply(w http.ResponseWriter, r *http.Request) {
-	name, id, msgs, ok := h.inMailbox(w, r)
+	name, id, mb, msgs, ok := h.inMailbox(w, r)
 	if !ok {
+		return
+	}
+	if mb.Type != domain.MailboxGeneral {
+		http.Error(w, "this mailbox does not take replies", http.StatusConflict)
 		return
 	}
 	body := r.PostFormValue("body")
@@ -447,7 +451,7 @@ func (h *Handler) handleMailReply(w http.ResponseWriter, r *http.Request) {
 // handleMailAttachment serves attachment n of a message of this mailbox. The
 // file is found through the message's own record, never from a client path.
 func (h *Handler) handleMailAttachment(w http.ResponseWriter, r *http.Request) {
-	_, id, msgs, ok := h.inMailbox(w, r)
+	_, id, _, msgs, ok := h.inMailbox(w, r)
 	if !ok {
 		return
 	}
