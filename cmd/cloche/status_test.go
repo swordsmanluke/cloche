@@ -30,7 +30,7 @@ type statusMockClient struct {
 	occupancyResp   *pb.GetLoopOccupancyResponse
 	budgetResp      *pb.GetBudgetResponse
 	mailboxes       []string
-	mailboxMsgs     map[string][]*pb.MailMessageInfo
+	mailboxUnread   map[string]int32
 	mailErr         error
 }
 
@@ -40,13 +40,15 @@ func (m *statusMockClient) ListMailboxes(_ context.Context, _ *pb.ListMailboxesR
 	}
 	resp := &pb.ListMailboxesResponse{}
 	for _, n := range m.mailboxes {
-		resp.Mailboxes = append(resp.Mailboxes, &pb.MailboxInfo{Name: n})
+		resp.Mailboxes = append(resp.Mailboxes, &pb.MailboxInfo{Name: n, Unread: m.mailboxUnread[n]})
 	}
 	return resp, nil
 }
 
+// ListMailMessages must never be called by status: unread counts come with
+// ListMailboxes, so status does not scan every message.
 func (m *statusMockClient) ListMailMessages(_ context.Context, req *pb.ListMailMessagesRequest, _ ...grpc.CallOption) (*pb.ListMailMessagesResponse, error) {
-	return &pb.ListMailMessagesResponse{Messages: m.mailboxMsgs[req.Mailbox]}, nil
+	panic("status must not list every mail message (mailbox " + req.Mailbox + ")")
 }
 
 func (m *statusMockClient) GetBudget(_ context.Context, _ *pb.GetBudgetRequest, _ ...grpc.CallOption) (*pb.GetBudgetResponse, error) {
@@ -1090,26 +1092,11 @@ func TestStatusHelpText_DescribesRunsFigure(t *testing.T) {
 	}
 }
 
-func unreadMsgs(unread, read int) []*pb.MailMessageInfo {
-	var out []*pb.MailMessageInfo
-	for i := 0; i < unread; i++ {
-		out = append(out, &pb.MailMessageInfo{Id: fmt.Sprintf("u%d", i)})
-	}
-	for i := 0; i < read; i++ {
-		out = append(out, &pb.MailMessageInfo{Id: fmt.Sprintf("r%d", i), ReadAt: "2026-12-20T10:00:00Z"})
-	}
-	return out
-}
-
 func TestCmdStatusGlobal_UnreadMailPerMailbox(t *testing.T) {
 	client := &statusMockClient{
-		listRunsResp: &pb.ListRunsResponse{},
-		mailboxes:    []string{"ask", "ops", "reviews"},
-		mailboxMsgs: map[string][]*pb.MailMessageInfo{
-			"ask":     unreadMsgs(0, 4),
-			"ops":     unreadMsgs(3, 2),
-			"reviews": unreadMsgs(1, 0),
-		},
+		listRunsResp:  &pb.ListRunsResponse{},
+		mailboxes:     []string{"ask", "ops", "reviews"},
+		mailboxUnread: map[string]int32{"ops": 3, "reviews": 1},
 	}
 	var buf bytes.Buffer
 	cmdStatusGlobal(context.Background(), client, &buf)
@@ -1130,7 +1117,7 @@ func TestCmdStatusProject_UnreadMailPerMailbox(t *testing.T) {
 		projectInfoResp: &pb.GetProjectInfoResponse{Name: "p"},
 		listRunsResp:    &pb.ListRunsResponse{},
 		mailboxes:       []string{"ops"},
-		mailboxMsgs:     map[string][]*pb.MailMessageInfo{"ops": unreadMsgs(2, 0)},
+		mailboxUnread:   map[string]int32{"ops": 2},
 	}
 	var buf bytes.Buffer
 	cmdStatusProject(context.Background(), client, &buf, dir)
@@ -1142,7 +1129,7 @@ func TestCmdStatusProject_UnreadMailPerMailbox(t *testing.T) {
 func TestCmdStatusGlobal_NoMailSectionWhenNothingUnread(t *testing.T) {
 	cases := map[string]*statusMockClient{
 		"empty":     {listRunsResp: &pb.ListRunsResponse{}},
-		"all read":  {listRunsResp: &pb.ListRunsResponse{}, mailboxes: []string{"ops"}, mailboxMsgs: map[string][]*pb.MailMessageInfo{"ops": unreadMsgs(0, 2)}},
+		"all read":  {listRunsResp: &pb.ListRunsResponse{}, mailboxes: []string{"ops"}, mailboxUnread: map[string]int32{"ops": 0}},
 		"rpc error": {listRunsResp: &pb.ListRunsResponse{}, mailErr: fmt.Errorf("mail store not configured")},
 	}
 	for name, client := range cases {

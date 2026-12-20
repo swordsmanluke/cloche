@@ -56,4 +56,11 @@ type MailStore interface {
 	// at the same address. A message has at most one reply.
 	ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error)
 	DeleteMessage(ctx context.Context, id string) error
+	// ListUnansweredRequests returns a summary of every message that expects
+	// a reply and has none, read or unread, ordered by mailbox name then
+	// oldest first. It loads no bodies and changes no state.
+	ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyRequest, error)
+	// UnreadCounts returns the number of unread messages per mailbox name.
+	// Mailboxes with none are absent. It does not mark anything read.
+	UnreadCounts(ctx context.Context) (map[string]int, error)
 }

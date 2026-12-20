@@ -78,6 +78,15 @@ func (s Sender) Validate() error {
 	return nil
 }
 
+// MailReplyRequest summarises a message that expects a reply and has none:
+// enough to describe it, without its body.
+type MailReplyRequest struct {
+	Mailbox string
+	ID      string
+	Subject string
+	SentAt  time.Time
+}
+
 // MailMessage is one message in a mailbox.
 type MailMessage struct {
 	ID           string

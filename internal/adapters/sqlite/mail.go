@@ -575,3 +575,53 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 	}
 	return tx.Commit()
 }
+
+// ListUnansweredRequests implements ports.MailStore.
+func (s *Store) ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyRequest, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT a.mailbox, m.id, m.subject, m.sent_at
+		FROM mail_messages m
+		JOIN mailbox_addresses a ON a.address = m.address
+		WHERE m.expects_reply = 1
+		  AND NOT EXISTS (SELECT 1 FROM mail_messages r WHERE r.reply_to = m.id)
+		ORDER BY a.mailbox, m.seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MailReplyRequest
+	for rows.Next() {
+		var r domain.MailReplyRequest
+		var sent string
+		if err := rows.Scan(&r.Mailbox, &r.ID, &r.Subject, &sent); err != nil {
+			return nil, err
+		}
+		if r.SentAt, err = time.Parse(mailTimeFmt, sent); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// UnreadCounts implements ports.MailStore.
+func (s *Store) UnreadCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT a.mailbox, COUNT(*)
+		FROM mail_messages m
+		JOIN mailbox_addresses a ON a.address = m.address
+		WHERE m.read_at = ''
+		GROUP BY a.mailbox`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var name string
+		var n int
+		if err := rows.Scan(&name, &n); err != nil {
+			return nil, err
+		}
+		out[name] = n
+	}
+	return out, rows.Err()
+}

@@ -751,17 +751,7 @@ func printUnreadMail(ctx context.Context, client pb.ClocheServiceClient, w io.Wr
 	counts := map[string]int{}
 	var names []string
 	for _, mb := range boxes.GetMailboxes() {
-		msgs, err := client.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: mb.Name})
-		if err != nil {
-			continue
-		}
-		n := 0
-		for _, m := range msgs.GetMessages() {
-			if m.ReadAt == "" {
-				n++
-			}
-		}
-		if n > 0 {
+		if n := int(mb.GetUnread()); n > 0 {
 			counts[mb.Name] = n
 			names = append(names, mb.Name)
 		}
