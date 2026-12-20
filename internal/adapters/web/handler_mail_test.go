@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -292,4 +293,118 @@ func TestHeader_FailingSummariesGiveNoCount(t *testing.T) {
 	code, body := getPage(t, h, "/")
 	require.Equal(t, http.StatusOK, code)
 	assert.NotContains(t, body, "mail-count")
+}
+
+// searchBoxes: two mailboxes with unread mail whose words only appear in a
+// body, a reply, a question prompt and an answer.
+func searchBoxes() *fakeMail {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	return &fakeMail{
+		boxes: []domain.Mailbox{
+			{Name: "alerts", Type: domain.MailboxGeneral, Addresses: []string{"@alerts"}},
+			{Name: "design review", Type: domain.MailboxGeneral, Addresses: []string{"@design-review"}},
+			{Name: "cloche questions", Type: domain.MailboxQA, Addresses: []string{"@cloche-questions"}},
+		},
+		msgs: map[string][]domain.MailMessage{
+			"alerts": {{ID: "a1", Subject: "Suite red", Body: "three flaky tests", SentAt: t0, Sender: domain.Sender{Project: "cloche", Task: "t-1"}}},
+			"design review": {
+				{ID: "d1", Subject: "Proposal", Body: "cards", SentAt: t0.Add(time.Minute), ReplyID: "d2", Sender: domain.Sender{Human: "lucas"}},
+				{ID: "d2", Subject: "Re: Proposal", Body: "pelican approved", SentAt: t0.Add(2 * time.Minute), ReadAt: t0.Add(3 * time.Minute)},
+			},
+			"cloche questions": {
+				{ID: "q1", Subject: "Batch about syntax", SentAt: t0.Add(time.Minute), Sender: domain.Sender{Project: "cloche"},
+					Questions: &domain.QuestionBatch{Title: "Batch about syntax", Questions: []domain.Question{{ID: "x", Prompt: "Which zebra format?"}}}},
+				{ID: "q2", Subject: "Batch about colours", SentAt: t0.Add(2 * time.Minute), Sender: domain.Sender{Project: "cloche"},
+					Questions: &domain.QuestionBatch{Title: "Batch about colours", Questions: []domain.Question{{ID: "y", Prompt: "Pick one"}}},
+					Answers:   []domain.Answer{{ID: "y", Text: "marmalade please"}}, AnsweredAt: t0.Add(5 * time.Minute)},
+			},
+		},
+	}
+}
+
+var resultRows = regexp.MustCompile(`<a class="mail-row[" ]`)
+
+func searchPage(t *testing.T, src *fakeMail, q string) string {
+	t.Helper()
+	h, _ := setupHandler(t)
+	WithMailSource(src)(h)
+	h.clock = func() time.Time { return time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC) }
+	code, body := getPage(t, h, "/mail?q="+url.QueryEscape(q))
+	require.Equal(t, http.StatusOK, code)
+	return body
+}
+
+func TestMailSearch_FindsByBodyReplyQuestionAndAnswer(t *testing.T) {
+	cases := []struct{ q, want, hrefWant string }{
+		{"flaky", "Suite red", `href="/mail/alerts/a1"`},
+		{"pelican", "Proposal", `href="/mail/design%20review/d1"`},
+		{"zebra", "Batch about syntax", `href="/mail/cloche%20questions/q1"`},
+		{"marmalade", "Batch about colours", `href="/mail/cloche%20questions/q2"`},
+	}
+	for _, c := range cases {
+		body := searchPage(t, searchBoxes(), c.q)
+		assert.Contains(t, body, c.want, c.q)
+		assert.Contains(t, body, c.hrefWant, c.q)
+		assert.Equal(t, 1, len(resultRows.FindAllString(body, -1)), c.q)
+		assert.NotContains(t, body, `class="mail-card"`, c.q)
+	}
+}
+
+func TestMailSearch_AcrossMailboxesShowsMailboxSenderAge(t *testing.T) {
+	src := searchBoxes()
+	src.msgs["alerts"][0].Body = "shared word"
+	src.msgs["design review"][0].Body = "shared word"
+	body := searchPage(t, src, "shared")
+	assert.Equal(t, 2, len(resultRows.FindAllString(body, -1)))
+	assert.Contains(t, body, "@alerts")
+	assert.Contains(t, body, "@design-review")
+	assert.Contains(t, body, "lucas")
+	assert.Contains(t, body, "2h") // 10:00 -> 12:00
+}
+
+func TestMailSearch_LeavesUnreadUnread(t *testing.T) {
+	src := searchBoxes()
+	body := searchPage(t, src, "flaky")
+	assert.Contains(t, body, "mail-unread")
+	for _, c := range src.calls {
+		assert.False(t, strings.HasPrefix(c, "read:"), c)
+	}
+	assert.Empty(t, src.calls)
+	assert.True(t, src.msgs["alerts"][0].ReadAt.IsZero())
+}
+
+func TestMailSearch_ResultLinkOpensInMailbox(t *testing.T) {
+	for _, href := range []string{"/mail/alerts/a1", "/mail/cloche%20questions/q1"} {
+		h, _ := setupHandler(t)
+		WithMailSource(searchBoxes())(h)
+		code, _ := getPage(t, h, href)
+		assert.Equal(t, http.StatusOK, code, href)
+	}
+}
+
+func TestMailSearch_EmptyStateShowsEscapedQuery(t *testing.T) {
+	body := searchPage(t, searchBoxes(), "<b>nothing</b>")
+	assert.Contains(t, body, "No mail matches")
+	assert.Contains(t, body, "&lt;b&gt;nothing&lt;/b&gt;")
+	assert.NotContains(t, body, "<b>nothing")
+	assert.Empty(t, resultRows.FindAllString(body, -1))
+}
+
+func TestMailPage_HasSearchBox(t *testing.T) {
+	h, _ := setupHandler(t)
+	WithMailSource(twoBoxes())(h)
+	_, body := getPage(t, h, "/mail")
+	assert.Regexp(t, `<form[^>]*method="get"[^>]*action="/mail"|<form[^>]*action="/mail"[^>]*method="get"`, body)
+	assert.Regexp(t, `<input[^>]*name="q"`, body)
+	assert.Contains(t, body, `placeholder="Search all mail…"`)
+}
+
+func TestBuildMailResults(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	t0 := now.Add(-3 * time.Hour)
+	box := domain.Mailbox{Name: "a b", Type: domain.MailboxGeneral, Addresses: []string{"@a", "@b"}}
+	hit := domain.MailHit{Message: domain.MailMessage{ID: "m1", Subject: "S", SentAt: t0, Sender: domain.Sender{Human: "lucas"}}}
+	got := buildMailResults([]mailboxHits{{Box: box, Hits: []domain.MailHit{hit}}}, now)
+	require.Len(t, got, 1)
+	assert.Equal(t, mailResult{Href: "/mail/a%20b/m1", Subject: "S", Mailbox: "@a, @b", Sender: "lucas", Age: "3h", Unread: true}, got[0])
 }

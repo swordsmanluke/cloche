@@ -4,9 +4,28 @@
     <main class="rd-main">
         <div class="sys-title">
             <h1>Mail</h1>
+            <form class="mail-search" method="get" action="/mail" role="search">
+                <input class="mail-input" type="search" name="q" value="{{.Query}}" placeholder="Search all mail…" aria-label="Search all mail">
+            </form>
             <a class="btn btn-primary" href="/mail/new">New mail</a>
         </div>
         {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+        {{if .Searching}}
+        {{if .Results}}
+        <nav class="panel mail-list" aria-label="Search results">
+            {{range .Results}}
+            <a class="mail-row{{if .Unread}} mail-unread{{end}}" href="{{.Href}}">
+                <span class="mail-dot" {{if .Unread}}title="Unread"{{end}}></span>
+                <span class="mail-row-text">
+                    <span class="mail-row-subject">{{.Subject}}</span>
+                    <span class="mail-row-sender">{{.Mailbox}} · {{.Sender}}</span>
+                </span>
+                <span class="mail-row-age">{{.Age}}</span>
+            </a>
+            {{end}}
+        </nav>
+        {{else if not .Error}}<p class="mail-empty">No mail matches “{{.Query}}”. <a href="/mail">Clear search</a></p>{{end}}
+        {{else}}
         {{if not .Cards}}{{if not .Error}}<p class="mail-empty">No mailboxes yet. Create one to start receiving mail.</p>{{end}}{{end}}
         <div class="mail-grid">
             {{range .Cards}}
@@ -21,6 +40,7 @@
             {{end}}
             <a class="mail-card mail-new" href="/mail/new-mailbox">+ New mailbox</a>
         </div>
+        {{end}}
     </main>
 </div>
 {{end}}

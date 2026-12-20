@@ -346,6 +346,14 @@ with the request's context; no message bodies or attachments are loaded. Like th
 it has no auth of its own.
 
 
+Search (CLOCHE-A475, D19): the search box on the Mail page is a GET form to `/mail` with the
+input `q`. With a query the page lists matches instead of the cards. The handler lists each
+mailbox with `ListMailboxes` and `ListMessages` and passes its messages to `domain.SearchMail`
+(subject, body, question text and answer text; a hit is a whole thread or question batch).
+Each result row shows the subject, the mailbox's addresses, the sender and the age, and links
+to `/mail/{mailbox}/{id}`. Only the read-only methods are called, so searching never marks mail
+read. A query with no match shows "No mail matches “query”" (escaped) and a Clear search link.
+
 ### New mailbox page
 
 `GET /mail/new-mailbox` is a page of its own with a **← Mail** link back (CLOCHE-A480). The form has a

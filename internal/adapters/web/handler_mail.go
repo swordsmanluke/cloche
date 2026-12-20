@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/ports"
@@ -119,16 +120,87 @@ func (h *Handler) page(r *http.Request, name string) *template.Template {
 	return t.Funcs(template.FuncMap{"mailUnread": func() int { return h.mailUnread(ctx) }})
 }
 
+// mailboxHits is one mailbox's search hits.
+type mailboxHits struct {
+	Box  domain.Mailbox
+	Hits []domain.MailHit
+}
+
+// mailResult is one search result row: a thread or question batch, with its
+// mailbox, sender and age.
+type mailResult struct {
+	Href    string // the message in its mailbox page
+	Subject string
+	Mailbox string
+	Sender  string
+	Age     string
+	Unread  bool
+}
+
+// buildMailResults makes the result rows, in mailbox order and, within one,
+// newest first. It reads nothing but its arguments.
+func buildMailResults(groups []mailboxHits, now time.Time) []mailResult {
+	var out []mailResult
+	for _, g := range groups {
+		for i := len(g.Hits) - 1; i >= 0; i-- {
+			head := g.Hits[i].Message
+			unread := !head.Read()
+			for _, r := range g.Hits[i].Replies {
+				unread = unread || !r.Read()
+			}
+			out = append(out, mailResult{
+				Href:    mailboxHref(g.Box.Name) + "/" + url.PathEscape(head.ID),
+				Subject: head.Subject,
+				Mailbox: strings.Join(g.Box.Addresses, ", "),
+				Sender:  buildSenderView(head.Sender).Text(),
+				Age:     mailAge(now, head.SentAt),
+				Unread:  unread,
+			})
+		}
+	}
+	return out
+}
+
+// searchMail searches every mailbox through the read-only methods only.
+func searchMail(ctx context.Context, src MailSource, query string) ([]mailboxHits, error) {
+	boxes, err := src.ListMailboxes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groups []mailboxHits
+	for _, mb := range boxes {
+		msgs, err := src.ListMessages(ctx, mb.Name)
+		if err != nil {
+			return nil, err
+		}
+		if hits := domain.SearchMail(msgs, query); len(hits) > 0 {
+			groups = append(groups, mailboxHits{Box: mb, Hits: hits})
+		}
+	}
+	return groups, nil
+}
+
 type mailPage struct {
 	Title         string
 	HeaderPickers bool // read by templates/header.html; always false here
 	Cards         []mailCard
 	Error         string
+	Query         string // the search, trimmed; empty when not searching
+	Searching     bool
+	Results       []mailResult
 }
 
 func (h *Handler) handleMail(w http.ResponseWriter, r *http.Request) {
-	data := mailPage{Title: "Mail"}
-	if h.mail != nil {
+	data := mailPage{Title: "Mail", Query: strings.TrimSpace(r.URL.Query().Get("q"))}
+	data.Searching = data.Query != ""
+	if h.mail != nil && data.Searching {
+		groups, err := searchMail(r.Context(), h.mail, data.Query)
+		if err != nil {
+			log.Printf("web: mail search: %v", err)
+			data.Error = "Could not search the mail."
+		}
+		data.Results = buildMailResults(groups, h.now())
+	} else if h.mail != nil {
 		cards, err := buildMailCards(r.Context(), h.mail)
 		if err != nil {
 			log.Printf("web: mail page: %v", err)
