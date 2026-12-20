@@ -75,22 +75,31 @@ var (
 // images/links are lifted out into placeholders first so that emphasis
 // cannot reach into them.
 func renderInline(s string, attachment func(string) (string, bool)) string {
-	var held []string
+	var held, plain []string
 	hold := func(h string) string {
 		held = append(held, h)
+		plain = append(plain, h)
 		return "\x00" + string(rune('A'+len(held)-1)) + "\x00"
 	}
 	s = strings.ReplaceAll(s, "\x00", "")
 	s = codeRe.ReplaceAllStringFunc(s, func(m string) string {
-		return hold("<code>" + html.EscapeString(codeRe.FindStringSubmatch(m)[1]) + "</code>")
+		code := codeRe.FindStringSubmatch(m)[1]
+		ph := hold("<code>" + html.EscapeString(code) + "</code>")
+		plain[len(plain)-1] = html.EscapeString(code)
+		return ph
 	})
 	s = imageRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := imageRe.FindStringSubmatch(m)
 		u, ok := attachment(sub[2])
+		// Alt text lives in an attribute: code spans become plain text.
+		alt := sub[1]
+		for i := len(plain) - 1; i >= 0; i-- {
+			alt = strings.Replace(alt, "\x00"+string(rune('A'+i))+"\x00", html.UnescapeString(plain[i]), 1)
+		}
 		if !ok {
 			return hold(html.EscapeString(sub[1]))
 		}
-		return hold(`<img src="` + html.EscapeString(u) + `" alt="` + html.EscapeString(sub[1]) + `" class="mail-img">`)
+		return hold(`<img src="` + html.EscapeString(u) + `" alt="` + html.EscapeString(alt) + `" class="mail-img">`)
 	})
 	s = linkRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := linkRe.FindStringSubmatch(m)
@@ -102,8 +111,10 @@ func renderInline(s string, attachment func(string) (string, bool)) string {
 	s = html.EscapeString(s)
 	s = boldRe.ReplaceAllString(s, "<strong>$1</strong>")
 	s = emRe.ReplaceAllString(s, "<em>$1</em>")
-	for i, h := range held {
-		s = strings.Replace(s, "\x00"+string(rune('A'+i))+"\x00", h, 1)
+	// Reverse order: later held items (links, images) may contain earlier
+	// placeholders (code spans), which must be expanded after them.
+	for i := len(held) - 1; i >= 0; i-- {
+		s = strings.Replace(s, "\x00"+string(rune('A'+i))+"\x00", held[i], 1)
 	}
 	return s
 }
