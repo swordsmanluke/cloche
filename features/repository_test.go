@@ -392,6 +392,7 @@ func (s *repositoryCtx) seededPath() error {
 // ─── TestMain ────────────────────────────────────────────────────────────────
 
 func TestMain(m *testing.M) {
+	isolateDaemonAddr()
 	opts := godog.Options{
 		Format: "pretty",
 		Paths:  []string{"."},

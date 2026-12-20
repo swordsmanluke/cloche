@@ -321,7 +321,7 @@ func installUserRuns(cmdline string) error {
 	args := append([]string{"-C", installW.p("repo"), "-o", "build", "-o", "docker-build"}, fields[1:]...)
 	args = append(args, "PREFIX="+installW.p("prefix"))
 	cmd := exec.Command(makeBin, args...)
-	cmd.Env = []string{
+	cmd.Env = withDaemonAddr([]string{
 		"PATH=" + installW.pathEnv,
 		"HOME=" + installW.p("home"),
 		"USER=" + installUser,
@@ -329,7 +329,7 @@ func installUserRuns(cmdline string) error {
 		"CLOCHE_PID_FILE=" + installW.p("state", "cloched.pid"),
 		"CLOCHE_GRPC_PORT=1", // never the host's real daemon port
 		"CLOCHE_PORT_TIMEOUT=2",
-	}
+	})
 	out, err := cmd.CombinedOutput()
 	installW.out = string(out)
 	installW.exitCode = 0
