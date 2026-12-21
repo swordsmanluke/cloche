@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,31 @@ func TestMainCAArgs(t *testing.T) {
 
 func TestStart_DaemonCAMountedReadOnlyInMainContainer(t *testing.T) {
 	log := fakeDockerCalls(t)
+	f := useFakeSidecar(t)
+	caDir := t.TempDir()
+	f.ca = config.SidecarConfig{CAPath: caDir, Source: "/c"}
+	cfg, _ := egressStartCfg(t)
+	// A run's own env tries to name its own CA: the daemon's value must win.
+	cfg.Env = append(cfg.Env, "SSL_CERT_DIR=/evil", "SSL_CERT_FILE=/evil", "NODE_EXTRA_CA_CERTS=/evil")
+	_, _ = (&Runtime{}).Start(context.Background(), cfg)
+
+	var got string
+	for _, c := range callsOf(t, log) {
+		if strings.HasPrefix(c, "create ") && strings.Contains(c, "proj:latest") {
+			got = c
+		}
+	}
+	require.NotEmpty(t, got)
+	assert.Contains(t, got, "-v "+caDir+":"+caMount+":ro ")
+	assert.NotContains(t, got, caDir+":"+caMount+" ")
+	assert.Contains(t, got, "-e SSL_CERT_DIR="+caMount)
+	// The daemon's value comes last, so docker takes it over the run's.
+	assert.Greater(t, strings.LastIndex(got, "SSL_CERT_DIR="+caMount), strings.LastIndex(got, "SSL_CERT_DIR=/evil"))
+}
+
+// Without an allowlist nothing is disclosed, so the daemon CA is not mounted.
+func TestStart_NoEgress_DaemonCANotMounted(t *testing.T) {
+	log := fakeDockerCalls(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLOCHE_ADDR", "")
 	t.Setenv("CLOCHE_EXTRA_ENV", "")
@@ -103,16 +129,46 @@ func TestStart_DaemonCAMountedReadOnlyInMainContainer(t *testing.T) {
 	sidecarDeps.caConfig = func() (config.SidecarConfig, error) { return config.SidecarConfig{CAPath: caDir, Source: "/c"}, nil }
 	t.Cleanup(func() { sidecarDeps.caConfig = old })
 	proj := t.TempDir()
-	// A run's own env tries to name its own CA: the daemon's value must win.
-	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-ca", ProjectDir: proj,
-		Env:      []string{"SSL_CERT_DIR=/evil", "SSL_CERT_FILE=/evil", "NODE_EXTRA_CA_CERTS=/evil"},
+	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-noca", ProjectDir: proj,
 		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"}}
 	_, _ = (&Runtime{}).Start(context.Background(), cfg)
 
 	got := createLine(t, callsOf(t, log), proj)
-	assert.Contains(t, got, "-v "+caDir+":"+caMount+":ro ")
-	assert.NotContains(t, got, caDir+":"+caMount+" ")
-	assert.Contains(t, got, "-e SSL_CERT_DIR="+caMount)
-	// The daemon's value comes last, so docker takes it over the run's.
-	assert.Greater(t, strings.LastIndex(got, "SSL_CERT_DIR="+caMount), strings.LastIndex(got, "SSL_CERT_DIR=/evil"))
+	require.NotEmpty(t, got)
+	assert.NotContains(t, got, caDir)
+	assert.NotContains(t, got, ":ro ")
+	for _, v := range []string{"SSL_CERT_DIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
+		assert.NotContains(t, got, v)
+	}
+}
+
+// A broken daemon CA config cannot fail a start that never uses it.
+func TestStart_NoEgress_CAConfigErrorDoesNotFailStart(t *testing.T) {
+	log := fakeDockerCalls(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLOCHE_ADDR", "")
+	t.Setenv("CLOCHE_EXTRA_ENV", "")
+	old := sidecarDeps.caConfig
+	sidecarDeps.caConfig = func() (config.SidecarConfig, error) { return config.SidecarConfig{}, fmt.Errorf("bad ca_path") }
+	t.Cleanup(func() { sidecarDeps.caConfig = old })
+	proj := t.TempDir()
+	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-badca", ProjectDir: proj,
+		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"}}
+	_, err := (&Runtime{}).Start(context.Background(), cfg)
+	if err != nil {
+		assert.NotContains(t, err.Error(), "bad ca_path")
+	}
+	// The start got as far as creating the container.
+	createLine(t, callsOf(t, log), proj)
+}
+
+// A start with an allowlist does use the CA config, so its error still fails it.
+func TestStart_Egress_CAConfigErrorFailsStart(t *testing.T) {
+	fakeDockerCalls(t)
+	useFakeSidecar(t)
+	sidecarDeps.caConfig = func() (config.SidecarConfig, error) { return config.SidecarConfig{}, fmt.Errorf("bad ca_path") }
+	cfg, _ := egressStartCfg(t)
+	_, err := (&Runtime{}).Start(context.Background(), cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bad ca_path")
 }
