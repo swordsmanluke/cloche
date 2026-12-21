@@ -191,6 +191,7 @@ func TestMailbox_BatchBreadcrumbHeaderAndBar(t *testing.T) {
 	assert.Contains(t, crumb, `href="/mail"`)
 	assert.Contains(t, crumb, `href="/mail/cloche%20questions"`)
 	assert.Contains(t, crumb, `class="pill p-info"`)
+	assert.NotContains(t, crumb, `qa-crumb-end`, "no auto-margin element pushes the name away from Mail /")
 	assert.Contains(t, crumb, `<span class="mail-addrs">@cloche-questions</span>`)
 	assert.Contains(t, body, `<span id="qa-pill" class="pill p-warn">0 of 2 answered</span>`)
 	assert.Contains(t, body, "2 questions")
@@ -241,8 +242,25 @@ func TestQABatchView_AnsweredCount(t *testing.T) {
 	}
 	m := qaBatchMsg()
 	m.AnsweredAt = time.Now()
-	v := buildBatchView("box", m, nil, time.Now())
-	assert.Equal(t, "2 of 2 answered", v.CountText())
+	ids := []string{m.Questions.Questions[0].ID, m.Questions.Questions[1].ID}
+	opt := m.Questions.Questions[0].Options[0].Label
+	for _, c := range []struct {
+		name  string
+		a     []domain.Answer
+		count string
+		done  [2]bool
+	}{
+		{"second skipped", []domain.Answer{{ID: ids[0], Selected: []string{opt}}, {ID: ids[1]}}, "1 of 2 answered", [2]bool{true, false}},
+		{"note only", []domain.Answer{{ID: ids[0]}, {ID: ids[1], Other: "hi"}}, "1 of 2 answered", [2]bool{false, true}},
+		{"both", []domain.Answer{{ID: ids[0], Selected: []string{opt}}, {ID: ids[1], Other: "hi"}}, "2 of 2 answered", [2]bool{true, true}},
+		{"none stored", nil, "0 of 2 answered", [2]bool{false, false}},
+	} {
+		m.Answers = c.a
+		v := buildBatchView("box", m, nil, time.Now())
+		assert.Equal(t, c.count, v.CountText(), c.name)
+		assert.Equal(t, c.done[0], v.Questions[0].Done, c.name)
+		assert.Equal(t, c.done[1], v.Questions[1].Done, c.name)
+	}
 	assert.Equal(t, "3 of 3 answered", qaBatchView{Questions: make([]qaQuestion, 3), Answered: true}.withAllDone().CountText())
 }
 
@@ -642,4 +660,31 @@ func TestStyleCSS_QAFontsAndProseWidth(t *testing.T) {
 	}
 	assert.Contains(t, rule(".qa-context"), "max-width: 70ch")
 	assert.Contains(t, rule(".qa-bar"), "position: fixed")
+}
+
+func TestQASentText(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	for d, want := range map[time.Duration]string{
+		5 * time.Second: "just now", 0: "just now", 3 * time.Minute: "3m ago", 5 * time.Hour: "5h ago", 72 * time.Hour: "3d ago",
+	} {
+		assert.Equal(t, want, qaSentText(now, now.Add(-d)))
+	}
+	m := qaBatchMsg()
+	m.SentAt = now.Add(-5 * time.Second)
+	v := buildBatchView("box", m, nil, now)
+	assert.Equal(t, "just now · 2 questions", v.Sent)
+	assert.NotContains(t, v.Sent, "now ago")
+}
+
+func TestStyleCSS_QAFrameHeightAndNarrowBar(t *testing.T) {
+	b, err := os.ReadFile("static/style.css")
+	require.NoError(t, err)
+	css := string(b)
+	i := strings.Index(css, ".rd .qa-frame {")
+	require.True(t, i >= 0)
+	rule := css[i : i+strings.Index(css[i:], "}")]
+	assert.NotContains(t, rule, "70vh")
+	assert.Contains(t, rule, "height: 360px")
+	assert.Contains(t, rule, "max-height: 50vh")
+	assert.Contains(t, css, ".rd .qa-prog { flex: 1 1 100%; }")
 }

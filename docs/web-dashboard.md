@@ -439,8 +439,8 @@ The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page
 is the **list of batches only** (newest first: unread dot, title, sender and "N questions", an unread or
 answered pill, age), refreshed by `mail-live.js` as before. Listing opens nothing. `GET /mail/{mailbox}/{id}`
 opens a batch on its own full-width page and marks it read; it has no list beside it and no live refresh, so a
-partly filled form is never disturbed. A breadcrumb (Mail / mailbox name, type pill, addresses) leads back.
-The header has the title as the page heading, sender link (to the sending run's page), age, question count and
+partly filled form is never disturbed. A breadcrumb (Mail / mailbox name together at the left, then type pill and addresses) leads back.
+The header has the title as the page heading, sender link (to the sending run's page), age ("just now" inside a minute, else "<age> ago"), question count and
 an "N of M answered" pill, then the context as prose (about 70 characters wide), docs and the batch's other
 attachments. Each question is a card: a round number badge (a green tick once it has a selected option or a
 non-blank note), the prompt as the heading, the detail as prose. A question with an attachment is two columns,
@@ -452,12 +452,11 @@ breaks are kept in the stored answer and shown in the answered view). While unan
 bottom: "N of M answered · questions 2 and 4 are open", a progress track, **Mark unread** and **Submit
 answers**. `static/mail-qa-progress.js` keeps the badges, pill, bar and selected row current as the person
 selects and types (same rule as the server's `qaQuestionDone`); without scripts the form submits as a plain
-post. An answered batch shows the same cards read-only, with the chosen option highlighted, and only Mark unread.
+post. Below the stacking breakpoint the progress text and track sit on their own row above the buttons. An answered batch shows the same cards read-only, with the chosen option highlighted, and only Mark unread; the ticks and the count come from each question's stored answer, so a skipped question shows no tick and is not counted.
 Prose uses `--font-sans`; ids, file names and addresses stay monospace. Details, descriptions and
 context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
 question's `attach` is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
-video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame about 70% of the
-viewport high with an **Open full size** link, anything else as a download link with name and size. The
+video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame 360px high (at most 50vh) with an **Open full size** link, anything else as a download link with name and size. The
 same rendering is used for attachments of a message in a general mailbox. `/mail-files/{id}/{name}` is served
 with `http.ServeContent`, so players can seek (range requests), plus `nosniff` and a no-script CSP.
 
