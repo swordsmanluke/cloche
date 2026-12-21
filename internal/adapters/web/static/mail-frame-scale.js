@@ -34,6 +34,12 @@
         var doc = win.document;
         apply(doc);
         win.addEventListener('resize', function () { apply(doc); });
+        // The column can change width without a window resize (scrollbar, web fonts).
+        if (typeof win.ResizeObserver === 'function') {
+            var ro = new win.ResizeObserver(function () { apply(doc); });
+            var boxes = doc.querySelectorAll('.qa-frame-box');
+            for (var i = 0; i < boxes.length; i++) ro.observe(boxes[i]);
+        }
     }
 
     if (typeof module !== 'undefined' && module.exports) module.exports = { scaleFor: scaleFor, layoutFor: layoutFor, apply: apply, bind: bind, LAYOUT_WIDTH: LAYOUT_WIDTH };
