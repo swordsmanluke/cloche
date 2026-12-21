@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Option C</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#0f1412;color:#d8ded9;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.mono{font-family:ui-monospace,"IBM Plex Mono",Menlo,monospace}
+.banner{background:#3a2c16;color:#e9b877;padding:8px 16px;font-weight:600;font-size:13px}
+.banner span{font-weight:400;color:#d8ded9}
+.nav{display:flex;gap:18px;align-items:center;padding:10px 16px;border-bottom:1px solid #26302b;background:#151b18;font-size:13px;color:#8a968f}
+.nav b{color:#e0a458}.nav .on{color:#d8ded9;border-bottom:2px solid #e0a458;padding-bottom:2px}
+.crumb{display:flex;gap:10px;align-items:center;padding:14px 16px 6px;font-size:13px;color:#8a968f}
+.crumb a{color:#e9b877;text-decoration:none}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.p-info{background:#16293f;color:#8cc2ff}.p-ok{background:#12301f;color:#86d9a8}.p-warn{background:#3a2c16;color:#e9b877}
+.btn{display:inline-block;padding:6px 12px;border:1px solid #3a4640;border-radius:4px;color:#d8ded9;font-size:13px;background:#151b18}
+.btn-p{background:#e0a458;border-color:#e0a458;color:#0f1412;font-weight:600}
+h1{margin:0;font-size:22px;font-weight:600;line-height:1.3}
+.sub{color:#8a968f;font-size:13px;margin-top:4px}
+.ctx{color:#aab5ae;font-size:14px;margin-top:10px;max-width:70ch}
+.card{background:#151b18;border:1px solid #26302b;border-radius:6px;margin-top:16px;overflow:hidden}
+.card-h{display:flex;gap:12px;align-items:baseline;padding:14px 18px 0}
+.num{flex:none;width:26px;height:26px;border-radius:50%;background:#222b27;color:#aab5ae;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;align-self:flex-start}
+.num.done{background:#12301f;color:#86d9a8}
+.q{font-size:17px;font-weight:600;line-height:1.35}
+.card-b{padding:8px 18px 18px 56px}
+.det{color:#aab5ae;max-width:70ch}
+.media{margin:12px 0;border:1px solid #26302b;border-radius:4px;background:#0f1412;overflow:hidden}
+.media-cap{display:flex;justify-content:space-between;padding:6px 10px;font-size:12px;color:#8a968f;border-top:1px solid #26302b}
+.media-cap a{color:#e9b877}
+.opt{display:flex;gap:12px;padding:12px 14px;border:1px solid #3a4640;border-radius:4px;margin-top:8px;background:#1b2320}
+.opt.sel{border-color:#e0a458;background:#3a2c16}
+.radio{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid #8a968f;margin-top:3px}
+.opt.sel .radio{border-color:#e0a458;background:radial-gradient(#e0a458 45%,transparent 50%)}
+.ol{font-weight:600;font-size:14px}.od{color:#aab5ae;font-size:13px;margin-top:2px}
+.lab{display:block;margin-top:14px;font-size:12px;color:#8a968f;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.ta{margin-top:6px;border:1px solid #3a4640;border-radius:4px;background:#0f1412;color:#8a968f;padding:10px 12px;min-height:96px;font-size:14px;width:100%}
+.ta.filled{color:#d8ded9}
+.bar{position:sticky;bottom:0;display:flex;align-items:center;gap:14px;padding:12px 18px;background:#1b2320;border-top:1px solid #3a4640;margin-top:20px}
+.prog{flex:1;color:#aab5ae;font-size:13px}
+.track{height:4px;background:#26302b;border-radius:2px;margin-top:6px;max-width:260px}.track i{display:block;height:4px;width:50%;background:#e0a458;border-radius:2px}
+.list{background:#151b18;border:1px solid #26302b;border-radius:6px;overflow:hidden}
+.row{display:flex;gap:10px;align-items:center;padding:10px 12px;border-top:1px solid #26302b;font-size:13px;color:#aab5ae}
+.row:first-child{border-top:0}.row.cur{background:#1b2320}.row.un{color:#d8ded9;font-weight:600}
+.dot{flex:none;width:8px;height:8px;border-radius:50%}.un .dot{background:#e0a458}
+.row small{display:block;color:#8a968f;font-weight:400;font-size:12px}
+.rail{position:sticky;top:12px;font-size:13px}
+.rail-t{font-size:12px;color:#8a968f;font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin:0 0 8px}
+.ri{display:flex;gap:8px;padding:7px 10px;border-left:2px solid #26302b;color:#aab5ae}
+.ri.cur{border-left-color:#e0a458;color:#d8ded9;background:#151b18}
+.tick{flex:none;width:16px;color:#86d9a8}
+</style></head><body>
+<div class="banner">Option C: Media beside the answer <span>· a batch opens on its own full-width page; an attachment sits on the left of its question, options and notes on the right</span></div><div class="nav"><b>cloche</b><span>Status</span><span>Projects</span><span class="on">Mail 1</span><span>System</span></div><div class="crumb"><a>← Mail</a><span>/</span><a>questions</a> <span class="pill p-info">Q&amp;A</span><span class="mono">@cloche_questions</span></div><div style="padding:8px 16px 0"><h1>Agent mail: three design assumptions</h1>
+<div class="sub">from <span class="mono">wrapped_cloche-m0bx · develop</span> · 6m ago · 4 questions <span class="pill p-warn">2 of 4 answered</span></div>
+<div class="ctx">These are open points from the agent mail design doc. Each describes what is built today; your answer either confirms it or becomes a follow-up task.</div><div class="card"><div class="card-h"><div class="num done">✓</div><div class="q">Should the New mail page have a Save draft button?</div></div>
+<div class="card-b"><div class="det">The mockups had one and I dropped it from the build. The attachment shows the form both ways.</div><div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px"><div style="flex:3 1 340px;min-width:0"><div class="media"><div style="display:flex;gap:10px;padding:12px;height:300px"><div style="flex:1;min-width:150px;background:#151b18;border:1px solid #26302b;border-radius:4px;padding:10px;font-size:11px">
+<div style="color:#e0a458;font-weight:600;margin-bottom:6px">A: no drafts</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;margin-bottom:5px;color:#8a968f">@wrapped_cloche</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;margin-bottom:5px;color:#8a968f">Deploy notes</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;height:150px;margin-bottom:8px;color:#8a968f">v4.1.51 is installed</div>
+<span style="background:#e0a458;color:#0f1412;border-radius:3px;padding:3px 9px;font-weight:600">Send</span></div><div style="flex:1;min-width:150px;background:#151b18;border:1px solid #26302b;border-radius:4px;padding:10px;font-size:11px">
+<div style="color:#e0a458;font-weight:600;margin-bottom:6px">B: Save draft</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;margin-bottom:5px;color:#8a968f">@wrapped_cloche</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;margin-bottom:5px;color:#8a968f">Deploy notes</div>
+<div style="border:1px solid #26302b;border-radius:3px;padding:4px;height:150px;margin-bottom:8px;color:#8a968f">v4.1.51 is installed</div>
+<span style="background:#e0a458;color:#0f1412;border-radius:3px;padding:3px 9px;font-weight:600">Send</span><span style="margin-left:6px;border:1px solid #3a4640;border-radius:3px;padding:3px 9px">Save draft</span></div></div><div class="media-cap"><span class="mono">save-draft-options.html</span><a>Open full size</a></div></div></div><div style="flex:2 1 260px;min-width:0"><div class="opt sel"><div class="radio"></div><div><div class="ol">No drafts <span class="pill p-ok">recommended</span></div><div class="od">Keep the form as built: Send or Cancel.</div></div></div><div class="opt"><div class="radio"></div><div><div class="ol">Add Save draft</div><div class="od">Store unsent mail per mailbox and list it on the mailbox page.</div></div></div><span class="lab">Other answer or notes</span><div class="ta filled">Keep it as built for now.<br>Revisit if I start writing long messages from the web UI.</div></div></div></div></div><div class="card"><div class="card-h"><div class="num">2</div><div class="q">Does the image show inline, scaled to the panel?</div></div>
+<div class="card-b"><div class="det">A 960x540 colour test pattern.</div><div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px"><div style="flex:3 1 340px;min-width:0"><div class="media"><div style="display:flex;height:260px"><div style="flex:1;background:#d8ded9"></div><div style="flex:1;background:#e9b877"></div><div style="flex:1;background:#5aa9ff"></div><div style="flex:1;background:#6fcf97"></div><div style="flex:1;background:#b07cd8"></div><div style="flex:1;background:#ef7c72"></div><div style="flex:1;background:#338ced"></div></div><div class="media-cap"><span class="mono">layout-sketch.png</span></div></div></div><div style="flex:2 1 260px;min-width:0"><div class="opt"><div class="radio"></div><div><div class="ol">Yes</div><div class="od">The image is visible inside the question's panel.</div></div></div><div class="opt"><div class="radio"></div><div><div class="ol">No</div><div class="od">It is missing, cropped, or only a link.</div></div></div><span class="lab">Other answer or notes</span><div class="ta">Write a different answer, or a note for the agent…</div></div></div></div></div><div class="card"><div class="card-h"><div class="num done">✓</div><div class="q">Can a mailbox's own-name address be removed?</div></div>
+<div class="card-b"><div class="det">Today a mailbox called ops always answers to @ops.</div><div class="opt sel"><div class="radio"></div><div><div class="ol">Always keep it <span class="pill p-ok">recommended</span></div><div class="od">Every mailbox is reachable by its name.</div></div></div><div class="opt"><div class="radio"></div><div><div class="ol">Allow removing it</div><div class="od">A mailbox may be reachable only through other addresses.</div></div></div><span class="lab">Other answer or notes</span><div class="ta">Write a different answer, or a note for the agent…</div></div></div><div class="card"><div class="card-h"><div class="num">4</div><div class="q">Anything else about the Q&amp;A page you want changed?</div></div>
+<div class="card-b"><div class="det">Free text; no options on this one.</div><span class="lab">Other answer or notes</span><div class="ta">Write a different answer, or a note for the agent…</div></div></div><div class="bar"><div class="prog">2 of 4 answered · questions 2 and 4 are open<div class="track"><i></i></div></div><span class="btn">Mark unread</span><span class="btn btn-p">Submit answers</span></div></div></body></html>
