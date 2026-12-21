@@ -44,3 +44,21 @@ test('bind applies on load and again on resize', () => {
     assert.equal(Number(a.style.getPropertyValue('--qa-scale')), 400 / 900);
     assert.equal(a.style.getPropertyValue('--qa-layout'), '900px');
 });
+
+test('bind rescales when a box width changes, without a window resize', () => {
+    const dom = page(1400);
+    const observed = [];
+    let callback;
+    dom.window.ResizeObserver = class {
+        constructor(cb) { callback = cb; }
+        observe(el) { observed.push(el); }
+    };
+    m.bind(dom.window);
+    const boxes = dom.window.document.querySelectorAll('.qa-frame-box');
+    assert.equal(observed.length, boxes.length);
+    assert.deepEqual(observed, Array.from(boxes));
+    boxes[0].getBoundingClientRect = () => ({ width: 400 });
+    callback([]);
+    assert.equal(Number(boxes[0].style.getPropertyValue('--qa-scale')), 400 / 900);
+    assert.equal(boxes[0].style.getPropertyValue('--qa-layout'), '900px');
+});
