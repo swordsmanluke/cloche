@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,34 @@ func ParseRule(s string) (Rule, error) {
 	if host == "" || host == "*" {
 		return Rule{}, fmt.Errorf("invalid egress rule %q", s)
 	}
+	if err := validateHost(host); err != nil {
+		return Rule{}, fmt.Errorf("invalid egress rule %q: %w", s, err)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return Rule{}, fmt.Errorf("invalid egress rule %q: port must be 1-65535", s)
+	}
 	return Rule{Host: host, Port: port}, nil
+}
+
+// validateHost checks a host name: dot-separated labels of letters, digits
+// and hyphens (not starting or ending with one), with an optional leading
+// "*." for any subdomain.
+func validateHost(host string) error {
+	name := strings.TrimPrefix(host, "*.")
+	if name == "" || len(host) > 253 {
+		return fmt.Errorf("not a valid host name")
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("not a valid host name")
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return fmt.Errorf("not a valid host name")
+			}
+		}
+	}
+	return nil
 }
 
 // ParseRules parses a comma-separated list.

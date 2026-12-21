@@ -132,18 +132,21 @@ func egressCmd(lc *ports.LockedConfig) ([]string, error) {
 // lockedNetworkArgs are the docker create args that replace the default
 // networking for a locked container, given the sidecar's address on the
 // internal network.
-func lockedNetworkArgs(network, sidecarIP string) []string {
+func lockedNetworkArgs(network, sidecarIP string, lc *ports.LockedConfig) []string {
 	proxy := "http://" + sidecarIP + ":" + egressProxyPort
-	return []string{
+	args := []string{
 		"--network", network,
 		"--add-host", "host.docker.internal:" + sidecarIP,
-		"--security-opt", "no-new-privileges",
 		"--label", labelEgressNet + "=" + network,
 		"-e", "HTTPS_PROXY=" + proxy,
 		"-e", "https_proxy=" + proxy,
 		"-e", "NO_PROXY=host.docker.internal,localhost,127.0.0.1",
 		"-e", "no_proxy=host.docker.internal,localhost,127.0.0.1",
 	}
+	if lc.ReadOnlyProject() {
+		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	return args
 }
 
 func dockerRun(ctx context.Context, args ...string) (string, error) {
@@ -225,23 +228,34 @@ func egressNetworkOf(ctx context.Context, containerID string) string {
 	return out
 }
 
-// ApplyLockdown applies a workflow's `container { locked = true }` selection
-// to a container config: the project is read-only and the network is limited
-// to network_allow through the egress sidecar. Without `locked` cfg is left
-// alone (network_allow is then documentation only). A locked value other than
-// true or false is an error rather than a silent fall-back to an unrestricted
-// container.
+// ApplyLockdown applies a workflow's container restrictions to a container
+// config.
+//
+//   - `locked = true`: the project is read-only and the network is limited to
+//     network_allow (default: the model API) through the egress sidecar.
+//   - network_allow without `locked` (and not just "*"): the same sidecar and
+//     internal network, relaying only the listed hosts and the daemon's
+//     ports; the project stays writable.
+//   - neither: cfg is left alone, with unrestricted network.
+//
+// A locked value other than true or false is an error rather than a silent
+// fall-back to an unrestricted container.
 func ApplyLockdown(cfg *ports.ContainerConfig, wfConfig map[string]string) error {
+	var hosts []string
+	for _, h := range strings.Split(wfConfig["container.network_allow"], ",") {
+		if h = strings.TrimSpace(h); h != "" && h != "*" {
+			hosts = append(hosts, h)
+		}
+	}
 	switch v := wfConfig["container.locked"]; v {
 	case "", "false":
+		if len(hosts) == 0 {
+			return nil
+		}
+		cfg.Locked = lockedConfig(hosts)
+		cfg.Locked.EgressOnly = true
 		return nil
 	case "true":
-		var hosts []string
-		for _, h := range strings.Split(wfConfig["container.network_allow"], ",") {
-			if h = strings.TrimSpace(h); h != "" && h != "*" {
-				hosts = append(hosts, h)
-			}
-		}
 		cfg.Locked = lockedConfig(hosts)
 		return nil
 	default:

@@ -35,12 +35,66 @@ func TestApplyLockdown_DefaultsToModelAPI(t *testing.T) {
 	}
 }
 
-func TestApplyLockdown_NotLockedIsNoop(t *testing.T) {
-	for _, wf := range []map[string]string{{}, {"container.locked": "false"}, {"container.network_allow": "github.com"}} {
+func TestApplyLockdown_NotLockedNoListIsUnrestricted(t *testing.T) {
+	for _, wf := range []map[string]string{{}, {"container.locked": "false"}, {"container.network_allow": ""},
+		{"container.network_allow": "*"}, {"container.network_allow": " * "}, {"container.locked": "false", "container.network_allow": "*"}} {
 		cfg := ports.ContainerConfig{Image: "proj:latest"}
 		require.NoError(t, ApplyLockdown(&cfg, wf))
 		assert.Nil(t, cfg.Locked, "%v", wf)
 	}
+}
+
+// Not locked, with a list: egress is restricted to it, the project stays writable.
+func TestApplyLockdown_ListWithoutLockedRestrictsEgressOnly(t *testing.T) {
+	t.Setenv("CLOCHE_ADDR", "127.0.0.1:50051")
+	t.Setenv("CLOCHE_HTTP", "http://127.0.0.1:8080")
+	for _, locked := range []string{"", "false"} {
+		cfg := ports.ContainerConfig{}
+		require.NoError(t, ApplyLockdown(&cfg, map[string]string{"container.locked": locked, "container.network_allow": "github.com"}))
+		require.NotNil(t, cfg.Locked, locked)
+		assert.Equal(t, []string{"github.com"}, cfg.Locked.AllowHosts, "only the listed host, no model API added")
+		assert.True(t, cfg.Locked.EgressOnly)
+		assert.False(t, cfg.Locked.ReadOnlyProject())
+		assert.Equal(t, []string{"host.docker.internal:50051", "host.docker.internal:8080"}, cfg.Locked.ForwardAddrs,
+			"the daemon's gRPC and HTTP ports are reachable though unlisted")
+	}
+}
+
+func TestRestriction_LockedVersusEgressOnly(t *testing.T) {
+	cases := []struct {
+		name                 string
+		wf                   map[string]string
+		restricted, readOnly bool
+		noNewPrivs           bool
+	}{
+		{"neither", map[string]string{}, false, false, false},
+		{"list only", map[string]string{"container.network_allow": "a.com"}, true, false, false},
+		{"locked only", map[string]string{"container.locked": "true"}, true, true, true},
+		{"locked and list", map[string]string{"container.locked": "true", "container.network_allow": "a.com"}, true, true, true},
+	}
+	for _, c := range cases {
+		cfg := ports.ContainerConfig{}
+		require.NoError(t, ApplyLockdown(&cfg, c.wf), c.name)
+		assert.Equal(t, c.restricted, cfg.Locked != nil, c.name)
+		assert.Equal(t, c.readOnly, cfg.Locked.ReadOnlyProject(), c.name)
+		if cfg.Locked != nil {
+			args := strings.Join(lockedNetworkArgs("n", "10.0.0.2", cfg.Locked), " ")
+			assert.Equal(t, c.noNewPrivs, strings.Contains(args, "no-new-privileges"), c.name)
+			assert.Contains(t, args, "--network n", c.name)
+			assert.Contains(t, args, "HTTPS_PROXY=", c.name)
+		}
+	}
+}
+
+func TestEgressCmd_ListOnlyAllowsListedHosts(t *testing.T) {
+	t.Setenv("CLOCHE_ADDR", "127.0.0.1:50051")
+	t.Setenv("CLOCHE_HTTP", "")
+	cfg := ports.ContainerConfig{}
+	require.NoError(t, ApplyLockdown(&cfg, map[string]string{"container.network_allow": "github.com, *.example.com:8443"}))
+	argv, err := egressCmd(cfg.Locked)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cloche-agent", "egress", "--listen", ":3128",
+		"--allow", "github.com:443", "--allow", "*.example.com:8443", "--forward", ":50051=host.docker.internal:50051"}, argv)
 }
 
 func TestApplyLockdown_RejectsOtherValues(t *testing.T) {
@@ -137,7 +191,7 @@ func TestEgressCmd(t *testing.T) {
 }
 
 func TestLockedNetworkArgs_NoPrivilegesNoDefaultRoute(t *testing.T) {
-	args := strings.Join(lockedNetworkArgs("net1", "10.0.0.2"), " ")
+	args := strings.Join(lockedNetworkArgs("net1", "10.0.0.2", &ports.LockedConfig{}), " ")
 	assert.Contains(t, args, "--network net1")
 	assert.Contains(t, args, "host.docker.internal:10.0.0.2")
 	assert.Contains(t, args, "HTTPS_PROXY=http://10.0.0.2:3128")
@@ -393,4 +447,31 @@ exit 0`,
 		assert.Zero(t, fi.Mode().Perm()&0o222, "%s is still writable (%v)", p, fi.Mode().Perm())
 		return nil
 	}))
+}
+
+// Fails closed: when the internal network cannot be created, an egress-only
+// run errors out naming the egress setup and never creates the container
+// with open networking.
+func TestStart_EgressOnlySetupFailureFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\ncase \"$1 $2\" in \"network create\") echo 'no address pool' >&2; exit 1;; esac\nexit 0\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", t.TempDir())
+
+	proj := t.TempDir()
+	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-eg", ProjectDir: proj,
+		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"}}
+	require.NoError(t, ApplyLockdown(&cfg, map[string]string{"container.network_allow": "github.com"}))
+	_, err := (&Runtime{}).Start(context.Background(), cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "egress")
+	assert.Contains(t, err.Error(), "no address pool")
+
+	calls, _ := os.ReadFile(log)
+	for _, line := range strings.Split(string(calls), "\n") {
+		assert.False(t, strings.HasPrefix(line, "create ") && strings.Contains(line, "proj:latest"),
+			"the container must not be created after a failed egress setup: %q", line)
+	}
 }

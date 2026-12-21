@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
+	"github.com/swordsmanluke/cloche/internal/adapters/egress"
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -898,18 +899,56 @@ func validateContainerKeys(wf *domain.Workflow) []string {
 	if v, ok := wf.Config["container.locked"]; ok && v != "true" && v != "false" {
 		errs = append(errs, fmt.Sprintf("workflow %q: container.locked %q must be true or false", wf.Name, v))
 	}
+	// network_allow is enforced at run time through the egress parser; report
+	// a malformed entry here, including an empty one between commas.
+	if list, ok := wf.Config["container.network_allow"]; ok {
+		for _, h := range strings.Split(list, ",") {
+			if strings.TrimSpace(h) == "" {
+				if strings.TrimSpace(list) != "" {
+					errs = append(errs, fmt.Sprintf("workflow %q: container.network_allow has an empty entry", wf.Name))
+				}
+				continue
+			}
+			if strings.TrimSpace(h) == "*" {
+				continue // reported as a warning
+			}
+			if _, err := egress.ParseRule(h); err != nil {
+				errs = append(errs, fmt.Sprintf("workflow %q: container.network_allow: %v", wf.Name, err))
+			}
+		}
+	}
 	return errs
 }
 
 // validateContainerKeyWarnings warns about a "*" in network_allow, which
-// ApplyLockdown silently drops: a locked container never gets open egress.
+// is ignored when mixed with other hosts (the list is then enforced as
+// written), and about a list that leaves out the model API host a prompt
+// step's agent needs.
 func validateContainerKeyWarnings(wf *domain.Workflow) []string {
 	var warns []string
+	var rules []egress.Rule
 	for _, h := range strings.Split(wf.Config["container.network_allow"], ",") {
-		if strings.TrimSpace(h) == "*" {
-			warns = append(warns, fmt.Sprintf("workflow %q: container.network_allow contains \"*\", which is ignored; "+
-				"a locked container only reaches the hosts you list", wf.Name))
-			break
+		h = strings.TrimSpace(h)
+		if h == "*" {
+			if len(warns) == 0 && strings.TrimSpace(wf.Config["container.network_allow"]) != "*" {
+				warns = append(warns, fmt.Sprintf("workflow %q: container.network_allow contains \"*\", which is ignored; "+
+					"the container only reaches the hosts you list", wf.Name))
+			}
+			continue
+		}
+		if r, err := egress.ParseRule(h); err == nil {
+			rules = append(rules, r)
+		}
+	}
+	// Locked workflows add the model API on their own when no list is set;
+	// a non-empty list restricts the container to exactly what it names.
+	if len(rules) > 0 && !egress.Allowed(rules, "api.anthropic.com:443") {
+		for _, st := range wf.Steps {
+			if st.Type == domain.StepTypeAgent {
+				warns = append(warns, fmt.Sprintf("workflow %q: container.network_allow does not list api.anthropic.com, "+
+					"which the prompt step %q's agent needs to reach the model API", wf.Name, st.Name))
+				break
+			}
 		}
 	}
 	return warns

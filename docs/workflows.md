@@ -779,10 +779,9 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `locked = true` locks the container down: the project is read-only and the network is limited to the hosts in `network_allow` (default `api.anthropic.com`) through an egress sidecar; the daemon stays reachable. Without `locked = true`, `network_allow` is not enforced. `cloche validate` rejects a `locked` value other than `true`/`false` and warns on `"*"` in `network_allow`, which is ignored. A locked workflow may not declare services.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `network_allow` limits the container's network to the listed hosts (HTTPS only; `host` or `host:port`, `*.example.com` allowed) and the daemon, through an egress sidecar; without it the network is unrestricted (`["*"]` counts as no list). `locked = true` additionally makes the project read-only (the default list is then `api.anthropic.com`). `cloche validate` rejects a `locked` value other than `true`/`false` or a malformed `network_allow` host, warns on `"*"` mixed with other hosts, and warns when a prompt step's workflow lists hosts without `api.anthropic.com`. A workflow with a restricted network may not declare services.
 
-> **Note:** without `locked = true`, `network_allow` is parsed and stored but not enforced —
-> the container runs with unrestricted network access. `memory` is parsed and stored but has
+> **Note:** `memory` is parsed and stored but has
 > no effect at runtime: containers have no memory limit.
 
 A workflow may declare either a `host {}` block or a `container {}` block, not both;

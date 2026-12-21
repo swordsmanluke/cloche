@@ -129,3 +129,14 @@ func TestProxy_Forward(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pong", string(buf))
 }
+
+func TestParseRule_HostSyntax(t *testing.T) {
+	for _, bad := range []string{"bad host!", "a..b", "http://x.com", "host:99999", "host:abc", "host:0", ".a.com", "a.com.", "-a.com", "*.", "a*.com", "x.*.com"} {
+		_, err := ParseRule(bad)
+		assert.Error(t, err, bad)
+	}
+	for _, good := range []string{"github.com", "*.example.com", "host:443", "host.docker.internal:7777", "a-b.c1.io"} {
+		_, err := ParseRule(good)
+		assert.NoError(t, err, good)
+	}
+}

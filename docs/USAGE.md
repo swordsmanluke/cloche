@@ -114,10 +114,12 @@ workflow develop {
 Commonly used keys: `id`, `image`, `memory`, `network_allow`, `agent_command`, `agent_args`, `locked`. Container keys are free-form: any `container { key = value }` is stored as `container.<key>`, and only the keys read by the runtime have an effect. Keys cloche used to read and no longer does are rejected by `cloche validate` (see the changelog).
 
 > **Note:** `memory` is parsed and stored but not yet enforced at runtime. `network_allow` is
-> enforced only in a locked container: with `locked = true` the project is mounted read-only and
-> outbound traffic is limited to the `network_allow` hosts (default `api.anthropic.com`) and the
-> daemon, through an egress sidecar. Without `locked`, containers run with unrestricted network
-> access and `network_allow` documents intent. A locked workflow may not declare services. See
+> enforced: outbound traffic (HTTPS only) is limited to the listed hosts and the daemon, through an
+> egress sidecar. With `locked = true` the project is also read-only, and an empty list means
+> `api.anthropic.com`. Without `locked`, `/workspace` stays writable, and a workflow with no
+> `network_allow` has unrestricted network access. A workflow with a restricted network may not
+> declare services. **Breaking:** a workflow that set `network_allow` without `locked` was
+> unrestricted before; it is now restricted. See
 > [SAFETY.md](SAFETY.md#locked-down-containers).
 
 ### The `host {}` Block
@@ -1367,7 +1369,7 @@ cloche doctor [--project <dir>] [--verbose] [--timeout <duration>]
 ```
 
 Runs checks in order and prints a status line for each. Exits with code 1
-if any check fails. Project config, Workflow syntax, Modules, Image source dir, Project image
+if any check fails. Project config, Workflow syntax, Container egress, Modules, Image source dir, Project image
 build, and Agent binary only run when the current (or `--project`) directory
 contains a `.cloche/` subdirectory.
 
@@ -1382,6 +1384,7 @@ contains a `.cloche/` subdirectory.
 | Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
 | Project config | Loads `.cloche/config.toml`, reports parse errors, warns if `active = false` or `TODO(cloche-init)` markers remain. |
 | Workflow syntax | Parses all `.cloche/*.cloche` files using the same logic as `cloche validate`. |
+| Container egress | Informational. Lists each workflow whose containers run behind the egress sidecar (`network_allow` set, or `locked`) and the hosts they may reach; otherwise reports unrestricted. |
 | Modules | For each [loaded module](modules.md#loaded-and-ignored-modules) (ignored ones are skipped), fails if a `requires` binary is not on `PATH`; warns (not fatal) if a declared credential is not set in the environment. Suggests installing the binaries, or setting credentials in the environment or `CLOCHE_EXTRA_ENV`. Also fails on a `module` block naming a module that is not installed. |
 | Image source dir | Warns (not fatal) when the existing project image was built from a different source directory. The next `EnsureImage` call will rebuild it automatically. |
 | Project image build | Calls `EnsureImage` to build or confirm the project Docker image. |

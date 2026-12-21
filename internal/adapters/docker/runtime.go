@@ -77,7 +77,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	useAgentWrapper := useDefaultCmd || containerCmd[0] == "cloche-agent"
 
 	// wrapped containers run the root-side wrapper that waits for the seed.
-	wrapped := cfg.Locked != nil || useAgentWrapper || cfg.Interactive
+	wrapped := cfg.Locked.ReadOnlyProject() || useAgentWrapper || cfg.Interactive
 	seeded, err := seedPlanned(cfg, wrapped)
 	if err != nil {
 		return "", err
@@ -181,7 +181,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 
 	// Support extra volume mounts via CLOCHE_EXTRA_MOUNTS (comma-separated host:container pairs).
 	// Locked containers never get these: they are how credentials reach runs.
-	if mounts := os.Getenv("CLOCHE_EXTRA_MOUNTS"); mounts != "" && cfg.Locked == nil {
+	if mounts := os.Getenv("CLOCHE_EXTRA_MOUNTS"); mounts != "" && !cfg.Locked.ReadOnlyProject() {
 		for _, m := range strings.Split(mounts, ",") {
 			if strings.Contains(m, ":") {
 				args = append(args, "-v", m)
@@ -190,7 +190,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// Support extra env vars via CLOCHE_EXTRA_ENV (comma-separated KEY=VALUE pairs)
-	if extraEnv := os.Getenv("CLOCHE_EXTRA_ENV"); extraEnv != "" && cfg.Locked == nil {
+	if extraEnv := os.Getenv("CLOCHE_EXTRA_ENV"); extraEnv != "" && !cfg.Locked.ReadOnlyProject() {
 		for _, e := range strings.Split(extraEnv, ",") {
 			if strings.Contains(e, "=") {
 				args = append(args, "-e", e)
@@ -208,7 +208,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	defer func() { prep.remove() }()
 	if cfg.Locked != nil {
 		if containerName == "" {
-			return "", fmt.Errorf("locked container needs a run or attempt id for its name")
+			return "", fmt.Errorf("restricted container needs a run or attempt id for its name")
 		}
 		timer.Begin(domain.PhaseEgress)
 		var network, ip string
@@ -216,7 +216,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		if err != nil {
 			return "", err
 		}
-		args = append(args, lockedNetworkArgs(network, ip)...)
+		args = append(args, lockedNetworkArgs(network, ip, cfg.Locked)...)
 	}
 	// Normal runs have open network: the agent needs it for git push and API access.
 
@@ -231,7 +231,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// starts (docker exec needs a running container), and the first step must
 	// find all of it in place. The wrapper never walks /workspace: the seed and
 	// the copies that follow hand their own files to the agent user.
-	if cfg.Locked != nil {
+	if cfg.Locked.ReadOnlyProject() {
 		args = append(args, "--user", "root", cfg.Image, "sh", "-c",
 			workspaceGate+lockedWrapperCmd(containerCmd))
 	} else if useAgentWrapper {
@@ -345,7 +345,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 			if err := releaseWorkspace(ctx, containerID); err != nil {
 				return fail(err)
 			}
-			if cfg.Locked != nil {
+			if cfg.Locked.ReadOnlyProject() {
 				// The lock-down runs now; its failure is only visible after it.
 				if err := r.waitForRunning(ctx, containerID, true); err != nil {
 					return fail(r.startFailure(containerID, err))

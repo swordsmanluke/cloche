@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/swordsmanluke/cloche/internal/domain"
 )
 
 // TestCheckResult_statusString verifies status label mapping.
@@ -754,5 +756,22 @@ func TestCheckLeftoverIgnore(t *testing.T) {
 	}
 	if !strings.Contains(r.detail, ".clocheignore is no longer read; delete it") {
 		t.Errorf("detail = %q", r.detail)
+	}
+}
+
+func TestEgressSummary(t *testing.T) {
+	wf := func(name string, cfg map[string]string) *domain.Workflow {
+		return &domain.Workflow{Name: name, Config: cfg}
+	}
+	if got := egressSummary([]*domain.Workflow{wf("a", nil), wf("b", map[string]string{"container.network_allow": "*"})}); len(got) != 0 {
+		t.Errorf("unrestricted workflows summarised as %v", got)
+	}
+	got := egressSummary([]*domain.Workflow{
+		wf("dev", map[string]string{"container.network_allow": "github.com, pypi.org"}),
+		wf("sealed", map[string]string{"container.locked": "true"}),
+	})
+	if len(got) != 2 || !strings.Contains(got[0], "dev: egress restricted to github.com, pypi.org") ||
+		!strings.Contains(got[1], "sealed: egress restricted to api.anthropic.com") {
+		t.Errorf("summary = %v", got)
 	}
 }
