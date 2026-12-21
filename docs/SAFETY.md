@@ -212,6 +212,10 @@ else on its behalf.
   `docker network ls --filter label=cloche.kind=network-sidecar-net`. Both carry
   `cloche.run=<run id>` labels. `docker logs <name>` shows the sidecar's log, and
   `docker inspect <name>` its image and arguments.
+- A daemon crash can skip teardown. At startup `cloched` also removes any
+  `cloche-dns-*` forwarder sidecar of domain recording whose main container is not
+  running (or no longer exists). A sidecar is left alone if its container's state
+  cannot be read. The sweep is best-effort and failures are only logged.
 - `cloche doctor` lists each sidecar file and its checksum and says `MISMATCH` (and
   exits non-zero) if one differs.
 
