@@ -8,8 +8,11 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -275,4 +278,94 @@ func TestNoWayToSkipTheCheck(t *testing.T) {
 	out, err := exec_gitGrep(t)
 	require.NoError(t, err)
 	assert.Empty(t, out, "no skip/insecure/no-verify option for the sidecar check")
+}
+
+// lockedDocker wraps fakeDocker with a mutex and a slow build.
+type lockedDocker struct {
+	mu sync.Mutex
+	f  *fakeDocker
+}
+
+func (l *lockedDocker) run(ctx context.Context, args ...string) (string, error) {
+	if args[0] == "build" {
+		time.Sleep(100 * time.Millisecond)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.run(ctx, args...)
+}
+
+func (l *lockedDocker) builds() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, c := range l.f.calls {
+		if strings.HasPrefix(c, "build ") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestEnsure_ConcurrentFirstRunsBuildOnceAndBothSucceed(t *testing.T) {
+	root := t.TempDir()
+	d := &lockedDocker{f: &fakeDocker{id: "sha256:img1"}}
+	var wg sync.WaitGroup
+	imgs := make([]*Image, 2)
+	errs := make([]error, 2)
+	for i := range imgs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			imgs[i], errs[i] = Ensure(context.Background(), d.run, root, Expected())
+		}()
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	assert.Equal(t, imgs[0].ID, imgs[1].ID)
+	assert.Equal(t, 1, d.builds())
+
+	img, err := Ensure(context.Background(), d.run, root, Expected())
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.builds())
+	rec, err := os.ReadFile(filepath.Join(root, "image-id-"+filepath.Base(img.Dir)))
+	require.NoError(t, err)
+	assert.Equal(t, "sha256:img1", strings.TrimSpace(string(rec)))
+}
+
+func TestEnsure_HoldsAFileLockUnderRoot(t *testing.T) {
+	root := t.TempDir()
+	f, err := os.OpenFile(LockFile(root), os.O_CREATE|os.O_RDWR, 0o644)
+	require.NoError(t, err)
+	defer f.Close()
+	require.NoError(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX))
+
+	d := &lockedDocker{f: &fakeDocker{id: "sha256:img1"}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := Ensure(context.Background(), d.run, root, Expected())
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("Ensure finished while the lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.Equal(t, 0, d.builds())
+	require.NoError(t, syscall.Flock(int(f.Fd()), syscall.LOCK_UN))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Ensure did not proceed after release")
+	}
+	assert.Equal(t, 1, d.builds())
+
+	// Cancellation while waiting.
+	require.NoError(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = Ensure(ctx, d.run, root, Expected())
+	require.Error(t, err)
 }

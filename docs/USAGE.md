@@ -1234,7 +1234,8 @@ allowed and blocked, the sidecar's log, the disclosures in force, its image id, 
 checksums with the result of the check, and its customisations (such as a CA directory and the
 config file it came from). `build` checks the sidecar's files against the checksums compiled
 into cloche and builds its image if missing (`make install` runs it); there is no way to skip
-the check. A CA directory is set only in `~/.config/cloche/config` under `[sidecar] ca_path`,
+the check. Building is serialised by a lock file (`ensure.lock`) under the sidecar root, so
+concurrent first runs, or a run alongside `build`, wait for one build instead of racing. A CA directory is set only in `~/.config/cloche/config` under `[sidecar] ca_path`,
 never from a project. `cloche validate` and the first run after a change print a notice for
 workflows that set up a sidecar. See [SAFETY.md](SAFETY.md#network-sidecars).
 
