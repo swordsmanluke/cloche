@@ -120,6 +120,11 @@ func InspectImage(out string) (ImageInfo, error) {
 func Ensure(ctx context.Context, docker Docker, root string, expected map[string]string) (*Image, error) {
 	dir := filepath.Join(root, Combined(expected)[:12])
 	tag := "cloche-sidecar:" + Combined(expected)[:12]
+	unlock, err := lock(ctx, root)
+	if err != nil {
+		return nil, fmt.Errorf("waiting for the sidecar lock: %w", err)
+	}
+	defer unlock()
 	if err := WriteMissing(dir); err != nil {
 		return nil, fmt.Errorf("writing the sidecar build context: %w", err)
 	}
@@ -163,7 +168,7 @@ func Ensure(ctx context.Context, docker Docker, root string, expected map[string
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "..", "image-id-"+filepath.Base(dir)), []byte(info.ID+"\n"), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "..", "image-id-"+filepath.Base(dir)), []byte(info.ID+"\n")); err != nil {
 		return nil, err
 	}
 	if err := VerifyImage(info, expected, info.ID); err != nil {
