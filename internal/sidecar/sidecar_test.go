@@ -369,3 +369,11 @@ func TestEnsure_HoldsAFileLockUnderRoot(t *testing.T) {
 	_, err = Ensure(ctx, d.run, root, Expected())
 	require.Error(t, err)
 }
+
+func TestBuiltInMatchesCompiledChecksums(t *testing.T) {
+	for _, r := range Check(BuiltIn(), Expected()) {
+		if !r.OK {
+			t.Errorf("%s: want %s, got %s", r.Path, r.Want, r.Got)
+		}
+	}
+}

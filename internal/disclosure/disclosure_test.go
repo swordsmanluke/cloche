@@ -39,6 +39,7 @@ func TestCADisclosedAsCustomisationWithItsConfigFile(t *testing.T) {
 		text := strings.Join(ca.Lines, " ")
 		assert.Contains(t, text, "/etc/corp-ca")
 		assert.Contains(t, text, "/home/u/.config/cloche/config")
+		assert.Contains(t, text, "agent container")
 	}
 	s.CAPath = ""
 	for _, it := range Disclosures(s) {

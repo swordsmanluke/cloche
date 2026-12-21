@@ -86,7 +86,7 @@ func Disclosures(s State) []Item {
 	}
 	if s.CAPath != "" {
 		out = append(out, Item{Kind: "ca", Lines: []string{
-			fmt.Sprintf("The sidecar has extra CA certificates mounted read-only from %s (set in %s).", s.CAPath, orUnknown(s.CASource)),
+			fmt.Sprintf("Extra CA certificates are mounted read-only from %s in the sidecar and in the agent container, which is pointed at them (SSL_CERT_DIR, SSL_CERT_FILE, NODE_EXTRA_CA_CERTS; set in %s).", s.CAPath, orUnknown(s.CASource)),
 			"Cloche never adds a CA itself; this one comes from the daemon's own config and cannot be set from a project or by an agent.",
 		}})
 	}
@@ -117,7 +117,7 @@ func Notice(s State) string {
 	l1 := "Network sidecar: this sets up a separate sidecar container and internal network for the run (" + strings.Join(what, " and ") + ")."
 	l2 := "It records only host, port, allowed/refused and time (HTTPS is relayed unread), or the names looked up; nothing leaves this machine."
 	if s.CAPath != "" {
-		l2 += " Extra CA certificates are mounted from " + s.CAPath + "."
+		l2 += " Extra CA certificates are mounted read-only from " + s.CAPath + " in the sidecar and in the agent container."
 	}
 	return l1 + "\n" + l2 + "\nDetails and how to verify it: " + Anchor + "\n"
 }

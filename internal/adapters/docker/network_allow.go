@@ -145,6 +145,23 @@ func dockerRun(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// mainCAArgs is the daemon-configured CA as the main (agent) container gets
+// it: a read-only mount and the environment that points TLS clients at it. It
+// takes only the daemon's own config, so nothing a project, workflow or run
+// sets can name a CA. Both are empty when no CA is configured. A directory is
+// named by SSL_CERT_DIR; a bundle file by SSL_CERT_FILE and NODE_EXTRA_CA_CERTS
+// (node needs a file).
+func mainCAArgs(ca config.SidecarConfig, isDir bool) (mount, env []string) {
+	if ca.CAPath == "" {
+		return nil, nil
+	}
+	mount = []string{"-v", ca.CAPath + ":" + caMount + ":ro"}
+	if isDir {
+		return mount, []string{"-e", "SSL_CERT_DIR=" + caMount}
+	}
+	return mount, []string{"-e", "SSL_CERT_FILE=" + caMount, "-e", "NODE_EXTRA_CA_CERTS=" + caMount}
+}
+
 // startEgress verifies the sidecar's image, then creates the internal network
 // and the sidecar and returns the network name and the sidecar's IP on it. If
 // the files or image differ from the checksums compiled into the daemon it
@@ -232,7 +249,7 @@ func recordSidecar(cfg ports.ContainerConfig, runID, sidecarName, network string
 			Disclosures: disclosure.Disclosures(st), Started: time.Now().UTC()}
 		if ca.CAPath != "" {
 			rec.Customisations = append(rec.Customisations, netinfo.Customisation{
-				Kind: "ca", Detail: ca.CAPath + " mounted read-only at " + caMount, Source: ca.Source})
+				Kind: "ca", Detail: ca.CAPath + " mounted read-only at " + caMount + " in the sidecar and in the agent container", Source: ca.Source})
 		}
 		if err := netinfo.SaveSidecar(cfg.ProjectDir, runID, rec); err != nil {
 			log.Printf("runtime.Start: recording sidecar for %s: %v", runID, err)

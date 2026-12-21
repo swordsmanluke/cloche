@@ -2,7 +2,6 @@ package main
 
 import (
 	"io/fs"
-	"testing/fstest"
 
 	"bytes"
 	"context"
@@ -875,11 +874,7 @@ func (dr *doctorRunner) checkSidecarFiles() checkResult {
 	if dir := sidecar.Dir(sidecar.DefaultRoot()); dirExists(dir) {
 		fsys, where = os.DirFS(dir), dir
 	} else {
-		mem := fstest.MapFS{}
-		for p, data := range sidecar.Files() {
-			mem[p] = &fstest.MapFile{Data: data}
-		}
-		fsys = mem
+		fsys = sidecar.BuiltIn()
 	}
 	return sidecarCheck(sidecar.Check(fsys, sidecar.Expected()), where)
 }

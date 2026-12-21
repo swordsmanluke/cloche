@@ -116,9 +116,9 @@ func TestStart_SidecarRunsFromItsOwnImageWithLabels(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// A configured CA is mounted read-only into the sidecar, and the agent's
-// container never sees its path.
-func TestStart_CAMountedReadOnlyIntoSidecarOnly(t *testing.T) {
+// A configured CA is mounted read-only into the sidecar and into the agent's
+// container (where the TLS clients are), never writable.
+func TestStart_CAMountedReadOnlyIntoSidecarAndAgent(t *testing.T) {
 	log := fakeDockerCalls(t)
 	f := useFakeSidecar(t)
 	f.ca = config.SidecarConfig{CAPath: "/etc/corp-ca", Source: "/home/u/.config/cloche/config"}
@@ -131,7 +131,8 @@ func TestStart_CAMountedReadOnlyIntoSidecarOnly(t *testing.T) {
 	assert.Contains(t, sidecarCreate, "--ca-dir /etc/cloche/ca")
 	for _, c := range calls {
 		if strings.HasPrefix(c, "create ") && !strings.Contains(c, "cloche-egress-run-eg-sidecar") {
-			assert.NotContains(t, c, "/etc/corp-ca", "the agent container never gets the CA path")
+			assert.Contains(t, c, "-v /etc/corp-ca:/etc/cloche/ca:ro")
+			assert.NotContains(t, c, "/etc/corp-ca:/etc/cloche/ca ")
 		}
 	}
 }

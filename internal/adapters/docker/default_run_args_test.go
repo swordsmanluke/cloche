@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/ports"
 )
 
@@ -76,4 +77,42 @@ func TestStart_DefaultRunArgsAreUnchanged(t *testing.T) {
 	for _, bad := range []string{"--network", "_proxy=", "_PROXY="} {
 		assert.NotContains(t, got, bad)
 	}
+}
+
+func TestMainCAArgs(t *testing.T) {
+	mount, env := mainCAArgs(config.SidecarConfig{}, false)
+	assert.Empty(t, mount)
+	assert.Empty(t, env)
+
+	mount, env = mainCAArgs(config.SidecarConfig{CAPath: "/etc/corp-ca"}, true)
+	assert.Equal(t, []string{"-v", "/etc/corp-ca:" + caMount + ":ro"}, mount)
+	assert.Equal(t, []string{"-e", "SSL_CERT_DIR=" + caMount}, env)
+
+	mount, env = mainCAArgs(config.SidecarConfig{CAPath: "/etc/corp.pem"}, false)
+	assert.Equal(t, []string{"-v", "/etc/corp.pem:" + caMount + ":ro"}, mount)
+	assert.Equal(t, []string{"-e", "SSL_CERT_FILE=" + caMount, "-e", "NODE_EXTRA_CA_CERTS=" + caMount}, env)
+}
+
+func TestStart_DaemonCAMountedReadOnlyInMainContainer(t *testing.T) {
+	log := fakeDockerCalls(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLOCHE_ADDR", "")
+	t.Setenv("CLOCHE_EXTRA_ENV", "")
+	caDir := t.TempDir()
+	old := sidecarDeps.caConfig
+	sidecarDeps.caConfig = func() (config.SidecarConfig, error) { return config.SidecarConfig{CAPath: caDir, Source: "/c"}, nil }
+	t.Cleanup(func() { sidecarDeps.caConfig = old })
+	proj := t.TempDir()
+	// A run's own env tries to name its own CA: the daemon's value must win.
+	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-ca", ProjectDir: proj,
+		Env:      []string{"SSL_CERT_DIR=/evil", "SSL_CERT_FILE=/evil", "NODE_EXTRA_CA_CERTS=/evil"},
+		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"}}
+	_, _ = (&Runtime{}).Start(context.Background(), cfg)
+
+	got := createLine(t, callsOf(t, log), proj)
+	assert.Contains(t, got, "-v "+caDir+":"+caMount+":ro ")
+	assert.NotContains(t, got, caDir+":"+caMount+" ")
+	assert.Contains(t, got, "-e SSL_CERT_DIR="+caMount)
+	// The daemon's value comes last, so docker takes it over the run's.
+	assert.Greater(t, strings.LastIndex(got, "SSL_CERT_DIR="+caMount), strings.LastIndex(got, "SSL_CERT_DIR=/evil"))
 }
