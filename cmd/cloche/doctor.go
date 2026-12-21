@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -109,7 +108,6 @@ func cmdDoctor(args []string) {
 		dr.checkDocker(),
 		dr.checkBaseImage(),
 		dr.checkDaemon(),
-		dr.checkAuth(),
 		dr.checkSSHKey(),
 		dr.checkBeads(),
 		dr.checkGitVersion(),
@@ -284,57 +282,6 @@ func (dr *doctorRunner) checkDaemon() checkResult {
 		label:  label,
 		status: checkOK,
 		detail: "v" + resp.Version,
-	}
-}
-
-// checkAuth verifies that Claude Code can authenticate inside containers.
-// Containers do not receive the host's ~/.claude: the daemon reads
-// CLAUDE_CODE_OAUTH_TOKEN from .cloche/credentials/claude.env at each container
-// start (create the token with `claude setup-token`). This is a soft check (warning, not fatal) since auth mechanisms vary by agent.
-func (dr *doctorRunner) checkAuth() checkResult {
-	label := "Checking agent auth"
-	path := filepath.Join(dr.projectDir, ".cloche", "credentials", "claude.env")
-
-	if data, err := os.ReadFile(path); err == nil {
-		if !regexp.MustCompile(`(?m)^\s*(export\s+)?CLAUDE_CODE_OAUTH_TOKEN=\S`).Match(data) {
-			return checkResult{
-				label:       label,
-				status:      checkWarning,
-				detail:      ".cloche/credentials/claude.env has no CLAUDE_CODE_OAUTH_TOKEN",
-				remediation: "Add a line CLAUDE_CODE_OAUTH_TOKEN=<token> (from `claude setup-token`); it is read at each container start.",
-			}
-		}
-		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o077 != 0 {
-			return checkResult{
-				label:       label,
-				status:      checkWarning,
-				detail:      fmt.Sprintf(".cloche/credentials/claude.env is mode %o, readable by others", info.Mode().Perm()),
-				remediation: "chmod 600 .cloche/credentials/claude.env",
-			}
-		}
-		return checkResult{
-			label:  label,
-			status: checkOK,
-			detail: "token read from .cloche/credentials/claude.env at each container start",
-		}
-	}
-
-	// Still forwarded into containers by the daemon.
-	if os.Getenv("ANTHROPIC_API_KEY") != "" {
-		return checkResult{
-			label:  label,
-			status: checkOK,
-			detail: "ANTHROPIC_API_KEY set",
-		}
-	}
-
-	return checkResult{
-		label:  label,
-		status: checkWarning,
-		detail: "no .cloche/credentials/claude.env and no ANTHROPIC_API_KEY",
-		remediation: "Run `claude setup-token` and put CLAUDE_CODE_OAUTH_TOKEN=<token> in .cloche/credentials/claude.env; it is read at each container start.\n" +
-			"The host's ~/.claude is no longer copied into containers.\n" +
-			"If using a different agent, ensure its credentials are configured.",
 	}
 }
 

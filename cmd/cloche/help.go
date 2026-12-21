@@ -152,16 +152,15 @@ Checks always performed:
   1. Docker daemon reachable
   2. Base image exists (cloche-base:latest or cloche-agent:latest)
   3. Daemon reachable via gRPC (GetVersion)
-  4. Agent authentication credentials present (soft check — warning only)
-  5. Git SSH key configured and readable (soft check — warning only)
-  6. Beads CLI (bd) available for task tracking (soft check — warning only)
+  4. Git SSH key configured and readable (soft check — warning only)
+  5. Beads CLI (bd) available for task tracking (soft check — warning only)
 
 Additional checks, only when run inside a project with a .cloche/ directory:
-  7. Project config (.cloche/config.toml) parses and has no common issues
-  8. Workflow syntax (same validation as "cloche validate")
-  9. Project Docker image was built from the current project directory
-  10. Project Docker image builds successfully
-  11. Agent binary inside the built image runs and matches the host version
+  6. Project config (.cloche/config.toml) parses and has no common issues
+  7. Workflow syntax (same validation as "cloche validate")
+  8. Project Docker image was built from the current project directory
+  9. Project Docker image builds successfully
+  10. Agent binary inside the built image runs and matches the host version
 
 Usage:
   cloche doctor [--verbose] [--project <dir>] [--timeout <duration>]
@@ -171,7 +170,7 @@ Flags:
                         which image or SSH key path was found), not just for
                         warnings/failures.
   --project <dir>       Project directory to check (default: current directory).
-                        Determines whether the project-only checks (7-11) run.
+                        Determines whether the project-only checks (6-10) run.
   --timeout <duration>  Timeout for the agent-binary check's container run
                         (default: 60s). Accepts a Go duration (e.g. "2m").
 
@@ -1122,7 +1121,7 @@ Usage:
 Project Setup:
   init       Initialize a Cloche project (.cloche/ directory and templates)
   init-workflow  Build the initial workflow from existing agent prompts
-  doctor     Diagnose infrastructure (Docker, base image, daemon, agent auth)
+  doctor     Diagnose infrastructure (Docker, base image, daemon)
   health     Show project health summary (pass/fail counts)
   project    Show project info, config, loop state, and workflows
   signals    Show or rotate the token for the signal-intake endpoint

@@ -1376,7 +1376,6 @@ contains a `.cloche/` subdirectory.
 | Docker | Runs `docker info` to verify the Docker daemon is reachable. |
 | Base image | Checks whether `cloche-base:latest` (or `cloche-agent:latest`) exists locally. |
 | Daemon | Calls `GetVersion` over gRPC to verify the daemon is reachable. Address from `CLOCHE_ADDR` or default `0.0.0.0:50051`. |
-| Agent auth | Checks that `.cloche/credentials/claude.env` exists, holds `CLAUDE_CODE_OAUTH_TOKEN` and is not group- or other-readable (the token is read at each container start, so no image rebuild is needed), or that `ANTHROPIC_API_KEY` is set. Soft check (warning, not fatal). |
 | Git SSH key | Loads the merged config and checks that the `[git] ssh_key` file (if configured) exists and is readable. Soft check (warning, not fatal). |
 | Beads CLI (bd) | Checks whether `bd` is on `PATH`. Soft check (warning, not fatal) — the generated task workflow reads tasks from beads. |
 | Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
@@ -1392,7 +1391,7 @@ Each failing check prints actionable remediation steps inline.
 
 | Flag | Description |
 |------|-------------|
-| `--verbose`, `-v` | Print details for all checks (version, detected credential source, etc.). |
+| `--verbose`, `-v` | Print details for all checks (version, etc.). |
 | `--project <dir>` | Run against the specified project directory instead of the current working directory. |
 | `--timeout <duration>` | Timeout for the agent binary check and each image git probe (default `60s`). The container is always cleaned up. |
 

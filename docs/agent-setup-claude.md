@@ -42,8 +42,7 @@ plugins) reaches an agent: inside a workflow an agent is driven by its step prom
     && chown agent:agent /home/agent/.claude.json
    ```
 
-Rotate the token by editing `claude.env`; the next run uses it. `cloche doctor`
-checks that the file exists, holds a token and is not readable by others.
+Rotate the token by editing `claude.env`; the next run uses it.
 
 Upgrading from session reuse: containers no longer receive `~/.claude/.credentials.json`,
 `settings.json`, `settings.local.json` or `~/.claude.json`. Add `claude.env`
@@ -160,7 +159,7 @@ For run and daemon logs, see [Where to find logs](USAGE.md#where-to-find-logs).
 `@anthropic-ai/claude-code` via npm and that Node.js is available.
 
 **Authentication errors**: Check that `.cloche/credentials/claude.env` holds a current
-token (`cloche doctor`), and that
+token, and that
 `claude auth status` inside a container reports `authMethod: oauth_token`.
 
 **Permission errors on `~/.claude`**: Cloche runs `chown -R agent:agent` on
