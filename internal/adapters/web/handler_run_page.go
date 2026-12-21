@@ -30,13 +30,14 @@ type runPageData struct {
 	Facts         []runFact
 	Attempts      []runAttemptRow
 	Steps         runStepsView
-	AttemptID     string // the attempt whose log the Logs tab reads
-	LogsTab       bool   // ?tab=logs: the Logs tab is the selected one
-	Live          bool   // the attempt is still running: the Logs tab follows its stream
-	EndWord       string // finished attempts: "failed", "succeeded", "cancelled"
-	EndWhere      string // "develop > test" when a step failed
-	EndAt         string // clock time the attempt ended, "15:04:05" UTC
-	RepeatNote    string // set when every attempt failed with the same first error
+	AttemptID     string      // the attempt whose log the Logs tab reads
+	LogsTab       bool        // ?tab=logs: the Logs tab is the selected one
+	Live          bool        // the attempt is still running: the Logs tab follows its stream
+	EndWord       string      // finished attempts: "failed", "succeeded", "cancelled"
+	EndWhere      string      // "develop > test" when a step failed
+	EndAt         string      // clock time the attempt ended, "15:04:05" UTC
+	RepeatNote    string      // set when every attempt failed with the same first error
+	Network       networkView // the network panel: the sidecar of this run, or the one line saying there is none
 }
 
 type runAction struct {
@@ -190,6 +191,7 @@ func (h *Handler) buildRunPage(ctx context.Context, dir, slug, taskID, runID, st
 		{"Container", h.containerFact(ctx, run), true},
 		{"Base revision", orUnknown(shortRev(run.BaseSHA)), true},
 	}
+	d.Network = h.runNetworkView(dir, run.ID, run.AttemptID)
 	data := h.collectRunSteps(ctx, run)
 	runURL := runsBase + url.PathEscape(run.ID)
 	d.Steps = buildRunStepsView(data.steps, data.detail, data.log, runURL, step,
@@ -441,4 +443,14 @@ func runPageIDs(sub string) (taskID, runID string, ok bool) {
 		return parts[1], parts[3], true
 	}
 	return "", "", false
+}
+
+// runNetworkView is the network panel of a run: its sidecar, or none.
+func (h *Handler) runNetworkView(dir, runID, attemptID string) networkView {
+	src := h.networkSource()
+	info, _ := src.Run(dir, runID)
+	if info == nil && attemptID != "" {
+		info, _ = src.Run(dir, attemptID)
+	}
+	return buildNetworkView(info)
 }

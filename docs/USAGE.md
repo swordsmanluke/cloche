@@ -1221,6 +1221,23 @@ cloche help run            # detailed help for "run"
 cloche run --help          # same as above
 ```
 
+### `cloche network`
+
+```
+cloche network show <run-or-attempt-id> [--project <dir>]
+cloche network build
+```
+
+A run has a network sidecar only when its workflow sets `container.network_allow` or its
+project records domains; nothing is set up otherwise. `show` prints the domains requested,
+allowed and blocked, the sidecar's log, the disclosures in force, its image id, arguments and
+checksums with the result of the check, and its customisations (such as a CA directory and the
+config file it came from). `build` checks the sidecar's files against the checksums compiled
+into cloche and builds its image if missing (`make install` runs it); there is no way to skip
+the check. A CA directory is set only in `~/.config/cloche/config` under `[sidecar] ca_path`,
+never from a project. `cloche validate` and the first run after a change print a notice for
+workflows that set up a sidecar. See [SAFETY.md](SAFETY.md#network-sidecars).
+
 ### `cloche init`
 
 Set up or refresh a Cloche project. Safe to run on any project, including ones
@@ -1382,6 +1399,7 @@ contains a `.cloche/` subdirectory.
 | Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
 | Project config | Loads `.cloche/config.toml`, reports parse errors, warns if `active = false` or `TODO(cloche-init)` markers remain. |
 | Workflow syntax | Parses all `.cloche/*.cloche` files using the same logic as `cloche validate`. |
+| Network sidecar files | Lists the SHA-256 of the sidecar's Dockerfile and each fixed input and `ok`, or `MISMATCH` with both checksums (and a non-zero exit) when a file differs from the checksums compiled into cloche. |
 | Container egress | Informational. Lists each workflow whose containers run behind the egress sidecar (`network_allow` set) and the hosts they may reach; otherwise reports unrestricted. |
 | Modules | For each [loaded module](modules.md#loaded-and-ignored-modules) (ignored ones are skipped), fails if a `requires` binary is not on `PATH`; warns (not fatal) if a declared credential is not set in the environment. Suggests installing the binaries, or setting credentials in the environment or `CLOCHE_EXTRA_ENV`. Also fails on a `module` block naming a module that is not installed. |
 | Image source dir | Warns (not fatal) when the existing project image was built from a different source directory. The next `EnsureImage` call will rebuild it automatically. |

@@ -17,6 +17,7 @@ import (
 func TestStart_NetworkAllowPrepFailureLeavesNoEgressAndNoContainer(t *testing.T) {
 	fake := installFakeDocker(t)
 	t.Setenv("HOME", t.TempDir())
+	useFakeSidecar(t)
 	proj := t.TempDir()
 	bad := filepath.Join(proj, ".cloche", "overrides", "settings.merge.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(bad), 0o755))

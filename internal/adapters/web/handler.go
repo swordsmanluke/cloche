@@ -294,6 +294,7 @@ type Handler struct {
 	mailAttachDir       string                  // the daemon's attachment store; "" = no downloads
 	mailWrite           MailAnswerer            // mailbox page writes; nil = read-only
 	mailFiles           MailFileOpener          // stored mail attachments; nil = none
+	network             NetworkSource           // network sidecar records; nil = read the run records
 	pages               map[string]*template.Template
 	protos              map[string]*pageTemplate // pooled clones of never-executed templates; see pageTemplate
 	mux                 *http.ServeMux
@@ -311,7 +312,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 		"mailUnread": func() int { return 0 },
 	}
 
-	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/mail_media.html", "templates/engine_strip.html", "templates/project_head.html", "templates/task_sections.html", "templates/changes.html")
+	base, err := template.New("").Funcs(funcMap).ParseFS(content, "templates/layout.html", "templates/header.html", "templates/mail_media.html", "templates/engine_strip.html", "templates/project_head.html", "templates/network.html", "templates/task_sections.html", "templates/changes.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse layout: %w", err)
 	}

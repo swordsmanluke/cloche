@@ -42,9 +42,9 @@ func TestEgressCmd_ListOnlyAllowsListedHosts(t *testing.T) {
 	t.Setenv("CLOCHE_HTTP", "")
 	cfg := ports.ContainerConfig{}
 	ApplyNetworkAllow(&cfg, map[string]string{"container.network_allow": "github.com, *.example.com:8443"})
-	argv, err := egressCmd(cfg.Egress)
+	argv, err := egressCmd(cfg.Egress, "")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cloche-agent", "egress", "--listen", ":3128",
+	assert.Equal(t, []string{"--listen", ":3128",
 		"--allow", "github.com:443", "--allow", "*.example.com:8443", "--forward", ":50051=host.docker.internal:50051"}, argv)
 }
 
@@ -59,7 +59,7 @@ func TestEgressConfig_ForwardsHTTPPort(t *testing.T) {
 	t.Setenv("CLOCHE_ADDR", "0.0.0.0:50051")
 	for _, httpAddr := range []string{"127.0.0.1:8080", "0.0.0.0:8080", "localhost:8080", ":8080", "http://localhost:8080"} {
 		t.Setenv("CLOCHE_HTTP", httpAddr)
-		argv, err := egressCmd(egressConfig(nil))
+		argv, err := egressCmd(egressConfig(nil), "")
 		require.NoError(t, err, httpAddr)
 		assert.Contains(t, strings.Join(argv, " "),
 			"--forward :50051=host.docker.internal:50051 --forward :8080=host.docker.internal:8080", httpAddr)
@@ -68,7 +68,7 @@ func TestEgressConfig_ForwardsHTTPPort(t *testing.T) {
 	// Same port for both: one sidecar listener, not two.
 	t.Setenv("CLOCHE_ADDR", "0.0.0.0:8080")
 	t.Setenv("CLOCHE_HTTP", "localhost:8080")
-	argv, err := egressCmd(egressConfig(nil))
+	argv, err := egressCmd(egressConfig(nil), "")
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(strings.Join(argv, " "), "--forward"), argv)
 }
@@ -77,11 +77,11 @@ func TestEgressCmd(t *testing.T) {
 	argv, err := egressCmd(&ports.EgressConfig{
 		AllowHosts:   []string{"api.anthropic.com"},
 		ForwardAddrs: []string{"host.docker.internal:50051"},
-	})
+	}, "")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cloche-agent", "egress", "--listen", ":3128",
+	assert.Equal(t, []string{"--listen", ":3128",
 		"--allow", "api.anthropic.com:443", "--forward", ":50051=host.docker.internal:50051"}, argv)
-	_, err = egressCmd(&ports.EgressConfig{AllowHosts: []string{"*"}})
+	_, err = egressCmd(&ports.EgressConfig{AllowHosts: []string{"*"}}, "")
 	assert.Error(t, err, "a wildcard-everything allowlist is refused")
 }
 
@@ -195,6 +195,7 @@ func TestStart_EgressSetupFailureFailsClosed(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", t.TempDir())
+	useFakeSidecar(t)
 
 	proj := t.TempDir()
 	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-eg", ProjectDir: proj,

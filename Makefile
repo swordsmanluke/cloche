@@ -52,6 +52,9 @@ PID_SCRIPT = bash scripts/cloched-pid.sh
 INIT_SCRIPT = PREFIX="$(PREFIX)" INSTALL_LAUNCHER="$(INSTALL_LAUNCHER)" bash scripts/install-init-script.sh
 
 install: build docker-build
+	@# Build the network sidecar image (checks its files against the checksums
+	@# compiled into cloche first). Also built on first use if this fails.
+	-bin/cloche network build
 	@# If a service unit is installed, stop cloched through the service manager
 	@# first so it does not restart the daemon behind our back.
 	@# Then stop the daemon (graceful via CLI, fallback to kill of its pid) and

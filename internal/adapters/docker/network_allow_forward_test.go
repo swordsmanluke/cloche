@@ -20,7 +20,7 @@ func TestEgressConfig_NoDuplicateForwardPorts(t *testing.T) {
 	}
 	t.Setenv("CLOCHE_ADDR", "127.0.0.1:3128")
 	lc = egressConfig(nil)
-	argv, err := egressCmd(lc)
+	argv, err := egressCmd(lc, "")
 	require.NoError(t, err)
 	for _, f := range lc.ForwardAddrs {
 		if f == "host.docker.internal:"+egressProxyPort {

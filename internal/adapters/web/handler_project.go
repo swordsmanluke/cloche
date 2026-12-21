@@ -48,6 +48,9 @@ type projectHead struct {
 	// that changed nothing.
 	Concurrency int
 	Note        string
+	// Network is the summary of the network sidecars the project's runs had;
+	// it renders nothing when none ever did.
+	Network networkSummaryView
 }
 
 type projectPage struct {
@@ -144,6 +147,7 @@ func (h *Handler) projectHead(dir, slug, tab string, taskCount int) projectHead 
 	head.Dir = homeRelative(dir)
 	head.Running = h.loopStatusFn != nil && h.loopStatusFn(dir)
 	head.Concurrency = h.projectConcurrency(dir)
+	head.Network = buildNetworkSummary(h.networkSource().Project(dir))
 
 	base := "/" + url.PathEscape(slug)
 	head.Tabs = []projectTab{

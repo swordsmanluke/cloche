@@ -121,6 +121,11 @@ type Proxy struct {
 	Forwards []Forward
 	// Dial overrides net.Dialer (tests).
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Sink, when set, is told of every CONNECT: host, port, allowed or
+	// refused, and the time. Nothing else is recorded.
+	Sink Sink
+	// Now is the clock for decisions; nil means time.Now.
+	Now func() time.Time
 
 	mu        sync.Mutex
 	listeners []net.Listener
@@ -134,6 +139,21 @@ func (p *Proxy) dial(ctx context.Context, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", addr)
 }
 
+func (p *Proxy) record(hostport, decision string) {
+	if p.Sink == nil {
+		return
+	}
+	host, port, err := net.SplitHostPort(strings.ToLower(hostport))
+	if err != nil {
+		host, port = strings.ToLower(hostport), ""
+	}
+	now := time.Now
+	if p.Now != nil {
+		now = p.Now
+	}
+	p.Sink.Record(Decision{Host: host, Port: port, Decision: decision, Time: now().UTC()})
+}
+
 // Handler returns the CONNECT handler.
 func (p *Proxy) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -142,9 +162,11 @@ func (p *Proxy) Handler() http.Handler {
 			return
 		}
 		if !Allowed(p.Rules, r.Host) {
+			p.record(r.Host, DecisionRefused)
 			http.Error(w, "egress denied: "+r.Host+" is not on the allowlist", http.StatusForbidden)
 			return
 		}
+		p.record(r.Host, DecisionAllowed)
 		up, err := p.dial(r.Context(), r.Host)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)

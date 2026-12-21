@@ -63,8 +63,8 @@ func seededConfig(t *testing.T, cmd ...string) ports.ContainerConfig {
 }
 
 func TestDockerRuntime_StartAndStop(t *testing.T) {
-	// The egress proxy runs until it is signalled.
-	cfg := seededConfig(t, "cloche-agent", "egress")
+	// The agent session runs until it is signalled.
+	cfg := seededConfig(t, "cloche-agent")
 
 	rt, err := docker.NewRuntime()
 	require.NoError(t, err)

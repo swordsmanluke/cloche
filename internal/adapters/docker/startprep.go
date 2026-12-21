@@ -75,7 +75,7 @@ func prepareWithEgress(ctx context.Context, cfg ports.ContainerConfig, seeded bo
 	egressDone := make(chan error, 1)
 	go func() {
 		var err error
-		network, ip, err = startEgress(ctx, containerName, cfg.Image, cfg.Egress)
+		network, ip, err = startEgress(ctx, cfg, containerName)
 		egressDone <- err
 	}()
 	prep, prepErr := prepareHost(cfg, seeded, containerName)

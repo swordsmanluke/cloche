@@ -190,7 +190,17 @@ func validateProjectNotes(projectDir string) []string {
 	if info, err := os.Stat(clocheDir); err != nil || !info.IsDir() {
 		return nil
 	}
-	return imageNotes(loadProjectImages(clocheDir))
+	notes := imageNotes(loadProjectImages(clocheDir))
+	if infos, errs := parseWorkflowDirs(clocheDir, config.UserDir(projectDir)); len(errs) == 0 {
+		var wfs []*domain.Workflow
+		for _, wfi := range infos {
+			wfs = append(wfs, wfi.workflow)
+		}
+		sort.Slice(wfs, func(i, j int) bool { return wfs[i].Name < wfs[j].Name })
+		ca, _ := config.LoadSidecarConfig()
+		notes = append(notes, networkSidecarNotes(wfs, ca)...)
+	}
+	return notes
 }
 
 // validateModules runs the module, bind and contract checks.
@@ -346,6 +356,9 @@ func configKeyHint(key string) string {
 		"stagger_seconds": "orchestration",
 		"dedup_seconds":   "orchestration",
 		"image":           "daemon",
+	}
+	if key == "sidecar.ca_path" || key == "sidecar" {
+		return " (the sidecar's CA directory can be set only in the daemon's own config, ~/.config/cloche/config, never from a project)"
 	}
 	leaf := key
 	if i := strings.LastIndex(key, "."); i >= 0 {

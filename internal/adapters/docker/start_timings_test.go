@@ -142,6 +142,7 @@ func TestSessionFor_RecordsNormalStartPhasesInOrder(t *testing.T) {
 
 func TestSessionFor_RecordsNetworkAllowStartWithEgressBeforeCreate(t *testing.T) {
 	e := newStartEnv(t)
+	docker.UseFakeSidecar(t)
 	e.cfg.ImageSpec = nil // an allowlist profile's image is not ensured
 	e.cfg.Egress = &ports.EgressConfig{AllowHosts: []string{"example.com:443"}}
 	require.NoError(t, e.start(t))
