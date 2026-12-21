@@ -201,6 +201,19 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		args = append(args, "-e", e)
 	}
 
+	// The daemon's own CA, read-only, with its env after every other source so
+	// nothing a run sets can replace it.
+	ca, err := sidecarDeps.caConfig()
+	if err != nil {
+		return "", err
+	}
+	if ca.CAPath != "" {
+		st, statErr := os.Stat(ca.CAPath)
+		mount, caEnv := mainCAArgs(ca, statErr == nil && st.IsDir())
+		args = append(args, mount...)
+		args = append(args, caEnv...)
+	}
+
 	// A start with an allowlist prepares its host side while the egress is set up; other
 	// starts prepare once the container is running (below).
 	var prep *hostPrep

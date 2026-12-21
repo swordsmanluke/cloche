@@ -1,15 +1,18 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/egress"
 	"github.com/swordsmanluke/cloche/internal/config"
@@ -19,6 +22,36 @@ import (
 
 //go:embed image/Dockerfile image/main.go
 var imageFS embed.FS
+
+// BuiltIn is the build context compiled into this binary (Files), as a file
+// system.
+func BuiltIn() fs.FS { return builtInFS(Files()) }
+
+// builtInFS is a read-only in-memory file system over a path-to-content map.
+type builtInFS map[string][]byte
+
+func (m builtInFS) Open(name string) (fs.File, error) {
+	data, ok := m[name]
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return &memFile{Reader: bytes.NewReader(data), name: name, size: int64(len(data))}, nil
+}
+
+type memFile struct {
+	*bytes.Reader
+	name string
+	size int64
+}
+
+func (f *memFile) Stat() (fs.FileInfo, error) { return f, nil }
+func (f *memFile) Close() error               { return nil }
+func (f *memFile) Name() string               { return path.Base(f.name) }
+func (f *memFile) Size() int64                { return f.size }
+func (f *memFile) Mode() fs.FileMode          { return 0o444 }
+func (f *memFile) ModTime() time.Time         { return time.Time{} }
+func (f *memFile) IsDir() bool                { return false }
+func (f *memFile) Sys() any                   { return nil }
 
 // Files returns the build context of the sidecar image as built into this
 // daemon: path (relative to the context root) to content.

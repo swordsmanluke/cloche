@@ -276,3 +276,11 @@ func TestNoWayToSkipTheCheck(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, out, "no skip/insecure/no-verify option for the sidecar check")
 }
+
+func TestBuiltInMatchesCompiledChecksums(t *testing.T) {
+	for _, r := range Check(BuiltIn(), Expected()) {
+		if !r.OK {
+			t.Errorf("%s: want %s, got %s", r.Path, r.Want, r.Got)
+		}
+	}
+}

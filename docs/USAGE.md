@@ -1235,7 +1235,7 @@ checksums with the result of the check, and its customisations (such as a CA dir
 config file it came from). `build` checks the sidecar's files against the checksums compiled
 into cloche and builds its image if missing (`make install` runs it); there is no way to skip
 the check. A CA directory is set only in `~/.config/cloche/config` under `[sidecar] ca_path`,
-never from a project. `cloche validate` and the first run after a change print a notice for
+never from a project; it is mounted read-only into the sidecar and the agent container. `cloche validate` and the first run after a change print a notice for
 workflows that set up a sidecar. See [SAFETY.md](SAFETY.md#network-sidecars).
 
 ### `cloche init`
