@@ -114,3 +114,23 @@ for (const width of [400, 1400]) {
         } finally { await fixture.stop(); await browser.close(); }
     });
 }
+
+for (const width of [400, 1400]) {
+    test(`the last card clears the bottom bar when scrolled to the end at ${width}px`, async (t) => {
+        let browser;
+        try { browser = await chromium.launch(); } catch (e) { t.skip('no Chromium available: ' + e.message.split('\n')[0]); return; }
+        let fixture;
+        try { fixture = await startFixture('layout'); } catch (e) { await browser.close(); t.skip('no Go fixture: ' + e.message.slice(0, 200)); return; }
+        try {
+            const page = await browser.newPage({ viewport: { width, height: 700 } });
+            await page.goto(fixture.url + '/mail/cloche%20questions/m-1');
+            await page.evaluate(() => document.fonts.ready);
+            await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+            const g = await page.evaluate(() => {
+                const last = [...document.querySelectorAll('.qa-card')].pop();
+                return { cardBottom: last.getBoundingClientRect().bottom, barTop: document.getElementById('qa-bar').getBoundingClientRect().top };
+            });
+            assert.ok(g.cardBottom <= g.barTop, `the last card ends under the bar: ${g.cardBottom} > ${g.barTop}`);
+        } finally { await fixture.stop(); await browser.close(); }
+    });
+}
