@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -171,5 +173,35 @@ func TestTruncateRunes(t *testing.T) {
 		if got != c.want {
 			t.Errorf("truncateRunes(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
 		}
+	}
+}
+
+func TestTopLevelHelpDoctorLine(t *testing.T) {
+	orig := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	printTopLevelHelp()
+	w.Close()
+	os.Stderr = orig
+	out, _ := io.ReadAll(r)
+
+	var line string
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "doctor") {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatal("no doctor line in top-level help")
+	}
+	if !strings.Contains(line, "(Docker, base image, daemon)") {
+		t.Errorf("doctor line = %q, want it to end with (Docker, base image, daemon)", line)
+	}
+	if strings.Contains(line, "agent auth") {
+		t.Errorf("doctor line still mentions agent auth: %q", line)
 	}
 }
