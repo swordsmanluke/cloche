@@ -93,11 +93,12 @@ step code {
   container {
     image         = "custom-agent:v2"
     memory        = "4g"
-    network_allow = ["docs.python.org", "api.example.com"]
   }
   results = [success, fail]
 }
 ```
+
+`network_allow` is not honoured at step level: only the workflow-level list is enforced, and a step-level list is stored but ignored. Put it in the workflow-level `container {}` block.
 
 **Workflow level** — defaults for all steps:
 ```
@@ -106,6 +107,7 @@ workflow develop {
     agent_command = "gemini"
     image         = "myregistry/myimage:v2"
     memory        = "4g"
+    network_allow = ["docs.python.org", "api.example.com"]
   }
   ...
 }
