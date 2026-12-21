@@ -403,5 +403,46 @@ func SweepOrphanedEgress(ctx context.Context) ([]string, error) {
 		swept = append(swept, network)
 	}
 	sort.Strings(swept)
+	sweepOrphanedDNS(ctx)
 	return swept, nil
+}
+
+// sweepOrphanedDNS removes the cloche-dns-* forwarder sidecars of domain
+// recording whose main container (labelled with the sidecar's name) is not
+// running: a daemon crash skipped their teardown. Best-effort: a failed
+// listing, or a main container whose state is unknown, leaves the sidecar.
+func sweepOrphanedDNS(ctx context.Context) {
+	out, err := dockerRun(ctx, "ps", "-a", "--filter", "label="+labelKind+"="+kindSidecar,
+		"--filter", "name="+dnsPrefix, "--format", "{{.Names}}")
+	if err != nil {
+		log.Printf("dns sweep: listing sidecars: %v", err)
+		return
+	}
+	for _, name := range strings.Fields(out) {
+		if !strings.HasPrefix(name, dnsPrefix) {
+			continue
+		}
+		mains, err := dockerRun(ctx, "ps", "-a", "--filter", "label="+labelDNSRecord+"="+name,
+			"--format", "{{.Names}} {{.State}}")
+		if err != nil {
+			log.Printf("dns sweep: listing containers of %s: %v", name, err)
+			continue
+		}
+		if !noneRunning(mains) {
+			continue
+		}
+		if _, err := dockerRun(ctx, "rm", "-f", name); err != nil {
+			log.Printf("dns sweep: removing %s: %v", name, err)
+		}
+	}
+}
+
+// noneRunning reports whether no `Names State` line of out is running.
+func noneRunning(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[1] == "running" {
+			return false
+		}
+	}
+	return true
 }

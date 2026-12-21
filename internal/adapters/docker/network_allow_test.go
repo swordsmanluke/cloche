@@ -185,6 +185,40 @@ func TestSweepOrphanedEgress(t *testing.T) {
 	assert.NotContains(t, calls, "network rm bridge")
 }
 
+// The sweep also removes DNS-forwarder sidecars whose main container is not
+// running (or gone), leaves those with a running one, and skips a sidecar
+// whose main containers cannot be listed.
+func TestSweepOrphanedDNS(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	script := `#!/bin/sh
+echo "$*" >> ` + log + `
+case "$1 $2 $4" in
+"ps -a label=cloche.kind=network-sidecar") printf 'cloche-dns-dead\ncloche-dns-gone\ncloche-dns-live\ncloche-dns-err\ncloche-egress-x-sidecar\n' ;;
+"ps -a label=cloche.dns-sidecar=cloche-dns-dead") echo "dead exited" ;;
+"ps -a label=cloche.dns-sidecar=cloche-dns-live") echo "live running" ;;
+"ps -a label=cloche.dns-sidecar=cloche-dns-err") echo boom >&2; exit 1 ;;
+esac
+exit 0
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	swept, err := SweepOrphanedEgress(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, swept)
+
+	data, _ := os.ReadFile(log)
+	calls := string(data)
+	assert.Contains(t, calls, "--filter label=cloche.kind=network-sidecar --filter name=cloche-dns-")
+	assert.Contains(t, calls, "rm -f cloche-dns-dead")
+	assert.Contains(t, calls, "rm -f cloche-dns-gone")
+	assert.NotContains(t, calls, "rm -f cloche-dns-live")
+	assert.NotContains(t, calls, "rm -f cloche-dns-err")
+	assert.NotContains(t, calls, "rm -f dead")
+	assert.NotContains(t, calls, "rm -f cloche-egress-x-sidecar")
+}
+
 // Fails closed: when the internal network cannot be created, a
 // run errors out naming the egress setup and never creates the container
 // with open networking.
