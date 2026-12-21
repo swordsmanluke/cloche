@@ -1,5 +1,86 @@
 # Cloche Detailed Changelog
 
+## v4.1.55 — 2026-12-21
+
+### Features
+
+- `5bcc016` Agent mail 1: the daemon gains a store and model for mailboxes, addresses and messages.
+- `5e8fba8` Agent mail 2: `cloche mail` commands on the host.
+- `bd93160` Agent mail 3: each project gets a mailbox at `cloche init` (configurable under `[mail]`), and `cloche validate` warns when one is shared.
+- `84bc8f8` Agent mail 4: a workflow `mail` block limits what a step may send and read, and `clo mail send` / `clo mail check` apply that access check.
+- `71871d3` Agent mail 5: messages can carry attachments, copied into the daemon's store at send time.
+- `97c0c78` Agent mail 6: `cloche mail search` and `clo mail search` over subject, body, question and answer text.
+- `4873831` Agent mail 7: Q&A mailboxes carry question batches and answers.
+- `ab1e9b9` Agent mail 8: the `mail` module implements the `qa` interface.
+- `16d52b6` Agent mail 9: unread counts in `cloche status`, and `--expects-reply` mail under Needs you.
+- `3b3a39a` `cloche mail show --json` prints the answers as JSON so the mail qa module need not parse text.
+- `ffa3248` Answering a Q&A message counts as its reply.
+- `60ac9a1` Delete a mailbox from the CLI (`cloche mail delete-mailbox`) and the web UI.
+- `7820f81` Agent mail UI 1: a Mail nav item and a Mail page of mailbox cards.
+- `6a788f0` Agent mail UI 2: mailbox page for general mailboxes.
+- `14df129` Agent mail UI 3: mailbox page for Q&A mailboxes.
+- `ebf41d8` Agent mail UI 4: New mail page.
+- `283e15c` Agent mail UI 5: New mailbox page.
+- `35f890f` Agent mail UI 6: search all mail from the Mail page.
+- `e7607e6` Agent mail UI 7: mail rows under Needs attention on the Status page.
+- `10def63` Mail pages refresh by themselves when mail arrives.
+- `a46c1bc` Q&A page gets a new layout, multiline notes and media attachments.
+- `a401e00` Q&A batch page rebuilt to layout C, with media beside the answer.
+
+### Fixes
+
+- `0961e82` Mail callers are identified positively, so steps cannot pass as humans or as other runs. Every mail request now needs a credential.
+- `ae34407` `cloche init`, `validate` and `status` mail calls lacked the human proof and failed `Unauthenticated`; they now send it.
+- `08d9727` `cloche status` mail calls bypassed the credential path and now carry it.
+- `83649a9` `GetMailAttachment` now identifies the caller.
+- `9d009d8` Mail attachment downloads sent no credential because the streaming RPC had no identity interceptor.
+- `77c5b74` Container steps could attach arbitrary host files with `SendMail`; this is now refused.
+- `a3104c5` Container mail attachments resolved against the wrong run directory and unmapped paths.
+- `0609b09` The mail access check was bypassed by callers without run metadata.
+- `3f10ab3` Mail errors now show an unreadable workflow `mail` block, and a spoofable step hint no longer affects access.
+- `037aefc` `cloche mail send` and `reply` no longer silently send an empty body when stdin is empty.
+- `1a78671` `cloche mail send` and `reply` no longer hang on a terminal or accept an empty subject or body.
+- `2fec445` The mail qa module mis-parsed multi-line answers from `cloche mail show` text.
+- `7b08cbc` Mail reply no longer bypasses the strict qa/general mailbox types.
+- `8e9e0d5` The mailbox reply endpoint now refuses Q&A mailboxes.
+- `be4b455` Mailbox names `new` and `new-mailbox` are refused.
+- `79408e8` Mailbox names that collide with `/mail/new` and `/mail/new-mailbox` are reserved.
+- `6b07e71` Mail attachments with `..` in the file name can be fetched and removed.
+- `db55780` Hardened the content security policy of served HTML mail attachments.
+- `2880f64` Markdown link or image text containing a code span no longer leaks a NUL placeholder.
+- `1c4df01` The mailbox's newest subject now orders `sent_at` as a time, not as text.
+- `82a292e` The Mail header's unread count no longer loads all messages on every page.
+- `dc0efaa` `cloche status` and `GetAttention` no longer scan all mail on every call.
+- `78f2024` Web pages no longer clone the template set on every render.
+- `fa42134` `cloche init` no longer reports `AlreadyExists` when the mailbox is not a shareable general mailbox.
+- `5096984` The `validate` shared-mailbox warning no longer fires for stale registered project directories, and reports config load errors.
+- `9648038` The notes box on the Q&A page was only about 25 characters wide.
+- `53c353c` Q&A batch page content was hidden behind the two-row bottom bar at narrow width.
+
+### UI/UX
+
+- `7a2590d` Q&A batch page fixes after layout C: breadcrumb, frame height, age text and skipped tick.
+- `2a48802` Partial answers from the mailbox page are checked against `ask`/`read-answer` (uncertain — please review).
+
+### Internal
+
+- `f600ff2` Status mail-rows docs placement and missing tests.
+- `fa48b7d` Docs note that the `mail` block is advisory in `workflows.md` and `USAGE.md`; later superseded by `0961e82`.
+- `429f81f` Feature tests that run `cloche init` against the live daemon no longer leave stray mailbox and project registrations.
+- `aff6931` Test guard for daemon-address isolation extended to `cmd/` and `test/integration`.
+- `b522416` Scoped the `TestNoExplicitEnvWithoutDaemonAddr` derivation lookup and extended it to `cmd/` and `test/integration`.
+- `0ca4353` Import order fixed after merging `wrapped_cloche-bbac`.
+- `ba33501` Added the chosen Q&A batch page layout mockup (option C).
+- `fff67ef` Agent mail v1 web UI mockups and bead ids.
+- `93e5505` Agent mail design: v1 web UI rulings.
+- `8e5d535` Agent mail design: mailbox creation form rulings.
+- `7601793` Agent mail design: v0.5 bead ids.
+- `01e5c39` Agent mail design: where mailbox names are configured; proposed v0.5 tickets.
+- `b983b68` Agent mail design: mail commands on `cloche`/`clo`; shared mailboxes warn in `validate`.
+- `abf6de3` Agent mail design: sending, mailbox naming, search and retention decisions.
+- `01b0f5c` Design draft: agent mail.
+- Merge commits (`f79b2db`, `c88e5d8`, `abfb84f`, `274c34c`, `df95f18`, `f2f6ddb`, `0a794f2`, `279bac9`, `bc75b0d`, `a3e1d65`, `9ae46b5`, `7960dcf`, `48d733e`, `11bae7d`, `46c9ef4`, `9a69940`, `fc048de`, `7a80b13`, `2a98737`, `c173155`, `d18577f`, `70a0778`, `330449f`, `a2892e1`, `51935e8`, `a618422`, `70ae37c`, `b9106de`, `5bd8500`, `72a7bf7`, `159d8cb`, `d5d9d6d`, `d44f968`, `a9128e8`, `3de54fb`, `bca7d83`, `7250b8f`, `25894f8`, `2b62ca8`, `95e238c`, `2847421`, `0f9b16f`, `194a37c`, `58aea5e`, `b2305ac`, `f79b7df`, `0fdad8c`, `acae1eb`, `f2477f2`, `cca2045`, `84f377c`, `06507c9`, `ebd85f7`, `6a6d3b7`, `93758fe`, `ea027a5`, `0abf5ab`, `93e37a8`, `0142463`) integrate the task branches above and add no changes of their own.
+
 ## v4.0.48 — 2026-12-20
 
 ### Features

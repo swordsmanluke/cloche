@@ -1,5 +1,28 @@
 # Cloche Changelog
 
+## v4.1.55 — 2026-12-21
+
+### Features
+
+- Agents had no durable way to send a message to a human, or to receive one, that outlives a run. Cloche now has agent mail: the daemon stores mailboxes (type `general` or `qa`), addresses (`@name`) and messages, and `cloche mail` creates mailboxes and sends, lists, shows, answers, checks, searches, replies to, marks unread and deletes mail (`delete-mailbox` removes a mailbox; one that holds messages is refused unless `--with-messages` is given). Messages can carry attachments (`--attach`, fetched with `show --attachment NAME --out PATH`) and an `--expects-reply` flag, and mail is never deleted automatically. ([design](docs/plans/2026-12-20-agent-mail-design.md), [usage](docs/USAGE.md))
+- Steps needed a way to use mail without being able to read or write every mailbox. Steps in containers use `clo mail send`, `clo mail check` and `clo mail search`, limited by a new `mail { send = [...] read = [...] }` block in the workflow; a step can always read its project's own mailbox and nothing else unless listed. Every mail request is authenticated: steps by a per-run secret (`CLOCHE_RUN_SECRET`), humans by a key that `cloche` reads from `~/.config/cloche/mail-key`. ([workflows reference](docs/workflows.md), [safety](docs/SAFETY.md#agent-mail))
+- Each project needs a default place to receive mail. `cloche init` now creates a mailbox named after the repository, or after `name` under the new `[mail]` section of `.cloche/config.toml`. Two projects may share a mailbox; `cloche validate` warns when they do. ([usage](docs/USAGE.md))
+- Asking a human a structured question and waiting for the answer depended on the Saga module. A `qa` mailbox holds question batches, `cloche mail send --questions FILE` posts one, `cloche mail answer` records the answers, and a new `mail` module implements the `qa` interface, so `bind qa = mail` can replace `bind qa = saga`. `cloche mail show --json` prints the answers for scripts. ([design](docs/plans/2026-12-20-agent-mail-design.md), [modules](docs/modules.md))
+- Mail could only be handled from the command line. The web dashboard has a Mail page of mailbox cards with the unread count in the nav, a page per mailbox (a reading view for general mailboxes, an answering view with media beside each question for `qa` mailboxes), New mail and New mailbox pages, search across all mail, and mailbox deletion. The pages refresh on their own when mail arrives. ([dashboard guide](docs/web-dashboard.md))
+- Unread mail was easy to miss. `cloche status` now prints an `Unread mail:` section with a count per mailbox, and the Status page's "Needs attention"/"Needs you" lists include mail rows, including messages sent with `--expects-reply`. ([usage](docs/USAGE.md))
+
+### Notable fixes
+
+- A step in a container could attach any file on the host to a message it sent. Attachments from container steps are now resolved against the run's own directory, so paths outside it are refused; paths that were mapped wrongly inside containers now resolve correctly.
+- Mail access checks could be bypassed by callers that carried no run metadata, and a step's identity could be spoofed. Every mail request now requires a credential and an unauthenticated one is refused, so a step can no longer pass as a human or as another run. An unreadable workflow `mail` block is now reported as that read error rather than a generic refusal.
+- Several mail commands failed after credentials were introduced: `cloche init`, `validate` and `status` mail calls were rejected as `Unauthenticated`, and attachment downloads sent no credential. All of them now send it.
+- `cloche mail send` and `reply` hung on a terminal, or silently sent an empty body or subject when stdin was empty. They now report an error unless `--body` is given.
+- Mail attachments whose file name contained `..` could not be fetched or removed, and served HTML attachments had a weak content security policy. Both are fixed.
+- Mailbox names `new` and `new-mailbox` collided with web routes, and the mailbox reply endpoint accepted replies to `qa` mailboxes. These names are now refused when creating a mailbox, and replies to `qa` mailboxes are refused.
+- `cloche status` and the dashboard header scanned all mail on every request, slowing both as mail grew. Unread counts now come from a single query.
+- `cloche init` reported that a mailbox already existed even when it was not a shareable general mailbox. It now warns instead.
+- On the Q&A page, content was hidden behind the bottom bar at narrow widths and the notes box was about 25 characters wide. Both are fixed.
+
 ## v4.0.48 — 2026-12-20
 
 ### Features
