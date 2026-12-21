@@ -27,6 +27,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/budget"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/domains"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
@@ -69,6 +70,7 @@ type ClocheServer struct {
 	mailWorkflow   func(projectDir, workflow string) (domain.MailConfig, error)
 	mailProjectBox func(projectDir string) string
 	activityStore  ports.ActivityStore // optional; backs per-project activity loggers
+	domainStore    domains.Store       // optional; the domains-requested record
 	container      ports.ContainerRuntime
 	deepener       ports.Deepener        // nil = docker.Deepener; tests substitute
 	pool           *docker.ContainerPool // optional; manages agent sessions for DaemonExecutor
@@ -322,6 +324,56 @@ func (s *ClocheServer) TaskStatus(ctx context.Context, projectDir, taskID string
 // attempt lifecycle events to the daemon's SQLite database.
 func (s *ClocheServer) SetActivityStore(as ports.ActivityStore) {
 	s.activityStore = as
+}
+
+// SetDomainStore attaches the store of the domains-requested record. Without
+// one nothing is recorded and the RPCs report an empty list.
+func (s *ClocheServer) SetDomainStore(ds domains.Store) { s.domainStore = ds }
+
+// domainRecorder is the recorder containers' hosts go to: the store, written
+// only for projects whose switch is on at the moment of the write, so turning
+// it off stops recording at once.
+func (s *ClocheServer) domainRecorder() domains.Recorder {
+	if s.domainStore == nil {
+		return nil
+	}
+	return &domains.StoreRecorder{Store: s.domainStore, Enabled: config.RecordsDomains, Logf: log.Printf}
+}
+
+// ListRequestedDomains returns a project's recorded domains.
+func (s *ClocheServer) ListRequestedDomains(ctx context.Context, req *pb.ListRequestedDomainsRequest) (*pb.ListRequestedDomainsResponse, error) {
+	projectDir := normalizeProjectDir(req.ProjectDir)
+	if projectDir == "" {
+		return nil, fmt.Errorf("project_dir is required")
+	}
+	resp := &pb.ListRequestedDomainsResponse{Recording: config.RecordsDomains(projectDir)}
+	if s.domainStore == nil {
+		return resp, nil
+	}
+	rows, err := s.domainStore.ListDomains(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		resp.Domains = append(resp.Domains, &pb.RequestedDomain{
+			Workflow: r.Workflow, Host: r.Host, Decision: string(r.Decision), Count: int64(r.Count),
+			FirstSeen: r.FirstSeen.Format(time.RFC3339), LastSeen: r.LastSeen.Format(time.RFC3339)})
+	}
+	return resp, nil
+}
+
+// ClearRequestedDomains deletes a project's recorded domains.
+func (s *ClocheServer) ClearRequestedDomains(ctx context.Context, req *pb.ClearRequestedDomainsRequest) (*pb.ClearRequestedDomainsResponse, error) {
+	projectDir := normalizeProjectDir(req.ProjectDir)
+	if projectDir == "" {
+		return nil, fmt.Errorf("project_dir is required")
+	}
+	if s.domainStore != nil {
+		if err := s.domainStore.ClearDomains(projectDir); err != nil {
+			return nil, err
+		}
+	}
+	return &pb.ClearRequestedDomainsResponse{}, nil
 }
 
 // SetLogStore attaches a log store to the server for indexing extracted log files.
@@ -1927,16 +1979,17 @@ func (s *ClocheServer) runResumedContainerWorkflow(
 		execImage = s.projectImage(run.ProjectDir)
 	}
 	exec := NewDaemonExecutor(DaemonExecutorConfig{
-		Pool:       s.pool,
-		Store:      s.store,
-		ProjectDir: run.ProjectDir,
-		TaskID:     run.TaskID,
-		AttemptID:  run.AttemptID,
-		Image:      execImage,
-		AllWFs:     allWFs,
-		Modules:    loadModules(run.ProjectDir),
-		ResumeMode: true,
-		ImageKV:    imageKV,
+		Pool:           s.pool,
+		DomainRecorder: s.domainRecorder(),
+		Store:          s.store,
+		ProjectDir:     run.ProjectDir,
+		TaskID:         run.TaskID,
+		AttemptID:      run.AttemptID,
+		Image:          execImage,
+		AllWFs:         allWFs,
+		Modules:        loadModules(run.ProjectDir),
+		ResumeMode:     true,
+		ImageKV:        imageKV,
 	})
 	exec.SetHostExecutor(s.calledHostExecutor(ctx, run, wf, runLogDir(run, run.ProjectDir, run.ID)))
 	eng := engine.New(exec)
@@ -4471,6 +4524,7 @@ func (s *ClocheServer) daemonExecutorFor(projectDir, taskID, attemptID string) e
 	var de *DaemonExecutor
 	de = NewDaemonExecutor(DaemonExecutorConfig{
 		Pool:                  s.pool,
+		DomainRecorder:        s.domainRecorder(),
 		Store:                 s.store,
 		LogStore:              s.logStore,
 		Captures:              s.captures,

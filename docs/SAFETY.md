@@ -184,7 +184,9 @@ everything below.
   or look at a URL, header or body.
   It records exactly four fields per request: **host, port, allowed or refused, and
   the time.** No client address, no byte count, no content.
-- **DNS recording.** It records only the **name looked up** and the time. No client
+- **DNS recording.** The sidecar is a DNS forwarder: it passes each query unchanged to
+  the same public resolvers (8.8.8.8, 8.8.4.4) an ordinary container is given and the
+  answer back unchanged, and records only the **name looked up** and the time. No client
   address and no answer.
 - A test pins those field lists, so adding one fails the build.
 
@@ -221,6 +223,7 @@ The sidecar's Dockerfile and every input it copies are in the cloche source tree
 - `internal/sidecar/image/main.go`
 - `internal/adapters/egress/egress.go`
 - `internal/adapters/egress/record.go`
+- `internal/adapters/egress/dns.go`
 
 The daemon has the SHA-256 of each of these compiled in
 (`internal/sidecar/sums_gen.go`). It writes them to `~/.config/cloche/sidecar/<id>/`
@@ -236,7 +239,7 @@ To check by hand:
 
 ```
 cd ~/.config/cloche/sidecar/*/          # the directory `cloche doctor` names
-sha256sum Dockerfile main.go internal/adapters/egress/egress.go internal/adapters/egress/record.go
+sha256sum Dockerfile main.go internal/adapters/egress/egress.go internal/adapters/egress/record.go internal/adapters/egress/dns.go
 ```
 
 Compare with `internal/sidecar/sums_gen.go` in the source you built cloche from (or
@@ -272,12 +275,57 @@ can make a TLS connection to any site look genuine to a program that trusts it a
 that traffic. That is why cloche does not add one itself, does not put one in the agent's
 container, and refuses to take one from anywhere an agent can write.
 
+### Recording domains
+
+Set `[network] record_domains = true` in the project's `.cloche/config.toml` to keep a
+list of the host names the project's containers asked to reach. It is **off by default**;
+with it off nothing is recorded, no forwarder is started and containers are created with
+the arguments they always had.
+
+- **Unrestricted container** (no `network_allow`): the container is started with the DNS
+  forwarder sidecar as its resolver, in place of the two public resolvers it would
+  otherwise get. The forwarder asks those same resolvers, so names resolve as before. If
+  the forwarder cannot be started the run starts anyway with its usual DNS settings, and
+  the run log says domain recording is off for that run: recording is an aid, not a
+  safety control, and never fails a run.
+- **Restricted container** (`network_allow` set): the egress sidecar already sees every
+  host the container asks for, so the allowed and refused `CONNECT` hosts are recorded
+  under the same switch.
+
+The daemon keeps, in its own database only, per project and workflow and host: first
+seen, last seen, a count and, for a restricted container, allowed or refused. Never a
+URL, path, query string, address resolved or payload. Nothing leaves the machine.
+
+The switch is read from `.cloche/config.toml`, merged with the user's own
+`~/.config/cloche/<project>/config.toml`, so one person can turn it on for themselves
+without committing it for the team. It takes effect as soon as it is set and applies to
+every run of the project; there is no per-person acknowledgement, so in a shared
+repository the team decides together.
+
+The list is shown on the project page ("Domains requested"), by `cloche network
+domains`, and `cloche network allow <workflow>` or the page's Copy button gives a
+`network_allow = [...]` line for a workflow's `container` block, built from the hosts
+that workflow's runs requested. Nothing is written into the workflow file.
+
+**Limits.** It records name lookups, so:
+
+- it misses connections made to bare IP addresses, and tools that bring their own
+  resolver (DNS over HTTPS);
+- a lookup is not proof that a connection was made;
+- the counts are lookups, not requests;
+- a process in an unrestricted container can bypass it (it can use another resolver);
+- it is for building an allowlist, not for enforcement: only `network_allow` restricts
+  anything.
+
 ### Turning it off, and clearing what was recorded
 
 - Remove `network_allow` from the workflow (or set it to `["*"]`), and turn off the
   project's recording. The next run has no sidecar at all.
 - Remove `[sidecar] ca_path` from `~/.config/cloche/config` to drop the CA.
-- To clear what was recorded, delete `.cloche/logs/network/` in the project (or one
+- To clear the list of domains requested, use `cloche network domains clear` or the
+  button on the project page. Turning the switch off stops recording and leaves what
+  was recorded until it is cleared.
+- To clear what the sidecar logged per run, delete `.cloche/logs/network/` in the project (or one
   run's directory under it). Lines already written to a run's own log go with that
   run's logs. To remove the sidecar image: `docker rmi cloche-sidecar:<id>`; cloche
   rebuilds it from the checked files the next time it is needed.

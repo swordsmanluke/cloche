@@ -144,6 +144,14 @@ type MailConfig struct {
 	Name string `toml:"name"`
 }
 
+// NetworkConfig is the project's [network] table.
+type NetworkConfig struct {
+	// RecordDomains turns on recording of the host names the project's
+	// containers ask to reach. Off by default; with it off nothing is
+	// recorded and containers start exactly as without the feature.
+	RecordDomains bool `toml:"record_domains"`
+}
+
 type Config struct {
 	Active        bool                `toml:"active"`
 	Daemon        DaemonConfig        `toml:"daemon"`
@@ -153,6 +161,7 @@ type Config struct {
 	Attention     AttentionConfig     `toml:"attention"`
 	Budget        BudgetConfig        `toml:"budget"`
 	Mail          MailConfig          `toml:"mail"`
+	Network       NetworkConfig       `toml:"network"`
 	Repositories  []RepositoryConfig  `toml:"repositories"`
 	Components    []ComponentConfig   `toml:"components"`
 }

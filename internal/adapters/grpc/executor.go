@@ -21,6 +21,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/domains"
 	"github.com/swordsmanluke/cloche/internal/engine"
 	"github.com/swordsmanluke/cloche/internal/host"
 	"github.com/swordsmanluke/cloche/internal/images"
@@ -36,6 +37,7 @@ import (
 // Workflow_name steps look up the target workflow and run it recursively using
 // the appropriate executor.
 type DaemonExecutor struct {
+	domainRecorder domains.Recorder
 	// hostExec handles script and agent steps in host workflows.
 	hostExec *host.Executor
 
@@ -304,6 +306,9 @@ type DaemonExecutorConfig struct {
 	// ParentTransport reaches a container workflow's container to copy a step's
 	// fixes back into it. Nil uses docker exec; tests substitute a local directory.
 	ParentTransport func(containerID string) docker.SeedTransport
+	// DomainRecorder takes the hosts the project's containers ask to reach,
+	// when the project has turned recording on. Nil records nothing.
+	DomainRecorder domains.Recorder
 }
 
 // NewDaemonExecutor creates a DaemonExecutor from the given config.
@@ -358,6 +363,7 @@ func NewDaemonExecutor(cfg DaemonExecutorConfig) *DaemonExecutor {
 		changedPaths:          changedPaths,
 		imageKV:               cfg.ImageKV,
 		keepContainer:         cfg.KeepContainer,
+		domainRecorder:        cfg.DomainRecorder,
 		parentTransport:       cfg.ParentTransport,
 	}
 }
@@ -1680,6 +1686,10 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		Prompt: d.prompt,
 	}
 	docker.ApplyNetworkAllow(&cfg, wf.Config)
+	if d.domainRecorder != nil && config.RecordsDomains(d.projectDir) {
+		cfg.RecordDomains = true
+		cfg.DomainRecorder = d.domainRecorder
+	}
 	// The workflow's service blocks start once per attempt (in the pool) on
 	// the attempt's own network; their run-log lines go to the attempt log.
 	if len(wf.Services) > 0 {

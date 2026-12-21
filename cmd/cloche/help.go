@@ -190,6 +190,16 @@ SAFETY.md#network-sidecars.
 Usage:
   cloche network show <run-or-attempt-id> [--project <dir>]
   cloche network build
+  cloche network domains [--project <dir>]
+  cloche network domains clear [--project <dir>]
+  cloche network allow [<workflow>] [--project <dir>]
+
+domains lists the host names the project's containers asked to reach ("domains
+requested"), with counts and first and last seen; a refused host of a restricted
+container is marked refused. It is recorded only while the project's
+[network] record_domains switch is on. clear deletes the project's list. allow
+prints a network_allow = [...] line for a workflow's container block, built from
+the hosts its runs requested; it writes nothing into the workflow file.
 
 show prints the domains requested, allowed and blocked, the sidecar's log, the
 disclosures in force, its image id, arguments and checksums with the result of

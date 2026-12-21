@@ -46,7 +46,9 @@ type Store struct {
 
 	// mailNow and mailNewID are the mail store's clock and id generator;
 	// nil means time.Now and random ids. Tests may set them.
-	mailNow   func() time.Time
+	mailNow func() time.Time
+	// domainNow is the clock of the domains-requested record; nil means time.Now.
+	domainNow func() time.Time
 	mailNewID func() string
 	// mailRand is the entropy source of task addresses; nil means crypto/rand.
 	mailRand io.Reader
@@ -389,6 +391,9 @@ func migrate(db *sql.DB) error {
 		return errHP
 	}
 
+	if err := migrateDomains(db); err != nil {
+		return err
+	}
 	if err := migrateStartTimings(db); err != nil {
 		return err
 	}

@@ -19,50 +19,52 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ClocheService_CreateMailbox_FullMethodName      = "/cloche.v1.ClocheService/CreateMailbox"
-	ClocheService_ListMailboxes_FullMethodName      = "/cloche.v1.ClocheService/ListMailboxes"
-	ClocheService_ListMailMessages_FullMethodName   = "/cloche.v1.ClocheService/ListMailMessages"
-	ClocheService_SearchMail_FullMethodName         = "/cloche.v1.ClocheService/SearchMail"
-	ClocheService_ResolveMailAddress_FullMethodName = "/cloche.v1.ClocheService/ResolveMailAddress"
-	ClocheService_SendMail_FullMethodName           = "/cloche.v1.ClocheService/SendMail"
-	ClocheService_ReadMailbox_FullMethodName        = "/cloche.v1.ClocheService/ReadMailbox"
-	ClocheService_GetMailMessage_FullMethodName     = "/cloche.v1.ClocheService/GetMailMessage"
-	ClocheService_MarkMailUnread_FullMethodName     = "/cloche.v1.ClocheService/MarkMailUnread"
-	ClocheService_ReplyToMail_FullMethodName        = "/cloche.v1.ClocheService/ReplyToMail"
-	ClocheService_DeleteMailMessage_FullMethodName  = "/cloche.v1.ClocheService/DeleteMailMessage"
-	ClocheService_DeleteMailbox_FullMethodName      = "/cloche.v1.ClocheService/DeleteMailbox"
-	ClocheService_AnswerMail_FullMethodName         = "/cloche.v1.ClocheService/AnswerMail"
-	ClocheService_GetMailAttachment_FullMethodName  = "/cloche.v1.ClocheService/GetMailAttachment"
-	ClocheService_RunWorkflow_FullMethodName        = "/cloche.v1.ClocheService/RunWorkflow"
-	ClocheService_GetStatus_FullMethodName          = "/cloche.v1.ClocheService/GetStatus"
-	ClocheService_StreamLogs_FullMethodName         = "/cloche.v1.ClocheService/StreamLogs"
-	ClocheService_StopRun_FullMethodName            = "/cloche.v1.ClocheService/StopRun"
-	ClocheService_ListRuns_FullMethodName           = "/cloche.v1.ClocheService/ListRuns"
-	ClocheService_ListTasks_FullMethodName          = "/cloche.v1.ClocheService/ListTasks"
-	ClocheService_GetTask_FullMethodName            = "/cloche.v1.ClocheService/GetTask"
-	ClocheService_GetAttempt_FullMethodName         = "/cloche.v1.ClocheService/GetAttempt"
-	ClocheService_Shutdown_FullMethodName           = "/cloche.v1.ClocheService/Shutdown"
-	ClocheService_DeleteContainer_FullMethodName    = "/cloche.v1.ClocheService/DeleteContainer"
-	ClocheService_ExtractRun_FullMethodName         = "/cloche.v1.ClocheService/ExtractRun"
-	ClocheService_EnableLoop_FullMethodName         = "/cloche.v1.ClocheService/EnableLoop"
-	ClocheService_DisableLoop_FullMethodName        = "/cloche.v1.ClocheService/DisableLoop"
-	ClocheService_ResumeLoop_FullMethodName         = "/cloche.v1.ClocheService/ResumeLoop"
-	ClocheService_QuiesceRuns_FullMethodName        = "/cloche.v1.ClocheService/QuiesceRuns"
-	ClocheService_GetBudget_FullMethodName          = "/cloche.v1.ClocheService/GetBudget"
-	ClocheService_GetProjectInfo_FullMethodName     = "/cloche.v1.ClocheService/GetProjectInfo"
-	ClocheService_PurgeProject_FullMethodName       = "/cloche.v1.ClocheService/PurgeProject"
-	ClocheService_GetAttention_FullMethodName       = "/cloche.v1.ClocheService/GetAttention"
-	ClocheService_GetLoopOccupancy_FullMethodName   = "/cloche.v1.ClocheService/GetLoopOccupancy"
-	ClocheService_ListLoopOccupancy_FullMethodName  = "/cloche.v1.ClocheService/ListLoopOccupancy"
-	ClocheService_GetVersion_FullMethodName         = "/cloche.v1.ClocheService/GetVersion"
-	ClocheService_Complete_FullMethodName           = "/cloche.v1.ClocheService/Complete"
-	ClocheService_GetUsage_FullMethodName           = "/cloche.v1.ClocheService/GetUsage"
-	ClocheService_Console_FullMethodName            = "/cloche.v1.ClocheService/Console"
-	ClocheService_GetContextKey_FullMethodName      = "/cloche.v1.ClocheService/GetContextKey"
-	ClocheService_SetContextKey_FullMethodName      = "/cloche.v1.ClocheService/SetContextKey"
-	ClocheService_ListContextKeys_FullMethodName    = "/cloche.v1.ClocheService/ListContextKeys"
-	ClocheService_GetStepInputs_FullMethodName      = "/cloche.v1.ClocheService/GetStepInputs"
-	ClocheService_AgentSession_FullMethodName       = "/cloche.v1.ClocheService/AgentSession"
+	ClocheService_CreateMailbox_FullMethodName         = "/cloche.v1.ClocheService/CreateMailbox"
+	ClocheService_ListMailboxes_FullMethodName         = "/cloche.v1.ClocheService/ListMailboxes"
+	ClocheService_ListMailMessages_FullMethodName      = "/cloche.v1.ClocheService/ListMailMessages"
+	ClocheService_SearchMail_FullMethodName            = "/cloche.v1.ClocheService/SearchMail"
+	ClocheService_ResolveMailAddress_FullMethodName    = "/cloche.v1.ClocheService/ResolveMailAddress"
+	ClocheService_SendMail_FullMethodName              = "/cloche.v1.ClocheService/SendMail"
+	ClocheService_ReadMailbox_FullMethodName           = "/cloche.v1.ClocheService/ReadMailbox"
+	ClocheService_GetMailMessage_FullMethodName        = "/cloche.v1.ClocheService/GetMailMessage"
+	ClocheService_MarkMailUnread_FullMethodName        = "/cloche.v1.ClocheService/MarkMailUnread"
+	ClocheService_ReplyToMail_FullMethodName           = "/cloche.v1.ClocheService/ReplyToMail"
+	ClocheService_DeleteMailMessage_FullMethodName     = "/cloche.v1.ClocheService/DeleteMailMessage"
+	ClocheService_DeleteMailbox_FullMethodName         = "/cloche.v1.ClocheService/DeleteMailbox"
+	ClocheService_AnswerMail_FullMethodName            = "/cloche.v1.ClocheService/AnswerMail"
+	ClocheService_GetMailAttachment_FullMethodName     = "/cloche.v1.ClocheService/GetMailAttachment"
+	ClocheService_RunWorkflow_FullMethodName           = "/cloche.v1.ClocheService/RunWorkflow"
+	ClocheService_GetStatus_FullMethodName             = "/cloche.v1.ClocheService/GetStatus"
+	ClocheService_StreamLogs_FullMethodName            = "/cloche.v1.ClocheService/StreamLogs"
+	ClocheService_StopRun_FullMethodName               = "/cloche.v1.ClocheService/StopRun"
+	ClocheService_ListRuns_FullMethodName              = "/cloche.v1.ClocheService/ListRuns"
+	ClocheService_ListTasks_FullMethodName             = "/cloche.v1.ClocheService/ListTasks"
+	ClocheService_GetTask_FullMethodName               = "/cloche.v1.ClocheService/GetTask"
+	ClocheService_GetAttempt_FullMethodName            = "/cloche.v1.ClocheService/GetAttempt"
+	ClocheService_Shutdown_FullMethodName              = "/cloche.v1.ClocheService/Shutdown"
+	ClocheService_DeleteContainer_FullMethodName       = "/cloche.v1.ClocheService/DeleteContainer"
+	ClocheService_ExtractRun_FullMethodName            = "/cloche.v1.ClocheService/ExtractRun"
+	ClocheService_EnableLoop_FullMethodName            = "/cloche.v1.ClocheService/EnableLoop"
+	ClocheService_DisableLoop_FullMethodName           = "/cloche.v1.ClocheService/DisableLoop"
+	ClocheService_ResumeLoop_FullMethodName            = "/cloche.v1.ClocheService/ResumeLoop"
+	ClocheService_QuiesceRuns_FullMethodName           = "/cloche.v1.ClocheService/QuiesceRuns"
+	ClocheService_GetBudget_FullMethodName             = "/cloche.v1.ClocheService/GetBudget"
+	ClocheService_GetProjectInfo_FullMethodName        = "/cloche.v1.ClocheService/GetProjectInfo"
+	ClocheService_ListRequestedDomains_FullMethodName  = "/cloche.v1.ClocheService/ListRequestedDomains"
+	ClocheService_ClearRequestedDomains_FullMethodName = "/cloche.v1.ClocheService/ClearRequestedDomains"
+	ClocheService_PurgeProject_FullMethodName          = "/cloche.v1.ClocheService/PurgeProject"
+	ClocheService_GetAttention_FullMethodName          = "/cloche.v1.ClocheService/GetAttention"
+	ClocheService_GetLoopOccupancy_FullMethodName      = "/cloche.v1.ClocheService/GetLoopOccupancy"
+	ClocheService_ListLoopOccupancy_FullMethodName     = "/cloche.v1.ClocheService/ListLoopOccupancy"
+	ClocheService_GetVersion_FullMethodName            = "/cloche.v1.ClocheService/GetVersion"
+	ClocheService_Complete_FullMethodName              = "/cloche.v1.ClocheService/Complete"
+	ClocheService_GetUsage_FullMethodName              = "/cloche.v1.ClocheService/GetUsage"
+	ClocheService_Console_FullMethodName               = "/cloche.v1.ClocheService/Console"
+	ClocheService_GetContextKey_FullMethodName         = "/cloche.v1.ClocheService/GetContextKey"
+	ClocheService_SetContextKey_FullMethodName         = "/cloche.v1.ClocheService/SetContextKey"
+	ClocheService_ListContextKeys_FullMethodName       = "/cloche.v1.ClocheService/ListContextKeys"
+	ClocheService_GetStepInputs_FullMethodName         = "/cloche.v1.ClocheService/GetStepInputs"
+	ClocheService_AgentSession_FullMethodName          = "/cloche.v1.ClocheService/AgentSession"
 )
 
 // ClocheServiceClient is the client API for ClocheService service.
@@ -107,6 +109,11 @@ type ClocheServiceClient interface {
 	// GetBudget reports the daemon-wide daily usage cap and today's usage.
 	GetBudget(ctx context.Context, in *GetBudgetRequest, opts ...grpc.CallOption) (*GetBudgetResponse, error)
 	GetProjectInfo(ctx context.Context, in *GetProjectInfoRequest, opts ...grpc.CallOption) (*GetProjectInfoResponse, error)
+	// ListRequestedDomains returns the host names a project's containers asked
+	// to reach (recorded only while the project's [network] record_domains
+	// switch is on), with counts and times. ClearRequestedDomains deletes them.
+	ListRequestedDomains(ctx context.Context, in *ListRequestedDomainsRequest, opts ...grpc.CallOption) (*ListRequestedDomainsResponse, error)
+	ClearRequestedDomains(ctx context.Context, in *ClearRequestedDomainsRequest, opts ...grpc.CallOption) (*ClearRequestedDomainsResponse, error)
 	// PurgeProject deletes every record the daemon holds for a project (runs,
 	// tasks, attempts, logs metadata, KV, activity) so it no
 	// longer appears in `cloche list`/the console. Refuses while the project's
@@ -492,6 +499,26 @@ func (c *clocheServiceClient) GetProjectInfo(ctx context.Context, in *GetProject
 	return out, nil
 }
 
+func (c *clocheServiceClient) ListRequestedDomains(ctx context.Context, in *ListRequestedDomainsRequest, opts ...grpc.CallOption) (*ListRequestedDomainsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRequestedDomainsResponse)
+	err := c.cc.Invoke(ctx, ClocheService_ListRequestedDomains_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clocheServiceClient) ClearRequestedDomains(ctx context.Context, in *ClearRequestedDomainsRequest, opts ...grpc.CallOption) (*ClearRequestedDomainsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClearRequestedDomainsResponse)
+	err := c.cc.Invoke(ctx, ClocheService_ClearRequestedDomains_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *clocheServiceClient) PurgeProject(ctx context.Context, in *PurgeProjectRequest, opts ...grpc.CallOption) (*PurgeProjectResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PurgeProjectResponse)
@@ -670,6 +697,11 @@ type ClocheServiceServer interface {
 	// GetBudget reports the daemon-wide daily usage cap and today's usage.
 	GetBudget(context.Context, *GetBudgetRequest) (*GetBudgetResponse, error)
 	GetProjectInfo(context.Context, *GetProjectInfoRequest) (*GetProjectInfoResponse, error)
+	// ListRequestedDomains returns the host names a project's containers asked
+	// to reach (recorded only while the project's [network] record_domains
+	// switch is on), with counts and times. ClearRequestedDomains deletes them.
+	ListRequestedDomains(context.Context, *ListRequestedDomainsRequest) (*ListRequestedDomainsResponse, error)
+	ClearRequestedDomains(context.Context, *ClearRequestedDomainsRequest) (*ClearRequestedDomainsResponse, error)
 	// PurgeProject deletes every record the daemon holds for a project (runs,
 	// tasks, attempts, logs metadata, KV, activity) so it no
 	// longer appears in `cloche list`/the console. Refuses while the project's
@@ -819,6 +851,12 @@ func (UnimplementedClocheServiceServer) GetBudget(context.Context, *GetBudgetReq
 }
 func (UnimplementedClocheServiceServer) GetProjectInfo(context.Context, *GetProjectInfoRequest) (*GetProjectInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProjectInfo not implemented")
+}
+func (UnimplementedClocheServiceServer) ListRequestedDomains(context.Context, *ListRequestedDomainsRequest) (*ListRequestedDomainsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRequestedDomains not implemented")
+}
+func (UnimplementedClocheServiceServer) ClearRequestedDomains(context.Context, *ClearRequestedDomainsRequest) (*ClearRequestedDomainsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClearRequestedDomains not implemented")
 }
 func (UnimplementedClocheServiceServer) PurgeProject(context.Context, *PurgeProjectRequest) (*PurgeProjectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeProject not implemented")
@@ -1424,6 +1462,42 @@ func _ClocheService_GetProjectInfo_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ClocheService_ListRequestedDomains_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRequestedDomainsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).ListRequestedDomains(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_ListRequestedDomains_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).ListRequestedDomains(ctx, req.(*ListRequestedDomainsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ClocheService_ClearRequestedDomains_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClearRequestedDomainsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClocheServiceServer).ClearRequestedDomains(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ClocheService_ClearRequestedDomains_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClocheServiceServer).ClearRequestedDomains(ctx, req.(*ClearRequestedDomainsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ClocheService_PurgeProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PurgeProjectRequest)
 	if err := dec(in); err != nil {
@@ -1758,6 +1832,14 @@ var ClocheService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetProjectInfo",
 			Handler:    _ClocheService_GetProjectInfo_Handler,
+		},
+		{
+			MethodName: "ListRequestedDomains",
+			Handler:    _ClocheService_ListRequestedDomains_Handler,
+		},
+		{
+			MethodName: "ClearRequestedDomains",
+			Handler:    _ClocheService_ClearRequestedDomains_Handler,
 		},
 		{
 			MethodName: "PurgeProject",

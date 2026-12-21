@@ -47,3 +47,36 @@ func TestSafetyDocNamesEverySidecarFileAndHasTheAnchor(t *testing.T) {
 		t.Errorf("anchor %q does not match the heading", disclosure.Anchor)
 	}
 }
+
+// The docs say plainly what recording domains cannot do, and how it is switched.
+func TestDocsStateTheLimitsOfDomainRecording(t *testing.T) {
+	read := func(p string) string {
+		b, err := os.ReadFile("../../" + p)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		return string(b)
+	}
+	safety := read("docs/SAFETY.md")
+	for _, want := range []string{
+		"bare IP addresses", "DNS over HTTPS", "a lookup is not proof that a connection was made",
+		"the counts are lookups, not requests", "can bypass it", "not for enforcement",
+		"~/.config/cloche/<project>/config.toml", "### Recording domains", "never fails a run",
+	} {
+		if !strings.Contains(safety, want) {
+			t.Errorf("SAFETY.md does not say %q", want)
+		}
+	}
+	usage := read("docs/USAGE.md")
+	for _, want := range []string{"record_domains", "~/.config/cloche/<project>/config.toml", "bare IP addresses", "cloche network domains clear", "not for enforcement"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("USAGE.md does not say %q", want)
+		}
+	}
+	web := read("docs/web-dashboard.md")
+	for _, want := range []string{"Domains requested", "bare IP addresses", "Copy", "never writes into a workflow file"} {
+		if !strings.Contains(web, want) {
+			t.Errorf("web-dashboard.md does not say %q", want)
+		}
+	}
+}

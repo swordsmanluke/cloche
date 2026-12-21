@@ -5,8 +5,9 @@ package sidecar
 // expectedSums are the SHA-256 checksums of the sidecar's build context, compiled
 // into the daemon. Verify them by hand with `sha256sum`; see SAFETY.md.
 var expectedSums = map[string]string{
-	"Dockerfile":                         "67265ca9be6dd1ed6414a8ccc6ebc13bdb35b696bddf685e6a70d060b7a136b4",
+	"Dockerfile":                         "90e10cc3097a7550080daba898c95181582dd3920cedf3ab2d93ddb099e78754",
+	"internal/adapters/egress/dns.go":    "6c20cb618bcb40749dbc1215ed9cb966c48a015e1085ad01e302ff8671d6a3b9",
 	"internal/adapters/egress/egress.go": "06fb4c041f82d4531c54f6324d4680fa50935d6fed97f71bc2721f037b72af76",
 	"internal/adapters/egress/record.go": "055ca62351d677d6490a69e76f6383e14673e1d8b521d50cbcd92cacfcb10dbf",
-	"main.go":                            "74794252e83d9c8a6969389316ecc809e995d496ae4975e453d95c0ea00516ee",
+	"main.go":                            "1a340d261944c678e95d61b5afd184dd9edad5727108fdba479afd14268195a7",
 }

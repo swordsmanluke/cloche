@@ -10,7 +10,7 @@
 FROM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
 WORKDIR /src
 RUN printf 'module github.com/swordsmanluke/cloche\n\ngo 1.25\n' > go.mod
-COPY internal/adapters/egress/egress.go internal/adapters/egress/record.go internal/adapters/egress/
+COPY internal/adapters/egress/egress.go internal/adapters/egress/record.go internal/adapters/egress/dns.go internal/adapters/egress/
 COPY main.go main.go
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /cloche-sidecar ./main.go
 

@@ -208,7 +208,7 @@ func startEgress(ctx context.Context, cfg ports.ContainerConfig, containerName s
 
 // sidecarState is what is disclosed for a run's container.
 func sidecarState(cfg ports.ContainerConfig, ca config.SidecarConfig) disclosure.State {
-	st := disclosure.State{CAPath: ca.CAPath, CASource: ca.Source}
+	st := disclosure.State{CAPath: ca.CAPath, CASource: ca.Source, Recording: cfg.RecordDomains}
 	if cfg.Egress != nil {
 		st.NetworkAllow = cfg.Egress.AllowHosts
 	}
@@ -244,13 +244,13 @@ func recordSidecar(cfg ports.ContainerConfig, runID, sidecarName, network string
 		}
 	}
 	rl(disclosure.Marker(st))
-	go relaySidecarLog(sidecarName, cfg.ProjectDir, runID, rl)
+	go relaySidecarLog(sidecarName, cfg.ProjectDir, runID, rl, observersFor(cfg))
 }
 
 // relaySidecarLog follows the sidecar's output until the sidecar is removed,
 // keeping each decision in the run's record and writing it to the run's own
 // log: host, port, allowed or refused, and the time.
-func relaySidecarLog(sidecarName, projectDir, runID string, runLog func(string)) {
+func relaySidecarLog(sidecarName, projectDir, runID string, runLog func(string), obs observers) {
 	cmd := exec.Command("docker", "logs", "-f", sidecarName)
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
@@ -258,13 +258,16 @@ func relaySidecarLog(sidecarName, projectDir, runID string, runLog func(string))
 		return
 	}
 	go func() { _ = cmd.Wait(); pw.Close() }() // docker logs' exit status carries nothing we act on
-	_ = egress.Relay(pr, func(d egress.Decision) {
+	_ = egress.RelayEvents(pr, func(d egress.Decision) {
+		obs.decision(d)
 		if projectDir != "" {
 			if err := netinfo.AppendDecision(projectDir, runID, d); err != nil {
 				log.Printf("sidecar relay %s: recording decision: %v", runID, err)
 			}
 		}
 		runLog(fmt.Sprintf("network: %s %s:%s at %s", d.Decision, d.Host, d.Port, d.Time.Format(time.RFC3339)))
+	}, func(l egress.Lookup) {
+		obs.lookup(l)
 	}, func(line string) {
 		if projectDir != "" {
 			if err := netinfo.AppendLog(projectDir, runID, line); err != nil {

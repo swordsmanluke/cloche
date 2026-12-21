@@ -168,6 +168,7 @@ func main() {
 	srv.SetTaskStore(store)
 	srv.SetActivityStore(store)
 	srv.SetMailStore(store)
+	srv.SetDomainStore(store)
 	srv.SetMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments"))
 	srv.SetLogBroadcaster(broadcaster)
 	containerPool := docker.NewContainerPool(runtime)
@@ -257,6 +258,7 @@ func main() {
 			web.WithSignalIntake(clochesignal.NewTokenStore(config.SignalTokenDir()), signalDispatcher),
 			web.WithContainerLogger(runtime),
 			web.WithLogStore(store),
+			web.WithDomainsSource(store),
 			web.WithCleanupSettings(store),
 			web.WithLogBroadcaster(broadcaster),
 			web.WithTaskProvider(srv),

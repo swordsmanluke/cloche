@@ -75,3 +75,20 @@
         });
     });
 })();
+
+// "Domains requested": Copy puts a workflow's network_allow line on the
+// clipboard. Nothing is written to any file.
+(function () {
+    'use strict';
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest && e.target.closest('[data-copy-line]');
+        if (!btn) { return; }
+        var line = btn.getAttribute('data-copy-line');
+        var done = function () { btn.textContent = 'Copied'; };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(line).then(done, function () { window.prompt('Copy this line', line); });
+        } else {
+            window.prompt('Copy this line', line);
+        }
+    });
+})();

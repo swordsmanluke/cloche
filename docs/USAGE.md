@@ -1226,7 +1226,17 @@ cloche run --help          # same as above
 ```
 cloche network show <run-or-attempt-id> [--project <dir>]
 cloche network build
+cloche network domains [--project <dir>]
+cloche network domains clear [--project <dir>]
+cloche network allow [<workflow>] [--project <dir>]
 ```
+
+`domains` lists the host names the project's containers asked to reach, with counts, first and
+last seen, and refused or allowed for a restricted container; `domains clear` empties the list;
+`allow` prints a `network_allow = [...]` line for the workflow's `container` block, built from
+the hosts its runs requested (it writes no file). It is recorded only with `[network]
+record_domains = true` (see [`[network]`](#network)), and it misses connections to bare IP
+addresses; see [SAFETY.md](SAFETY.md#recording-domains).
 
 A run has a network sidecar only when its workflow sets `container.network_allow` or its
 project records domains; nothing is set up otherwise. `show` prints the domains requested,
@@ -2483,6 +2493,21 @@ its task claim like any other failed run). Threads the old version stored stay i
 database, unread; `cloche project purge` still deletes a project's rows. Runs parked by
 the daily budget (or `cloche loop stop --hard`) are not touched, and `cloche resume`
 works as before.
+
+### `[network]`
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `record_domains` | `false` | Record the host names the project's containers ask to reach: DNS lookups of an unrestricted container (through a DNS forwarder sidecar) and the allowed and refused hosts of a restricted one. |
+
+Off by default; with it off nothing is recorded and containers start exactly as without the
+feature. Because `.cloche/config.toml` is merged with your own
+`~/.config/cloche/<project>/config.toml`, you can turn it on for yourself without committing
+it for the team. It takes effect at once for every run of the project. View the list with
+`cloche network domains` or the project page's "Domains requested"; it is for building a
+`network_allow`, not for enforcement. It records lookups, so it misses bare IP addresses and
+DNS over HTTPS, and a lookup is not proof that a connection was made. See
+[SAFETY.md](SAFETY.md#recording-domains).
 
 ### `[mail]`
 

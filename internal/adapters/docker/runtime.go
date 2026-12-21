@@ -33,6 +33,9 @@ func NewRuntime() (*Runtime, error) {
 
 func (r *Runtime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
 	id, err := r.start(ctx, cfg)
+	if err != nil && cfg.RecordDomains && cfg.Egress == nil {
+		removeDNSSidecar(context.Background(), dnsSidecarName(containerNameFor(cfg)))
+	}
 	if err != nil && cfg.Egress != nil {
 		// Don't leak the egress sidecar/network of a container that never started.
 		// A container docker created but failed to start is still attached
@@ -96,10 +99,15 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// Containers with a network allowlist get their network from the egress
 	// sidecar below (no host-gateway, no public DNS).
 	if cfg.Egress == nil {
-		args = append(args,
-			"--add-host=host.docker.internal:host-gateway",
-			"--dns", "8.8.8.8",
-			"--dns", "8.8.4.4")
+		args = append(args, "--add-host=host.docker.internal:host-gateway")
+		// A recording project's container resolves through the DNS forwarder,
+		// which asks the same public resolvers; if the forwarder cannot be
+		// started the container gets its usual settings.
+		if rec := recorderArgs(ctx, cfg, containerNameFor(cfg), startRecorder, runLogFunc(cfg.RunLogDir)); len(rec) > 0 {
+			args = append(args, rec...)
+		} else {
+			args = append(args, "--dns", "8.8.8.8", "--dns", "8.8.4.4")
+		}
 	}
 
 	if cfg.Interactive {
@@ -667,6 +675,7 @@ func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
+	removeDNSSidecar(context.WithoutCancel(ctx), dnsSidecarOf(context.WithoutCancel(ctx), containerID))
 	// Every run end stops the main container; a container with an allowlist no longer needs
 	// its egress proxy even if the container is kept for debugging.
 	teardownSidecarFor(context.WithoutCancel(ctx), containerID)
@@ -738,6 +747,7 @@ func (r *Runtime) Remove(ctx context.Context, containerID string) error {
 	if egressNet != "" {
 		removeSidecar(ctx, egressNet)
 	}
+	removeDNSSidecar(ctx, dnsSidecarOf(ctx, containerID))
 	serviceNet := serviceNetworkOf(ctx, containerID)
 	cmd := exec.CommandContext(ctx, "docker", "rm", "-f", containerID)
 	var stderr bytes.Buffer

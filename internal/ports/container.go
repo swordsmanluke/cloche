@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/domains"
 )
 
 type ContainerStatus struct {
@@ -119,6 +120,13 @@ type ContainerConfig struct {
 	// (`container { network_allow = [...] }`): only the listed hosts and the
 	// daemon are reachable.
 	Egress *EgressConfig
+	// RecordDomains is the project's [network] record_domains switch as it was
+	// when the container started. Off (the default) means no resolver sidecar,
+	// no change to the container's DNS settings and nothing recorded.
+	RecordDomains bool
+	// DomainRecorder receives each host the container asked to reach, while
+	// RecordDomains is on. Recording never returns an error.
+	DomainRecorder domains.Recorder
 	// ImageSpec, when set, tells the container pool how to obtain Image
 	// (build a declared image or pull a raw reference) before starting the
 	// container. Nil means Image is used as-is.
