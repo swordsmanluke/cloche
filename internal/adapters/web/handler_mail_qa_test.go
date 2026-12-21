@@ -760,9 +760,11 @@ func TestStyle_QATitleRowKeepsButtonRight(t *testing.T) {
 	row := rule(".qa-title-row")
 	assert.Contains(t, row, "display: flex")
 	assert.Contains(t, row, "justify-content: space-between")
-	assert.Contains(t, row, "align-items: center")
+	assert.Contains(t, row, "align-items: flex-start")
+	assert.NotContains(t, row, "align-items: center")
 	assert.NotContains(t, row, "flex-wrap")
 	assert.Contains(t, rule(".qa-title"), "min-width: 0")
 	assert.Contains(t, rule(".qa-title"), "flex: 1 1 auto")
 	assert.Contains(t, rule(".qa-unread-form"), "flex: none")
+	assert.Regexp(t, `margin: [1-9]\d*px 0 0`, rule(".qa-unread-form"))
 }
