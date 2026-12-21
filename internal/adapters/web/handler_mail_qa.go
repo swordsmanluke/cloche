@@ -153,7 +153,7 @@ type qaQuestion struct {
 	Attach   *qaAttachment
 	Other    string
 	Answered bool
-	Done     bool   // has a selected option or a non-blank note (or the batch is answered)
+	Done     bool   // has a selected option or a non-blank note
 	Chosen   string // the selected labels, for the read-only view
 	Note     string // the Other text, line breaks kept
 }
@@ -263,6 +263,14 @@ func qaSenderView(s domain.Sender) (text, href string) {
 	return text, href
 }
 
+// qaSentText words the batch's age: "just now" inside a minute, else "<age> ago".
+func qaSentText(now, t time.Time) string {
+	if now.Sub(t) < time.Minute {
+		return "just now"
+	}
+	return qaMailAge(now, t) + " ago"
+}
+
 func qaMailAge(now, t time.Time) string {
 	d := now.Sub(t)
 	switch {
@@ -328,7 +336,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 	}
 	v := qaBatchView{ID: m.ID, Title: b.Title, Answered: m.Answered()}
 	v.SenderText, v.SenderHref = qaSenderView(m.Sender)
-	v.Sent = qaMailAge(now, m.SentAt) + " ago · " + qaCount(len(b.Questions), "question")
+	v.Sent = qaSentText(now, m.SentAt) + " · " + qaCount(len(b.Questions), "question")
 	v.Context = renderMarkdown(b.Context, resolve)
 	v.Docs = b.Docs
 	base := mailboxHref(mailbox) + "/" + url.PathEscape(m.ID)
@@ -349,7 +357,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 		} else if form != nil {
 			sel, qv.Other = form.selected[q.ID], form.other[q.ID]
 		}
-		qv.Done = v.Answered || qaQuestionDone(sel, qv.Other)
+		qv.Done = qaQuestionDone(sel, qv.Other)
 		for _, o := range q.Options {
 			ov := qaOption{Label: o.Label, Description: renderMarkdown(o.Description, resolve), Recommended: o.Recommended}
 			for _, s := range sel {

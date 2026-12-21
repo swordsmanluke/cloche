@@ -37,7 +37,7 @@ for (const width of [375, 400, 600, 1024, 1400, 1440]) {
                     for (let i = 1; i < panels.length; i++) assert.ok(panels[i].top > panels[i - 1].bottom, 'panels do not touch');
                     const frame = await page.locator('iframe.qa-frame').boundingBox();
                     const panel = await page.locator('section.qa-card').first().boundingBox();
-                    assert.ok(frame.height >= 0.45 * 800, `the frame is tall: ${frame.height}`);
+                    assert.ok(frame.height >= 300 && frame.height <= 400, `the frame is moderate: ${frame.height}`);
                     assert.ok(frame.width >= 0.5 * panel.width - 40, 'the frame is the wide column');
                     const resize = await page.locator('textarea.qa-other').first().evaluate((e) => getComputedStyle(e).resize);
                     assert.equal(resize, 'vertical');
@@ -82,5 +82,35 @@ for (const width of [375, 400, 600, 1024, 1400, 1440]) {
             fixture.stop();
             await browser.close();
         }
+    });
+}
+
+for (const width of [400, 1400]) {
+    test(`batch crumb, frame height and bar progress at ${width}px`, async (t) => {
+        let browser;
+        try { browser = await chromium.launch(); } catch (e) { t.skip('no Chromium available: ' + e.message.split('\n')[0]); return; }
+        let fixture;
+        try { fixture = await startFixture('layout'); } catch (e) { await browser.close(); t.skip('no Go fixture: ' + e.message.slice(0, 200)); return; }
+        try {
+            const page = await browser.newPage({ viewport: { width, height: 700 } });
+            await page.goto(fixture.url + '/mail/cloche%20questions/m-1');
+            await page.evaluate(() => document.fonts.ready);
+            const g = await page.evaluate(() => {
+                const box = (el) => el.getBoundingClientRect();
+                const crumb = [...document.querySelectorAll('.qa-crumb > *')];
+                const prog = box(document.querySelector('.qa-prog')), text = box(document.getElementById('qa-count'));
+                const btn = box(document.querySelector('#qa-bar .btn'));
+                return { slash: box(crumb[1]), name: box(crumb[2]), pill: box(crumb[3]), prog, text, btn, frame: box(document.querySelector('iframe.qa-frame')).height };
+            });
+            assert.ok(g.name.left - g.slash.right < 20, `mailbox name sits next to "Mail /": ${g.name.left - g.slash.right}`);
+            assert.ok(g.pill.left >= g.name.right, 'the pill follows the name');
+            assert.ok(g.frame <= 700, `frame is at most one screen: ${g.frame}`);
+            if (width === 400) {
+                assert.ok(g.prog.bottom <= g.btn.top + 1, 'progress is above the buttons');
+                assert.ok(g.text.height < 40, `progress text is one line: ${g.text.height}`);
+            } else {
+                assert.ok(g.prog.right <= g.btn.left + 1, 'progress stays beside the buttons');
+            }
+        } finally { await fixture.stop(); await browser.close(); }
     });
 }
