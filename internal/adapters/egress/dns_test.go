@@ -133,12 +133,30 @@ func TestDNSForwarder_ServesUDPAndTCP(t *testing.T) {
 	f := &DNSForwarder{Upstreams: []string{upc.LocalAddr().String()}, Sink: sink}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// find a free port
-	l, _ := net.ListenPacket("udp", "127.0.0.1:0")
-	addr := l.LocalAddr().String()
+	// find a port free for both protocols, which Serve needs
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	p, err := net.ListenPacket("udp", addr)
+	require.NoError(t, err)
+	p.Close()
 	l.Close()
-	go f.Serve(ctx, addr)
-	time.Sleep(100 * time.Millisecond)
+	served := make(chan error, 1)
+	go func() { served <- f.Serve(ctx, addr) }()
+	// Serve listens on TCP after UDP, so a TCP connection means both are up.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-served:
+			t.Fatalf("Serve: %v", err)
+		default:
+		}
+		tc, err := net.Dial("tcp", addr)
+		if err == nil {
+			tc.Close()
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "forwarder never listened: %v", err)
+	}
 
 	c, err := net.Dial("udp", addr)
 	require.NoError(t, err)
