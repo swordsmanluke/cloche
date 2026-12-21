@@ -376,10 +376,14 @@ func (a *mailAliases) alias(addr string) string {
 	return v
 }
 
-// all returns every task with its latest attempt filled in.
-func (a *mailAliases) all() []domain.MailTask {
+// forTaskID returns the tasks with the given task id, each with its latest
+// attempt filled in. Other tasks' runs are not read.
+func (a *mailAliases) forTaskID(taskID string) []domain.MailTask {
 	var out []domain.MailTask
 	for _, t := range a.tasks {
+		if t.TaskID != taskID {
+			continue
+		}
 		t.LatestAttempt = a.s.latestAttempt(a.ctx, t.ProjectDir, t.TaskID)
 		out = append(out, t)
 	}
@@ -525,7 +529,8 @@ func (s *ClocheServer) ResolveMailTask(ctx context.Context, input string) (domai
 	if err != nil {
 		return domain.MailTask{}, false, err
 	}
-	t, ok, err := domain.ResolveMailTask(input, s.newMailAliases(ctx, ms).all())
+	taskID, _ := domain.ParseMailTaskInput(input)
+	t, ok, err := domain.ResolveMailTask(input, s.newMailAliases(ctx, ms).forTaskID(taskID))
 	return t, ok, err
 }
 
@@ -628,6 +633,11 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 		if err != nil {
 			if implicit && errors.Is(err, ports.ErrMailNotFound) {
 				continue // the project has no mailbox yet
+			}
+			if len(resp.Messages) > 0 {
+				// An earlier read already marked its mail read: return it
+				// rather than lose it. The failed target is read next check.
+				return resp, nil
 			}
 			return nil, mailErr(err)
 		}

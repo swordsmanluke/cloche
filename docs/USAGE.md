@@ -2059,7 +2059,7 @@ else is refused with an error naming the workflow's `mail` block, and nothing is
 The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, so the sender recorded on
 a message is that run's project, task, run and step and cannot be chosen by the step. When a run has
 several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step always reads mail delivered to its own task address, with no `mail` block: `clo mail check` with no
-mailbox reads it (and the project mailbox), and naming `agents` or its own address in `check` or `search` is the
+mailbox reads it (and the project mailbox; if the second read fails after the first returned mail, that mail is returned rather than lost, and the failed one is read by the next check), and naming `agents` or its own address in `check` or `search` is the
 same. A step cannot read, list or search another task's mail in `agents`, by any command, and listing `agents`
 under `read` grants nothing more. A step may not send to a task address (a `mail` block entry in that form is
 reported by `cloche validate`); it may only `reply` to a message it received, either delivered to its own
