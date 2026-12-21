@@ -260,11 +260,12 @@ ca_path = "/etc/ssl/corp-ca"
 That file is outside every repository and is never mounted into a container. The
 setting cannot be given by a project's `.cloche/` directory, a workflow, an environment
 variable of a run, or anything else a step can write; `cloche validate` warns if a
-project's config tries. The path is mounted **read-only** into the sidecar and into the
-agent's container, where `SSL_CERT_DIR` (a directory) or `SSL_CERT_FILE` and
+project's config tries. The path is mounted **read-only** into the sidecar and, for a run
+with a network allowlist, into the agent's container, where `SSL_CERT_DIR` (a directory) or `SSL_CERT_FILE` and
 `NODE_EXTRA_CA_CERTS` (a bundle file) point at it. Those variables are set from the
 daemon's config only, after every other source, so a run's own environment cannot replace
-them. When a sidecar is set up, the notice, status marker and Network panel list the CA as
+them. A run without an allowlist gets no CA at all (and never reads this setting, so a bad
+`ca_path` cannot stop it); the CA is only ever mounted where it is disclosed. When a sidecar is set up, the notice, status marker and Network panel list the CA as
 a customisation, with the config file it came from.
 
 In plain words, what a configured CA makes possible: programs in the agent's container

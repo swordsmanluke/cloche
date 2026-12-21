@@ -202,16 +202,20 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// The daemon's own CA, read-only, with its env after every other source so
-	// nothing a run sets can replace it.
-	ca, err := sidecarDeps.caConfig()
-	if err != nil {
-		return "", err
-	}
-	if ca.CAPath != "" {
-		st, statErr := os.Stat(ca.CAPath)
-		mount, caEnv := mainCAArgs(ca, statErr == nil && st.IsDir())
-		args = append(args, mount...)
-		args = append(args, caEnv...)
+	// nothing a run sets can replace it. Only a start with an allowlist gets it:
+	// that is the only start whose CA is disclosed, and a start without one never
+	// reads the daemon CA config, so a bad ca_path cannot fail it.
+	if cfg.Egress != nil {
+		ca, caErr := sidecarDeps.caConfig()
+		if caErr != nil {
+			return "", caErr
+		}
+		if ca.CAPath != "" {
+			st, statErr := os.Stat(ca.CAPath)
+			mount, caEnv := mainCAArgs(ca, statErr == nil && st.IsDir())
+			args = append(args, mount...)
+			args = append(args, caEnv...)
+		}
 	}
 
 	// A start with an allowlist prepares its host side while the egress is set up; other
