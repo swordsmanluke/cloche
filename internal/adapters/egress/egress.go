@@ -1,5 +1,5 @@
-// Package egress is the allowlisting network proxy that locked-down
-// containers reach the outside world through. The container sits on a Docker
+// Package egress is the allowlisting network proxy that containers with a
+// network_allow list reach the outside world through. The container sits on a Docker
 // internal network with no route out; the only thing it can talk to is a
 // sidecar running this proxy, which enforces the allowlist. That keeps the
 // container unprivileged (no NET_ADMIN, no iptables inside it).

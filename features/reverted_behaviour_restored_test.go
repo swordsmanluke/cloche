@@ -2,8 +2,7 @@ package features_test
 
 // Step definitions for reverted_behaviour_restored.feature (wrapped_cloche-m3c).
 // Starts run through the real Runtime and ContainerPool against the fake docker
-// CLI. The lock-down scenarios reuse the harness of
-// lockdown_symlinks_test.go (real find/chmod, stubbed chown/gosu).
+// CLI.
 
 import (
 	"context"
@@ -33,12 +32,9 @@ func init() { registerScenarios(initRevertedBehaviourRestoredScenarios) }
 var revertedRestart func() error
 
 const (
-	rbLocked = "rb-locked" // a locked run's container name
 	rbNormal = "rb-normal" // a normal run's
 	rbBase   = "rb-base:1" // the project image's base
 	rbImage  = "rb-project:latest"
-	// rbSettle is the locked settle window: 5 observations, 300ms apart.
-	rbSettle = 1200 * time.Millisecond
 )
 
 type revertedWorld struct {
@@ -47,16 +43,13 @@ type revertedWorld struct {
 	env     map[string]*string
 	cleanup []func()
 
-	outside     string // target of the outward symlink
-	outsideLink string
-
 	store *sqlite.Store
 	db    string
 
 	project string // image project
 	runs    int
 
-	normalTook, lockedTook time.Duration
+	normalTook time.Duration
 
 	cfg     ports.ContainerConfig
 	release func() error
@@ -133,8 +126,6 @@ func (w *revertedWorld) callIndex(want func(call []string) bool) (int, error) {
 	}
 	return slices.IndexFunc(calls, want), nil
 }
-
-// ─── Lock-down ───────────────────────────────────────────────────────────
 
 // ─── Startup sweep ───────────────────────────────────────────────────────
 
@@ -271,46 +262,6 @@ func (w *revertedWorld) startFromImage() error {
 	}
 	// Ends the pool's exit watcher before the fake goes away.
 	w.cleanup = append(w.cleanup, func() { _ = pool.CleanupAttempt(context.Background(), key, true, true) })
-	return nil
-}
-
-func lockedRunConfig(name string) ports.ContainerConfig {
-	return ports.ContainerConfig{
-		Image: "cloche-agent:latest", RunID: name, WorkflowName: "locked",
-		Locked: &ports.LockedConfig{AllowHosts: []string{"api.anthropic.com"}},
-	}
-}
-
-// lockedRunWithProject is a locked run with a committed project, an override
-// and credentials: the host-side start preparation has something to stage.
-func (w *revertedWorld) lockedRunWithProject() error {
-	if err := w.docker(); err != nil {
-		return err
-	}
-	proj, err := w.tmp()
-	if err != nil {
-		return err
-	}
-	for rel, content := range map[string]string{
-		filepath.Join(proj, ".cloche", "overrides", "override.txt"):      "override\n",
-		filepath.Join(os.Getenv("HOME"), ".claude", ".credentials.json"): "{}\n",
-	} {
-		if err := os.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(rel, []byte(content), 0o644); err != nil {
-			return err
-		}
-	}
-	seed, err := commitForSeed(proj)
-	if err != nil {
-		return err
-	}
-	if _, err := w.fake.EnableWorkspace(rbLocked); err != nil {
-		return err
-	}
-	w.cfg = lockedRunConfig(rbLocked)
-	w.cfg.ProjectDir, w.cfg.SeedPush = proj, seed
 	return nil
 }
 

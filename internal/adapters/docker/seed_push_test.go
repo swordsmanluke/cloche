@@ -162,12 +162,12 @@ func TestSeedPlanned(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CLOCHE-A236")
 
-	// Exclusions, copy-only, locked and interactive starts are all seeded.
+	// Exclusions, copy-only, network_allow and interactive starts are all seeded.
 	for name, mut := range map[string]func(*ports.ContainerConfig){
-		"interactive": func(c *ports.ContainerConfig) { c.Interactive = true },
-		"locked":      func(c *ports.ContainerConfig) { c.Locked = &ports.LockedConfig{} },
-		"exclusions":  func(c *ports.ContainerConfig) { c.ExcludePaths = []string{"libs/core"} },
-		"copy only":   func(c *ports.ContainerConfig) { c.CopyOnly = []string{"libs/core"} },
+		"interactive":   func(c *ports.ContainerConfig) { c.Interactive = true },
+		"network_allow": func(c *ports.ContainerConfig) { c.Egress = &ports.EgressConfig{} },
+		"exclusions":    func(c *ports.ContainerConfig) { c.ExcludePaths = []string{"libs/core"} },
+		"copy only":     func(c *ports.ContainerConfig) { c.CopyOnly = []string{"libs/core"} },
 	} {
 		c := base
 		mut(&c)
@@ -478,30 +478,6 @@ func TestRuntimeStart_ExclusionsAndCopyOnlyArePushedAsAFilteredPack(t *testing.T
 	assert.NoFileExists(t, filepath.Join(ws, "secrets/key.pem"))
 	assert.NoFileExists(t, filepath.Join(ws, "vendor/lib.go"))
 	assert.Equal(t, tip, git(t, ws, "rev-parse", "HEAD"), "HEAD is the host's base commit")
-}
-
-func TestRuntimeStart_LockedContainerIsSeededBeforeTheLockDown(t *testing.T) {
-	repo, tip := seedRepo(t)
-	ws, calls, _, err := seededStart(t, repo, tip, func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
-		c.Locked = &ports.LockedConfig{}
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, "three", mustRead(t, filepath.Join(ws, "a.txt")))
-	var create, release string
-	for _, c := range calls {
-		joined := strings.Join(c, " ")
-		if c[0] == "create" && strings.Contains(joined, "--workdir") {
-			create = joined
-		}
-		if strings.Contains(joined, "touch "+workspaceReadyFile) {
-			release = joined
-		}
-	}
-	require.NotEmpty(t, create)
-	assert.Contains(t, create, " --init ", "orphaned step processes need an init to reap them")
-	assert.Less(t, strings.Index(create, workspaceReadyFile), strings.Index(create, "find /workspace"), "the wrapper waits for the marker before it locks /workspace")
-	assert.NotEmpty(t, release, "the lock-down is released after the seed")
 }
 
 func TestRuntimeStart_ResumeFromImageSeedsNothing(t *testing.T) {

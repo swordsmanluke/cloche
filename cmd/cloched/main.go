@@ -149,7 +149,7 @@ func main() {
 			docker.StoreRunningCheck(context.Background(), store))
 		docker.ReportServiceSweep(os.Stderr, n, err)
 	}
-	// The egress sidecars and networks of locked runs the restart interrupted were
+	// The egress sidecars and networks of runs the restart interrupted were
 	// owned by the old daemon's pool; remove them before any new run starts.
 	if _, ok := runtime.(*docker.Runtime); ok {
 		if swept, err := docker.SweepOrphanedEgress(context.Background()); err != nil {

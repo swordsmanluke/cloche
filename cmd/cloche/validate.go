@@ -895,10 +895,6 @@ func validateContainerKeys(wf *domain.Workflow) []string {
 			errs = append(errs, fmt.Sprintf("workflow %q: unknown container key %q (removed)", wf.Name, k))
 		}
 	}
-	// ApplyLockdown refuses any other value at run time; fail here instead.
-	if v, ok := wf.Config["container.locked"]; ok && v != "true" && v != "false" {
-		errs = append(errs, fmt.Sprintf("workflow %q: container.locked %q must be true or false", wf.Name, v))
-	}
 	// network_allow is enforced at run time through the egress parser; report
 	// a malformed entry here, including an empty one between commas.
 	if list, ok := wf.Config["container.network_allow"]; ok {
@@ -940,8 +936,7 @@ func validateContainerKeyWarnings(wf *domain.Workflow) []string {
 			rules = append(rules, r)
 		}
 	}
-	// Locked workflows add the model API on their own when no list is set;
-	// a non-empty list restricts the container to exactly what it names.
+	// A non-empty list restricts the container to exactly what it names.
 	if len(rules) > 0 && !egress.Allowed(rules, "api.anthropic.com:443") {
 		for _, st := range wf.Steps {
 			if st.Type == domain.StepTypeAgent {

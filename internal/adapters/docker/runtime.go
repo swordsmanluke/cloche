@@ -33,7 +33,7 @@ func NewRuntime() (*Runtime, error) {
 
 func (r *Runtime) Start(ctx context.Context, cfg ports.ContainerConfig) (string, error) {
 	id, err := r.start(ctx, cfg)
-	if err != nil && cfg.Locked != nil {
+	if err != nil && cfg.Egress != nil {
 		// Don't leak the egress sidecar/network of a container that never started.
 		// A container docker created but failed to start is still attached
 		// to the network, which docker will not remove until it is gone.
@@ -77,7 +77,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	useAgentWrapper := useDefaultCmd || containerCmd[0] == "cloche-agent"
 
 	// wrapped containers run the root-side wrapper that waits for the seed.
-	wrapped := cfg.Locked.ReadOnlyProject() || useAgentWrapper || cfg.Interactive
+	wrapped := useAgentWrapper || cfg.Interactive
 	seeded, err := seedPlanned(cfg, wrapped)
 	if err != nil {
 		return "", err
@@ -93,9 +93,9 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		// grandchildren) stayed as zombies until the container was removed.
 		"--init",
 	}
-	// Locked containers get their network from the egress sidecar below
-	// (no host-gateway, no public DNS).
-	if cfg.Locked == nil {
+	// Containers with a network allowlist get their network from the egress
+	// sidecar below (no host-gateway, no public DNS).
+	if cfg.Egress == nil {
 		args = append(args,
 			"--add-host=host.docker.internal:host-gateway",
 			"--dns", "8.8.8.8",
@@ -117,7 +117,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// Every .cloche/credentials/*.env file, read from the live project dir at
-	// each start. Locked containers get them too. Passed by --env-file (values
+	// each start. Passed by --env-file (values
 	// stay off the host process list); any -e below overrides a same-named one.
 	envFile, removeEnvFile, err := credentialEnvFile(cfg)
 	if err != nil {
@@ -180,8 +180,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// Support extra volume mounts via CLOCHE_EXTRA_MOUNTS (comma-separated host:container pairs).
-	// Locked containers never get these: they are how credentials reach runs.
-	if mounts := os.Getenv("CLOCHE_EXTRA_MOUNTS"); mounts != "" && !cfg.Locked.ReadOnlyProject() {
+	if mounts := os.Getenv("CLOCHE_EXTRA_MOUNTS"); mounts != "" {
 		for _, m := range strings.Split(mounts, ",") {
 			if strings.Contains(m, ":") {
 				args = append(args, "-v", m)
@@ -190,7 +189,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	}
 
 	// Support extra env vars via CLOCHE_EXTRA_ENV (comma-separated KEY=VALUE pairs)
-	if extraEnv := os.Getenv("CLOCHE_EXTRA_ENV"); extraEnv != "" && !cfg.Locked.ReadOnlyProject() {
+	if extraEnv := os.Getenv("CLOCHE_EXTRA_ENV"); extraEnv != "" {
 		for _, e := range strings.Split(extraEnv, ",") {
 			if strings.Contains(e, "=") {
 				args = append(args, "-e", e)
@@ -202,11 +201,11 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		args = append(args, "-e", e)
 	}
 
-	// A locked start prepares its host side while the egress is set up; other
+	// A start with an allowlist prepares its host side while the egress is set up; other
 	// starts prepare once the container is running (below).
 	var prep *hostPrep
 	defer func() { prep.remove() }()
-	if cfg.Locked != nil {
+	if cfg.Egress != nil {
 		if containerName == "" {
 			return "", fmt.Errorf("restricted container needs a run or attempt id for its name")
 		}
@@ -216,25 +215,22 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		if err != nil {
 			return "", err
 		}
-		args = append(args, lockedNetworkArgs(network, ip, cfg.Locked)...)
+		args = append(args, networkAllowArgs(network, ip)...)
 	}
 	// Normal runs have open network: the agent needs it for git push and API access.
 
 	// An attempt with services joins its network; the label lets Remove drop
 	// the network with the attempt's last container.
-	if cfg.Locked == nil && cfg.Network != "" {
+	if cfg.Egress == nil && cfg.Network != "" {
 		args = append(args, "--network", cfg.Network, "--label", labelServiceNet+"="+cfg.Network)
 	}
 
-	// Every wrapped container waits for the ready marker before it locks down or
-	// runs the agent: the workspace is seeded and filled after the container
+	// Every wrapped container waits for the ready marker before it runs the
+	// agent: the workspace is seeded and filled after the container
 	// starts (docker exec needs a running container), and the first step must
 	// find all of it in place. The wrapper never walks /workspace: the seed and
 	// the copies that follow hand their own files to the agent user.
-	if cfg.Locked.ReadOnlyProject() {
-		args = append(args, "--user", "root", cfg.Image, "sh", "-c",
-			workspaceGate+lockedWrapperCmd(containerCmd))
-	} else if useAgentWrapper {
+	if useAgentWrapper {
 		// Start as root, then drop to the agent user via gosu (direct
 		// setuid+exec, no intermediate shell — avoids stdout buffering issues
 		// that su/sh cause).
@@ -313,7 +309,7 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 	// letting SessionFor hang for the full step timeout.
 	log.Printf("runtime.Start: verifying container %s reached running state", containerID)
 	timer.Begin(domain.PhaseRunning)
-	if err := r.waitForRunning(ctx, containerID, false); err != nil {
+	if err := r.waitForRunning(ctx, containerID); err != nil {
 		return fail(r.startFailure(containerID, err))
 	}
 
@@ -344,12 +340,6 @@ func (r *Runtime) start(ctx context.Context, cfg ports.ContainerConfig) (string,
 		if !cfg.Interactive {
 			if err := releaseWorkspace(ctx, containerID); err != nil {
 				return fail(err)
-			}
-			if cfg.Locked.ReadOnlyProject() {
-				// The lock-down runs now; its failure is only visible after it.
-				if err := r.waitForRunning(ctx, containerID, true); err != nil {
-					return fail(r.startFailure(containerID, err))
-				}
 			}
 		}
 	}
@@ -411,8 +401,7 @@ func releaseWorkspace(ctx context.Context, containerID string) error {
 }
 
 // startFailure adds the container's output to a start error: a container that
-// failed fast (e.g. the locked wrapper's lock-down failure) explains why only
-// there.
+// failed fast explains why only there.
 func (r *Runtime) startFailure(containerID string, cause error) error {
 	logs, _ := r.Logs(context.Background(), containerID)
 	if logs = strings.TrimSpace(logs); logs != "" {
@@ -592,14 +581,8 @@ func startedSuccessfully(status *ports.ContainerStatus) bool {
 // returning an error if it does not transition within a short window. This
 // catches the "container stuck in Created" failure mode where docker start
 // returns success but the container never actually runs.
-//
-// With settle=true (locked containers) a Running observation is not enough:
-// the lock-down wrapper runs before the agent and can fail after the container
-// has already started, so the whole window is observed and the wrapper's
-// lockdownFailedExitCode anywhere in it is reported as a failure.
-func (r *Runtime) waitForRunning(ctx context.Context, containerID string, settle bool) error {
-	attempts, interval := runningPollSchedule(settle)
-	if err := pollRunning(ctx, r.Inspect, containerID, settle, attempts, interval); err != errNotRunningYet {
+func (r *Runtime) waitForRunning(ctx context.Context, containerID string) error {
+	if err := pollRunning(ctx, r.Inspect, containerID, runningAttempts, runningInterval); err != errNotRunningYet {
 		return err
 	}
 	if ctx.Err() != nil {
@@ -617,34 +600,21 @@ func (r *Runtime) waitForRunning(ctx context.Context, containerID string, settle
 	return fmt.Errorf("stuck in %q state after start (not running)", state)
 }
 
-// Running-check schedules. Normal runs poll every normalRunningInterval for
-// about the same total window as before, so a container that is already
-// Running is seen at once and a slow one within tens of milliseconds instead
-// of 300ms. Locked containers keep the full settle window (5 observations,
-// 300ms apart): the lock-down wrapper can fail after the container started,
-// and shortening the window would let that failure be missed (G6).
+// Running-check schedule: poll every runningInterval, so a container that is
+// already Running is seen at once and a slow one within tens of milliseconds.
 const (
-	normalRunningAttempts = 30
-	normalRunningInterval = 50 * time.Millisecond
-	settleAttempts        = 5
-	settleInterval        = 300 * time.Millisecond
+	runningAttempts = 30
+	runningInterval = 50 * time.Millisecond
 )
-
-func runningPollSchedule(settle bool) (int, time.Duration) {
-	if settle {
-		return settleAttempts, settleInterval
-	}
-	return normalRunningAttempts, normalRunningInterval
-}
 
 // errNotRunningYet is pollRunning's "window elapsed without a verdict".
 var errNotRunningYet = errors.New("not running within the polling window")
 
 // pollRunning inspects the container up to attempts times, interval apart.
 // It returns nil once the container counts as started (see waitForRunning),
-// a definite error for a lock-down failure or cancellation, and
+// a definite error for a cancellation, and
 // errNotRunningYet when the window ends without a verdict.
-func pollRunning(ctx context.Context, inspect func(context.Context, string) (*ports.ContainerStatus, error), containerID string, settle bool, attempts int, interval time.Duration) error {
+func pollRunning(ctx context.Context, inspect func(context.Context, string) (*ports.ContainerStatus, error), containerID string, attempts int, interval time.Duration) error {
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
 			select {
@@ -660,19 +630,6 @@ func pollRunning(ctx context.Context, inspect func(context.Context, string) (*po
 			}
 			continue // transient inspect error; retry
 		}
-		if settle {
-			exited := !status.Running && !status.FinishedAt.IsZero()
-			if exited && status.ExitCode == lockdownFailedExitCode {
-				return fmt.Errorf("exited with code %d during startup (lock-down could not be applied)", status.ExitCode)
-			}
-			// Any other exit means the wrapper got as far as exec'ing the
-			// agent command: the container started, and its exit code is
-			// Wait's to report.
-			if exited || (i == attempts-1 && status.Running) {
-				return nil
-			}
-			continue
-		}
 		if startedSuccessfully(status) {
 			return nil
 		}
@@ -680,14 +637,14 @@ func pollRunning(ctx context.Context, inspect func(context.Context, string) (*po
 	return errNotRunningYet
 }
 
-// TeardownSidecar removes the egress sidecar of a locked container, if any.
+// TeardownSidecar removes the egress sidecar of a container with an allowlist, if any.
 // Safe to call more than once.
 func (r *Runtime) TeardownSidecar(ctx context.Context, containerID string) {
 	teardownSidecarFor(ctx, containerID)
 }
 
 // RemoveEgressNetwork removes the egress network (and sidecar) of a stopped
-// locked container, if it had one, while keeping the container for debugging.
+// container, if it had one, while keeping the container for debugging.
 // The container is disconnected first: docker will not remove a network that
 // still has containers attached. A kept container cannot be restarted
 // afterwards, but its logs and filesystem stay inspectable.
@@ -710,7 +667,7 @@ func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
-	// Every run end stops the main container; a locked one no longer needs
+	// Every run end stops the main container; a container with an allowlist no longer needs
 	// its egress proxy even if the container is kept for debugging.
 	teardownSidecarFor(context.WithoutCancel(ctx), containerID)
 	if err != nil {

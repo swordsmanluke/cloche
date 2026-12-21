@@ -15,31 +15,22 @@ func TestValidateProject_RemovedContainerKeys(t *testing.T) {
 	}
 }
 
-func TestValidateProject_LockDownKeysAreAccepted(t *testing.T) {
+func TestValidateProject_NetworkAllowKeyIsAccepted(t *testing.T) {
 	dir := setupValidProject(t)
-	writeCloche(t, dir, "watcher.cloche", "workflow watcher {\n  container {\n    locked = true\n    network_allow = [\"api.anthropic.com\"]\n  }\n"+
+	writeCloche(t, dir, "watcher.cloche", "workflow watcher {\n  container {\n    network_allow = [\"api.anthropic.com\"]\n  }\n"+
 		"  step run {\n    run = \"true\"\n    results = [success]\n  }\n  run:success -> done\n}\n")
 	assert.Empty(t, validateProject(dir, ""))
 }
 
-func lockedWorkflow(t *testing.T, body string) string {
+func containerWorkflow(t *testing.T, body string) string {
 	dir := setupValidProject(t)
 	writeCloche(t, dir, "watcher.cloche", "workflow watcher {\n  container {\n"+body+"  }\n"+
 		"  step run {\n    run = \"true\"\n    results = [success]\n  }\n  run:success -> done\n}\n")
 	return dir
 }
 
-func TestValidateProject_LockedMustBeBool(t *testing.T) {
-	dir := lockedWorkflow(t, "    locked = \"yes\"\n")
-	onlyError(t, validateProject(dir, ""), "watcher.cloche:", "container.locked", `"yes"`)
-
-	for _, v := range []string{"true", "false"} {
-		assert.Empty(t, validateProject(lockedWorkflow(t, "    locked = "+v+"\n"), ""))
-	}
-}
-
 func TestValidateProjectWarnings_NetworkAllowWildcard(t *testing.T) {
-	dir := lockedWorkflow(t, "    locked = true\n    network_allow = [\"*\", \"github.com\"]\n")
+	dir := containerWorkflow(t, "    network_allow = [\"*\", \"github.com\"]\n")
 	assert.Empty(t, validateProject(dir, ""))
 	warns := validateProjectWarnings(dir, "")
 	if assert.Len(t, warns, 1) {
@@ -47,17 +38,17 @@ func TestValidateProjectWarnings_NetworkAllowWildcard(t *testing.T) {
 		assert.Contains(t, warns[0], `"*"`)
 	}
 
-	dir = lockedWorkflow(t, "    locked = true\n    network_allow = [\"github.com\"]\n")
+	dir = containerWorkflow(t, "    network_allow = [\"github.com\"]\n")
 	assert.Empty(t, validateProjectWarnings(dir, ""))
 }
 
 func TestValidateProject_NetworkAllowHostSyntax(t *testing.T) {
 	for _, list := range []string{`"bad host!"`, `"a..b"`, `"a.com", "", "b.com"`, `"host:99999"`} {
-		dir := lockedWorkflow(t, "    network_allow = ["+list+"]\n")
+		dir := containerWorkflow(t, "    network_allow = ["+list+"]\n")
 		onlyError(t, validateProject(dir, ""), "watcher.cloche:", "network_allow")
 	}
 	for _, list := range []string{`"github.com", "*.example.com", "host:443"`, `"*"`} {
-		assert.Empty(t, validateProject(lockedWorkflow(t, "    network_allow = ["+list+"]\n"), ""), list)
+		assert.Empty(t, validateProject(containerWorkflow(t, "    network_allow = ["+list+"]\n"), ""), list)
 	}
 }
 
@@ -82,5 +73,5 @@ func TestValidateProjectWarnings_NetworkAllowWithoutModelAPI(t *testing.T) {
 		assert.Empty(t, validateProjectWarnings(promptWorkflow(t, body), ""), body)
 	}
 	// A workflow with only script steps needs no model API.
-	assert.Empty(t, validateProjectWarnings(lockedWorkflow(t, "    network_allow = [\"github.com\"]\n"), ""))
+	assert.Empty(t, validateProjectWarnings(containerWorkflow(t, "    network_allow = [\"github.com\"]\n"), ""))
 }

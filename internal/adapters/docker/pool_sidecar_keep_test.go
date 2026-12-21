@@ -62,7 +62,9 @@ func (e *egressRuntime) Wait(ctx context.Context, _ string) (int, error) {
 	}
 	return 97, nil
 }
-func (e *egressRuntime) Logs(context.Context, string) (string, error) { return "lock-down failed", nil }
+func (e *egressRuntime) Logs(context.Context, string) (string, error) {
+	return "agent exited early", nil
+}
 func (e *egressRuntime) Stop(context.Context, string) error {
 	close(e.stopCh)
 	return nil
@@ -84,15 +86,15 @@ func (e *egressRuntime) RemoveEgressNetwork(_ context.Context, id string) {
 	e.mu.Unlock()
 }
 
-// A locked container that exits before AgentReady loses its sidecar and
+// A container with an allowlist that exits before AgentReady loses its sidecar and
 // network in SessionFor itself: its pool entry is dropped, so no later
 // CleanupAttempt would find it. Nothing is copied out of it.
 func TestSessionForEarlyExitReleasesEgress(t *testing.T) {
 	rt := &egressRuntime{}
 	p := NewContainerPool(rt)
-	cfg := ports.ContainerConfig{Locked: lockedConfig(nil), HostProjectDir: t.TempDir()}
-	_, err := p.SessionFor(context.Background(), "a1:locked", cfg)
-	if err == nil || !strings.Contains(err.Error(), "lock-down failed") {
+	cfg := ports.ContainerConfig{Egress: egressConfig([]string{"api.anthropic.com"}), HostProjectDir: t.TempDir()}
+	_, err := p.SessionFor(context.Background(), "a1:allowlist", cfg)
+	if err == nil || !strings.Contains(err.Error(), "agent exited early") {
 		t.Fatalf("err = %v, want early-exit error with logs", err)
 	}
 	if fmt.Sprint(rt.torn) != "[c1]" || fmt.Sprint(rt.nets) != "[c1]" {
@@ -107,8 +109,8 @@ func TestSessionForReadyTimeoutReleasesEgress(t *testing.T) {
 	rt := &egressRuntime{neverReady: true}
 	p := NewContainerPool(rt)
 	p.SetAgentReadyTimeout(50 * time.Millisecond)
-	cfg := ports.ContainerConfig{Locked: lockedConfig(nil)}
-	if _, err := p.SessionFor(context.Background(), "a1:locked", cfg); err == nil {
+	cfg := ports.ContainerConfig{Egress: egressConfig([]string{"api.anthropic.com"})}
+	if _, err := p.SessionFor(context.Background(), "a1:allowlist", cfg); err == nil {
 		t.Fatal("want ready-timeout error")
 	}
 	if fmt.Sprint(rt.torn) != "[c1]" || fmt.Sprint(rt.nets) != "[c1]" {
@@ -116,8 +118,8 @@ func TestSessionForReadyTimeoutReleasesEgress(t *testing.T) {
 	}
 }
 
-// An unlocked container has no egress to release.
-func TestSessionForEarlyExitUnlockedLeavesEgressAlone(t *testing.T) {
+// A container without an allowlist has no egress to release.
+func TestSessionForEarlyExitWithoutAllowlistLeavesEgressAlone(t *testing.T) {
 	rt := &egressRuntime{}
 	p := NewContainerPool(rt)
 	if _, err := p.SessionFor(context.Background(), "a1:dev", ports.ContainerConfig{}); err == nil {
@@ -128,14 +130,14 @@ func TestSessionForEarlyExitUnlockedLeavesEgressAlone(t *testing.T) {
 	}
 }
 
-// Every CleanupAttempt of a locked session — kept on failure or removed on
+// Every CleanupAttempt of a session with an allowlist — kept on failure or removed on
 // success — removes the egress network as well as the sidecar.
 func TestCleanupAttemptReleasesEgressNetwork(t *testing.T) {
 	for _, succeeded := range []bool{false, true} {
 		rt := &cleanupEgressRuntime{}
 		p := NewContainerPool(rt)
 		p.mu.Lock()
-		p.attempts["a1"] = &poolEntry{sessions: []*ContainerSession{{ContainerID: "c1", locked: &ports.LockedConfig{}}}}
+		p.attempts["a1"] = &poolEntry{sessions: []*ContainerSession{{ContainerID: "c1", egressCfg: &ports.EgressConfig{}}}}
 		p.mu.Unlock()
 		if err := p.CleanupAttempt(context.Background(), "a1", false, succeeded); err != nil {
 			t.Fatal(err)

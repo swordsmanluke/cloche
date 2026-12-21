@@ -113,16 +113,12 @@ workflow develop {
 }
 ```
 
-Commonly used keys: `id`, `image`, `memory`, `network_allow`, `agent_command`, `agent_args`, `locked`. Container keys are free-form: any `container { key = value }` is stored as `container.<key>`, and only the keys read by the runtime have an effect. Keys cloche used to read and no longer does are rejected by `cloche validate` (see the changelog).
+Commonly used keys: `id`, `image`, `memory`, `network_allow`, `agent_command`, `agent_args`. Container keys are free-form: any `container { key = value }` is stored as `container.<key>`, and only the keys read by the runtime have an effect. Keys cloche used to read and no longer does are rejected by `cloche validate` (see the changelog).
 
 > **Note:** `memory` is parsed and stored but not yet enforced at runtime. `network_allow` is
 > enforced: outbound traffic (HTTPS only) is limited to the listed hosts and the daemon, through an
-> egress sidecar. With `locked = true` the project is also read-only, and an empty list means
-> `api.anthropic.com`. Without `locked`, `/workspace` stays writable, and a workflow with no
-> `network_allow` has unrestricted network access. A workflow with a restricted network may not
-> declare services. **Breaking:** a workflow that set `network_allow` without `locked` was
-> unrestricted before; it is now restricted. See
-> [SAFETY.md](SAFETY.md#locked-down-containers).
+> egress sidecar. A workflow with no `network_allow` has unrestricted network access. A workflow
+> with a restricted network may not declare services. See [SAFETY.md](SAFETY.md).
 
 ### The `host {}` Block
 
@@ -1039,7 +1035,7 @@ workflow develop {
 - **Refused entries**: symlinks whose target is absolute or escapes the tree, and submodule entries, are dropped from the result unless the base commit already has the identical entry; they are reported as Refused.
 - **Deletions on the way out**: a file tracked at the run's base commit but absent from the container's tree is landed as a deletion, whether the agent used `git rm` or plain `rm`. The former mass-deletion guard and its environment-variable override are gone: the result is read from the container's git, not from a copy that could be incomplete.
 - **Claude auth**: nothing is copied from `~/.claude`. The container environment carries `CLAUDE_CODE_OAUTH_TOKEN` (from `.cloche/credentials/claude.env`, read at each start, see [agent-setup-claude.md](agent-setup-claude.md)); `ANTHROPIC_API_KEY` in the daemon's environment is also passed through. Host hooks, model, permissions and plugins never reach a container, so an agent step is driven by its prompt alone.
-- **Credentials env files**: <a id="credentials-env-files"></a>every `*.env` file directly under `.cloche/credentials/` (dotenv: `KEY=VALUE` lines, blank lines and `#` comments skipped, optional `export ` prefix and surrounding quotes) is read from the live project dir at each container start, and its variables are set in the container's environment, so every step and interactive console sees them. Dropping in or editing a file needs no image rebuild. All files go to every container, locked ones included (unlike `CLOCHE_EXTRA_ENV` and `CLOCHE_EXTRA_MOUNTS`); there is no per-workflow selection, so keep a credential that only some images need out of this directory and copy it in their Dockerfiles. Files are read in filename order and a later file wins over an earlier one; `CLOCHE_EXTRA_ENV` and a workflow's own `env` win over any file. A malformed line fails the start with an error naming the file and line (never the value). Values are passed with `docker create --env-file` on a mode-600 temp file that is deleted right after, so they stay out of the host's process list, `cloche logs` and the daemon log; `docker inspect` on the container still shows them.
+- **Credentials env files**: <a id="credentials-env-files"></a>every `*.env` file directly under `.cloche/credentials/` (dotenv: `KEY=VALUE` lines, blank lines and `#` comments skipped, optional `export ` prefix and surrounding quotes) is read from the live project dir at each container start, and its variables are set in the container's environment, so every step and interactive console sees them. Dropping in or editing a file needs no image rebuild. All files go to every container; there is no per-workflow selection, so keep a credential that only some images need out of this directory and copy it in their Dockerfiles. Files are read in filename order and a later file wins over an earlier one; `CLOCHE_EXTRA_ENV` and a workflow's own `env` win over any file. A malformed line fails the start with an error naming the file and line (never the value). Values are passed with `docker create --env-file` on a mode-600 temp file that is deleted right after, so they stay out of the host's process list, `cloche logs` and the daemon log; `docker inspect` on the container still shows them.
 - **Network**: Containers have network access (needed for API calls).
 - **Cleanup**: Containers are removed after successful runs unless `--keep-container` is set. Failed runs always keep their container. Support services declared with `service` blocks follow the same rule (see [Service Blocks](workflows.md#service-blocks)).
 - **Orphaned services**: at startup, after marking attempts left running by the previous daemon as failed, `cloched` removes the support-service containers (labelled `cloche.attempt`) of every attempt that is not running. Services started with `--keep-container` (`cloche.keep=true`) are left alone. The attempt's network is removed only if no container is still attached, so a failed attempt's kept agent container keeps it. A sweep failure is logged as a startup warning and does not stop the daemon.
@@ -1386,7 +1382,7 @@ contains a `.cloche/` subdirectory.
 | Host git | Fails if `git` is missing or older than 2.38 (the `merge` module needs `git merge-tree --write-tree`); warns if the version can't be parsed. |
 | Project config | Loads `.cloche/config.toml`, reports parse errors, warns if `active = false` or `TODO(cloche-init)` markers remain. |
 | Workflow syntax | Parses all `.cloche/*.cloche` files using the same logic as `cloche validate`. |
-| Container egress | Informational. Lists each workflow whose containers run behind the egress sidecar (`network_allow` set, or `locked`) and the hosts they may reach; otherwise reports unrestricted. |
+| Container egress | Informational. Lists each workflow whose containers run behind the egress sidecar (`network_allow` set) and the hosts they may reach; otherwise reports unrestricted. |
 | Modules | For each [loaded module](modules.md#loaded-and-ignored-modules) (ignored ones are skipped), fails if a `requires` binary is not on `PATH`; warns (not fatal) if a declared credential is not set in the environment. Suggests installing the binaries, or setting credentials in the environment or `CLOCHE_EXTRA_ENV`. Also fails on a `module` block naming a module that is not installed. |
 | Image source dir | Warns (not fatal) when the existing project image was built from a different source directory. The next `EnsureImage` call will rebuild it automatically. |
 | Project image build | Calls `EnsureImage` to build or confirm the project Docker image. |

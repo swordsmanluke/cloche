@@ -34,7 +34,6 @@ type pushSeedCtx struct {
 	hostLines string // listing of the project dir, to prove it was left alone
 
 	cfg    ports.ContainerConfig
-	locked bool
 	pool   *docker.ContainerPool
 	err    error
 	phases []domain.StartPhase
@@ -250,21 +249,6 @@ func (c *pushSeedCtx) resume() error {
 	var err error
 	c.calls, err = c.fake.Calls()
 	c.resumed = true
-	return err
-}
-
-// lockedProject builds a locked (read-only project) start. The project is seeded
-// by push like any other: the wrapper waits for the seed, then locks /workspace.
-func (c *pushSeedCtx) lockedProject() error {
-	if err := c.project("src/main.go", "", false); err != nil {
-		return err
-	}
-	if err := docker.ApplyLockdown(&c.cfg, map[string]string{"container.locked": "true"}); err != nil {
-		return err
-	}
-	c.locked = true
-	out, err := c.git(c.repo, "ls-files")
-	c.hostLines = out
 	return err
 }
 

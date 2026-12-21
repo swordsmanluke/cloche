@@ -10,7 +10,7 @@ import (
 )
 
 // hostPrep is the part of a start that happens on the host and needs no
-// container: the copy filter and the staged overrides with their manifest. A locked start does it while its egress is being set up.
+// container: the copy filter and the staged overrides with their manifest. A start with an allowlist does it while its egress is being set up.
 type hostPrep struct {
 	patterns     []ignorePattern
 	seedFilter   PathFilter // nil when the workspace is not seeded
@@ -66,7 +66,7 @@ func prepareHost(cfg ports.ContainerConfig, seeded bool, label string) (_ *hostP
 	return p, nil
 }
 
-// prepareWithEgress sets up a locked start's egress sidecar and network while
+// prepareWithEgress sets up a start's egress sidecar and network while
 // the host side of the start is prepared. docker create needs the sidecar's
 // address, so both finish before it. The egress goroutine is always joined, so
 // on a failure Runtime.Start's teardown sees everything it created; nothing is
@@ -75,7 +75,7 @@ func prepareWithEgress(ctx context.Context, cfg ports.ContainerConfig, seeded bo
 	egressDone := make(chan error, 1)
 	go func() {
 		var err error
-		network, ip, err = startEgress(ctx, containerName, cfg.Image, cfg.Locked)
+		network, ip, err = startEgress(ctx, containerName, cfg.Image, cfg.Egress)
 		egressDone <- err
 	}()
 	prep, prepErr := prepareHost(cfg, seeded, containerName)

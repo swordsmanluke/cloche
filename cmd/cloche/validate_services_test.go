@@ -24,12 +24,12 @@ func TestValidateProject_ServiceBlockValid(t *testing.T) {
 	}
 }
 
-func TestValidateProject_ServiceInLockedWorkflow(t *testing.T) {
+func TestValidateProject_ServiceInNetworkAllowWorkflow(t *testing.T) {
 	dir := setupValidProject(t)
 	writeCloche(t, dir, "watcher.cloche", `workflow watcher {
-  container { locked = true }
+  container { network_allow = ["github.com"] }
   service db { image = "postgres:16" }`+svcValidateSteps)
-	onlyError(t, validateProject(dir, ""), "watcher.cloche:", `workflow "watcher"`, `locked = true`, "may not declare services")
+	onlyError(t, validateProject(dir, ""), "watcher.cloche:", `workflow "watcher"`, `network_allow`, "may not declare services")
 }
 
 func TestValidateProject_ServiceMissingImage(t *testing.T) {
