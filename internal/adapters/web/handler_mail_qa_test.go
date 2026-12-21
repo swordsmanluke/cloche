@@ -710,3 +710,59 @@ func TestMailMedia_HTMLFrameHasScaleHookOnEveryPage(t *testing.T) {
 	assert.Equal(t, http.StatusOK, code)
 	assert.Contains(t, js, "is-scaled")
 }
+
+// qaHeadParts returns the title row and the meta line of a batch page's header.
+func qaHeadParts(t *testing.T, body string) (row, sub string) {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<header class="qa-head">(.*?)</header>`).FindStringSubmatch(body)
+	require.NotNil(t, m, "header present")
+	r := regexp.MustCompile(`(?s)<div class="qa-title-row">(.*?)</div>\s*<div class="qa-sub">(.*?)</div>`).FindStringSubmatch(m[1])
+	require.NotNil(t, r, "title row followed by meta line")
+	return r[1], r[2]
+}
+
+func TestMailbox_AnsweredBatchMarkUnreadInTitleRow(t *testing.T) {
+	answered := qaBatchMsg()
+	answered.AnsweredAt = time.Now()
+	h, _ := qaSetup(t, answered)
+	_, body := getPage(t, h, qaBox+"/m-1")
+	row, sub := qaHeadParts(t, body)
+	h1, form := strings.Index(row, `<h1 id="qa-title"`), strings.Index(row, "<form")
+	assert.True(t, h1 >= 0 && form > h1, "title left, Mark unread after it")
+	assert.Contains(t, row, `method="post" action="`+qaBox+`/m-1/unread"`)
+	assert.Contains(t, row, `<button class="btn" type="submit">Mark unread</button>`)
+	assert.NotContains(t, sub, "<form")
+	assert.NotContains(t, sub, "<button")
+	assert.Contains(t, sub, `id="qa-pill"`)
+	assert.Contains(t, sub, "from")
+
+	// Unanswered: no button in the header; the bar keeps it; same meta line shape.
+	open := qaBatchMsg()
+	h2, _ := qaSetup(t, open)
+	_, body2 := getPage(t, h2, qaBox+"/m-1")
+	row2, sub2 := qaHeadParts(t, body2)
+	assert.NotContains(t, row2, "Mark unread")
+	assert.Contains(t, body2[strings.Index(body2, `id="qa-bar"`):], "Mark unread")
+	tags := regexp.MustCompile(`<(span|a|form|button)\b`)
+	assert.Equal(t, tags.FindAllString(sub2, -1), tags.FindAllString(sub, -1), "meta line has the same elements either way")
+}
+
+func TestStyle_QATitleRowKeepsButtonRight(t *testing.T) {
+	b, err := os.ReadFile("static/style.css")
+	require.NoError(t, err)
+	css := string(b)
+	css = css[strings.Index(css, "/* Mail: Q&A mailbox page */"):]
+	rule := func(sel string) string {
+		m := regexp.MustCompile(`(?m)^\.rd ` + regexp.QuoteMeta(sel) + ` \{([^}]*)\}`).FindStringSubmatch(css)
+		require.NotNil(t, m, sel)
+		return m[1]
+	}
+	row := rule(".qa-title-row")
+	assert.Contains(t, row, "display: flex")
+	assert.Contains(t, row, "justify-content: space-between")
+	assert.Contains(t, row, "align-items: center")
+	assert.NotContains(t, row, "flex-wrap")
+	assert.Contains(t, rule(".qa-title"), "min-width: 0")
+	assert.Contains(t, rule(".qa-title"), "flex: 1 1 auto")
+	assert.Contains(t, rule(".qa-unread-form"), "flex: none")
+}

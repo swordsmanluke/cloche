@@ -29,13 +29,15 @@
         {{with .Batch}}
         <article class="qa-batch" aria-labelledby="qa-title">
             <header class="qa-head">
-                <h1 id="qa-title" class="qa-title">{{.Title}}</h1>
+                <div class="qa-title-row">
+                    <h1 id="qa-title" class="qa-title">{{.Title}}</h1>
+                    {{if .Answered}}{{if $.CanWrite}}<form class="qa-unread-form" method="post" action="{{.UnreadAction}}"><button class="btn" type="submit">Mark unread</button></form>{{end}}{{end}}
+                </div>
                 <div class="qa-sub">
                     <span>from</span>
                     {{if .SenderHref}}<a class="lnk qa-sender" href="{{.SenderHref}}">{{.SenderText}}</a>{{else}}<span class="qa-sender">{{.SenderText}}</span>{{end}}
                     <span>{{.Sent}}</span>
                     <span id="qa-pill" class="pill {{if .AllDone}}p-ok{{else}}p-warn{{end}}">{{.CountText}}</span>
-                    {{if .Answered}}{{if $.CanWrite}}<form class="qa-unread-form" method="post" action="{{.UnreadAction}}"><button class="btn" type="submit">Mark unread</button></form>{{end}}{{end}}
                 </div>
                 {{if or .Context .Docs .Files}}
                 <div class="qa-context md" aria-label="Context">
