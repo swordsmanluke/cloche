@@ -766,5 +766,6 @@ func TestStyle_QATitleRowKeepsButtonRight(t *testing.T) {
 	assert.Contains(t, rule(".qa-title"), "min-width: 0")
 	assert.Contains(t, rule(".qa-title"), "flex: 1 1 auto")
 	assert.Contains(t, rule(".qa-unread-form"), "flex: none")
-	assert.Regexp(t, `margin: [1-9]\d*px 0 0`, rule(".qa-unread-form"))
+	assert.Contains(t, rule(".qa-unread-form"), "margin: -8px 0 0")
+	assert.NotRegexp(t, `margin: [1-9]\d*px`, rule(".qa-unread-form"))
 }
