@@ -413,7 +413,7 @@ When a step posts the batch, answering also delivers one message to that step's 
 Question ids are `<message id>.<n>`. A person answers in the UI or with `cloche mail answer`. When `QA_MAILBOX` is
 unset, or names a mailbox that does not exist or is not a `qa` mailbox, `ask` and `ask-async` fail before posting,
 with an error naming the fix, and `cloche validate` reports it (the existence check needs the daemon; without it
-validate warns). The module reads answers from `cloche mail show --json`, so multi-line answers and labels containing `, ` read back exactly. A question counts as answered when its answer has a selection, an `other` or a `text`; an empty answer leaves it open.
+validate warns). The module reads answers from the message delivered to the run's own task address (`cloche mail check --json`; a step may not call `cloche mail show`), so multi-line answers and labels containing `, ` read back exactly. A check consumes the message, so the module keeps each answer in `.cloche/runs/mail-answers/<task id>/`: later polls, the collect step and a later attempt of the same task still find it. The daemon, not the module, refuses a mailbox that does not exist or is not a `qa` one, because a step may not list mailboxes. A question counts as answered when its answer has a selection, an `other` or a `text`; an empty answer leaves it open.
 
 Requires `cloche` and `jq` on the host `PATH`. See the module README.
 

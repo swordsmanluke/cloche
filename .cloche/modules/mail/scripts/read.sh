@@ -5,7 +5,9 @@
 # order, the same file the saga module writes. Fails, writing nothing, when any
 # id is unanswered.
 #
-# Answers are read from `cloche mail show --json`, so every value is exact.
+# Answers come from the run's own task address (`cloche mail check --json`) and
+# are kept in the answer store (lib.sh), so every value is exact and an answer
+# read earlier is still found.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
@@ -19,16 +21,11 @@ dir="$CLOCHE_PROJECT_DIR/$rel"
 stage="$(mktemp -d "$(dirname -- "$dir")/.mail-answers-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-for msg in $(messages_of "$ids"); do
-  shown="$(cloche mail show "$msg" --json)" || { echo "error: cloche mail show $msg failed" >&2; exit 1; }
-  answered_entries <<<"$shown" >> "$stage/entries"
-done
-touch "$stage/entries"
-
+store_answers || exit 1
+store="$(answer_store)"
 for id in $ids; do
-  entry="$(jq -c --arg id "$id" 'select(.id == $id)' "$stage/entries" | tail -n1)"
-  [ -n "$entry" ] || { echo "error: no answer for question $id" >&2; exit 1; }
-  printf '%s\n' "$entry" >> "$stage/picked"
+  [ -s "$store/$id.json" ] || { echo "error: no answer for question $id" >&2; exit 1; }
+  cat -- "$store/$id.json" >> "$stage/picked"
 done
 
 jq -s . "$stage/picked" > "$stage/answers.json"
