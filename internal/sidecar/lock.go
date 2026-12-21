@@ -2,10 +2,8 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -35,11 +33,11 @@ func lock(ctx context.Context, root string) (func(), error) {
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
+		held, err := tryFlock(f)
+		if err == nil && held {
 			break
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		if err != nil {
 			f.Close()
 			<-inProcess
 			return nil, err
@@ -54,7 +52,7 @@ func lock(ctx context.Context, root string) (func(), error) {
 	}
 	return func() {
 		// Closing the file drops the flock anyway, so errors here are harmless.
-		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		funlock(f)
 		f.Close()
 		<-inProcess
 	}, nil
