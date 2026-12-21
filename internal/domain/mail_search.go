@@ -50,7 +50,7 @@ func SearchMail(msgs []MailMessage, query string) []MailHit {
 	}
 	var hits []MailHit
 	for _, m := range msgs {
-		if isReply[m.ID] {
+		if isReply[m.ID] || m.CopyOf != "" {
 			continue
 		}
 		hit := MailHit{Message: m}

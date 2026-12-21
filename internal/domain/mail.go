@@ -127,6 +127,11 @@ type MailMessage struct {
 	AnsweredAt time.Time
 	// Attachments are the files stored with the message.
 	Attachments []MailAttachment
+	// CopyOf is the id of the stored message this one is a delivered copy of
+	// (a human's reply or answers delivered to a step's task address). The
+	// original is the one recorded copy: search skips copies, and an
+	// expects-reply original with a copy is listed through the copy.
+	CopyOf string
 }
 
 // Answered reports whether the question batch has been answered.
