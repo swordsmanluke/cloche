@@ -27,7 +27,7 @@ func TestMailQAFixtureServer(t *testing.T) {
 		t.Skip("browser-test fixture; set CLOCHE_MAIL_QA_FIXTURE")
 	}
 	m := qaBatchMsg()
-	files := map[string]string{"b/mock.html": "<html><body><p>mock</p><script>document.title='ran'</script></body></html>"}
+	files := map[string]string{"b/mock.html": "<html><body style=\"min-width:700px\"><form style=\"display:inline-block;min-width:320px\"></form><form style=\"display:inline-block;min-width:320px\"></form><p>mock</p><script>document.title='ran'</script></body></html>"}
 	if kind == "layout" {
 		m.Subject = "Averyveryveryverylongsubjectwithoutanyspaces" + strings.Repeat("x", 80)
 		m.Questions.Title = m.Subject

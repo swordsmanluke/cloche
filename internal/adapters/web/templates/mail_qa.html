@@ -136,4 +136,4 @@
 {{define "qa-detail"}}{{if .Detail}}<div class="qa-detail md">{{.Detail}}</div>{{end}}{{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}{{end}}
 
 {{define "qa-file"}}{{template "mail-media" .}}{{end}}
-{{define "scripts"}}<script src="/static/mail-live.js"></script>{{if .Batch}}{{if not .Batch.Answered}}<script src="/static/mail-qa-progress.js"></script>{{end}}{{end}}{{end}}
+{{define "scripts"}}<script src="/static/mail-live.js"></script><script src="/static/mail-frame-scale.js"></script>{{if .Batch}}{{if not .Batch.Answered}}<script src="/static/mail-qa-progress.js"></script>{{end}}{{end}}{{end}}

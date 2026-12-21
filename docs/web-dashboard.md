@@ -456,7 +456,7 @@ post. Below the stacking breakpoint the progress text and track sit on their own
 Prose uses `--font-sans`; ids, file names and addresses stay monospace. Details, descriptions and
 context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
 question's `attach` is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
-video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame 360px high (at most 50vh) with an **Open full size** link, anything else as a download link with name and size. The
+video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame 360px high (at most 50vh) with an **Open full size** link (`static/mail-frame-scale.js` lays the frame out at least 900px wide, or the column's width when larger, and scales it down to fit the column, so it is shown whole and never scrolls sideways; without the script the frame is plain full width), anything else as a download link with name and size. The
 same rendering is used for attachments of a message in a general mailbox. `/mail-files/{id}/{name}` is served
 with `http.ServeContent`, so players can seek (range requests), plus `nosniff` and a no-script CSP.
 
