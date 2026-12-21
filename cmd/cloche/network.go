@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/disclosure"
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -40,13 +41,23 @@ func cmdNetwork(args []string) {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
+	case len(pos) >= 1 && (pos[0] == "domains" || pos[0] == "allow"):
+		conn, err := dialDaemon()
+		if err == nil {
+			defer conn.Close()
+			err = domainsCommand(pos, projectDir, grpcDomains{pb.NewClocheServiceClient(conn)}, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
 	case len(pos) == 1 && pos[0] == "build":
 		if err := networkBuild(os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: cloche network show <run-or-attempt-id> [--project <dir>]\n       cloche network build")
+		fmt.Fprintln(os.Stderr, "usage: cloche network show <run-or-attempt-id> [--project <dir>]\n       cloche network build\n       "+domainsUsage)
 		os.Exit(1)
 	}
 }

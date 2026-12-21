@@ -25,6 +25,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/attention"
 	"github.com/swordsmanluke/cloche/internal/builtin"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/domains"
 	"github.com/swordsmanluke/cloche/internal/dsl"
 	"github.com/swordsmanluke/cloche/internal/durationfmt"
 	"github.com/swordsmanluke/cloche/internal/logstream"
@@ -294,6 +295,7 @@ type Handler struct {
 	mailAttachDir       string                  // the daemon's attachment store; "" = no downloads
 	mailWrite           MailAnswerer            // mailbox page writes; nil = read-only
 	mailFiles           MailFileOpener          // stored mail attachments; nil = none
+	domainsStore        domains.Store           // the domains-requested record; nil = none
 	network             NetworkSource           // network sidecar records; nil = read the run records
 	pages               map[string]*template.Template
 	protos              map[string]*pageTemplate // pooled clones of never-executed templates; see pageTemplate
@@ -401,6 +403,7 @@ func NewHandler(store ports.RunStore, captures ports.CaptureStore, opts ...Handl
 	h.route("POST /system/cleanup", h.handleSystemCleanup)
 	h.route("POST /system/projects/{slug}/loop", h.handleSystemLoop)
 	h.route("POST /system/projects/{slug}/concurrency", h.handleProjectConcurrency)
+	h.route("POST /system/projects/{slug}/domains/clear", h.handleClearDomains)
 	h.route("DELETE /system/containers/{container}", h.handleSystemDeleteContainer)
 	h.route("DELETE /system/projects/{slug}/containers", h.handleSystemDeleteProjectContainers)
 	h.route("GET /projects/{name}/runs", h.handleLegacyProjectRedirect)

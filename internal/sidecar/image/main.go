@@ -2,7 +2,9 @@
 // allowlisting HTTP CONNECT proxy and a few fixed TCP forwards. It relays HTTPS
 // as an opaque tunnel (it never reads the bytes) and writes one JSON line per
 // CONNECT to its standard output: host, port, allowed or refused, and the time.
-// It sends nothing anywhere else.
+// With --dns-listen it is also (or, with an empty --listen, only) a DNS
+// forwarder that logs each name asked for as a JSON line. It sends nothing
+// anywhere else: DNS queries go to the resolvers it was given.
 package main
 
 import (
@@ -35,11 +37,29 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("cloche-sidecar", flag.ContinueOnError)
 	listen := fs.String("listen", ":3128", "CONNECT proxy listen address")
 	caDir := fs.String("ca-dir", "", "extra CA certificates the daemon mounted read-only (a directory or one bundle file)")
+	dnsListen := fs.String("dns-listen", "", "DNS forwarder listen address; with an empty --listen the sidecar is only the forwarder")
+	var dnsUp multiFlag
+	fs.Var(&dnsUp, "dns-upstream", "upstream resolver host:port (repeatable; default: the nameservers of /etc/resolv.conf)")
 	var allow, fwd multiFlag
 	fs.Var(&allow, "allow", "allowed host[:port] for CONNECT (repeatable)")
 	fs.Var(&fwd, "forward", "TCP forward listen=target (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *dnsListen != "" {
+		ups := []string(dnsUp)
+		if len(ups) == 0 {
+			conf, _ := os.ReadFile("/etc/resolv.conf")
+			ups = egress.ParseResolvConf(string(conf))
+		}
+		f := &egress.DNSForwarder{Upstreams: ups, Sink: &egress.JSONLookupSink{W: os.Stdout}}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		fmt.Printf("cloche-sidecar: DNS forwarder on %s to %d upstream resolver(s)\n", *dnsListen, len(ups))
+		if *listen == "" {
+			return f.Serve(ctx, *dnsListen)
+		}
+		go f.Serve(ctx, *dnsListen)
 	}
 	rules, err := egress.ParseRules(strings.Join(allow, ","))
 	if err != nil {

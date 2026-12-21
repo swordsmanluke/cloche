@@ -123,3 +123,18 @@ func TestRelay_ForwardsEachDecisionOnce(t *testing.T) {
 	assert.Equal(t, []string{"sidecar: listening on :3128"}, other)
 	_ = strings.TrimSpace
 }
+
+func TestRelayEvents_SplitsDecisionsLookupsAndOtherLines(t *testing.T) {
+	var buf bytes.Buffer
+	at := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	(&JSONLookupSink{W: &buf}).Record(Lookup{Name: "a.test", Time: at})
+	(&JSONSink{W: &buf}).Record(Decision{Host: "b.test", Port: "443", Decision: DecisionRefused, Time: at})
+	buf.WriteString("cloche-sidecar: DNS forwarder\n")
+	var ls []Lookup
+	var ds []Decision
+	var other []string
+	require.NoError(t, RelayEvents(&buf, func(d Decision) { ds = append(ds, d) }, func(l Lookup) { ls = append(ls, l) }, func(s string) { other = append(other, s) }))
+	assert.Equal(t, []Lookup{{Name: "a.test", Time: at}}, ls)
+	assert.Len(t, ds, 1)
+	assert.Equal(t, []string{"cloche-sidecar: DNS forwarder"}, other)
+}

@@ -34,6 +34,7 @@
         </div>
         {{if .Dir}}<p class="mono pp-dir">{{.Dir}}</p>{{else}}<p class="pp-dir">Runs that belong to no project.</p>{{end}}
         {{template "network-summary" .Network}}
+        {{template "domains-requested" .Domains}}
         <p class="pp-error" id="pp-error" role="alert"{{if not .Error}} hidden{{end}}>{{.Error}}</p>
         {{if .Note}}<p class="pp-note" id="pp-concurrency-note" role="status">{{.Note}}</p>{{end}}
         {{if .Tabs}}

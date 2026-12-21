@@ -61,7 +61,7 @@ func Files() map[string][]byte {
 		data, _ := imageFS.ReadFile("image/" + name)
 		out[name] = data
 	}
-	for _, name := range []string{"egress.go", "record.go"} {
+	for _, name := range []string{"egress.go", "record.go", "dns.go"} {
 		data, _ := egress.Sources.ReadFile(name)
 		out["internal/adapters/egress/"+name] = data
 	}

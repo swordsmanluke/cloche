@@ -40,3 +40,21 @@
 </section>
 {{end}}
 {{end}}
+
+{{/* The project page's "Domains requested": hosts the project's containers asked to reach. */}}
+{{define "domains-requested"}}
+{{if .Show}}
+<section class="pp-domains" id="domains-requested" aria-labelledby="dom-title">
+    <h2 id="dom-title" class="sec-title">Domains requested</h2>
+    {{if not .Recording}}<p class="net-none">Domain recording is off for this project; what was recorded is kept until cleared.</p>{{end}}
+    <div class="panel" role="region" aria-label="Domains requested" tabindex="0">
+        <div class="row" role="presentation"><span>Host</span><span>Workflow</span><span>Result</span><span class="num">Count</span><span>First seen</span><span>Last seen</span></div>
+        {{range .Rows}}<div class="row dom-row"><span class="mono">{{.Host}}</span><span>{{.Workflow}}</span><span{{if .Refused}} class="dom-refused"{{end}}>{{.Result}}</span><span class="num">{{.Count}}</span><span class="mono">{{.First}}</span><span class="mono">{{.Last}}</span></div>
+        {{else}}<div class="row"><span>No domains recorded yet.</span></div>{{end}}
+    </div>
+    {{range .Workflows}}<p class="dom-allow"><b>{{.Name}}</b> <code class="mono" id="dom-line-{{.Name}}">{{.Line}}</code> <button type="button" class="btn" data-copy-line="{{.Line}}">Copy</button></p>{{end}}
+    <p class="net-none">Counts are lookups or requests, not proof a connection was made; a connection to a bare IP address is not seen. This list is for building a <span class="mono">network_allow</span>, not for enforcing one. Copying changes no file. See <span class="mono">SAFETY.md#recording-domains</span>.</p>
+    <form method="post" action="{{.ClearURL}}"><button type="submit" class="btn" id="dom-clear">Clear recorded domains</button></form>
+</section>
+{{end}}
+{{end}}

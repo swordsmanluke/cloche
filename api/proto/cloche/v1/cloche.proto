@@ -49,6 +49,12 @@ service ClocheService {
 
   rpc GetProjectInfo(GetProjectInfoRequest) returns (GetProjectInfoResponse);
 
+  // ListRequestedDomains returns the host names a project's containers asked
+  // to reach (recorded only while the project's [network] record_domains
+  // switch is on), with counts and times. ClearRequestedDomains deletes them.
+  rpc ListRequestedDomains(ListRequestedDomainsRequest) returns (ListRequestedDomainsResponse);
+  rpc ClearRequestedDomains(ClearRequestedDomainsRequest) returns (ClearRequestedDomainsResponse);
+
   // PurgeProject deletes every record the daemon holds for a project (runs,
   // tasks, attempts, logs metadata, KV, activity) so it no
   // longer appears in `cloche list`/the console. Refuses while the project's
@@ -993,3 +999,27 @@ message SearchMailHit {
 message SearchMailResponse {
   repeated SearchMailHit hits = 1;
 }
+
+message ListRequestedDomainsRequest {
+  string project_dir = 1;
+}
+
+message RequestedDomain {
+  string workflow = 1;
+  string host = 2;
+  string decision = 3;    // "allowed", "refused", or empty for a name lookup
+  string first_seen = 4;  // RFC 3339
+  string last_seen = 5;   // RFC 3339
+  int64 count = 6;
+}
+
+message ListRequestedDomainsResponse {
+  bool recording = 1;  // the project's switch is on
+  repeated RequestedDomain domains = 2;
+}
+
+message ClearRequestedDomainsRequest {
+  string project_dir = 1;
+}
+
+message ClearRequestedDomainsResponse {}

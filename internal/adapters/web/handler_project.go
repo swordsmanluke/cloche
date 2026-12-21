@@ -51,6 +51,8 @@ type projectHead struct {
 	// Network is the summary of the network sidecars the project's runs had;
 	// it renders nothing when none ever did.
 	Network networkSummaryView
+	// Domains is the "Domains requested" section; absent unless recording is on or records exist.
+	Domains domainsView
 }
 
 type projectPage struct {
@@ -148,6 +150,7 @@ func (h *Handler) projectHead(dir, slug, tab string, taskCount int) projectHead 
 	head.Running = h.loopStatusFn != nil && h.loopStatusFn(dir)
 	head.Concurrency = h.projectConcurrency(dir)
 	head.Network = buildNetworkSummary(h.networkSource().Project(dir))
+	head.Domains = h.domainsView(dir, slug)
 
 	base := "/" + url.PathEscape(slug)
 	head.Tabs = []projectTab{

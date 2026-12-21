@@ -490,6 +490,17 @@ to it (such as a mounted CA directory) with the config file it came from, and th
 sidecar's log. The data is read from `.cloche/logs/network/<run>/`; `cloche network show`
 prints the same. See [SAFETY.md](SAFETY.md#network-sidecars).
 
+### Project page: Domains requested
+
+With `[network] record_domains = true` in the project's config, or once anything has been
+recorded (turning the switch off leaves the list until cleared), the project page shows
+**Domains requested**: each host the project's containers asked to reach, with its workflow,
+count, first and last seen, and `refused` marked for a restricted container's refused host.
+Under it, each workflow has its `network_allow = [...]` line with a **Copy** button that puts
+the line on the clipboard; the page never writes into a workflow file. **Clear recorded
+domains** empties the list. Counts are lookups, a lookup is not proof a connection was made, and
+bare IP addresses are not seen; see [SAFETY.md](SAFETY.md#recording-domains).
+
 ### Run page step output
 
 The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's
