@@ -6718,8 +6718,12 @@ func (x *SendMailRequest) GetAttachPaths() []string {
 }
 
 type ReadMailboxRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	// Peek prints the unread messages and leaves them unread.
+	Peek bool `protobuf:"varint,2,opt,name=peek,proto3" json:"peek,omitempty"`
+	// Task narrows a human's check of the agents mailbox to one task (id or alias).
+	Task          string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6757,6 +6761,20 @@ func (*ReadMailboxRequest) Descriptor() ([]byte, []int) {
 func (x *ReadMailboxRequest) GetMailbox() string {
 	if x != nil {
 		return x.Mailbox
+	}
+	return ""
+}
+
+func (x *ReadMailboxRequest) GetPeek() bool {
+	if x != nil {
+		return x.Peek
+	}
+	return false
+}
+
+func (x *ReadMailboxRequest) GetTask() string {
+	if x != nil {
+		return x.Task
 	}
 	return ""
 }
@@ -7262,8 +7280,10 @@ func (x *ListMailboxesResponse) GetMailboxes() []*MailboxInfo {
 }
 
 type ListMailMessagesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox string                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"`
+	// Task narrows a human's list of the agents mailbox to one task (id or alias).
+	Task          string `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7301,6 +7321,13 @@ func (*ListMailMessagesRequest) Descriptor() ([]byte, []int) {
 func (x *ListMailMessagesRequest) GetMailbox() string {
 	if x != nil {
 		return x.Mailbox
+	}
+	return ""
+}
+
+func (x *ListMailMessagesRequest) GetTask() string {
+	if x != nil {
+		return x.Task
 	}
 	return ""
 }
@@ -8169,9 +8196,11 @@ const file_cloche_proto_rawDesc = "" +
 	"\x04body\x18\x04 \x01(\tR\x04body\x12#\n" +
 	"\rexpects_reply\x18\x05 \x01(\bR\fexpectsReply\x12:\n" +
 	"\tquestions\x18\x06 \x01(\v2\x1c.cloche.v1.MailQuestionBatchR\tquestions\x12!\n" +
-	"\fattach_paths\x18\a \x03(\tR\vattachPaths\".\n" +
+	"\fattach_paths\x18\a \x03(\tR\vattachPaths\"V\n" +
 	"\x12ReadMailboxRequest\x12\x18\n" +
-	"\amailbox\x18\x01 \x01(\tR\amailbox\"M\n" +
+	"\amailbox\x18\x01 \x01(\tR\amailbox\x12\x12\n" +
+	"\x04peek\x18\x02 \x01(\bR\x04peek\x12\x12\n" +
+	"\x04task\x18\x03 \x01(\tR\x04task\"M\n" +
 	"\x13ReadMailboxResponse\x126\n" +
 	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages\"'\n" +
 	"\x15GetMailMessageRequest\x12\x0e\n" +
@@ -8195,9 +8224,10 @@ const file_cloche_proto_rawDesc = "" +
 	"\x10messages_deleted\x18\x01 \x01(\x05R\x0fmessagesDeleted\"\x16\n" +
 	"\x14ListMailboxesRequest\"M\n" +
 	"\x15ListMailboxesResponse\x124\n" +
-	"\tmailboxes\x18\x01 \x03(\v2\x16.cloche.v1.MailboxInfoR\tmailboxes\"3\n" +
+	"\tmailboxes\x18\x01 \x03(\v2\x16.cloche.v1.MailboxInfoR\tmailboxes\"G\n" +
 	"\x17ListMailMessagesRequest\x12\x18\n" +
-	"\amailbox\x18\x01 \x01(\tR\amailbox\"R\n" +
+	"\amailbox\x18\x01 \x01(\tR\amailbox\x12\x12\n" +
+	"\x04task\x18\x02 \x01(\tR\x04task\"R\n" +
 	"\x18ListMailMessagesResponse\x126\n" +
 	"\bmessages\x18\x01 \x03(\v2\x1a.cloche.v1.MailMessageInfoR\bmessages\">\n" +
 	"\x18GetMailAttachmentRequest\x12\x0e\n" +

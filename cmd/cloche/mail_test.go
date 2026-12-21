@@ -33,6 +33,7 @@ type fakeMailClient struct {
 	boxErr  error
 	search  *pb.SearchMailRequest
 	read    *pb.ReadMailboxRequest
+	list    *pb.ListMailMessagesRequest
 	hits    []*pb.SearchMailHit
 
 	boxes    []*pb.MailboxInfo
@@ -49,8 +50,8 @@ func (f *fakeMailClient) ListMailboxes(context.Context, *pb.ListMailboxesRequest
 	f.calls = append(f.calls, "ListMailboxes")
 	return &pb.ListMailboxesResponse{Mailboxes: f.boxes}, f.err
 }
-func (f *fakeMailClient) ListMailMessages(context.Context, *pb.ListMailMessagesRequest, ...grpc.CallOption) (*pb.ListMailMessagesResponse, error) {
-	f.calls = append(f.calls, "ListMailMessages")
+func (f *fakeMailClient) ListMailMessages(_ context.Context, in *pb.ListMailMessagesRequest, _ ...grpc.CallOption) (*pb.ListMailMessagesResponse, error) {
+	f.calls, f.list = append(f.calls, "ListMailMessages"), in
 	return &pb.ListMailMessagesResponse{Messages: f.messages}, f.err
 }
 func (f *fakeMailClient) ReadMailbox(_ context.Context, in *pb.ReadMailboxRequest, _ ...grpc.CallOption) (*pb.ReadMailboxResponse, error) {
@@ -753,5 +754,32 @@ func TestMailCheck_JSONListsEachMessageWithItsAnswers(t *testing.T) {
 	}
 	if out, _ := runMail(f, "", "check", "--json", "box"); f.read.Mailbox != "box" || !strings.HasPrefix(out, "[") {
 		t.Errorf("box + json: mailbox %q out %q", f.read.Mailbox, out)
+	}
+}
+
+func TestMailCheck_PeekAndTaskFlags(t *testing.T) {
+	f := &fakeMailClient{}
+	if _, err := runMail(f, "", "check", "box"); err != nil || f.read.Peek || f.read.Mailbox != "box" {
+		t.Errorf("plain check = %+v, %v", f.read, err)
+	}
+	if _, err := runMail(f, "", "check", "box", "--peek"); err != nil || !f.read.Peek || f.read.Mailbox != "box" {
+		t.Errorf("check box --peek = %+v, %v", f.read, err)
+	}
+	if _, err := runMail(f, "", "check", "--peek"); err != nil || !f.read.Peek || f.read.Mailbox != "" {
+		t.Errorf("check --peek = %+v, %v: want an empty mailbox", f.read, err)
+	}
+	if _, err := runMail(f, "", "check", "agents", "--task", "task-9", "--peek"); err != nil ||
+		f.read.Mailbox != "agents" || f.read.Task != "task-9" || !f.read.Peek {
+		t.Errorf("check agents --task = %+v, %v", f.read, err)
+	}
+}
+
+func TestMailList_TaskFlag(t *testing.T) {
+	f := &fakeMailClient{}
+	if _, err := runMail(f, "", "list", "agents", "--task", "task-9"); err != nil {
+		t.Fatal(err)
+	}
+	if f.list == nil || f.list.Mailbox != "agents" || f.list.Task != "task-9" {
+		t.Errorf("request = %+v", f.list)
 	}
 }

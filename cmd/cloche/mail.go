@@ -81,11 +81,14 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		writeMailboxes(w, resp.Mailboxes)
 		return nil
 	case "list":
-		pos, _, err := parseMailArgs("list", rest, nil, 1, "MAILBOX")
+		var task string
+		pos, _, err := parseMailArgs("list", rest, func(fs *flag.FlagSet) {
+			fs.StringVar(&task, "task", "", "")
+		}, 1, "MAILBOX [--task ID]")
 		if err != nil {
 			return err
 		}
-		resp, err := client.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: pos[0]})
+		resp, err := client.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: pos[0], Task: task})
 		if err != nil {
 			return mailRPCError(err)
 		}
@@ -120,24 +123,22 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 	case "check":
 		// A step may name no mailbox: the daemon then reads the step's own task
 		// address. A person must name one (the daemon refuses an empty name).
-		box := ""
-		var asJSON bool
-		var names []string
-		for _, arg := range rest {
-			if arg == "--json" || arg == "-json" {
-				asJSON = true
-			} else {
-				names = append(names, arg)
-			}
+		// --peek prints the unread messages and leaves them unread.
+		var peek, asJSON bool
+		var task string
+		pos, _, err := parseMailArgsRange("check", rest, func(fs *flag.FlagSet) {
+			fs.BoolVar(&peek, "peek", false, "")
+			fs.StringVar(&task, "task", "", "")
+			fs.BoolVar(&asJSON, "json", false, "")
+		}, 0, 1, "[MAILBOX] [--peek] [--task ID] [--json]")
+		if err != nil {
+			return err
 		}
-		if len(names) > 0 {
-			pos, _, err := parseMailArgs("check", names, nil, 1, "[MAILBOX] [--json]")
-			if err != nil {
-				return err
-			}
+		box := ""
+		if len(pos) > 0 {
 			box = pos[0]
 		}
-		resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: box})
+		resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: box, Peek: peek, Task: task})
 		if err != nil {
 			return mailRPCError(err)
 		}
@@ -203,6 +204,12 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 // parseMailArgs parses flags and positionals in any order. define registers
 // the subcommand's flags (nil for none); exactly nPos positionals are required.
 func parseMailArgs(name string, args []string, define func(*flag.FlagSet), nPos int, posNames string) ([]string, *flag.FlagSet, error) {
+	return parseMailArgsRange(name, args, define, nPos, nPos, posNames)
+}
+
+// parseMailArgsRange is parseMailArgs for a command whose positional
+// arguments number anywhere from minPos to maxPos.
+func parseMailArgsRange(name string, args []string, define func(*flag.FlagSet), minPos, maxPos int, posNames string) ([]string, *flag.FlagSet, error) {
 	fs := flag.NewFlagSet("cloche mail "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	if define != nil {
@@ -220,7 +227,7 @@ func parseMailArgs(name string, args []string, define func(*flag.FlagSet), nPos 
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
-	if len(pos) != nPos {
+	if len(pos) < minPos || len(pos) > maxPos {
 		return nil, nil, fmt.Errorf("usage: cloche mail %s %s (see 'cloche help mail')", name, posNames)
 	}
 	return pos, fs, nil
