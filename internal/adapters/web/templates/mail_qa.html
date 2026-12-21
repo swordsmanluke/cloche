@@ -6,6 +6,7 @@
                         <span class="qa-row-title">{{.Title}}</span>
                         <span class="qa-row-meta">{{.Meta}}</span>
                     </span>
+                    {{if .Answered}}<span class="pill p-ok">answered</span>{{else if .Unread}}<span class="pill p-warn">unread</span>{{end}}
                     <span class="qa-row-age">{{.Age}}</span>
                 </a>
                 {{else}}
@@ -16,89 +17,123 @@
 <div class="rd">
     {{template "header" .}}
     <main class="rd-main">
-        <div class="sys-title">
-            <a class="lnk" href="/mail">← Mail</a>
-            <h1 class="mail-addr">{{.Name}}</h1>
+        <nav class="qa-crumb" aria-label="Breadcrumb">
+            <a class="lnk" href="/mail">Mail</a>
+            <span aria-hidden="true">/</span>
+            {{if .Batch}}<a class="lnk mail-addr" href="{{.Href}}">{{.Name}}</a>{{else}}<h1 class="mail-addr">{{.Name}}</h1>{{end}}
             <span class="pill p-info">{{.Type}}</span>
             <span class="mail-addrs">{{.Addresses}}</span>
-            <a class="btn" href="/mail/{{.Name}}/delete">Delete mailbox</a>
-        </div>
+            {{if not .Batch}}<a class="btn qa-crumb-end" href="/mail/{{.Name}}/delete">Delete mailbox</a>{{end}}
+        </nav>
         {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-        <div class="qa-layout">
-            {{template "qa_list" .}}
-            {{with .Batch}}
-            <article class="panel qa-batch" aria-labelledby="qa-title">
-                <header class="qa-head">
-                    <div class="qa-head-row">
-                        <h2 id="qa-title" class="qa-title">{{.Title}}</h2>
-                        {{if $.CanWrite}}
-                        <form method="post" action="{{.UnreadAction}}"><button class="btn" type="submit">Mark unread</button></form>
-                        {{end}}
-                    </div>
-                    <div class="qa-sub">
-                        <span>from</span>
-                        {{if .SenderHref}}<a class="lnk qa-sender" href="{{.SenderHref}}">{{.SenderText}}</a>{{else}}<span class="qa-sender">{{.SenderText}}</span>{{end}}
-                        <span>{{.Sent}}</span>
-                        {{if .Answered}}<span class="pill p-ok">answered</span>{{end}}
-                    </div>
-                </header>
-                {{if .Error}}<p class="qa-error" role="alert">{{.Error}}</p>{{end}}
+        {{with .Batch}}
+        <article class="qa-batch" aria-labelledby="qa-title">
+            <header class="qa-head">
+                <h1 id="qa-title" class="qa-title">{{.Title}}</h1>
+                <div class="qa-sub">
+                    <span>from</span>
+                    {{if .SenderHref}}<a class="lnk qa-sender" href="{{.SenderHref}}">{{.SenderText}}</a>{{else}}<span class="qa-sender">{{.SenderText}}</span>{{end}}
+                    <span>{{.Sent}}</span>
+                    <span id="qa-pill" class="pill {{if .AllDone}}p-ok{{else}}p-warn{{end}}">{{.CountText}}</span>
+                    {{if .Answered}}{{if $.CanWrite}}<form class="qa-unread-form" method="post" action="{{.UnreadAction}}"><button class="btn" type="submit">Mark unread</button></form>{{end}}{{end}}
+                </div>
                 {{if or .Context .Docs .Files}}
-                <section class="qa-panel qa-context md" aria-label="Context">
+                <div class="qa-context md" aria-label="Context">
                     {{.Context}}
                     {{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}
                     {{range .Files}}{{template "qa-file" .}}{{end}}
-                </section>
+                </div>
                 {{end}}
-                {{if .Answered}}
+            </header>
+            {{if .Error}}<p class="qa-error" role="alert">{{.Error}}</p>{{end}}
+            {{if .Answered}}
+            <div class="qa-cards">
                 {{range .Questions}}
-                <section class="qa-panel qa-q" aria-label="Question {{.N}}">
-                    <h3 class="qa-prompt"><span class="qa-num">{{.N}}.</span> {{.Prompt}}</h3>
-                    {{if .Detail}}<div class="md">{{.Detail}}</div>{{end}}
-                    {{template "qa-attach" .}}
-                    <div class="qa-given">{{if .Answered}}{{if .Chosen}}<p><span class="qa-given-label">Answer:</span> {{.Chosen}}</p>{{end}}{{if .Note}}<p><span class="qa-given-label">Notes:</span></p><p class="qa-note">{{.Note}}</p>{{end}}{{else}}<span class="qa-given-label">Not answered</span>{{end}}</div>
+                <section class="qa-card is-done" aria-labelledby="qp-{{.N}}">
+                    {{template "qa-card-head" .}}
+                    <div class="qa-card-body">
+                        {{template "qa-detail" .}}
+                        <div class="qa-cols{{if .HasMedia}} has-media{{end}}">
+                            {{with .Attach}}<div class="qa-media">{{template "qa-file" .}}</div>{{end}}
+                            <div class="qa-answer">
+                                {{if .Options}}<div class="qa-options">
+                                    {{range .Options}}
+                                    <div class="qa-option{{if .Checked}} is-selected{{end}}">
+                                        <span class="qa-radio" aria-hidden="true"></span>
+                                        <span class="qa-option-body">
+                                            <span class="qa-option-label">{{.Label}}{{if .Recommended}} <span class="pill p-ok">recommended</span>{{end}}</span>
+                                            {{if .Description}}<span class="qa-option-desc md">{{.Description}}</span>{{end}}
+                                        </span>
+                                    </div>
+                                    {{end}}
+                                </div>{{end}}
+                                {{if .Note}}<span class="qa-lab">Other answer or notes</span><p class="qa-note">{{.Note}}</p>{{else if not .Answered}}<p class="qa-given-label">Not answered</p>{{end}}
+                            </div>
+                        </div>
+                    </div>
                 </section>
                 {{end}}
-                {{else}}
-                <form method="post" action="{{.Action}}">
+            </div>
+            {{else}}
+            <form id="qa-form" class="qa-form" method="post" action="{{.Action}}">
+                <div class="qa-cards">
                     {{range .Questions}}
-                    <section class="qa-panel qa-q" aria-label="Question {{.N}}">
-                        <h3 class="qa-prompt"><span class="qa-num">{{.N}}.</span> {{.Prompt}}</h3>
-                        {{if .Detail}}<div class="md">{{.Detail}}</div>{{end}}
-                        {{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}
-                        {{template "qa-attach" .}}
-                        {{if .Options}}
-                        <div class="qa-options">
-                            {{$id := .ID}}
-                            {{range .Options}}
-                            <label class="qa-option">
-                                <input type="radio" name="sel-{{$id}}" value="{{.Label}}"{{if .Checked}} checked{{end}}>
-                                <span class="qa-option-body">
-                                    <span class="qa-option-label">{{.Label}}{{if .Recommended}} <span class="pill p-ok">recommended</span>{{end}}</span>
-                                    {{if .Description}}<span class="qa-option-desc md">{{.Description}}</span>{{end}}
-                                </span>
-                            </label>
-                            {{end}}
+                    <section class="qa-card{{if .Done}} is-done{{end}}" aria-labelledby="qp-{{.N}}" data-qa-card>
+                        {{template "qa-card-head" .}}
+                        <div class="qa-card-body">
+                            {{template "qa-detail" .}}
+                            <div class="qa-cols{{if .HasMedia}} has-media{{end}}">
+                                {{with .Attach}}<div class="qa-media">{{template "qa-file" .}}</div>{{end}}
+                                <div class="qa-answer">
+                                    {{if .Options}}
+                                    <div class="qa-options">
+                                        {{$id := .ID}}
+                                        {{range .Options}}
+                                        <label class="qa-option{{if .Checked}} is-selected{{end}}">
+                                            <input type="radio" name="sel-{{$id}}" value="{{.Label}}"{{if .Checked}} checked{{end}}>
+                                            <span class="qa-option-body">
+                                                <span class="qa-option-label">{{.Label}}{{if .Recommended}} <span class="pill p-ok">recommended</span>{{end}}</span>
+                                                {{if .Description}}<span class="qa-option-desc md">{{.Description}}</span>{{end}}
+                                            </span>
+                                        </label>
+                                        {{end}}
+                                    </div>
+                                    {{end}}
+                                    <label class="qa-lab" for="other-{{.ID}}">Other answer or notes</label>
+                                    <textarea class="qa-other" rows="4" name="other-{{.ID}}" id="other-{{.ID}}" placeholder="Write a different answer, or a note for the agent…">{{.Other}}</textarea>
+                                </div>
+                            </div>
                         </div>
-                        {{end}}
-                        <textarea class="qa-other" rows="4" name="other-{{.ID}}" placeholder="Other, or a note for the agent…" aria-label="Other answer or notes for question {{.N}}">{{.Other}}</textarea>
                     </section>
                     {{end}}
-                    <footer class="qa-foot">
-                        {{if $.CanWrite}}<button class="btn btn-primary" type="submit">Submit answers</button>{{else}}<span class="mail-empty">Answering is not available.</span>{{end}}
-                    </footer>
-                </form>
-                {{end}}
-            </article>
-            {{else}}
-            <div class="panel qa-batch"><p class="mail-empty qa-none">Select a batch to read and answer it.</p></div>
+                </div>
+                <div class="qa-bar" id="qa-bar">
+                    <div class="qa-prog">
+                        <span id="qa-count" aria-live="polite">{{.CountText}}</span> · <span id="qa-open">{{.OpenText}}</span>
+                        <progress id="qa-progress" class="qa-track" max="{{.Total}}" value="{{.DoneCount}}"></progress>
+                    </div>
+                    {{if $.CanWrite}}
+                    <button class="btn" type="submit" form="qa-unread">Mark unread</button>
+                    <button class="btn btn-primary" type="submit">Submit answers</button>
+                    {{else}}<span class="mail-empty">Answering is not available.</span>{{end}}
+                </div>
+            </form>
+            <form id="qa-unread" method="post" action="{{.UnreadAction}}"></form>
             {{end}}
-        </div>
+        </article>
+        {{else}}
+        {{template "qa_list" .}}
+        {{end}}
     </main>
 </div>
 {{end}}
 
-{{define "qa-attach"}}{{with .Attach}}{{template "qa-file" .}}{{end}}{{end}}
+{{define "qa-card-head"}}<div class="qa-card-head">
+                        <span class="qa-num{{if .Done}} is-done{{end}}" data-n="{{.N}}">{{if .Done}}✓{{else}}{{.N}}{{end}}</span>
+                        <h2 class="qa-prompt" id="qp-{{.N}}">{{.Prompt}}</h2>
+                    </div>{{end}}
+
+{{define "qa-detail"}}{{if .Detail}}<div class="qa-detail md">{{.Detail}}</div>{{end}}{{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}{{end}}
 
 {{define "qa-file"}}{{template "mail-media" .}}{{end}}
-{{define "scripts"}}<script src="/static/mail-live.js"></script>{{end}}
+{{define "scripts"}}<script src="/static/mail-live.js"></script>{{if .Batch}}{{if not .Batch.Answered}}<script src="/static/mail-qa-progress.js"></script>{{end}}{{end}}{{end}}

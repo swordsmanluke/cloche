@@ -153,8 +153,36 @@ type qaQuestion struct {
 	Attach   *qaAttachment
 	Other    string
 	Answered bool
+	Done     bool   // has a selected option or a non-blank note (or the batch is answered)
 	Chosen   string // the selected labels, for the read-only view
 	Note     string // the Other text, line breaks kept
+}
+
+// HasMedia is true when the question has an attachment and so gets two
+// columns.
+func (q qaQuestion) HasMedia() bool { return q.Attach != nil }
+
+// qaQuestionDone is the one rule for "answered" while a form is filled: an
+// option is selected, or the note is not blank. static/mail-qa-progress.js
+// applies the same rule.
+func qaQuestionDone(selected []string, note string) bool {
+	return len(selected) > 0 || strings.TrimSpace(note) != ""
+}
+
+// qaOpenText says which questions are still open, e.g. "questions 2 and 4 are
+// open". static/mail-qa-progress.js builds the same text.
+func qaOpenText(open []int) string {
+	nums := make([]string, len(open))
+	for i, n := range open {
+		nums[i] = fmt.Sprint(n)
+	}
+	switch len(nums) {
+	case 0:
+		return "all answered"
+	case 1:
+		return "question " + nums[0] + " is open"
+	}
+	return "questions " + strings.Join(nums[:len(nums)-1], ", ") + " and " + nums[len(nums)-1] + " are open"
 }
 
 type qaBatchView struct {
@@ -168,10 +196,44 @@ type qaBatchView struct {
 	Files                                   []qaAttachment
 }
 
+// DoneCount is how many questions are answered.
+func (b qaBatchView) DoneCount() int {
+	n := 0
+	for _, q := range b.Questions {
+		if q.Done {
+			n++
+		}
+	}
+	return n
+}
+
+// Total is the number of questions.
+func (b qaBatchView) Total() int { return len(b.Questions) }
+
+// AllDone is true when every question is answered.
+func (b qaBatchView) AllDone() bool { return b.DoneCount() == b.Total() }
+
+// CountText is "N of M answered", the pill's and the bar's text.
+func (b qaBatchView) CountText() string {
+	return fmt.Sprintf("%d of %d answered", b.DoneCount(), b.Total())
+}
+
+// OpenText names the questions still open.
+func (b qaBatchView) OpenText() string {
+	var open []int
+	for _, q := range b.Questions {
+		if !q.Done {
+			open = append(open, q.N)
+		}
+	}
+	return qaOpenText(open)
+}
+
 type qaMailboxPage struct {
 	Title         string
 	HeaderPickers bool
 	Name, Type    string
+	Href          string // the mailbox page
 	Addresses     string
 	Rows          []qaBatchRow
 	Live          string // the list fragment's URL
@@ -232,9 +294,6 @@ func buildQARows(mailbox string, msgs []domain.MailMessage, current string, now 
 		}
 		who, _ := qaSenderView(m.Sender)
 		state := qaCount(len(m.Questions.Questions), "question")
-		if m.Answered() {
-			state = "answered"
-		}
 		rows = append(rows, qaBatchRow{
 			Href: mailboxHref(mailbox) + "/" + url.PathEscape(m.ID), Title: m.Subject,
 			Meta: who + " · " + state, Age: qaMailAge(now, m.SentAt),
@@ -290,6 +349,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 		} else if form != nil {
 			sel, qv.Other = form.selected[q.ID], form.other[q.ID]
 		}
+		qv.Done = v.Answered || qaQuestionDone(sel, qv.Other)
 		for _, o := range q.Options {
 			ov := qaOption{Label: o.Label, Description: renderMarkdown(o.Description, resolve), Recommended: o.Recommended}
 			for _, s := range sel {
@@ -398,7 +458,7 @@ func (h *Handler) now() time.Time {
 }
 
 func (h *Handler) renderQAMailbox(w http.ResponseWriter, r *http.Request, status int, mb domain.Mailbox, current string, view func(msgs []domain.MailMessage) *qaBatchView) {
-	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Live: mailLiveListHref(mb.Name), Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
+	page := qaMailboxPage{Title: "Mail", Name: mb.Name, Href: mailboxHref(mb.Name), Live: mailLiveListHref(mb.Name), Type: mailTypeLabel(mb.Type), Addresses: strings.Join(mb.Addresses, ", "), CanWrite: h.mailWrite != nil}
 	msgs, err := h.mail.ListMessages(context.Background(), mb.Name)
 	if err != nil {
 		log.Printf("web: mailbox messages: %v", err)
