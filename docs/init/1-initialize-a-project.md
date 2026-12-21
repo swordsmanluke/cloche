@@ -63,7 +63,7 @@ scaffold yourself is required before the first run.
 cloche doctor
 ```
 
-`cloche doctor` checks Docker, the daemon, agent credentials, and the `bd`
+`cloche doctor` checks Docker, the daemon, and the `bd`
 CLI, and tells you how to fix anything that's missing. The project image
 builds automatically the first time a run needs it; pre-build it (and warm
 the cache) with:
