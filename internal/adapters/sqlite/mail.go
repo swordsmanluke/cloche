@@ -504,6 +504,11 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 	to := orig.Address
 	if sender.Address != "" && orig.Sender.Address != "" {
 		to = orig.Sender.Address
+	} else if sender.Address != "" && orig.Address == sender.Address {
+		// The original is a human's message to the step's own task address:
+		// there is no address to send the reply to but the step's own, where
+		// the human would never see it.
+		return domain.MailMessage{}, fmt.Errorf("message %q was sent by a person to this task's own address, so a reply cannot be delivered to them; send it to a mailbox instead: %w", toID, ports.ErrMailInvalid)
 	}
 	m := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: to, Sender: sender,
 		Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}

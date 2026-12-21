@@ -675,6 +675,9 @@ func (s *ClocheServer) ReplyToMail(ctx context.Context, req *pb.ReplyToMailReque
 			err = s.canReadMessage(ctx, ms, caller, orig)
 		}
 		if err != nil {
+			if !errors.Is(err, ports.ErrMailNotFound) && status.Code(err) != codes.PermissionDenied && status.Code(err) != codes.NotFound {
+				return nil, mailErr(err)
+			}
 			return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may reply only to a message delivered to its task address or in a mailbox it may read", caller.workflow))
 		}
 		sender = caller.sender

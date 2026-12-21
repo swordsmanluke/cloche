@@ -2061,7 +2061,7 @@ mailbox reads it (and the project mailbox), and naming `agents` or its own addre
 same. A step cannot read, list or search another task's mail in `agents`, by any command, and listing `agents`
 under `read` grants nothing more. A step may not send to a task address (a `mail` block entry in that form is
 reported by `cloche validate`); it may only `reply` to a message it received, either delivered to its own
-address or in a mailbox it may read, and the reply goes to the original sender's address. A step cannot show,
+address or in a mailbox it may read, and the reply goes to the original sender's address. If the original was sent by a person to the step's own task address, there is no address to reply to, so the reply is refused (invalid argument) and nothing is stored; send to a mailbox instead. A step cannot show,
 mark or delete a message by id, or list or create mailboxes. If `body` is absent, `send` reads it from
 standard input. `--attach FILE` (repeatable) attaches a file from the run's own directory, the one mounted in the
 container at `/workspace/.cloche/runs/$CLOCHE_RUN_ID/` (`.cloche/runs/<run-id>/` on the host). `clo`
