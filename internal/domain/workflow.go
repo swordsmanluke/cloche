@@ -544,6 +544,10 @@ func (w *Workflow) ValidateServices() []string {
 		errs = append(errs, fmt.Sprintf(
 			"workflow %q: a container { locked = true } workflow may not declare services (locked containers run on the egress sidecar's internal network); remove its service blocks", w.Name))
 	}
+	if na := strings.TrimSpace(w.Config["container.network_allow"]); na != "" && na != "*" && w.Config["container.locked"] != "true" {
+		errs = append(errs, fmt.Sprintf(
+			"workflow %q: a workflow with container { network_allow = [...] } may not declare services (its container sits behind the egress sidecar on an internal network, which services cannot join); remove its service blocks or the network_allow list", w.Name))
+	}
 	if w.Location == LocationHost {
 		errs = append(errs, fmt.Sprintf(
 			"workflow %q: services are only supported in container workflows; a host workflow may not declare them", w.Name))

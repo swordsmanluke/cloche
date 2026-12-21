@@ -158,7 +158,17 @@ type LockedConfig struct {
 	// (the daemon's gRPC port, Saga's port) relayed through the egress
 	// sidecar on the same port number.
 	ForwardAddrs []string
+	// EgressOnly restricts the network only: the container sits behind the
+	// egress sidecar, but the project stays writable and the other locked
+	// restrictions (no-new-privileges, no extra mounts or env) do not apply.
+	// Set when a workflow lists network_allow without `locked = true`.
+	EgressOnly bool
 }
+
+// ReadOnlyProject reports whether the full locked-down profile applies: a
+// read-only project and the other locked restrictions. False for a nil
+// config (unrestricted) and for an egress-only one.
+func (l *LockedConfig) ReadOnlyProject() bool { return l != nil && !l.EgressOnly }
 
 // ExtraDir copies the host directory Src to Dst (relative to /workspace).
 type ExtraDir struct {

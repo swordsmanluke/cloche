@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/adapters/docker"
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/images"
 	"github.com/swordsmanluke/cloche/internal/module"
 	"github.com/swordsmanluke/cloche/internal/version"
@@ -118,6 +120,7 @@ func cmdDoctor(args []string) {
 	if info, err := os.Stat(clocheDir); err == nil && info.IsDir() {
 		results = append(results, dr.checkProjectConfig())
 		results = append(results, dr.checkWorkflows())
+		results = append(results, dr.checkEgress())
 		if r, ok := dr.checkLeftoverIgnore(); ok {
 			results = append(results, r)
 		}
@@ -863,4 +866,48 @@ func probeTail(out string) string {
 		logs = logs[len(logs)-800:]
 	}
 	return logs
+}
+
+// egressSummary describes, per container workflow, how its network egress is
+// restricted: one line per workflow that sets network_allow or locked. An
+// empty result means every workflow is unrestricted.
+func egressSummary(workflows []*domain.Workflow) []string {
+	var lines []string
+	for _, wf := range workflows {
+		locked := wf.Config["container.locked"] == "true"
+		var hosts []string
+		for _, h := range strings.Split(wf.Config["container.network_allow"], ",") {
+			if h = strings.TrimSpace(h); h != "" && h != "*" {
+				hosts = append(hosts, h)
+			}
+		}
+		switch {
+		case len(hosts) > 0:
+			lines = append(lines, fmt.Sprintf("%s: egress restricted to %s (HTTPS) and the daemon", wf.Name, strings.Join(hosts, ", ")))
+		case locked:
+			lines = append(lines, fmt.Sprintf("%s: egress restricted to api.anthropic.com (HTTPS) and the daemon (locked default)", wf.Name))
+		}
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+// checkEgress reports which workflows run their containers behind the egress
+// sidecar, and to what. It is informational: unrestricted is a valid setup.
+func (dr *doctorRunner) checkEgress() checkResult {
+	label := "Checking container egress"
+	clocheDir := filepath.Join(dr.projectDir, ".cloche")
+	infos, parseErrs := parseWorkflowDirs(clocheDir, config.UserDir(dr.projectDir))
+	if len(parseErrs) > 0 {
+		return checkResult{label: label, status: checkOK, detail: "workflows do not parse; see the workflow check"}
+	}
+	var wfs []*domain.Workflow
+	for _, wfi := range infos {
+		wfs = append(wfs, wfi.workflow)
+	}
+	lines := egressSummary(wfs)
+	if len(lines) == 0 {
+		return checkResult{label: label, status: checkOK, detail: "unrestricted (no workflow sets network_allow or locked)"}
+	}
+	return checkResult{label: label, status: checkOK, detail: strings.Join(lines, "; ")}
 }

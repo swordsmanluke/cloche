@@ -72,8 +72,9 @@ runs on the host.
 ## Network Allowlisting
 
 Containers should have the minimum network access needed for their task. The workflow DSL
-accepts a `network_allow` list in the `container {}` block to declare intended egress
-restrictions:
+accepts a `network_allow` list in the `container {}` block. Cloche enforces the list: the
+container runs on a Docker `--internal` network behind an egress sidecar that relays only the
+listed hosts:
 
 ```
 workflow develop {
@@ -92,10 +93,20 @@ workflow develop {
 }
 ```
 
-> **Note:** without `locked = true`, `network_allow` is parsed by the DSL but not enforced —
-> the container runs with unrestricted network access. Set `locked = true` to have cloche
-> enforce the list, or use the Docker-level controls described below. Declaring
-> `network_allow` without `locked` still documents intent.
+> **Enforcement.** A workflow that sets `network_allow` (other than just `["*"]`) gets the
+> same egress sidecar as a locked container, with a writable `/workspace` and none of the
+> other locked restrictions. Only HTTPS (CONNECT) to the listed hosts is relayed, plus the
+> daemon's gRPC and HTTP ports, which are always reachable. Git over SSH and plain HTTP from
+> inside the container stop working under a list; results leave through the daemon's
+> extraction to branches. A workflow with no `network_allow` keeps unrestricted network.
+> If the network or sidecar cannot be set up, the run fails with an error saying so; it never
+> falls back to open networking. A workflow with a restricted network may not declare services.
+> The restriction is applied by cloche when the container starts, so the agent cannot undo it
+> from inside; your `.cloche/Dockerfile` needs nothing for it. Do not bake `HTTPS_PROXY`,
+> `NO_PROXY` or `no_proxy` into the image (cloche sets them at start), and do not rely on
+> tools that bypass the proxy variables. `cloche validate` rejects a malformed host and warns
+> when a prompt step's workflow does not list `api.anthropic.com`; `cloche doctor` shows
+> which workflows are restricted and to what.
 
 A good allowlist includes only:
 
@@ -107,15 +118,14 @@ Everything else — documentation sites, third-party APIs, general internet — 
 excluded unless the task specifically requires it. The agent may be less capable without
 web access, but the security tradeoff is worth it for tasks involving sensitive code.
 
-> **Exception:** a locked container (`container { locked = true }`) *does* enforce its
-> `network_allow` list, through an egress sidecar on a Docker `--internal` network.
-> See [Locked-down containers](#locked-down-containers) below.
+> A locked container (`container { locked = true }`) uses the same enforcement, plus a
+> read-only project. See [Locked-down containers](#locked-down-containers) below.
 
 ### Docker Network Isolation
 
-The in-cloche mechanism for limiting egress is `container { locked = true }`, which
-enforces `network_allow` (see [Locked-down containers](#locked-down-containers)).
-Without `locked = true`, `network_allow` is not enforced, so use Docker-level restrictions. Configure them in your project's Dockerfile or via Docker runtime options:
+The in-cloche mechanism for limiting egress is `network_allow`, enforced with or without
+`locked = true` (see [Locked-down containers](#locked-down-containers)). For finer control than a
+host list, add Docker-level restrictions in your project's Dockerfile or via Docker runtime options:
 
 **Drop all network by default.** If your workflow does not need any network (e.g. pure
 code editing with tests), override the container's network at the Docker level:
@@ -285,7 +295,7 @@ container {
   no route out. An egress sidecar relays only the hosts in `network_allow` (HTTPS CONNECT;
   default `api.anthropic.com`) and the daemon ports on the host (TCP forward). No
   `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked = true`,
-  `network_allow` is not enforced (documentation only).
+  the same network restriction applies whenever `network_allow` is set, with a writable project.
 - `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers. Locked containers do receive every variable from `.cloche/credentials/*.env` (see [Credentials env files](USAGE.md#credentials-env-files)), so a credential that must stay out of locked runs must stay out of `.cloche/credentials/`.
 - **Fails closed.** If any root-side lock-down step fails, the container exits non-zero
   without starting the agent, and the run fails with an error saying the lock-down could
@@ -331,7 +341,7 @@ send is therefore limited by its workflow, not by the step:
 | Risk | Mitigation |
 |------|-----------|
 | Host-side agent has full access | Use container workflows for agent steps; keep host workflows to scripts and dispatch |
-| Unrestricted network in container | Use `container { locked = true }` with `network_allow`; without `locked = true`, `network_allow` is not enforced, so use Docker-level network controls |
+| Unrestricted network in container | Set `network_allow` (enforced; add `locked = true` for a read-only project too) |
 | Long-lived or less-trusted agent | `container { locked = true }`: read-only project, enforced network allowlist |
 | Sensitive files in container | Rely on copy-based isolation; avoid bind mounts; audit overrides |
 | Credentials leaking | Pass via env vars at runtime, not in images or overrides |
