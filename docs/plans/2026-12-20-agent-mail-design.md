@@ -53,6 +53,13 @@ run, and that controls who may read.
 | D22 | Two projects, or two checkouts of one repository, may share a mailbox. `cloche validate` warns about it; nothing is refused. |
 | D23 | Mailbox names are configured in three places: the project's own mailbox name in `.cloche/config.toml` under `[mail]`; the addresses a workflow's steps may send to and read from in a `mail` block in the workflow; the Q&A mailbox for `ask` as an `env.` value on `bind qa = mail`, overridable on a step's `with`. |
 | D20 | No size or count caps on attachments or messages: the store is local. Copying content out to design docs and deleting messages are manual and up to the user. |
+| D24 | An agent's return address is a random UUID minted by the daemon and mapped to its task inside the daemon. It is not derived from the task or run id, so it cannot be predicted or claimed in advance to intercept a task's mail. (2026-12-21) |
+| D25 | The address is per task, not per run: every run and attempt of a task shares it, so a retried attempt can read answers sent to an earlier one. (2026-12-21) |
+| D26 | Agent addresses are not listed as mailboxes. All of them live in one reserved mailbox, `agents`; the UI shows a return address as an alias (the task and run), never the UUID. (2026-12-21) |
+| D27 | No ownership concept for read state. In the web UI, messages in `agents` are opened in peek mode (never marked read); opening a message in any other mailbox marks it read, as in D14. On the CLI a person asks explicitly with a flag to read without marking read. (2026-12-21) |
+| D28 | A human's reply or answers to an agent's message are delivered to the sender's address. Answering a Q&A message counts as its reply everywhere. (2026-12-21) |
+| D29 | Agent-to-agent mail is not blocked (this lifts the limit in D3). It is a supported channel: a step may reply to mail it received and send to addresses in its workflow's `send` list. Monitoring for misuse is designed separately in `docs/plans/2026-12-21-agent-mail-monitoring.md` and is not part of this phase. (2026-12-21) |
+| D30 | By-id reads stay human-only. A step reads only its project mailbox, the mailboxes its workflow lists, and its own task address. (Follows from D24 and D28; proposed by the assistant, accepted with the address design.) |
 
 ## 1. Model
 
@@ -214,6 +221,35 @@ an assumption in the mockups and was not ruled on separately.
 **v1: the web UI.** Decided in section 7. Mockups of the chosen options: `docs/design/mockups/agent-mail/`. Tickets (beads, label `agent-mail`): 1 `wrapped_cloche-gqka`, 2 `wrapped_cloche-duch`, 3 `wrapped_cloche-h9q2`, 4 `wrapped_cloche-gsqh`, 5 `wrapped_cloche-9bt0`, 6 `wrapped_cloche-u8le`, 7 `wrapped_cloche-1yp5`.
 
 Versioning: a new major feature, so a minor version bump.
+
+## 9. Task addresses (v1.1)
+
+Found 2026-12-21: `bind qa = mail` could not work. The module's steps read answers with
+`cloche mail show ID --json`, which only a human may call, and answers were stored on the
+question message in the Q&A mailbox, where the asking run cannot read.
+
+- When a task first uses mail the daemon mints a UUID address for it and keeps the
+  task-to-address mapping in its store (D24, D25). A person or a step cannot create, claim
+  or remove an address of that form.
+- Every task address resolves to the reserved mailbox `agents` (D26). A message records
+  the address it was delivered to, so a task reads only its own mail there. A step may
+  always read its own task address, with no `mail` block.
+- Every message a step sends carries its task address as the sender address, set by the
+  daemon from the authenticated run.
+- A human's reply to an agent's message, and the answers to an agent's question batch, are
+  delivered to the sender's task address in the same thread (D28). The `mail` module waits
+  with a check of its own address.
+- A step may reply to a message it received. It may not send to a task address any other
+  way; a human may, by the task's alias.
+- People see an alias such as `@wrapped_cloche-bzyq (6gom)`, not the UUID (D26).
+- Web UI: one Agents card on the Mail page; inside, mail grouped by project, task and run.
+  Opening a message there never marks it read (D27). CLI: `cloche mail check --peek`.
+
+Tickets (beads, label `agent-mail`): 1 `wrapped_cloche-nl7y` (task addresses and the
+`agents` mailbox), 2 `wrapped_cloche-tb75` (reply and answer delivery, depends on 1),
+3 `wrapped_cloche-8bf9` (`--peek` on the CLI, depends on 1), 4 `wrapped_cloche-0tgk` (the
+`mail` module reads its own address, depends on 2 and 3). The web UI ticket follows the
+mockup's approval.
 
 ## Open questions
 
