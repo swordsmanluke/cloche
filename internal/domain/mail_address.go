@@ -99,15 +99,22 @@ type MailTask struct {
 // Alias is the task's display alias.
 func (t MailTask) Alias() string { return TaskAlias(t.TaskID, t.LatestAttempt) }
 
+// ParseMailTaskInput splits what a person typed to name a task ("@task
+// (attempt)", "@task" or a bare task id) into the task id and the attempt
+// ("" when none was given).
+func ParseMailTaskInput(input string) (taskID, attempt string) {
+	in := strings.TrimSpace(MailName(strings.TrimSpace(input)))
+	if i := strings.Index(in, " ("); i > 0 && strings.HasSuffix(in, ")") {
+		return in[:i], in[i+2 : len(in)-1]
+	}
+	return in, ""
+}
+
 // ResolveMailTask finds the one task a person means by input: an alias
 // ("@task (attempt)"), "@task" or a bare task id. More than one match is
 // refused, listing the candidates. ok is false when input names no task.
 func ResolveMailTask(input string, tasks []MailTask) (t MailTask, ok bool, err error) {
-	in := strings.TrimSpace(MailName(strings.TrimSpace(input)))
-	taskID, attempt := in, ""
-	if i := strings.Index(in, " ("); i > 0 && strings.HasSuffix(in, ")") {
-		taskID, attempt = in[:i], in[i+2:len(in)-1]
-	}
+	taskID, attempt := ParseMailTaskInput(input)
 	var hits []MailTask
 	for _, c := range tasks {
 		if c.TaskID == taskID && (attempt == "" || c.LatestAttempt == attempt) {

@@ -2,12 +2,14 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -337,3 +339,95 @@ func TestMailAgents_HumanAddressesATaskByAliasOrTaskID(t *testing.T) {
 }
 
 func codeOf(err error) codes.Code { return grpcstatus.Code(err) }
+
+// readFailsForTask passes ReadMailbox through except for the task address,
+// where it fails: the second read of an implicit check.
+type readFailsForTask struct {
+	ports.MailStore
+	addr string
+}
+
+func (f readFailsForTask) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error) {
+	if mailbox == f.addr {
+		return nil, errors.New("boom")
+	}
+	return f.MailStore.ReadMailbox(ctx, mailbox)
+}
+
+// A check that fails on the task address must not lose the project mail it
+// already marked read: the mail is returned, or still unread.
+func TestMailAgents_ImplicitCheckSecondReadFailsLosesNoMail(t *testing.T) {
+	srv := newAgentMailServer(t)
+	srv.SetMailAccessSources(func(string, string) (domain.MailConfig, error) { return domain.MailConfig{}, nil },
+		func(string) string { return "proj" })
+	if _, err := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: "@proj", Sender: rpcHuman, Subject: "project"}); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetMailStore(readFailsForTask{srv.mail, ownAddress(t, srv, "run-1")})
+	r, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{})
+	delivered := err == nil && len(r.Messages) == 1 && r.Messages[0].Subject == "project"
+	msgs, _ := srv.mail.ListMessages(context.Background(), "proj")
+	if !delivered && (len(msgs) != 1 || msgs[0].Read()) {
+		t.Fatalf("project mail lost: resp=%+v err=%v, read=%v", r, err, len(msgs) == 1 && msgs[0].Read())
+	}
+}
+
+// With no failure and no project mailbox, the task's own mail still arrives.
+func TestMailAgents_ImplicitCheckWithoutProjectMailbox(t *testing.T) {
+	srv := newAgentMailServer(t)
+	srv.SetMailAccessSources(func(string, string) (domain.MailConfig, error) { return domain.MailConfig{}, nil },
+		func(string) string { return "nosuchproject" })
+	mine := ownAddress(t, srv, "run-1")
+	if _, err := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: mine, Sender: rpcHuman, Subject: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{})
+	if err != nil || len(r.Messages) != 1 || r.Messages[0].Subject != "mine" {
+		t.Fatalf("check = %+v, %v", r, err)
+	}
+}
+
+// runSpy records the task id of every ListRunsFiltered call.
+type runSpy struct {
+	ports.RunStore
+	taskIDs []string
+}
+
+func (s *runSpy) ListRunsFiltered(ctx context.Context, f domain.RunListFilter) ([]*domain.Run, error) {
+	s.taskIDs = append(s.taskIDs, f.TaskID)
+	return s.RunStore.ListRunsFiltered(ctx, f)
+}
+
+func TestMailAgents_ResolveMailTaskLooksUpOnlyMatchingTasks(t *testing.T) {
+	srv := newAgentMailServer(t)
+	now := time.Now()
+	addRun(t, srv, "run-2", "task-10", "a2", now)
+	addRun(t, srv, "run-3", "task-11", "a3", now)
+	addRun(t, srv, "run-4", "task-10", "a4", now.Add(time.Hour)) // same task, later attempt
+	for _, r := range []string{"run-1", "run-2", "run-3", "run-4"} {
+		ownAddress(t, srv, r) // mints the address
+	}
+	spy := &runSpy{RunStore: srv.store}
+	srv.store = spy
+	for _, in := range []string{"task-10", "@task-10", "@task-10 (a4)"} {
+		spy.taskIDs = nil
+		got, ok, err := srv.ResolveMailTask(context.Background(), in)
+		if err != nil || !ok || got.TaskID != "task-10" {
+			t.Fatalf("resolve %q = %+v, %v, %v", in, got, ok, err)
+		}
+		if len(spy.taskIDs) == 0 {
+			t.Fatalf("resolve %q looked up no attempt", in)
+		}
+		for _, id := range spy.taskIDs {
+			if id != "task-10" {
+				t.Errorf("resolve %q queried runs of %q", in, id)
+			}
+		}
+	}
+	if _, ok, _ := srv.ResolveMailTask(context.Background(), "nope"); ok {
+		t.Error("unknown id resolved")
+	}
+	if _, ok, _ := srv.ResolveMailTask(context.Background(), "@task-10 (zzz)"); ok {
+		t.Error("unknown attempt resolved")
+	}
+}
