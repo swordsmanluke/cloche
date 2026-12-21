@@ -15,7 +15,7 @@ type StartPhase string
 const (
 	PhaseSnapshot   StartPhase = "snapshot"
 	PhaseFreshness  StartPhase = "freshness"
-	PhaseEgress     StartPhase = "egress" // locked starts only
+	PhaseEgress     StartPhase = "egress" // starts with a network allowlist only
 	PhaseCreate     StartPhase = "create"
 	PhaseCopy       StartPhase = "copy"
 	PhaseOverrides  StartPhase = "overrides/auth"
@@ -34,16 +34,7 @@ type PhaseTiming struct {
 // StartTimings is the record of one container start: its phases in the order
 // they ran. Observational only.
 type StartTimings struct {
-	Locked bool // true for a locked start
 	Phases []PhaseTiming
-}
-
-// Label is the user-visible kind of start.
-func (s StartTimings) Label() string {
-	if s.Locked {
-		return "locked"
-	}
-	return "normal"
 }
 
 // Total is the sum of all recorded phase durations.
@@ -62,7 +53,6 @@ func (s StartTimings) Total() time.Duration {
 type StartTimer struct {
 	mu      sync.Mutex
 	now     func() time.Time
-	locked  bool
 	current StartPhase
 	began   time.Time
 	phases  []PhaseTiming
@@ -86,7 +76,7 @@ func (t *StartTimer) Begin(phase StartPhase) {
 	if t.current == phase {
 		return // still the same phase (e.g. overrides then auth)
 	}
-	t.closeLocked()
+	t.closeOpenPhase()
 	t.current, t.began = phase, t.now()
 }
 
@@ -97,17 +87,7 @@ func (t *StartTimer) End() {
 		return
 	}
 	t.mu.Lock()
-	t.closeLocked()
-	t.mu.Unlock()
-}
-
-// SetLocked marks the start as a locked start.
-func (t *StartTimer) SetLocked(locked bool) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	t.locked = locked
+	t.closeOpenPhase()
 	t.mu.Unlock()
 }
 
@@ -118,11 +98,11 @@ func (t *StartTimer) Finish() StartTimings {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.closeLocked()
-	return StartTimings{Locked: t.locked, Phases: append([]PhaseTiming(nil), t.phases...)}
+	t.closeOpenPhase()
+	return StartTimings{Phases: append([]PhaseTiming(nil), t.phases...)}
 }
 
-func (t *StartTimer) closeLocked() {
+func (t *StartTimer) closeOpenPhase() {
 	if t.current == "" {
 		return
 	}

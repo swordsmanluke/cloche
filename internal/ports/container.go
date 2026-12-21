@@ -115,9 +115,10 @@ type ContainerConfig struct {
 	// to the project root repo.
 	RepoPaths   []string
 	Interactive bool // allocate TTY and keep stdin open (-it flags)
-	// Locked, when set, runs the container in the locked-down profile used
-	// by `container { locked = true }`: read-only project, narrow enforced network.
-	Locked *LockedConfig
+	// Egress, when set, puts the container behind the egress sidecar
+	// (`container { network_allow = [...] }`): only the listed hosts and the
+	// daemon are reachable.
+	Egress *EgressConfig
 	// ImageSpec, when set, tells the container pool how to obtain Image
 	// (build a declared image or pull a raw reference) before starting the
 	// container. Nil means Image is used as-is.
@@ -148,9 +149,8 @@ type ContainerConfig struct {
 	GitHistory string
 }
 
-// LockedConfig is the locked-down container mode (autonomous-loop design,
-// Part 5; CLOCHE-A118).
-type LockedConfig struct {
+// EgressConfig is the egress allowlist of a container.
+type EgressConfig struct {
 	// AllowHosts are "host[:port]" (port defaults to 443) destinations
 	// reachable through the egress proxy, e.g. the model API.
 	AllowHosts []string
@@ -158,17 +158,7 @@ type LockedConfig struct {
 	// (the daemon's gRPC port, Saga's port) relayed through the egress
 	// sidecar on the same port number.
 	ForwardAddrs []string
-	// EgressOnly restricts the network only: the container sits behind the
-	// egress sidecar, but the project stays writable and the other locked
-	// restrictions (no-new-privileges, no extra mounts or env) do not apply.
-	// Set when a workflow lists network_allow without `locked = true`.
-	EgressOnly bool
 }
-
-// ReadOnlyProject reports whether the full locked-down profile applies: a
-// read-only project and the other locked restrictions. False for a nil
-// config (unrestricted) and for an egress-only one.
-func (l *LockedConfig) ReadOnlyProject() bool { return l != nil && !l.EgressOnly }
 
 // ExtraDir copies the host directory Src to Dst (relative to /workspace).
 type ExtraDir struct {

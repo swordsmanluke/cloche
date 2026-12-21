@@ -8,9 +8,9 @@ import (
 
 // The daemon port must not yield duplicate/conflicting sidecar listeners, nor
 // one on the proxy's own CONNECT port.
-func TestLockedConfig_NoDuplicateForwardPorts(t *testing.T) {
+func TestEgressConfig_NoDuplicateForwardPorts(t *testing.T) {
 	t.Setenv("CLOCHE_ADDR", "127.0.0.1:50051")
-	lc := lockedConfig(nil)
+	lc := egressConfig(nil)
 	seen := map[string]bool{}
 	for _, f := range lc.ForwardAddrs {
 		if seen[f] {
@@ -19,7 +19,7 @@ func TestLockedConfig_NoDuplicateForwardPorts(t *testing.T) {
 		seen[f] = true
 	}
 	t.Setenv("CLOCHE_ADDR", "127.0.0.1:3128")
-	lc = lockedConfig(nil)
+	lc = egressConfig(nil)
 	argv, err := egressCmd(lc)
 	require.NoError(t, err)
 	for _, f := range lc.ForwardAddrs {

@@ -768,10 +768,8 @@ func TestEgressSummary(t *testing.T) {
 	}
 	got := egressSummary([]*domain.Workflow{
 		wf("dev", map[string]string{"container.network_allow": "github.com, pypi.org"}),
-		wf("sealed", map[string]string{"container.locked": "true"}),
 	})
-	if len(got) != 2 || !strings.Contains(got[0], "dev: egress restricted to github.com, pypi.org") ||
-		!strings.Contains(got[1], "sealed: egress restricted to api.anthropic.com") {
+	if len(got) != 1 || !strings.Contains(got[0], "dev: egress restricted to github.com, pypi.org") {
 		t.Errorf("summary = %v", got)
 	}
 }

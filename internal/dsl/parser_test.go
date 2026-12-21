@@ -1354,10 +1354,9 @@ func TestParse_WiresFromAStepNamedCollect(t *testing.T) {
 	assert.Empty(t, wf.Collects)
 }
 
-func TestParse_WorkflowContainerLockDownKeys(t *testing.T) {
+func TestParse_WorkflowContainerNetworkAllowKey(t *testing.T) {
 	wf, err := dsl.Parse(`workflow w {
   container {
-    locked        = true
     network_allow = ["api.anthropic.com", "github.com"]
   }
   step s {
@@ -1367,7 +1366,6 @@ func TestParse_WorkflowContainerLockDownKeys(t *testing.T) {
   s:success -> done
 }`)
 	require.NoError(t, err)
-	assert.Equal(t, "true", wf.Config["container.locked"])
 	assert.Equal(t, "api.anthropic.com,github.com", wf.Config["container.network_allow"])
 }
 

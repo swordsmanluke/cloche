@@ -18,8 +18,6 @@ func TestValidateServices(t *testing.T) {
 		{"valid", domain.Workflow{Name: "w", Services: []domain.Service{db, {Name: "cache", Image: "redis"}}}, nil},
 		{"missing image", domain.Workflow{Name: "w", Services: []domain.Service{{Name: "db"}}}, []string{`service "db": image is required`}},
 		{"duplicate", domain.Workflow{Name: "w", Services: []domain.Service{db, db}}, []string{`service "db" is declared more than once`}},
-		{"locked", domain.Workflow{Name: "watcher", Config: map[string]string{"container.locked": "true"}, Services: []domain.Service{db}},
-			[]string{`workflow "watcher": a container { locked = true } workflow may not declare services`}},
 		{"network_allow", domain.Workflow{Name: "w", Config: map[string]string{"container.network_allow": "github.com"}, Services: []domain.Service{db}},
 			[]string{`workflow "w": a workflow with container { network_allow`}},
 		{"network_allow wildcard", domain.Workflow{Name: "w", Config: map[string]string{"container.network_allow": "*"}, Services: []domain.Service{db}}, nil},

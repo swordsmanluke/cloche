@@ -1,6 +1,6 @@
 @wrapped_cloche-m3c @L1
 Feature: Behaviour silently reverted by test-plan commits is back
-  The locked-container symlink lock-down, the startup sweep of orphaned services and the
+  The startup sweep of orphaned services and the
   container start-up speed-ups were merged and later removed by unrelated
   commits. Users get all of them again, on the current push-based start path.
 

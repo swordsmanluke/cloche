@@ -869,23 +869,19 @@ func probeTail(out string) string {
 }
 
 // egressSummary describes, per container workflow, how its network egress is
-// restricted: one line per workflow that sets network_allow or locked. An
+// restricted: one line per workflow that sets network_allow. An
 // empty result means every workflow is unrestricted.
 func egressSummary(workflows []*domain.Workflow) []string {
 	var lines []string
 	for _, wf := range workflows {
-		locked := wf.Config["container.locked"] == "true"
 		var hosts []string
 		for _, h := range strings.Split(wf.Config["container.network_allow"], ",") {
 			if h = strings.TrimSpace(h); h != "" && h != "*" {
 				hosts = append(hosts, h)
 			}
 		}
-		switch {
-		case len(hosts) > 0:
+		if len(hosts) > 0 {
 			lines = append(lines, fmt.Sprintf("%s: egress restricted to %s (HTTPS) and the daemon", wf.Name, strings.Join(hosts, ", ")))
-		case locked:
-			lines = append(lines, fmt.Sprintf("%s: egress restricted to api.anthropic.com (HTTPS) and the daemon (locked default)", wf.Name))
 		}
 	}
 	sort.Strings(lines)
@@ -907,7 +903,7 @@ func (dr *doctorRunner) checkEgress() checkResult {
 	}
 	lines := egressSummary(wfs)
 	if len(lines) == 0 {
-		return checkResult{label: label, status: checkOK, detail: "unrestricted (no workflow sets network_allow or locked)"}
+		return checkResult{label: label, status: checkOK, detail: "unrestricted (no workflow sets network_allow)"}
 	}
 	return checkResult{label: label, status: checkOK, detail: strings.Join(lines, "; ")}
 }

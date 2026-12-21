@@ -91,7 +91,7 @@ tree: if the push fails, the run fails (CLOCHE-A236). Design:
 - **Start order.** create, start, running check, seed, then the small copies
   (`.clocheinclude` files, overrides and their manifest, external-module dirs, the
   prompt, auth), each handed to the agent user, and last the ready marker. The start
-  wrapper waits for that marker before it locks a locked container's `/workspace` down or execs
+  wrapper waits for that marker before it execs
   `cloche-agent`, so the agent touches nothing in `/workspace` before its first step.
   The wrapper no longer runs `chown -R agent:agent /workspace`.
 - Resume from a committed image has no project dir: the image holds the workspace, and

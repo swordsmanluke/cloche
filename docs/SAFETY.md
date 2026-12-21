@@ -26,7 +26,7 @@ defense is to remove at least one leg of the trifecta.
 Cloche helps by isolating agent work inside containers where you control filesystem
 access and network egress. But the host side of Cloche has no such isolation — host-side
 agent steps run with the daemon's full OS privileges. The recommendations below focus on
-keeping host-side exposure minimal and container-side access locked down.
+keeping host-side exposure minimal and container-side access restricted.
 
 ## Minimize Host-Side Agent Usage
 
@@ -93,9 +93,9 @@ workflow develop {
 }
 ```
 
-> **Enforcement.** A workflow that sets `network_allow` (other than just `["*"]`) gets the
-> same egress sidecar as a locked container, with a writable `/workspace` and none of the
-> other locked restrictions. Only HTTPS (CONNECT) to the listed hosts is relayed, plus the
+> **Enforcement.** A workflow that sets `network_allow` (other than just `["*"]`) runs its
+> container on a Docker `--internal` network with no route out, behind an egress sidecar
+> (read-only, unprivileged, `no-new-privileges`). Only HTTPS (CONNECT) to the listed hosts is relayed, plus the
 > daemon's gRPC and HTTP ports, which are always reachable. Git over SSH and plain HTTP from
 > inside the container stop working under a list; results leave through the daemon's
 > extraction to branches. A workflow with no `network_allow` keeps unrestricted network.
@@ -118,13 +118,10 @@ Everything else — documentation sites, third-party APIs, general internet — 
 excluded unless the task specifically requires it. The agent may be less capable without
 web access, but the security tradeoff is worth it for tasks involving sensitive code.
 
-> A locked container (`container { locked = true }`) uses the same enforcement, plus a
-> read-only project. See [Locked-down containers](#locked-down-containers) below.
-
 ### Docker Network Isolation
 
-The in-cloche mechanism for limiting egress is `network_allow`, enforced with or without
-`locked = true` (see [Locked-down containers](#locked-down-containers)). For finer control than a
+The in-cloche mechanism for limiting egress is `network_allow`, enforced through the
+egress sidecar described above. For finer control than a
 host list, add Docker-level restrictions in your project's Dockerfile or via Docker runtime options:
 
 **Drop all network by default.** If your workflow does not need any network (e.g. pure
@@ -203,7 +200,7 @@ from the container environment: the daemon sets every variable of
 image carries none of it (see [agent-setup-claude.md](agent-setup-claude.md)). Keep
 `claude.env` mode 600 and gitignored. The values are visible to anyone who can run
 `docker inspect` on the container. The agent runs with the token in its environment, so
-a prompt-injected agent can read and exfiltrate it: scope the network (`locked` containers)
+a prompt-injected agent can read and exfiltrate it: scope the network (`network_allow`)
 and revoke the token if a run is compromised. Host hooks, permissions, model and plugin
 settings are never forwarded.
 
@@ -274,36 +271,6 @@ This review step is your final safeguard. Automated agents are powerful but not
 infallible — treat their output with the same scrutiny you would give any external
 contribution.
 
-## Locked-down containers
-
-A workflow that runs a long-lived or less-trusted agent can lock its container down with
-keys in its `container { }` block:
-
-```
-container {
-  locked        = true
-  network_allow = ["api.anthropic.com", "github.com"]
-}
-```
-
-`locked = true` puts the container under tighter limits than a normal run:
-
-- **Read-only project.** Everything under `/workspace` is root-owned and not writable by
-  the agent user. Symlinks are locked as links (the link becomes root-owned); their targets
-  are never followed or touched, so a dangling link does not stop the agent from starting.
-- **Enforced network allowlist.** The container joins a Docker `--internal` network with
-  no route out. An egress sidecar relays only the hosts in `network_allow` (HTTPS CONNECT;
-  default `api.anthropic.com`) and the daemon ports on the host (TCP forward). No
-  `--privileged`, no extra capabilities, `no-new-privileges`. Without `locked = true`,
-  the same network restriction applies whenever `network_allow` is set, with a writable project.
-- `CLOCHE_EXTRA_MOUNTS` and `CLOCHE_EXTRA_ENV` are not applied to these containers. Locked containers do receive every variable from `.cloche/credentials/*.env` (see [Credentials env files](USAGE.md#credentials-env-files)), so a credential that must stay out of locked runs must stay out of `.cloche/credentials/`.
-- **Fails closed.** If any root-side lock-down step fails, the container exits non-zero
-  without starting the agent, and the run fails with an error saying the lock-down could
-  not be applied (with the container's output). Only the chown of `/home/agent/.claude`
-  may fail silently.
-- A locked workflow may not declare services, and nothing it writes under `/workspace`
-  is copied back to the host.
-
 ## Agent mail
 
 Mail is stored by the daemon, and one mailbox collects mail from every project. What a step can read and
@@ -348,8 +315,7 @@ send is therefore limited by its workflow, not by the step:
 | Risk | Mitigation |
 |------|-----------|
 | Host-side agent has full access | Use container workflows for agent steps; keep host workflows to scripts and dispatch |
-| Unrestricted network in container | Set `network_allow` (enforced; add `locked = true` for a read-only project too) |
-| Long-lived or less-trusted agent | `container { locked = true }`: read-only project, enforced network allowlist |
+| Unrestricted network in container | Set `network_allow` (enforced through the egress sidecar) |
 | Sensitive files in container | Rely on copy-based isolation; avoid bind mounts; audit overrides |
 | Credentials leaking | Pass via env vars at runtime, not in images or overrides |
 | Prompt injection | Sanitize untrusted inputs in script steps; keep prompt templates explicit |

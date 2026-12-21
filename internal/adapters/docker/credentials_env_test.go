@@ -68,14 +68,14 @@ func TestLoadCredentialEnv_MalformedLineNamesFileAndLineNotValue(t *testing.T) {
 	}
 }
 
-func TestCredentialEnvFile_PrivateAndRemovable_LockedAndInteractiveToo(t *testing.T) {
+func TestCredentialEnvFile_PrivateAndRemovable_NetworkAllowAndInteractiveToo(t *testing.T) {
 	proj := t.TempDir()
 	writeCred(t, filepath.Join(proj, ".cloche", "credentials"), "foo.env", "FOO_KEY=bar\n")
 	for name, cfg := range map[string]ports.ContainerConfig{
-		"plain":       {HostProjectDir: proj},
-		"fallback":    {ProjectDir: proj},
-		"locked":      {HostProjectDir: proj, Locked: &ports.LockedConfig{}},
-		"interactive": {HostProjectDir: proj, Interactive: true},
+		"plain":         {HostProjectDir: proj},
+		"fallback":      {ProjectDir: proj},
+		"network_allow": {HostProjectDir: proj, Egress: &ports.EgressConfig{}},
+		"interactive":   {HostProjectDir: proj, Interactive: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, cleanup, err := credentialEnvFile(cfg)
@@ -125,9 +125,9 @@ func TestRuntimeStart_PassesCredentialsByEnvFileNotValues(t *testing.T) {
 		"plain": {mutate: func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
 			c.Env = []string{"OWN=1"}
 		}, wantExtra: true},
-		"locked": {mutate: func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
-			c.Locked = &ports.LockedConfig{}
-		}},
+		"network_allow": {mutate: func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
+			c.Egress = &ports.EgressConfig{}
+		}, wantExtra: true},
 		"interactive": {mutate: func(c *ports.ContainerConfig, _ *fakedocker.Fake) {
 			c.Interactive = true
 		}, wantExtra: true},
@@ -160,7 +160,7 @@ func TestRuntimeStart_PassesCredentialsByEnvFileNotValues(t *testing.T) {
 				}
 			}
 			joined := strings.Join(create, " ")
-			assert.Equal(t, tc.wantExtra, strings.Contains(joined, "EXTRA_VAR=1"), "CLOCHE_EXTRA_ENV withheld only from locked")
+			assert.Equal(t, tc.wantExtra, strings.Contains(joined, "EXTRA_VAR=1"), "CLOCHE_EXTRA_ENV is passed to every container")
 		})
 	}
 }

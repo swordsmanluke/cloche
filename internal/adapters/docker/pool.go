@@ -41,10 +41,9 @@ type ContainerSession struct {
 	// started it. Nil for a container started from a committed image.
 	seed *ports.PushSeed
 
-	// locked/hostProjectDir are set for locked-down containers so the
-	// writable paths can be copied back to the host when the attempt ends.
-	locked         *ports.LockedConfig
-	hostProjectDir string
+	// egressCfg is set for containers behind the egress sidecar, so the
+	// sidecar and network are released when the attempt ends.
+	egressCfg *ports.EgressConfig
 
 	mu      sync.Mutex
 	send    func(*pb.DaemonMessage) error
@@ -474,7 +473,6 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		ctx = domain.WithStartTimer(ctx, timer)
 	}
 	timer.End() // closes the snapshot phase, if the caller began one
-	timer.SetLocked(cfg.Locked != nil)
 	defer p.recordStart(ctx, cfg, timer)
 
 	// Build (declared images, including the default .cloche/Dockerfile) or
@@ -527,10 +525,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 	// AgentReady (closed by the deferred recordStart on every exit).
 	timer.Begin(domain.PhaseAgentReady)
 
-	sess := &ContainerSession{ContainerID: containerID, seed: cfg.SeedPush, locked: cfg.Locked, hostProjectDir: cfg.HostProjectDir}
-	if sess.hostProjectDir == "" {
-		sess.hostProjectDir = cfg.ProjectDir
-	}
+	sess := &ContainerSession{ContainerID: containerID, seed: cfg.SeedPush, egressCfg: cfg.Egress}
 
 	p.mu.Lock()
 	entry.sessions = append(entry.sessions, sess)
@@ -595,7 +590,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		// container: release its egress here. The exited container is kept
 		// for debugging, and nothing is copied out of it — its agent never
 		// ran, so its notes.md is older than the host's.
-		if cfg.Locked != nil {
+		if cfg.Egress != nil {
 			p.releaseEgress(context.WithoutCancel(ctx), containerID)
 		}
 		p.releaseServices(context.WithoutCancel(ctx), attemptID, entry, false)
@@ -610,7 +605,7 @@ func (p *ContainerPool) SessionFor(ctx context.Context, attemptID string, cfg po
 		if stopErr := p.runtime.Stop(bgCtx, containerID); stopErr != nil {
 			log.Printf("pool: stopping timed-out container %s: %v", containerID, stopErr)
 		}
-		if cfg.Locked != nil {
+		if cfg.Egress != nil {
 			p.releaseEgress(bgCtx, containerID)
 		}
 		p.mu.Lock()
@@ -1036,20 +1031,20 @@ func (p *ContainerPool) Snapshot() []SessionSnapshot {
 	return out
 }
 
-// sidecarTearer is an optional runtime capability for removing a locked
+// sidecarTearer is an optional runtime capability for removing a
 // container's egress sidecar without touching the container itself.
 type sidecarTearer interface {
 	TeardownSidecar(ctx context.Context, containerID string)
 }
 
 // egressNetworkRemover is an optional runtime capability for removing a
-// locked container's egress network while the (stopped) container is kept.
+// container's egress network while the (stopped) container is kept.
 // Each wake gets its own network; leaking them exhausts docker's address pools.
 type egressNetworkRemover interface {
 	RemoveEgressNetwork(ctx context.Context, containerID string)
 }
 
-// releaseEgress removes a locked container's egress sidecar and network once
+// releaseEgress removes a container's egress sidecar and network once
 // the container has stopped, leaving the container itself alone. Safe to call
 // more than once.
 func (p *ContainerPool) releaseEgress(ctx context.Context, containerID string) {
@@ -1095,7 +1090,7 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 		}
 		if keepContainer {
 			log.Printf("pool: keeping container %s for attempt %s (--keep-container)", sess.ContainerID, attemptID)
-			// The run is over: a locked container's egress proxy must not
+			// The run is over: a container's egress proxy must not
 			// outlive it even though the main container is kept.
 			if t, ok := p.runtime.(sidecarTearer); ok {
 				t.TeardownSidecar(context.WithoutCancel(ctx), sess.ContainerID)
@@ -1107,7 +1102,7 @@ func (p *ContainerPool) CleanupAttempt(ctx context.Context, attemptID string, ke
 			log.Printf("pool: stopping container %s: %v", sess.ContainerID, err)
 		}
 		// The stopped container needs no egress.
-		if sess.locked != nil {
+		if sess.egressCfg != nil {
 			p.releaseEgress(context.WithoutCancel(ctx), sess.ContainerID)
 		}
 		// Only remove on success; keep stopped containers for debugging on failure.

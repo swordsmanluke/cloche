@@ -779,7 +779,7 @@ workflow develop {
 }
 ```
 
-Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `locked`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `network_allow` limits the container's network to the listed hosts (HTTPS only; `host` or `host:port`, `*.example.com` allowed) and the daemon, through an egress sidecar; without it the network is unrestricted (`["*"]` counts as no list). `locked = true` additionally makes the project read-only (the default list is then `api.anthropic.com`). `cloche validate` rejects a `locked` value other than `true`/`false` or a malformed `network_allow` host, warns on `"*"` mixed with other hosts, and warns when a prompt step's workflow lists hosts without `api.anthropic.com`. A workflow with a restricted network may not declare services.
+Recognized keys: `id`, `image`, `agent_command`, `agent_args`, `network_allow`. Unknown keys are silently ignored, except keys cloche used to read and no longer does, which `cloche validate` rejects (see the changelog). `image` names a declared image or a raw Docker reference; see [Image Blocks](#image-blocks). `network_allow` limits the container's network to the listed hosts (HTTPS only; `host` or `host:port`, `*.example.com` allowed) and the daemon, through an egress sidecar; without it the network is unrestricted (`["*"]` counts as no list). `cloche validate` rejects a malformed `network_allow` host, warns on `"*"` mixed with other hosts, and warns when a prompt step's workflow lists hosts without `api.anthropic.com`. A workflow with a restricted network may not declare services.
 
 > **Note:** `memory` is parsed and stored but has
 > no effect at runtime: containers have no memory limit.
@@ -953,8 +953,8 @@ All values are quoted strings.
 - The same service name declared twice in one workflow.
 - A `ready_timeout` that is not a positive duration.
 - An unknown key (for example `ports` or `files`), or a key set twice.
-- Any service in a `container { locked = true }` workflow: locked containers run on the
-  egress sidecar's internal network, which services cannot join.
+- Any service in a workflow with a `container { network_allow = [...] }` list: its container
+  runs on the egress sidecar's internal network, which services cannot join.
 - Any service in a host workflow.
 
 ## Container IDs

@@ -13,7 +13,6 @@ func migrateStartTimings(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS container_start_timings (
 		id      INTEGER PRIMARY KEY AUTOINCREMENT,
 		run_id  TEXT NOT NULL,
-		locked  INTEGER NOT NULL DEFAULT 0,
 		phases  TEXT NOT NULL
 	)`)
 	return err
@@ -36,8 +35,8 @@ func (s *Store) SaveStartTimings(ctx context.Context, runID string, t domain.Sta
 		return err
 	}
 	_, err = s.write.ExecContext(ctx,
-		`INSERT INTO container_start_timings (run_id, locked, phases) VALUES (?, ?, ?)`,
-		runID, t.Locked, string(b))
+		`INSERT INTO container_start_timings (run_id, phases) VALUES (?, ?)`,
+		runID, string(b))
 	return err
 }
 
@@ -45,23 +44,22 @@ func (s *Store) SaveStartTimings(ctx context.Context, runID string, t domain.Sta
 // empty for runs recorded before timings existed.
 func (s *Store) StartTimings(ctx context.Context, runID string) ([]domain.StartTimings, error) {
 	rows, err := s.read.QueryContext(ctx,
-		`SELECT locked, phases FROM container_start_timings WHERE run_id = ? ORDER BY id`, runID)
+		`SELECT phases FROM container_start_timings WHERE run_id = ? ORDER BY id`, runID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []domain.StartTimings
 	for rows.Next() {
-		var locked bool
 		var raw string
-		if err := rows.Scan(&locked, &raw); err != nil {
+		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
 		var ph []storedPhase
 		if err := json.Unmarshal([]byte(raw), &ph); err != nil {
 			return nil, err
 		}
-		rec := domain.StartTimings{Locked: locked}
+		rec := domain.StartTimings{}
 		for _, p := range ph {
 			rec.Phases = append(rec.Phases, domain.PhaseTiming{Phase: domain.StartPhase(p.Phase), Duration: time.Duration(p.Nanos)})
 		}

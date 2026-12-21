@@ -975,7 +975,7 @@ func (p *Parser) atService() bool {
 // are image, ready, ready_timeout and env.NAME, all quoted strings, each set
 // at most once. ready_timeout must be a positive Go duration ("90s", "2m")
 // and defaults to domain.DefaultServiceReadyTimeout. A missing image,
-// duplicate service names and the locked-container rule are left to `cloche validate`
+// duplicate service names and the network_allow rule are left to `cloche validate`
 // (domain.Workflow.ValidateServices).
 func (p *Parser) parseService() (domain.Service, error) {
 	p.advance() // consume "service"

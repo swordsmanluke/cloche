@@ -26,7 +26,6 @@ type apiStartPhase struct {
 }
 
 type apiContainerStart struct {
-	Kind   string          `json:"kind"` // "normal" or "locked"
 	Total  string          `json:"total"`
 	Phases []apiStartPhase `json:"phases"`
 }
@@ -44,7 +43,7 @@ func toAPIContainerStarts(starts []domain.StartTimings) []apiContainerStart {
 		if len(s.Phases) == 0 {
 			continue
 		}
-		a := apiContainerStart{Kind: s.Label(), Total: formatPhaseDuration(s.Total())}
+		a := apiContainerStart{Total: formatPhaseDuration(s.Total())}
 		for _, p := range s.Phases {
 			a.Phases = append(a.Phases, apiStartPhase{Name: string(p.Phase), Duration: formatPhaseDuration(p.Duration)})
 		}

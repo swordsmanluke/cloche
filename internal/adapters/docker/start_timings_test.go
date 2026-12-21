@@ -131,7 +131,6 @@ func TestSessionFor_RecordsNormalStartPhasesInOrder(t *testing.T) {
 
 	got := e.rec.runs["run1"]
 	require.Len(t, got, 1)
-	assert.False(t, got[0].Locked)
 	assert.Equal(t, []domain.StartPhase{
 		domain.PhaseFreshness, domain.PhaseCreate, domain.PhaseStart, domain.PhaseRunning, domain.PhaseSeed,
 		domain.PhaseOverrides, domain.PhaseAgentReady,
@@ -141,15 +140,14 @@ func TestSessionFor_RecordsNormalStartPhasesInOrder(t *testing.T) {
 	}
 }
 
-func TestSessionFor_RecordsLockedStartWithEgressBeforeCreate(t *testing.T) {
+func TestSessionFor_RecordsNetworkAllowStartWithEgressBeforeCreate(t *testing.T) {
 	e := newStartEnv(t)
-	e.cfg.ImageSpec = nil // a locked profile's image is not ensured
-	e.cfg.Locked = &ports.LockedConfig{AllowHosts: []string{"example.com:443"}}
+	e.cfg.ImageSpec = nil // an allowlist profile's image is not ensured
+	e.cfg.Egress = &ports.EgressConfig{AllowHosts: []string{"example.com:443"}}
 	require.NoError(t, e.start(t))
 
 	got := e.rec.runs["run1"]
 	require.Len(t, got, 1)
-	assert.True(t, got[0].Locked)
 	assert.Equal(t, []domain.StartPhase{
 		domain.PhaseEgress, domain.PhaseCreate, domain.PhaseStart, domain.PhaseRunning, domain.PhaseSeed,
 		domain.PhaseOverrides, domain.PhaseAgentReady,

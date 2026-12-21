@@ -1679,9 +1679,7 @@ func (d *DaemonExecutor) executeContainerStep(ctx context.Context, step *domain.
 		Cmd:    []string{"cloche-agent"},
 		Prompt: d.prompt,
 	}
-	if err := docker.ApplyLockdown(&cfg, wf.Config); err != nil {
-		return domain.StepResult{}, fmt.Errorf("container step %q: %w", step.Name, err)
-	}
+	docker.ApplyNetworkAllow(&cfg, wf.Config)
 	// The workflow's service blocks start once per attempt (in the pool) on
 	// the attempt's own network; their run-log lines go to the attempt log.
 	if len(wf.Services) > 0 {

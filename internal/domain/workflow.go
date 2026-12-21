@@ -543,19 +543,15 @@ func (w *Workflow) ValidateConfig() []string {
 
 // ValidateServices returns the errors in the workflow's service blocks: a
 // name declared twice, a missing image, services in a host workflow (they
-// start with the attempt's containers), and services in a locked = true
-// workflow (a locked container sits behind the egress sidecar on an internal
-// network, which services cannot join).
+// start with the attempt's containers), and services in a workflow with a
+// network_allow list (its container sits behind the egress sidecar on an
+// internal network, which services cannot join).
 func (w *Workflow) ValidateServices() []string {
 	if len(w.Services) == 0 {
 		return nil
 	}
 	var errs []string
-	if w.Config["container.locked"] == "true" {
-		errs = append(errs, fmt.Sprintf(
-			"workflow %q: a container { locked = true } workflow may not declare services (locked containers run on the egress sidecar's internal network); remove its service blocks", w.Name))
-	}
-	if na := strings.TrimSpace(w.Config["container.network_allow"]); na != "" && na != "*" && w.Config["container.locked"] != "true" {
+	if na := strings.TrimSpace(w.Config["container.network_allow"]); na != "" && na != "*" {
 		errs = append(errs, fmt.Sprintf(
 			"workflow %q: a workflow with container { network_allow = [...] } may not declare services (its container sits behind the egress sidecar on an internal network, which services cannot join); remove its service blocks or the network_allow list", w.Name))
 	}
