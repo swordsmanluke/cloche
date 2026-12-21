@@ -902,6 +902,10 @@ message SendMailRequest {
 
 message ReadMailboxRequest {
   string mailbox = 1;
+  // Peek prints the unread messages and leaves them unread.
+  bool peek = 2;
+  // Task narrows a human's check of the agents mailbox to one task (id or alias).
+  string task = 3;
 }
 
 message ReadMailboxResponse {
@@ -952,6 +956,8 @@ message ListMailboxesResponse {
 // oldest first. It does not change read state.
 message ListMailMessagesRequest {
   string mailbox = 1;
+  // Task narrows a human's list of the agents mailbox to one task (id or alias).
+  string task = 2;
 }
 
 message ListMailMessagesResponse {

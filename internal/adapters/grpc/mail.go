@@ -603,7 +603,13 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 	}
 	targets := []string{req.GetMailbox()}
 	implicit := !caller.human && req.GetMailbox() == ""
-	if implicit {
+	if req.GetTask() != "" {
+		t, err := s.taskTarget(ctx, ms, caller, req.GetMailbox(), req.GetTask())
+		if err != nil {
+			return nil, err
+		}
+		targets, implicit = []string{t}, false
+	} else if implicit {
 		targets = []string{caller.projectMailbox, string(caller.taskAddr)}
 	}
 	resp := &pb.ReadMailboxResponse{}
@@ -613,7 +619,12 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 		if err != nil {
 			return nil, err
 		}
-		msgs, err := ms.ReadMailbox(ctx, t)
+		var msgs []domain.MailMessage
+		if req.GetPeek() {
+			msgs, err = peekMailbox(ctx, ms, t)
+		} else {
+			msgs, err = ms.ReadMailbox(ctx, t)
+		}
 		if err != nil {
 			if implicit && errors.Is(err, ports.ErrMailNotFound) {
 				continue // the project has no mailbox yet
@@ -625,6 +636,55 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 		}
 	}
 	return resp, nil
+}
+
+// peekMailbox returns a mailbox's unread messages, oldest first, and leaves
+// them unread.
+func peekMailbox(ctx context.Context, ms ports.MailStore, target string) ([]domain.MailMessage, error) {
+	all, err := ms.ListMessages(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	var unread []domain.MailMessage
+	for _, m := range all {
+		if !m.Read() {
+			unread = append(unread, m)
+		}
+	}
+	return unread, nil
+}
+
+// resolveTaskTarget is the address of the one task a person means by input
+// (id or alias) when reading the agents mailbox; the mailbox must be agents.
+func resolveTaskTarget(mailbox, input string, tasks []domain.MailTask) (string, error) {
+	if !domain.IsAgentsMailbox(mailbox) {
+		return "", status.Error(codes.InvalidArgument, "mail: --task applies only to the agents mailbox")
+	}
+	t, ok, err := domain.ResolveMailTask(input, tasks)
+	if err != nil {
+		return "", status.Error(codes.InvalidArgument, err.Error())
+	}
+	if !ok {
+		return "", status.Errorf(codes.NotFound, "mail: no task %q has an address", input)
+	}
+	return string(t.Address), nil
+}
+
+// taskTarget turns a request's task into the task's address. A step may name
+// only its own task.
+func (s *ClocheServer) taskTarget(ctx context.Context, ms ports.MailStore, c *mailCaller, mailbox, task string) (string, error) {
+	tasks, err := ms.ListTaskAddresses(ctx)
+	if err != nil {
+		return "", mailErr(err)
+	}
+	t, err := resolveTaskTarget(mailbox, task, tasks)
+	if err != nil {
+		return "", err
+	}
+	if !c.human && domain.TaskAddress(t) != c.taskAddr {
+		return "", status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may read only mail delivered to its own task address", c.workflow))
+	}
+	return t, nil
 }
 
 func (s *ClocheServer) GetMailMessage(ctx context.Context, req *pb.GetMailMessageRequest) (*pb.MailMessageInfo, error) {
@@ -766,7 +826,13 @@ func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMes
 	if err != nil {
 		return nil, err
 	}
-	target, err := caller.readTarget(req.GetMailbox())
+	mailbox := req.GetMailbox()
+	if req.GetTask() != "" {
+		if mailbox, err = s.taskTarget(ctx, ms, caller, mailbox, req.GetTask()); err != nil {
+			return nil, err
+		}
+	}
+	target, err := caller.readTarget(mailbox)
 	if err != nil {
 		return nil, err
 	}

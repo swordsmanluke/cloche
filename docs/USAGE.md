@@ -1763,13 +1763,13 @@ daemon is otherwise healthy (version <version>)` instead of a generic connection
 ```
 cloche mail create NAME [--type general|qa] [--address ADDR]...
 cloche mail boxes
-cloche mail list MAILBOX
+cloche mail list MAILBOX [--task ID]
 cloche mail show ID [--json]
 cloche mail show ID --attachment NAME --out PATH
 cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
 cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
 cloche mail answer ID --answers FILE
-cloche mail check [MAILBOX]
+cloche mail check [MAILBOX] [--peek] [--task ID]
 cloche mail search WORDS... [--mailbox MAILBOX]
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
@@ -1785,12 +1785,12 @@ an address points at exactly one mailbox. A human may use every mailbox. Humans 
 |------------|--------------|
 | `cloche mail create` | Create a mailbox. `--type` defaults to `general`. `new`, `new-mailbox` and `agents` are reserved names and are refused, as is any name or address in the form of a task address (a UUID). With no `--address`, the address is `@NAME`. `--address` may repeat. |
 | `cloche mail boxes` | List mailboxes with their type and addresses. The reserved `agents` mailbox, which the daemon creates and nobody can delete, holds the mail of every task address and lists no addresses. |
-| `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
+| `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. `cloche mail list agents --task ID` lists one task's mail (given by task id or alias); an unknown task is refused. |
 | `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. `--json` prints the id, the answers and, for agent mail, the task addresses (`address`, `sender_address`: UUIDs) as one JSON object instead (what the mail qa module reads). Text output shows a task address only as its alias. With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
 | `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) or with an empty stdin it is an error; an explicit `--body ""` is allowed. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted; on a question message in a qa mailbox, answering it (`cloche mail answer` or the web UI) counts as the reply, so it stops being listed as awaiting one. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. A host user may name any host path; a step's `clo mail send --attach` is limited to its own run directory. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
-| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. A person names a mailbox; from a step the mailbox is optional (see [Task addresses](#task-addresses)). |
+| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. `--peek` prints the unread messages and leaves them unread, so a following plain `check` prints the same messages; it is how a person looks at mail an agent is waiting on without consuming it (a step may pass it too; it is harmless). `cloche mail check agents --task ID --peek` peeks at one task's mail by task id or alias. `show`, `list` and `search` never change read state. A person names a mailbox; from a step the mailbox is optional (see [Task addresses](#task-addresses)). |
 | `cloche mail search` | Find earlier messages, read or unread, whose subject, body, question text or answer text contain every word given (case-insensitive), across all mailboxes or only `--mailbox`. Each result shows its replies and answers. Attachment contents are not searched. Does not change read state; prints `no results` when nothing matches. |
 | `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. A message in a `qa` mailbox cannot be replied to (it takes only question batches); use `cloche mail answer`. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
