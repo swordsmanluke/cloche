@@ -19,4 +19,14 @@ the value, so `bind qa = saga` and `bind qa = mail` are interchangeable.
 
 There is no judge: a workflow that wants one adds an agent step before `ask`.
 `ask` and `ask-async` fail, posting nothing, when `QA_MAILBOX` is unset or names a
-mailbox that is missing or not a `qa` one; `cloche validate` reports the same.
+mailbox that is missing or not a `qa` one (the daemon refuses the send; a step may not
+list mailboxes); `cloche validate` reports the same.
+
+## How answers are read
+
+A step may not read a message by id. When a human answers, the daemon delivers one message
+carrying every answer to the asking task's own address, and the scripts read it with
+`cloche mail check --json` (no mailbox). A check consumes what it returns, so each answer
+is kept in `.cloche/runs/mail-answers/<task id>/<question id>.json` (per run when there is no
+task). A later poll, the collect step and a later attempt of the same task read from there.
+No script calls `cloche mail show`, which only a person may.

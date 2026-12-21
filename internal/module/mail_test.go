@@ -20,7 +20,7 @@ import (
 
 // stubMailCloche is a fake cloche binary for the mail qa module: kv get/set
 // and the `cloche mail` commands the scripts use, printing what
-// cmd/cloche/mail.go prints (boxes, send, show). State lives in
+// cmd/cloche/mail.go prints (boxes, send, check --json); show is refused, as it is for a step. State lives in
 // $MAIL_STUB_DIR; `mail _answer` is the stub's own way to answer a question.
 const stubMailCloche = `#!/usr/bin/env bash
 set -euo pipefail
@@ -42,27 +42,33 @@ case "$cmd" in
     while [ $# -gt 0 ]; do case "$1" in
       --subject) subject="$2"; shift ;; --questions) file="$2"; shift ;; --attach) echo "$2" >> "$s/attach"; shift ;;
     esac; shift; done
+    # The daemon refuses an unknown address and a mailbox that is not a qa mailbox.
+    row=$(awk -v a="$addr" '{ for (i = 3; i <= NF; i++) { x = $i; sub(/,$/, "", x); if (x == a) { print; exit } } }' "$s/boxes" 2>/dev/null || true)
+    [ -n "$row" ] || { echo "address \"$addr\": not found" >&2; exit 1; }
+    [ "$(awk '{ print $2 }' <<<"$row")" = qa ] || { echo "address \"$addr\": a $(awk '{ print $2 }' <<<"$row") mailbox takes no question batch" >&2; exit 1; }
     n=$(( $(cat "$s/next" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$s/next"
     cp "$file" "$s/msgs/m$n.json"
     echo "sent m$n to $addr" ;;
-  show)
-    f="$s/msgs/$1.json"; [ -e "$f" ] || { echo "no such message: $1" >&2; exit 1; }
-    if [ "${2:-}" = --json ]; then
-      # What writeMessageJSON prints: {id, answers: [{id, prompt, selected, other, text, author}]}.
-      { for i in $(seq "$(jq '.questions | length' "$f")"); do
-          a="$s/ans/$1.$i"; [ -e "$a" ] || continue
-          jq -n --arg id "$1.$i" --arg prompt "$(jq -r ".questions[$((i - 1))].prompt" "$f")" \
-            --arg text "$(tail -n +2 "$a")" --arg by "$(sed -n 1p "$a")" \
-            '{id: $id, prompt: $prompt, selected: [], other: "", text: $text, author: $by}'
-        done; } | jq -s --arg m "$1" '{id: $m, answers: .}'
-      exit 0
-    fi
-    printf 'ID:      %s\nSubject: %s\nThread:  %s\n' "$1" "$(jq -r .title "$f")" "$1"
-    printf '\nQuestions: %s\n' "$(jq -r .title "$f")" ;;
+  show) echo "stub cloche: mail show is human-only; a step may not call it" >&2; exit 1 ;;
+  check)
+    # A step checks its own task address: no mailbox. A check consumes what it
+    # returns, as the daemon does; what _answer delivered is returned once.
+    [ "$#" = 1 ] && [ "$1" = --json ] || { echo "stub cloche: step check takes no mailbox: $*" >&2; exit 1; }
+    mkdir -p "$s/inbox"
+    files=$(ls "$s/inbox" 2>/dev/null | sort -n || true)
+    if [ -z "$files" ]; then echo '[]'; exit 0; fi
+    ( cd "$s/inbox" && jq -s . $files ); ( cd "$s/inbox" && rm -f $files ) ;;
   _answer)
     who="$2"; [ "$who" != judge ] || who=agent
     if [ "$who" = agent ] && [ "$(sed -n 1p "$s/ans/$1" 2>/dev/null)" = human ]; then exit 0; fi
-    printf '%s\n%s\n' "$who" "$3" > "$s/ans/$1" ;;
+    printf '%s\n%s\n' "$who" "$3" > "$s/ans/$1"
+    # Delivery to the asker's task address: what writeMessagesJSON prints for the
+    # delivered message, {id, answers: [{id, prompt, selected, other, text, author}]}.
+    m="${1%.*}"; i="${1##*.}"; mkdir -p "$s/inbox"
+    n=$(( $(cat "$s/dnext" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$s/dnext"
+    jq -n --arg id "$1" --arg prompt "$(jq -r ".questions[$((i - 1))].prompt" "$s/msgs/$m.json")" \
+      --arg text "$3" --arg by "$who" --arg d "d$n" \
+      '{id: $d, answers: [{id: $id, prompt: $prompt, selected: [], other: "", text: $text, author: $by}]}' > "$s/inbox/$n" ;;
   *) echo "stub cloche: unsupported: mail $cmd" >&2; exit 2 ;;
 esac
 `
@@ -72,6 +78,8 @@ type mailBackend struct {
 	t        *testing.T
 	dir      string
 	startDir string
+	runID    string // "r1" when empty
+	taskID   string // CLOCHE_TASK_ID, unset when empty
 }
 
 // newMailBackendWith builds a backend whose boxes file is boxes (lines of
@@ -123,7 +131,14 @@ func (b *mailBackend) log() string {
 	return string(data)
 }
 
-func (b *mailBackend) runDir() string { return filepath.Join(b.ProjectDir, ".cloche", "runs", "r1") }
+func (b *mailBackend) run() string {
+	if b.runID == "" {
+		return "r1"
+	}
+	return b.runID
+}
+
+func (b *mailBackend) runDir() string { return filepath.Join(b.ProjectDir, ".cloche", "runs", b.run()) }
 
 // runScript runs one mail script for run "r1" and returns the kv after it.
 func (b *mailBackend) runScript(script string, kv map[string]string) (map[string]string, string, error) {
@@ -136,7 +151,10 @@ func (b *mailBackend) runScript(script string, kv map[string]string) (map[string
 	cmd := exec.Command("bash", filepath.Join(b.ModuleDir, "scripts", script))
 	cmd.Dir = b.startDir
 	cmd.Env = append(append(os.Environ(), b.Env...),
-		"KV_DIR="+b.KVDir, "CLOCHE_PROJECT_DIR="+b.ProjectDir, "CLOCHE_RUN_ID=r1")
+		"KV_DIR="+b.KVDir, "CLOCHE_PROJECT_DIR="+b.ProjectDir, "CLOCHE_RUN_ID="+b.run())
+	if b.taskID != "" {
+		cmd.Env = append(cmd.Env, "CLOCHE_TASK_ID="+b.taskID)
+	}
 	out, err := cmd.CombinedOutput()
 	got := map[string]string{}
 	entries, rerr := os.ReadDir(b.KVDir)
@@ -150,7 +168,7 @@ func (b *mailBackend) runScript(script string, kv map[string]string) (map[string
 func (b *mailBackend) post(body string) (map[string]string, string, error) {
 	require.NoError(b.t, os.MkdirAll(b.runDir(), 0o755))
 	write(b.t, filepath.Join(b.runDir(), "q.json"), body)
-	return b.runScript("post.sh", map[string]string{"questions_file": ".cloche/runs/r1/q.json"})
+	return b.runScript("post.sh", map[string]string{"questions_file": ".cloche/runs/" + b.run() + "/q.json"})
 }
 
 func TestMailModulePassesQAConformance(t *testing.T) {
@@ -374,9 +392,9 @@ func TestMailModule_BadMailboxFailsBothAsksAndPostsNothing(t *testing.T) {
 		want           []string
 	}{
 		"not named": {"", boxes, []string{"QA_MAILBOX", "bind qa = mail { env.QA_MAILBOX"}},
-		"no such":   {"ghost", boxes, []string{`"ghost" does not exist`, "cloche mail create ghost --type qa"}},
-		"no boxes":  {"ghost", "", []string{`"ghost" does not exist`, "--type qa"}},
-		"general":   {"general", boxes, []string{`"general" is a general mailbox, not a qa mailbox`, "--type qa"}},
+		"no such":   {"ghost", boxes, []string{`address "@ghost": not found`}},
+		"no boxes":  {"ghost", "", []string{`address "@ghost": not found`}},
+		"general":   {"general", boxes, []string{`address "@general": a general mailbox takes no question batch`}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -386,7 +404,7 @@ func TestMailModule_BadMailboxFailsBothAsksAndPostsNothing(t *testing.T) {
 			for _, w := range c.want {
 				assert.Contains(t, out, w)
 			}
-			assert.NotContains(t, b.log(), "send")
+			assert.NoFileExists(t, filepath.Join(b.dir, "state", "msgs", "m1.json"), "nothing may be stored")
 		})
 	}
 }
@@ -399,5 +417,95 @@ func TestMailModule_BothAsksRunThePostStep(t *testing.T) {
 	require.NoError(t, err)
 	for _, name := range []string{"ask", "ask-async"} {
 		assert.Contains(t, wfs[name].Steps["post"].Config["run"], "scripts/post.sh", name)
+	}
+}
+
+// A check consumes the message it returns, so an answer read by one poll must
+// still be there for the next poll and for the collect step.
+func TestMailModule_AnswersReadByEarlierPollsSurviveTheCheckThatConsumedThem(t *testing.T) {
+	b := newMailBackend(t)
+	kv := postTwo(t, b)
+	require.NoError(t, b.Answer("m1.1", "human", "one"))
+	_, out, err := b.runScript("wait.sh", kv)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "CLOCHE_RESULT")
+	assert.NotContains(t, out, "m1.1")
+	require.NoError(t, b.Answer("m1.2", "human", "two"))
+	_, out, err = b.runScript("wait.sh", kv)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "CLOCHE_RESULT:answered")
+	// Both checks have consumed their messages; collect finds nothing new.
+	answers := collected(t, b, kv)
+	require.Len(t, answers, 2)
+	assert.Equal(t, "one", answers[0]["text"])
+	assert.Equal(t, "two", answers[1]["text"])
+	// And again: collect is repeatable.
+	assert.Len(t, collected(t, b, kv), 2)
+}
+
+// A later attempt of the same task is a new run with the same task id: an
+// answer that arrived (and was consumed) before it started is still found.
+func TestMailModule_ALaterAttemptOfTheTaskFindsAnAnswerAlreadyConsumed(t *testing.T) {
+	b := newMailBackend(t)
+	b.taskID = "task-7"
+	kv := postTwo(t, b)
+	require.NoError(t, b.Answer("m1.1", "human", "one"))
+	require.NoError(t, b.Answer("m1.2", "human", "two"))
+	_, out, err := b.runScript("await.sh", kv)
+	require.NoError(t, err, out)
+
+	b.runID = "r2"
+	got, out, err := b.runScript("await.sh", kv)
+	require.NoError(t, err, out)
+	assert.Equal(t, "", strings.TrimSpace(got["questions_open"]))
+	_, out, err = b.runScript("wait.sh", kv)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "CLOCHE_RESULT:answered")
+	answers := collected(t, b, kv)
+	require.Len(t, answers, 2)
+	assert.Equal(t, "two", answers[1]["text"])
+}
+
+// Another task's answers are not found: the store is per task.
+func TestMailModule_AnswersAreKeptPerTask(t *testing.T) {
+	b := newMailBackend(t)
+	b.taskID = "task-7"
+	kv := postTwo(t, b)
+	require.NoError(t, b.Answer("m1.1", "human", "one"))
+	_, out, err := b.runScript("await.sh", kv)
+	require.NoError(t, err, out)
+	b.taskID = "task-8"
+	got, out, err := b.runScript("await.sh", kv)
+	require.NoError(t, err, out)
+	assert.Equal(t, "m1.1\nm1.2", strings.TrimSpace(got["questions_open"]))
+}
+
+// A step may not read a message by id or name a mailbox: no script does.
+func TestMailModule_NoScriptCallsAHumanOnlyMailCommand(t *testing.T) {
+	b := newMailBackend(t)
+	kv := postTwo(t, b)
+	require.NoError(t, b.Answer("m1.1", "human", "a"))
+	require.NoError(t, b.Answer("m1.2", "human", "b"))
+	for _, s := range []string{"await.sh", "wait.sh", "read.sh"} {
+		_, out, err := b.runScript(s, kv)
+		require.NoError(t, err, s+": "+out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(b.log()), "\n") {
+		f := strings.Fields(line)
+		switch f[0] {
+		case "boxes", "send", "_answer":
+		case "check":
+			assert.Equal(t, []string{"check", "--json"}, f, "check names no mailbox")
+		default:
+			t.Errorf("a step may not call: cloche mail %s", line)
+		}
+	}
+	cmd := exec.Command("git", "grep", "-n", "mail show", "--", ".cloche/modules/mail/scripts")
+	cmd.Dir = filepath.Join("..", "..")
+	outb, _ := cmd.Output()
+	for _, l := range strings.Split(strings.TrimSpace(string(outb)), "\n") {
+		if l != "" && !strings.Contains(l, "#") {
+			t.Errorf("script calls mail show: %s", l)
+		}
 	}
 }

@@ -158,62 +158,71 @@ validate_question_paths() {
   done <<<"$paths"
 }
 
-# qa_address — checks the Q&A mailbox and prints the address to post to. It is
-# named by $QA_MAILBOX and must exist and be a qa mailbox; each failure says how
-# to fix it. `cloche mail boxes` prints NAME TYPE ADDRESSES, one box per line.
+# qa_address — prints the address to post to: the mailbox named by $QA_MAILBOX.
+# A step may not list mailboxes, so the daemon does the checking when the
+# message is sent: it refuses an address that does not exist and a mailbox that
+# is not a qa mailbox. Create one with 'cloche mail create <name> --type qa'.
 qa_address() {
-  local name="${QA_MAILBOX:-}" boxes row type addrs
+  local name="${QA_MAILBOX:-}"
   if [ -z "$name" ]; then
     echo "error: $MAIL_QA_ENV is not set: use 'bind qa = mail { env.$MAIL_QA_ENV = \"<mailbox>\" }' to name the qa mailbox" >&2
     return 1
   fi
-  boxes="$(cloche mail boxes)" || { echo "error: cannot list mailboxes (is the daemon running?)" >&2; return 1; }
-  row="$(printf '%s\n' "$boxes" | awk -v n="$name" 'NR > 1 && $1 == n { print; exit }')"
-  if [ -z "$row" ]; then
-    echo "error: mailbox \"$name\" does not exist: create it with 'cloche mail create $name --type qa', or set $MAIL_QA_ENV to a qa mailbox" >&2
-    return 1
-  fi
-  type="$(awk '{ print $2 }' <<<"$row")"
-  if [ "$type" != qa ]; then
-    echo "error: mailbox \"$name\" is a $type mailbox, not a qa mailbox: create one with 'cloche mail create <name> --type qa' and set $MAIL_QA_ENV to it" >&2
-    return 1
-  fi
-  addrs="$(awk '{ print $3 }' <<<"$row")"
-  addrs="${addrs%,}"
-  if [ -z "$addrs" ]; then
-    echo "error: mailbox \"$name\" has no address to post to" >&2
-    return 1
-  fi
-  printf '%s\n' "$addrs"
+  printf '@%s\n' "$name"
 }
 
-# message_of <question-id> — the message a question belongs to: ids are
-# <message>.<n>.
-message_of() { printf '%s\n' "${1%.*}"; }
-
-# answered_entries — reads `cloche mail show --json` output on stdin and prints
-# one compact JSON object per answered question: {id, prompt, selected, other,
-# text, author}. This is the one rule for "answered": a non-empty selection,
-# other or text. open_questions (wait) and read.sh (collect) both use it.
+# answered_entries — reads `cloche mail check --json` output on stdin (a list of
+# messages) and prints one compact JSON object per answered question: {id,
+# prompt, selected, other, text, author}. This is the one rule for "answered": a
+# non-empty selection, other or text. Messages without answers (a plain reply)
+# print nothing.
 answered_entries() {
-  jq -c '.answers[] | select((.selected | length) > 0 or .other != "" or .text != "")'
+  jq -c '.[]? | .answers[]? | select((.selected | length) > 0 or .other != "" or .text != "")'
 }
 
-# messages_of <ids> — the distinct messages the question ids belong to.
-messages_of() {
-  local id
-  for id in $1; do message_of "$id"; done | sort -u
+# answer_store — the directory that keeps the answers this task has read, and
+# prints it. A step may not read a message by id, and a check consumes what it
+# returns, so every answer read is kept here, one file per question id: a later
+# poll, the collect step and a later attempt of the same task (a new run, the
+# same task id) still find it. It is keyed by the task, or by the run when the
+# run has no task.
+answer_store() {
+  local key dir
+  [ -n "${CLOCHE_PROJECT_DIR:-}" ] || { echo "error: CLOCHE_PROJECT_DIR must be set" >&2; return 1; }
+  key="${CLOCHE_TASK_ID:-run-${CLOCHE_RUN_ID:-}}"
+  [ "$key" != run- ] || { echo "error: CLOCHE_TASK_ID or CLOCHE_RUN_ID must be set" >&2; return 1; }
+  key="$(printf '%s' "$key" | tr -c 'A-Za-z0-9._-' '_')"
+  dir="$CLOCHE_PROJECT_DIR/.cloche/runs/mail-answers/$key"
+  mkdir -p -- "$dir" || { echo "error: cannot create $dir" >&2; return 1; }
+  printf '%s\n' "$dir"
+}
+
+# store_answers — one non-blocking check of the run's own task address
+# (`cloche mail check --json`, no mailbox), keeping every answer it delivers in
+# the answer store. A later answer to the same question replaces the earlier.
+store_answers() {
+  local store checked entry id tmp
+  store="$(answer_store)" || return 1
+  checked="$(cloche mail check --json)" || { echo "error: cloche mail check failed" >&2; return 1; }
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    id="$(jq -r .id <<<"$entry")"
+    if [[ ! "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+      echo "error: bad question id in an answer: $id" >&2
+      return 1
+    fi
+    tmp="$(mktemp "$store/.tmp-XXXXXX")" || return 1
+    printf '%s\n' "$entry" > "$tmp" && mv -f -- "$tmp" "$store/$id.json" || { rm -f -- "$tmp"; return 1; }
+  done < <(answered_entries <<<"$checked")
 }
 
 # open_questions <ids> — one non-blocking check: prints the ids with no answer.
 # Shared by await-answer and the wait step of ask.
 open_questions() {
-  local msg shown answered="" id
-  for msg in $(messages_of "$1"); do
-    shown="$(cloche mail show "$msg" --json)" || { echo "error: cloche mail show $msg failed" >&2; return 1; }
-    answered="$answered"$'\n'"$(answered_entries <<<"$shown" | jq -r .id)"
-  done
+  local store id
+  store_answers || return 1
+  store="$(answer_store)" || return 1
   for id in $1; do
-    grep -qxF -- "$id" <<<"$answered" || printf '%s\n' "$id"
+    [ -s "$store/$id.json" ] || printf '%s\n' "$id"
   done
 }
