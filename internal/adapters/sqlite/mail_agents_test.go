@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -149,6 +150,31 @@ func TestTaskAddress_SenderAddressAndReplyRouting(t *testing.T) {
 	h := mustSend(t, s, "@alerts", "from me")
 	if h.Sender.Address != "" {
 		t.Errorf("human sender address = %q", h.Sender.Address)
+	}
+}
+
+func TestTaskAddress_ReplyToHumanMessageAtOwnAddressRefused(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	a, _ := s.TaskAddress(ctx, "/p", "t-1")
+	h, err := s.SendMessage(ctx, string(a), human, "ping", "b", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := domain.Sender{Project: "p", Task: "t-1", Run: "r1", Step: "s", Address: string(a)}
+	_, err = s.ReplyToMessage(ctx, h.ID, step, "", "pong", false)
+	if !errors.Is(err, ports.ErrMailInvalid) || !strings.Contains(err.Error(), "own address") {
+		t.Fatalf("err = %v, want ErrMailInvalid naming the own address", err)
+	}
+	if msgs, _ := s.ListMessages(ctx, string(a)); len(msgs) != 1 {
+		t.Errorf("task address has %d messages, want 1", len(msgs))
+	}
+	if got, _ := s.GetMessage(ctx, h.ID); got.ReplyID != "" {
+		t.Errorf("original ReplyID = %q, want unreplied", got.ReplyID)
+	}
+	// a person can still answer it
+	if _, err := s.ReplyToMessage(ctx, h.ID, human, "", "me", false); err != nil {
+		t.Errorf("human reply: %v", err)
 	}
 }
 

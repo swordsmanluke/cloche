@@ -2,12 +2,14 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/domain"
+	"github.com/swordsmanluke/cloche/internal/ports"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -204,13 +206,8 @@ func TestMailAgents_StepReplies(t *testing.T) {
 	mine, other := ownAddress(t, srv, "run-1"), ownAddress(t, srv, "run-3")
 	// a message delivered to the step's own address: the reply goes to its sender
 	hm, _ := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: mine, Sender: rpcHuman, Subject: "ping"})
-	r, err := srv.ReplyToMail(agentCtx("run-1"), &pb.ReplyToMailRequest{ToId: hm.Id, Body: "pong", Sender: &pb.MailSender{Human: "mallory"}})
-	if err != nil {
-		t.Fatalf("reply to own-address mail: %v", err)
-	}
-	if r.Sender.Human != "" || r.Sender.Address != mine || r.Sender.Run != "run-1" {
-		t.Errorf("reply sender = %+v", r.Sender)
-	}
+	_, err := srv.ReplyToMail(agentCtx("run-1"), &pb.ReplyToMailRequest{ToId: hm.Id, Body: "pong", Sender: &pb.MailSender{Human: "mallory"}})
+	wantCode(t, err, codes.InvalidArgument) // a person's mail to the step's own address has nowhere to be answered
 	// run-3 asks in the project mailbox (readable by run-1); run-1 replies to run-3's address
 	q := sendAs(t, srv, "run-3", "@alerts", "question")
 	srv.SetMailAccessSources(func(string, string) (domain.MailConfig, error) {
@@ -223,6 +220,9 @@ func TestMailAgents_StepReplies(t *testing.T) {
 	stored, _ := srv.mail.GetMessage(context.Background(), r2.Id)
 	if stored.Address != other || r2.Thread != q.Thread {
 		t.Errorf("reply delivered to %s thread %s, want %s thread %s", stored.Address, r2.Thread, other, q.Thread)
+	}
+	if r2.Sender.Human != "" || r2.Sender.Address != mine || r2.Sender.Run != "run-1" {
+		t.Errorf("reply sender = %+v", r2.Sender)
 	}
 	if r2.Address != "" {
 		t.Errorf("a step is shown another task's address: %q", r2.Address)
@@ -382,4 +382,43 @@ func TestMailAgents_HumanReplyAndAnswerReachTheAskingStep(t *testing.T) {
 	if other, _ := srv.ReadMailbox(agentCtx("run-3"), &pb.ReadMailboxRequest{}); len(other.Messages) != 0 {
 		t.Errorf("another task saw %+v", other.Messages)
 	}
+}
+
+func TestMailAgents_StepReplyToHumanAtOwnAddressRefused(t *testing.T) {
+	srv := newAgentMailServer(t)
+	mine := ownAddress(t, srv, "run-1")
+	hm := mustSendHuman(t, srv, mine)
+	_, err := srv.ReplyToMail(agentCtx("run-1"), &pb.ReplyToMailRequest{ToId: hm.Id, Body: "pong"})
+	wantCode(t, err, codes.InvalidArgument)
+	// nothing was delivered to the step's own address by its reply
+	got, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{Mailbox: "agents"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Id != hm.Id {
+		t.Errorf("step's check = %d messages, want only the human's", len(got.Messages))
+	}
+}
+
+// getFailsStore makes GetMessage fail with a store error.
+type getFailsStore struct {
+	ports.MailStore
+	err error
+}
+
+func (g getFailsStore) GetMessage(context.Context, string) (domain.MailMessage, error) {
+	return domain.MailMessage{}, g.err
+}
+
+func TestMailAgents_StepReplyStoreErrorNotPermissionDenied(t *testing.T) {
+	srv := newAgentMailServer(t)
+	hm := mustSendHuman(t, srv, ownAddress(t, srv, "run-1"))
+	real := srv.mail
+	srv.mail = getFailsStore{MailStore: real, err: errors.New("disk I/O error")}
+	_, err := srv.ReplyToMail(agentCtx("run-1"), &pb.ReplyToMailRequest{ToId: hm.Id, Body: "x"})
+	wantCode(t, err, codes.Internal)
+	// a missing message is still refused as unreadable
+	srv.mail = real
+	_, err = srv.ReplyToMail(agentCtx("run-1"), &pb.ReplyToMailRequest{ToId: "no-such", Body: "x"})
+	wantCode(t, err, codes.PermissionDenied)
 }
