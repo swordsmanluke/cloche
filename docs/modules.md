@@ -408,6 +408,8 @@ cloche mail create questions --type qa
 | `await-answer` | One non-blocking check; open means no answer yet. |
 | `read-answer` | Writes the same answers file as `ask`; ends `fail` when any id is unanswered. |
 
+When a step posts the batch, answering also delivers one message to that step's task address in the same thread, carrying every answer in the answers-file format (read it with `clo mail check --json`); the answers stay recorded once on the question message.
+
 Question ids are `<message id>.<n>`. A person answers in the UI or with `cloche mail answer`. When `QA_MAILBOX` is
 unset, or names a mailbox that does not exist or is not a `qa` mailbox, `ask` and `ask-async` fail before posting,
 with an error naming the fix, and `cloche validate` reports it (the existence check needs the daemon; without it

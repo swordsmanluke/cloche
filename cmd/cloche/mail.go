@@ -121,8 +121,17 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		// A step may name no mailbox: the daemon then reads the step's own task
 		// address. A person must name one (the daemon refuses an empty name).
 		box := ""
-		if len(rest) > 0 {
-			pos, _, err := parseMailArgs("check", rest, nil, 1, "[MAILBOX]")
+		var asJSON bool
+		var names []string
+		for _, arg := range rest {
+			if arg == "--json" || arg == "-json" {
+				asJSON = true
+			} else {
+				names = append(names, arg)
+			}
+		}
+		if len(names) > 0 {
+			pos, _, err := parseMailArgs("check", names, nil, 1, "[MAILBOX] [--json]")
 			if err != nil {
 				return err
 			}
@@ -131,6 +140,9 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: box})
 		if err != nil {
 			return mailRPCError(err)
+		}
+		if asJSON {
+			return writeMessagesJSON(w, resp.Messages)
 		}
 		writeCheck(w, resp.Messages)
 		return nil
@@ -471,22 +483,49 @@ func writeMessageList(w io.Writer, msgs []*pb.MailMessageInfo) {
 // and its answers, with every value exact (the text form is for people, and
 // cannot tell a multi-line answer from the lines around it).
 func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
-	type answer struct {
-		ID       string   `json:"id"`
-		Prompt   string   `json:"prompt"`
-		Selected []string `json:"selected"`
-		Other    string   `json:"other"`
-		Text     string   `json:"text"`
-		Author   string   `json:"author"`
+	data, err := json.Marshal(messageDoc(m))
+	if err != nil {
+		return err
 	}
-	// address and sender_address are the task addresses (UUIDs): the only
-	// place they are printed.
-	doc := struct {
-		ID            string   `json:"id"`
-		Address       string   `json:"address,omitempty"`
-		SenderAddress string   `json:"sender_address,omitempty"`
-		Answers       []answer `json:"answers"`
-	}{ID: m.Id, Address: m.Address, Answers: []answer{}}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
+}
+
+// writeMessagesJSON prints a JSON list with one entry per message, each in
+// the shape of `show --json`; `check --json` uses it.
+func writeMessagesJSON(w io.Writer, ms []*pb.MailMessageInfo) error {
+	docs := make([]mailJSONDoc, 0, len(ms))
+	for _, m := range ms {
+		docs = append(docs, messageDoc(m))
+	}
+	data, err := json.Marshal(docs)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
+}
+
+type mailJSONAnswer struct {
+	ID       string   `json:"id"`
+	Prompt   string   `json:"prompt"`
+	Selected []string `json:"selected"`
+	Other    string   `json:"other"`
+	Text     string   `json:"text"`
+	Author   string   `json:"author"`
+}
+
+// address and sender_address are the task addresses (UUIDs): the only place
+// they are printed.
+type mailJSONDoc struct {
+	ID            string           `json:"id"`
+	Address       string           `json:"address,omitempty"`
+	SenderAddress string           `json:"sender_address,omitempty"`
+	Answers       []mailJSONAnswer `json:"answers"`
+}
+
+func messageDoc(m *pb.MailMessageInfo) mailJSONDoc {
+	doc := mailJSONDoc{ID: m.Id, Address: m.Address, Answers: []mailJSONAnswer{}}
 	if m.Sender != nil {
 		doc.SenderAddress = m.Sender.Address
 	}
@@ -495,14 +534,9 @@ func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
 		if sel == nil {
 			sel = []string{}
 		}
-		doc.Answers = append(doc.Answers, answer{a.Id, a.Prompt, sel, a.Other, a.Text, a.Author})
+		doc.Answers = append(doc.Answers, mailJSONAnswer{a.Id, a.Prompt, sel, a.Other, a.Text, a.Author})
 	}
-	data, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(w, "%s\n", data)
-	return err
+	return doc
 }
 
 func writeMessage(w io.Writer, m *pb.MailMessageInfo) {

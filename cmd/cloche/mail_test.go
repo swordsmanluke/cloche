@@ -721,3 +721,37 @@ func TestMailCheck_NoMailboxSendsNone(t *testing.T) {
 		t.Error("two mailboxes: want a usage error")
 	}
 }
+
+func TestMailCheck_JSONListsEachMessageWithItsAnswers(t *testing.T) {
+	f := &fakeMailClient{messages: []*pb.MailMessageInfo{
+		{Id: "m-1", Address: testUUID, Sender: &pb.MailSender{Human: "lucas"}},
+		{Id: "m-2", Address: testUUID, Answers: []*pb.MailAnswer{{Id: "q1", Prompt: "P?", Selected: []string{"x"}, Other: "o", Text: "t", Author: "lucas"}}},
+	}}
+	out, err := runMail(f, "", "check", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docs []struct {
+		ID      string `json:"id"`
+		Address string `json:"address"`
+		Answers []struct {
+			ID, Prompt, Other, Text, Author string
+			Selected                        []string
+		} `json:"answers"`
+	}
+	if err := json.Unmarshal([]byte(out), &docs); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(docs) != 2 || docs[0].ID != "m-1" || len(docs[0].Answers) != 0 || docs[0].Address != testUUID {
+		t.Fatalf("docs = %+v", docs)
+	}
+	if a := docs[1].Answers; len(a) != 1 || a[0].Text != "t" || a[0].Other != "o" || a[0].Selected[0] != "x" || a[0].Author != "lucas" {
+		t.Errorf("answers = %+v", a)
+	}
+	if f.read == nil || f.read.Mailbox != "" {
+		t.Errorf("request = %+v", f.read)
+	}
+	if out, _ := runMail(f, "", "check", "--json", "box"); f.read.Mailbox != "box" || !strings.HasPrefix(out, "[") {
+		t.Errorf("box + json: mailbox %q out %q", f.read.Mailbox, out)
+	}
+}

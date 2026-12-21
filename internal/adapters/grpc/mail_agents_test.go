@@ -337,3 +337,49 @@ func TestMailAgents_HumanAddressesATaskByAliasOrTaskID(t *testing.T) {
 }
 
 func codeOf(err error) codes.Code { return grpcstatus.Code(err) }
+
+func TestMailAgents_HumanReplyAndAnswerReachTheAskingStep(t *testing.T) {
+	srv := newAgentMailServer(t)
+	addRun(t, srv, "run-3", "task-10", "a3", time.Now())
+	if _, err := srv.CreateMailbox(humanCtx(), &pb.CreateMailboxRequest{Name: "ask", Type: "qa", Addresses: []string{"@ask"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetMailAccessSources(func(string, string) (domain.MailConfig, error) {
+		return domain.MailConfig{Send: []string{"alerts", "ask"}}, nil
+	}, func(string) string { return "proj" })
+
+	g := sendAs(t, srv, "run-1", "@alerts", "need a hand")
+	if _, err := srv.ReplyToMail(humanCtx(), &pb.ReplyToMailRequest{ToId: g.Id, Sender: rpcHuman, Body: "here you go"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{})
+	if err != nil || len(got.Messages) != 1 || got.Messages[0].Body != "here you go" || got.Messages[0].Thread != g.Thread {
+		t.Fatalf("reply check = %+v, %v", got, err)
+	}
+	if again, _ := srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{}); len(again.Messages) != 0 {
+		t.Errorf("second check = %+v", again.Messages)
+	}
+
+	batch := &pb.MailQuestionBatch{Title: "T", Questions: []*pb.MailQuestion{{Prompt: "A?"}, {Prompt: "B?"}}}
+	q, err := srv.SendMail(agentCtx("run-1"), &pb.SendMailRequest{Address: "@ask", Subject: "s", Questions: batch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans := []*pb.MailAnswer{
+		{Id: q.Questions.Questions[0].Id, Prompt: "A?", Selected: []string{"x"}, Other: "o", Text: "t1", Author: "lucas"},
+		{Id: q.Questions.Questions[1].Id, Prompt: "B?", Text: "t2", Author: "lucas"},
+	}
+	if _, err := srv.AnswerMail(humanCtx(), &pb.AnswerMailRequest{Id: q.Id, Answers: ans}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = srv.ReadMailbox(agentCtx("run-1"), &pb.ReadMailboxRequest{})
+	if err != nil || len(got.Messages) != 1 || got.Messages[0].Thread != q.Thread || len(got.Messages[0].Answers) != 2 {
+		t.Fatalf("answer check = %+v, %v", got, err)
+	}
+	if a := got.Messages[0].Answers[0]; a.Other != "o" || a.Text != "t1" || a.Selected[0] != "x" || a.Prompt != "A?" {
+		t.Errorf("answer = %+v", a)
+	}
+	if other, _ := srv.ReadMailbox(agentCtx("run-3"), &pb.ReadMailboxRequest{}); len(other.Messages) != 0 {
+		t.Errorf("another task saw %+v", other.Messages)
+	}
+}

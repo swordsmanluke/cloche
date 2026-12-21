@@ -1769,7 +1769,7 @@ cloche mail show ID --attachment NAME --out PATH
 cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
 cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
 cloche mail answer ID --answers FILE
-cloche mail check [MAILBOX]
+cloche mail check [MAILBOX] [--json]
 cloche mail search WORDS... [--mailbox MAILBOX]
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
@@ -1790,9 +1790,9 @@ an address points at exactly one mailbox. A human may use every mailbox. Humans 
 | `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) or with an empty stdin it is an error; an explicit `--body ""` is allowed. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted; on a question message in a qa mailbox, answering it (`cloche mail answer` or the web UI) counts as the reply, so it stops being listed as awaiting one. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. A host user may name any host path; a step's `clo mail send --attach` is limited to its own run directory. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
-| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. A person names a mailbox; from a step the mailbox is optional (see [Task addresses](#task-addresses)). |
+| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. A person names a mailbox; from a step the mailbox is optional (see [Task addresses](#task-addresses)). With `--json` it prints a JSON list, one entry per message: `id`, `address`, `sender_address` and `answers` (the answers-file list of `{id, prompt, selected, other, text, author}`). |
 | `cloche mail search` | Find earlier messages, read or unread, whose subject, body, question text or answer text contain every word given (case-insensitive), across all mailboxes or only `--mailbox`. Each result shows its replies and answers. Attachment contents are not searched. Does not change read state; prints `no results` when nothing matches. |
-| `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. A message in a `qa` mailbox cannot be replied to (it takes only question batches); use `cloche mail answer`. |
+| `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. A message in a `qa` mailbox cannot be replied to (it takes only question batches); use `cloche mail answer`. When the message was sent by a step, the reply is also delivered to that step's task address in the same thread (the step's next `check` returns it once); likewise `cloche mail answer` delivers one answer message holding every answer. A reply or answer to a message sent by a person delivers nothing extra. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
 | `cloche mail delete` | Delete a message. Nothing is ever deleted automatically. |
 | `cloche mail delete-mailbox` | Delete a mailbox and its addresses, which can then be reused. A mailbox that holds messages is refused, with the count, because the store is the record of what was asked and decided; `--with-messages` deletes it together with its messages, replies, answers and attachments. Host only: not on `clo`, and refused for an agent step. A project's own mailbox may be deleted; `cloche init` creates it again, and `cloche validate` reports a workflow `mail` block that still names a deleted mailbox. |
@@ -2040,7 +2040,7 @@ clo set <key> -f <file>    Set a key from file contents
 clo keys                   List all keys in the current run namespace
 clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
                            Send mail to an address the workflow's mail block lists
-clo mail check [MAILBOX]   Print unread mail and mark it read; with no MAILBOX, the step's own task
+clo mail check [MAILBOX] [--json]   Print unread mail and mark it read; with no MAILBOX, the step's own task
                            address and the project mailbox
 clo mail reply ID [--subject S] [--body B] [--expects-reply]
                            Reply to a message the step received; delivered to its sender's address

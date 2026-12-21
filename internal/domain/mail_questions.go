@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 )
 
 // QuestionOption is one choice offered with a question.
@@ -178,4 +179,26 @@ func CheckMessageForMailbox(t MailboxType, b *QuestionBatch) error {
 		return fmt.Errorf("a general mailbox does not take a question batch")
 	}
 	return nil
+}
+
+// AnswerDelivery is the subject and body of the message that carries a
+// question batch's answers back to the task that asked. The answers
+// themselves travel in structured form (the answers-file format) on the
+// delivered message; the body is a readable summary.
+func AnswerDelivery(q MailMessage) (subject, body string) {
+	subject = "Answers: " + q.Subject
+	var sb strings.Builder
+	for _, a := range q.Answers {
+		fmt.Fprintf(&sb, "%s\n", a.Prompt)
+		if len(a.Selected) > 0 {
+			fmt.Fprintf(&sb, "  selected: %s\n", strings.Join(a.Selected, ", "))
+		}
+		if a.Other != "" {
+			fmt.Fprintf(&sb, "  other: %s\n", a.Other)
+		}
+		if a.Text != "" {
+			fmt.Fprintf(&sb, "  text: %s\n", a.Text)
+		}
+	}
+	return subject, sb.String()
 }
