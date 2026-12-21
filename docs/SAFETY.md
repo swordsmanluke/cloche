@@ -272,10 +272,11 @@ with a network allowlist, into the agent's container, where `SSL_CERT_DIR` (a di
 `NODE_EXTRA_CA_CERTS` (a bundle file) point at it. Those variables are set from the
 daemon's config only, after every other source, so a run's own environment cannot replace
 them. `SSL_CERT_DIR` and `SSL_CERT_FILE` **replace** the default trust store for OpenSSL, Go,
-Python and curl (only `NODE_EXTRA_CA_CERTS` is additive), so `ca_path` must be a complete
+Python and curl, so `ca_path` must be a complete
 bundle or directory that **includes the public roots** as well as your CA; a CA-only path
 breaks verification of public sites such as GitHub and package registries. A directory
-also needs OpenSSL hashed names (`c_rehash`) for clients other than Go. A run without an allowlist gets no CA at all (and never reads this setting, so a bad
+also needs OpenSSL hashed names (`c_rehash`) for clients other than Go.
+`NODE_EXTRA_CA_CERTS` is set for a bundle file only and is additive for Node; Node gets no extra CA when `ca_path` is a directory. A CA-only bundle file still works for Node but breaks other clients. A run without an allowlist gets no CA at all (and never reads this setting, so a bad
 `ca_path` cannot stop it), including a run that only records the domains it contacts, whose notice, marker and sidecar record list no CA; the CA is only ever mounted where it is disclosed. When a sidecar is set up, the notice, status marker and Network panel list the CA as
 a customisation, with the config file it came from.
 

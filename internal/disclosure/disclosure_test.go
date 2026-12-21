@@ -84,3 +84,17 @@ func TestFileStoreRoundTrip(t *testing.T) {
 	fs.Set("p", "h1")
 	assert.Equal(t, "h1", (&FileStore{Path: fs.Path}).Last("p"))
 }
+
+func TestCADisclosureSaysNodeExtraCAIsBundleFileOnly(t *testing.T) {
+	s := State{NetworkAllow: []string{"github.com"}, CAPath: "/etc/corp-ca", CASource: "cfg"}
+	var text string
+	for _, it := range Disclosures(s) {
+		if it.Kind == "ca" {
+			text = strings.Join(it.Lines, " ")
+		}
+	}
+	assert.Contains(t, text, "NODE_EXTRA_CA_CERTS is set only when ca_path is a bundle file")
+	assert.Contains(t, text, "Node gets no extra CA when ca_path is a directory")
+	assert.Contains(t, text, "CA-only bundle file still works for Node but other clients fail verification")
+	assert.NotContains(t, text, "only adds to it")
+}

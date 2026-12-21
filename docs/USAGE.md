@@ -1246,7 +1246,7 @@ config file it came from). `build` checks the sidecar's files against the checks
 into cloche and builds its image if missing (`make install` runs it); there is no way to skip
 the check. Building is serialised by a lock file (`ensure.lock`) under the sidecar root, so
 concurrent first runs, or a run alongside `build`, wait for one build instead of racing. A CA directory is set only in `~/.config/cloche/config` under `[sidecar] ca_path`,
-never from a project; it is mounted read-only into the sidecar and, for runs with a network allowlist, the agent container (runs without one get no CA). `SSL_CERT_DIR`/`SSL_CERT_FILE` replace the container's default trust store (only `NODE_EXTRA_CA_CERTS` is additive), so `ca_path` must be a complete bundle or directory that includes the public roots, not just your CA; a directory also needs OpenSSL hashed names (`c_rehash`) for non-Go clients. `cloche validate` and the first run after a change print a notice for
+never from a project; it is mounted read-only into the sidecar and, for runs with a network allowlist, the agent container (runs without one get no CA). `SSL_CERT_DIR`/`SSL_CERT_FILE` replace the container's default trust store so `ca_path` must be a complete bundle or directory that includes the public roots, not just your CA; a directory also needs OpenSSL hashed names (`c_rehash`) for non-Go clients. `NODE_EXTRA_CA_CERTS` is set for a bundle file only (additive for Node); Node gets no extra CA when `ca_path` is a directory. A CA-only bundle file still works for Node but breaks other clients. `cloche validate` and the first run after a change print a notice for
 workflows that set up a sidecar. See [SAFETY.md](SAFETY.md#network-sidecars).
 
 ### `cloche init`

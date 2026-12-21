@@ -86,8 +86,9 @@ func Disclosures(s State) []Item {
 	}
 	if s.CAPath != "" {
 		out = append(out, Item{Kind: "ca", Lines: []string{
-			fmt.Sprintf("Extra CA certificates are mounted read-only from %s in the sidecar and in the agent container, which is pointed at them (SSL_CERT_DIR, SSL_CERT_FILE, NODE_EXTRA_CA_CERTS; set in %s).", s.CAPath, orUnknown(s.CASource)),
-			"SSL_CERT_DIR and SSL_CERT_FILE replace the agent container's default trust store (NODE_EXTRA_CA_CERTS only adds to it), so ca_path must be a complete bundle or directory that includes the public roots, or HTTPS to public sites fails verification.",
+			fmt.Sprintf("Extra CA certificates are mounted read-only from %s in the sidecar and in the agent container, which is pointed at them (SSL_CERT_DIR for a directory, SSL_CERT_FILE and NODE_EXTRA_CA_CERTS for a bundle file; set in %s).", s.CAPath, orUnknown(s.CASource)),
+			"SSL_CERT_DIR and SSL_CERT_FILE replace the agent container's default trust store, so ca_path must be a complete bundle or directory that includes the public roots, or HTTPS to public sites fails verification.",
+			"NODE_EXTRA_CA_CERTS is set only when ca_path is a bundle file, and it adds to Node's trust store; Node gets no extra CA when ca_path is a directory. A CA-only bundle file still works for Node but other clients fail verification.",
 			"Cloche never adds a CA itself; this one comes from the daemon's own config and cannot be set from a project or by an agent.",
 		}})
 	}

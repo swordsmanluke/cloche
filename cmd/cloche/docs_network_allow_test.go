@@ -80,3 +80,27 @@ func TestDocsStateTheLimitsOfDomainRecording(t *testing.T) {
 		}
 	}
 }
+
+// NODE_EXTRA_CA_CERTS is set for a bundle file only; the docs must not imply
+// Node is covered when ca_path is a directory.
+func TestDocsSayNodeExtraCAIsBundleFileOnly(t *testing.T) {
+	for _, f := range []string{"../../docs/SAFETY.md", "../../docs/USAGE.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(b)), " ")
+		for _, want := range []string{
+			"`NODE_EXTRA_CA_CERTS` is set for a bundle file only",
+			"Node gets no extra CA when `ca_path` is a directory",
+			"CA-only bundle file still works for Node but breaks other clients",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", f, want)
+			}
+		}
+		if strings.Contains(text, "only `NODE_EXTRA_CA_CERTS` is additive") {
+			t.Errorf("%s still says NODE_EXTRA_CA_CERTS is additive for both shapes", f)
+		}
+	}
+}
