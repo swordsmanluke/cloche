@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -136,7 +137,13 @@ func TestMailbox_QAListsOpenAndAnsweredBatches(t *testing.T) {
 	assert.Contains(t, body, "Agent mail 4: mail block syntax")
 	assert.Contains(t, body, "2 questions")
 	assert.Contains(t, body, "Agent mail 8: missing mailbox")
-	assert.Contains(t, body, "answered")
+	assert.Contains(t, body, `class="pill p-ok">answered`)
+	assert.Contains(t, body, `class="pill p-warn">unread`)
+	assert.Contains(t, body, "cloche · wrapped_cloche-9o2l · run k3fd · step plan")
+	assert.Contains(t, body, `href="/mail/cloche%20questions/m-1"`)
+	assert.NotContains(t, body, "<form", "the list shows no questions")
+	assert.NotContains(t, body, "qa-card")
+	assert.Contains(t, body, `class="qa-crumb"`)
 	assert.Empty(t, f.reads, "listing opens nothing")
 	assert.Empty(t, f.unreads)
 
@@ -149,10 +156,13 @@ func TestMailbox_QAListsOpenAndAnsweredBatches(t *testing.T) {
 }
 
 func TestMailbox_OpenBatchShownWhole(t *testing.T) {
-	h, f := qaSetup(t, qaBatchMsg())
+	other := qaBatchMsg()
+	other.ID, other.Subject = "m-9", "A different batch title"
+	h, f := qaSetup(t, qaBatchMsg(), other)
 	code, body := getPage(t, h, qaBox+"/m-1")
 	require.Equal(t, 200, code)
-	assert.Contains(t, body, "Agent mail 4: mail block syntax")
+	assert.NotContains(t, body, "A different batch title")
+	assert.Contains(t, body, `<h1 id="qa-title" class="qa-title">Agent mail 4: mail block syntax</h1>`)
 	assert.Contains(t, body, `href="/cloche/tasks/wrapped_cloche-9o2l/runs/k3fd"`)
 	assert.Contains(t, body, "cloche · wrapped_cloche-9o2l · run k3fd · step plan")
 	assert.Contains(t, body, "<em>syntax</em>")
@@ -164,11 +174,121 @@ func TestMailbox_OpenBatchShownWhole(t *testing.T) {
 	assert.Contains(t, body, "<li>one</li>")
 	assert.Equal(t, 1, strings.Count(body, `class="pill p-ok">recommended`), "only the recommended option is marked")
 	assert.Equal(t, 2, strings.Count(body, `<textarea class="qa-other" rows="4" name="other-`), "one multiline other field per question")
+	assert.NotContains(t, body, `id="qa-list"`, "no batch list beside the batch")
+	assert.NotContains(t, body, "qa-layout")
 	assert.NotContains(t, body, `<input class="qa-other"`)
 	assert.Equal(t, 1, strings.Count(body, "Submit answers"))
 	assert.Equal(t, 4, strings.Count(body, `type="radio"`))
 	assert.Contains(t, body, `name="sel-m-1.1"`)
 	assert.Equal(t, []string{"m-1"}, f.reads, "opening marks it read once")
+}
+
+func TestMailbox_BatchBreadcrumbHeaderAndBar(t *testing.T) {
+	h, _ := qaSetup(t, qaBatchMsg())
+	_, body := getPage(t, h, qaBox+"/m-1")
+	crumb := body[strings.Index(body, `class="qa-crumb"`):]
+	crumb = crumb[:strings.Index(crumb, "</nav>")]
+	assert.Contains(t, crumb, `href="/mail"`)
+	assert.Contains(t, crumb, `href="/mail/cloche%20questions"`)
+	assert.Contains(t, crumb, `class="pill p-info"`)
+	assert.Contains(t, crumb, `<span class="mail-addrs">@cloche-questions</span>`)
+	assert.Contains(t, body, `<span id="qa-pill" class="pill p-warn">0 of 2 answered</span>`)
+	assert.Contains(t, body, "2 questions")
+	// Context, then batch docs, before the first card.
+	ctx, docs, card := strings.Index(body, `class="qa-context md"`), strings.Index(body, "docs/plans/design.md"), strings.Index(body, `<section class="qa-card`)
+	assert.True(t, ctx > 0 && docs > ctx && card > docs)
+	// The bar.
+	bar := body[strings.Index(body, `id="qa-bar"`):]
+	assert.Contains(t, bar, `<span id="qa-count" aria-live="polite">0 of 2 answered</span>`)
+	assert.Contains(t, bar, `<span id="qa-open">questions 1 and 2 are open</span>`)
+	assert.Contains(t, bar, `<progress id="qa-progress" class="qa-track" max="2" value="0">`)
+	assert.Contains(t, bar, "Mark unread")
+	assert.Contains(t, bar, "Submit answers")
+	assert.Contains(t, body, `<script src="/static/mail-qa-progress.js">`)
+}
+
+func TestMailbox_FormSubmitsWithoutScripts(t *testing.T) {
+	h, _ := qaSetup(t, qaBatchMsg())
+	_, body := getPage(t, h, qaBox+"/m-1")
+	assert.Contains(t, body, `<form id="qa-form" class="qa-form" method="post" action="`+qaBox+`/m-1/answer">`)
+	assert.Contains(t, body, `<button class="btn btn-primary" type="submit">Submit answers</button>`)
+	assert.Contains(t, body, `<form id="qa-unread" method="post" action="`+qaBox+`/m-1/unread"></form>`)
+	assert.Contains(t, body, `<button class="btn" type="submit" form="qa-unread">Mark unread</button>`)
+	assert.NotContains(t, body, "required")
+	assert.NotContains(t, body, "disabled")
+}
+
+func TestQABatchView_AnsweredCount(t *testing.T) {
+	cases := []struct {
+		name      string
+		form      *qaForm
+		done      int
+		openText  string
+		firstDone bool
+	}{
+		{"nothing", nil, 0, "questions 1 and 2 are open", false},
+		{"option only", &qaForm{selected: map[string][]string{"m-1.1": {"A block"}}, other: map[string]string{}}, 1, "question 2 is open", true},
+		{"note only", &qaForm{selected: map[string][]string{}, other: map[string]string{"m-1.2": "hi"}}, 1, "question 1 is open", false},
+		{"both", &qaForm{selected: map[string][]string{"m-1.1": {"A block"}}, other: map[string]string{"m-1.2": "hi"}}, 2, "all answered", true},
+		{"blank note", &qaForm{selected: map[string][]string{}, other: map[string]string{"m-1.1": " \n "}}, 0, "questions 1 and 2 are open", false},
+	}
+	for _, c := range cases {
+		v := buildBatchView("box", qaBatchMsg(), c.form, time.Now())
+		assert.Equal(t, c.done, v.DoneCount(), c.name)
+		assert.Equal(t, c.openText, v.OpenText(), c.name)
+		assert.Equal(t, c.firstDone, v.Questions[0].Done, c.name)
+		assert.Equal(t, strings.Contains(c.openText, "all"), v.AllDone(), c.name)
+	}
+	m := qaBatchMsg()
+	m.AnsweredAt = time.Now()
+	v := buildBatchView("box", m, nil, time.Now())
+	assert.Equal(t, "2 of 2 answered", v.CountText())
+	assert.Equal(t, "3 of 3 answered", qaBatchView{Questions: make([]qaQuestion, 3), Answered: true}.withAllDone().CountText())
+}
+
+func (b qaBatchView) withAllDone() qaBatchView {
+	for i := range b.Questions {
+		b.Questions[i].Done = true
+	}
+	return b
+}
+
+func TestQAOpenText(t *testing.T) {
+	assert.Equal(t, "all answered", qaOpenText(nil))
+	assert.Equal(t, "question 3 is open", qaOpenText([]int{3}))
+	assert.Equal(t, "questions 1, 2 and 4 are open", qaOpenText([]int{1, 2, 4}))
+}
+
+func TestMailbox_CardsPrefilledTickAndColumns(t *testing.T) {
+	h, _ := qaSetup(t, qaBatchMsg())
+	w := post(h, qaBox+"/m-1/answer", url.Values{"sel-m-1.1": {"A block"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	body := w.Body.String()
+	assert.Equal(t, 2, strings.Count(body, `<section class="qa-card`))
+	assert.Contains(t, body, `<span class="qa-num is-done" data-n="1">✓</span>`)
+	assert.Contains(t, body, `<span class="qa-num" data-n="2">2</span>`)
+	assert.Contains(t, body, `<h2 class="qa-prompt" id="qp-1">How is the block written?</h2>`)
+	assert.Contains(t, body, `<div class="qa-detail md">`)
+	assert.Contains(t, body, `<label class="qa-option is-selected">`)
+	assert.Contains(t, body, `<label class="qa-lab" for="other-m-1.1">Other answer or notes</label>`)
+	// Q1 has an HTML attachment: two columns; Q2 has none: one.
+	assert.Contains(t, body, `<div class="qa-cols has-media">`)
+	assert.Equal(t, 1, strings.Count(body, `has-media`))
+	assert.Equal(t, 1, strings.Count(body, `class="qa-media"`))
+	assert.Equal(t, 2, strings.Count(body, `<div class="qa-answer">`))
+	assert.True(t, strings.Index(body, `class="qa-media"`) < strings.Index(body, `<div class="qa-answer">`), "media first")
+}
+
+func TestMockup_TwoPaneMailboxQAIsGone(t *testing.T) {
+	out, err := exec.Command("git", "ls-files", "../../../docs/design/mockups/agent-mail").Output()
+	require.NoError(t, err)
+	files := string(out)
+	assert.Contains(t, files, "qa-batch-layout-c.html")
+	if strings.Contains(files, "mailbox-qa.html") {
+		b, err := os.ReadFile("../../../docs/design/mockups/agent-mail/mailbox-qa.html")
+		require.NoError(t, err)
+		assert.NotContains(t, string(b), "qa-layout")
+	}
 }
 
 func TestMailbox_MarkUnreadAndReadState(t *testing.T) {
@@ -203,6 +323,8 @@ func TestMailbox_SubmitStoresAnswersInFileShape(t *testing.T) {
 	assert.NotContains(t, body, "Submit answers")
 	assert.NotContains(t, body, `type="radio"`)
 	assert.NotContains(t, body, `name="other-`)
+	assert.Contains(t, body, `<div class="qa-option is-selected">`)
+	assert.Equal(t, 2, strings.Count(body, `qa-option is-selected`), "the chosen option of each question is highlighted")
 	assert.Contains(t, body, "A block")
 	assert.Contains(t, body, "and a note")
 	assert.Contains(t, body, "JSON")
@@ -411,11 +533,13 @@ func TestMailbox_QAAttachmentsRenderByKind(t *testing.T) {
 		assert.NotContains(t, body, "allow-scripts")
 		assert.NotContains(t, body, "allow-same-origin")
 		// Batch files sit in the context panel, before the first question panel.
-		ctx, first := strings.Index(body, `qa-context`), strings.Index(body, `qa-q"`)
+		ctx, first := strings.Index(body, `qa-context`), strings.Index(body, `<section class="qa-card`)
 		require.True(t, ctx >= 0 && first > ctx)
 		assert.True(t, strings.Index(body, "talk.mp3") < first, "batch attachments are in the panel above the questions")
-		assert.Equal(t, 3, strings.Count(body, `<section class="qa-panel qa-q"`))
-		assert.Contains(t, body, `<h3 class="qa-prompt"><span class="qa-num">3.</span> Anything else?</h3>`)
+		assert.Equal(t, 3, strings.Count(body, `<section class="qa-card`))
+		assert.Contains(t, body, `<h2 class="qa-prompt" id="qp-3">Anything else?</h2>`)
+		assert.Equal(t, 1, strings.Count(body, `class="qa-media"`), "only the question with a file has a media column")
+		assert.Equal(t, 1, strings.Count(body, "Open full size"), "Open full size is only for html")
 	}
 }
 
@@ -425,6 +549,8 @@ func TestMailbox_QAEveryQuestionHasANotesBox(t *testing.T) {
 	_, body := getPage(t, h, qaBox+"/m-1")
 	assert.Contains(t, body, `<textarea class="qa-other" rows="4" name="other-m-1.3"`, "a question with no options has one too")
 	assert.Equal(t, 3, strings.Count(body, "<textarea"))
+	assert.Equal(t, 3, strings.Count(body, "Other answer or notes</label>"))
+	assert.Contains(t, body, `<label class="qa-lab" for="other-m-1.3">`)
 }
 
 func TestMailbox_MultilineNoteIsStoredAndShown(t *testing.T) {
@@ -492,4 +618,28 @@ func TestStyleCSS_BracesBalancedAndQAOtherTopLevel(t *testing.T) {
 	}
 	assert.True(t, found)
 	assert.Equal(t, 0, depth, "unbalanced braces in style.css")
+}
+
+// Question prose is sans-serif; ids, files and addresses stay monospace; the
+// context line length is capped.
+func TestStyleCSS_QAFontsAndProseWidth(t *testing.T) {
+	css, err := os.ReadFile("static/style.css")
+	require.NoError(t, err)
+	rule := func(sel string) string {
+		for _, line := range strings.Split(string(css), "\n") {
+			if strings.HasPrefix(line, ".rd "+sel+" {") {
+				return line
+			}
+		}
+		t.Fatalf("no rule for %s", sel)
+		return ""
+	}
+	for _, sel := range []string{".qa-prompt", ".qa-detail", ".qa-option-body", ".qa-other", ".qa-note", ".qa-context"} {
+		assert.Contains(t, rule(sel), "var(--font-sans)", sel)
+	}
+	for _, sel := range []string{".qa-sender", ".mail-addrs"} {
+		assert.Contains(t, rule(sel), "var(--font)", sel)
+	}
+	assert.Contains(t, rule(".qa-context"), "max-width: 70ch")
+	assert.Contains(t, rule(".qa-bar"), "position: fixed")
 }

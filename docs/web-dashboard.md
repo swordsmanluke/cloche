@@ -435,14 +435,25 @@ message on the right. Rows are reply threads, newest first.
 The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page.test.js`.
 ### Q&A mailbox page
 
-`GET /mail/{mailbox}` for a Q&A mailbox (CLOCHE-A476; mockup `docs/design/mockups/agent-mail/mailbox-qa.html`)
-has the batch list on the left (newest first, an unread dot, sender and "N questions" or "answered") and the
-open batch on the right; below 720px they stack. Listing opens nothing. `GET /mail/{mailbox}/{id}` opens a
-batch and marks it read. A batch is shown whole on one scrolling page: title, sender link (to the sending
-run's page), then a **context panel** (context, docs and the batch's other attachments), then each question
-as its own bordered panel (number and prompt as the heading) with its detail, its options (label, description,
-a **recommended** pill) and a multiline "Other / notes" textarea (every question, resizable vertically; line
-breaks are kept in the stored answer and shown in the answered view), and one **Submit answers**. Details, descriptions and
+`GET /mail/{mailbox}` for a Q&A mailbox (CLOCHE-A476; mockup `docs/design/mockups/agent-mail/qa-batch-layout-c.html`)
+is the **list of batches only** (newest first: unread dot, title, sender and "N questions", an unread or
+answered pill, age), refreshed by `mail-live.js` as before. Listing opens nothing. `GET /mail/{mailbox}/{id}`
+opens a batch on its own full-width page and marks it read; it has no list beside it and no live refresh, so a
+partly filled form is never disturbed. A breadcrumb (Mail / mailbox name, type pill, addresses) leads back.
+The header has the title as the page heading, sender link (to the sending run's page), age, question count and
+an "N of M answered" pill, then the context as prose (about 70 characters wide), docs and the batch's other
+attachments. Each question is a card: a round number badge (a green tick once it has a selected option or a
+non-blank note), the prompt as the heading, the detail as prose. A question with an attachment is two columns,
+the attachment (with caption, and **Open full size** for html) on the left at about three fifths and the
+options and notes on the right; below 720px they stack, attachment first; without an attachment the card is
+one column. Options are stacked full-width rows (radio, label, **recommended** pill, description; the selected
+row has the accent border), followed by a labelled "Other answer or notes" textarea on every question (line
+breaks are kept in the stored answer and shown in the answered view). While unanswered, a bar is fixed to the
+bottom: "N of M answered · questions 2 and 4 are open", a progress track, **Mark unread** and **Submit
+answers**. `static/mail-qa-progress.js` keeps the badges, pill, bar and selected row current as the person
+selects and types (same rule as the server's `qaQuestionDone`); without scripts the form submits as a plain
+post. An answered batch shows the same cards read-only, with the chosen option highlighted, and only Mark unread.
+Prose uses `--font-sans`; ids, file names and addresses stay monospace. Details, descriptions and
 context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
 question's `attach` is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
 video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame about 70% of the

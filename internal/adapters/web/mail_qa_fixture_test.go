@@ -41,6 +41,15 @@ func TestMailQAFixtureServer(t *testing.T) {
 	} else {
 		files["a/shot.png"] = "x"
 	}
+	if kind == "layout" {
+		// An image question, an options-only question (no attachment) and a free-text one.
+		m.Questions.Questions[1].Prompt = "Options and no attachment?"
+		m.Questions.Questions = append(m.Questions.Questions,
+			domain.Question{ID: "m-1.3", Prompt: "Image question?", Attach: "pic.png", Options: []domain.QuestionOption{{Label: "Yes"}, {Label: "No", Description: "It is cropped."}}},
+			domain.Question{ID: "m-1.4", Prompt: "Free text?"})
+		m.Attachments = append(m.Attachments, domain.MailAttachment{Name: "pic.png", Ref: "a/pic.png"})
+		files["a/pic.png"] = files["a/shot.png"]
+	}
 	f := &qaFake{
 		boxes: []domain.Mailbox{{Name: "cloche questions", Type: domain.MailboxQA, Addresses: []string{"@cloche-questions"}}},
 		msgs:  []domain.MailMessage{m},
