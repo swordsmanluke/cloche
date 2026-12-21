@@ -201,19 +201,30 @@ answer_store() {
 # (`cloche mail check --json`, no mailbox), keeping every answer it delivers in
 # the answer store. A later answer to the same question replaces the earlier.
 store_answers() {
-  local store checked entry id tmp
+  local store checked entries entry id tmp rc=0
   store="$(answer_store)" || return 1
   checked="$(cloche mail check --json)" || { echo "error: cloche mail check failed" >&2; return 1; }
+  # The check has consumed the messages: parse them all before writing, and
+  # fail loudly if they cannot be read.
+  entries="$(answered_entries <<<"$checked")" || { echo "error: cannot parse the output of cloche mail check" >&2; return 1; }
+  # Store every valid entry; remember a failure and report it at the end, so one
+  # bad entry never costs the rest of the batch.
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
-    id="$(jq -r .id <<<"$entry")"
+    id="$(jq -r .id <<<"$entry")" || { echo "error: cannot read the id of an answer" >&2; rc=1; continue; }
     if [[ ! "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-      echo "error: bad question id in an answer: $id" >&2
-      return 1
+      echo "error: bad question id in an answer (skipped): $id" >&2
+      rc=1
+      continue
     fi
-    tmp="$(mktemp "$store/.tmp-XXXXXX")" || return 1
-    printf '%s\n' "$entry" > "$tmp" && mv -f -- "$tmp" "$store/$id.json" || { rm -f -- "$tmp"; return 1; }
-  done < <(answered_entries <<<"$checked")
+    tmp="$(mktemp "$store/.tmp-XXXXXX")" || { echo "error: cannot store the answer to $id" >&2; rc=1; continue; }
+    if ! { [ ! -d "$store/$id.json" ] && printf '%s\n' "$entry" > "$tmp" && mv -f -- "$tmp" "$store/$id.json"; }; then
+      rm -f -- "$tmp"
+      echo "error: cannot store the answer to $id" >&2
+      rc=1
+    fi
+  done <<<"$entries"
+  return "$rc"
 }
 
 # open_questions <ids> — one non-blocking check: prints the ids with no answer.

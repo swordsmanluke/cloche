@@ -318,3 +318,111 @@ func TestMailModuleAgainstDaemon_LaterAttemptFindsAnswerNobodyRead(t *testing.T)
 	}
 	wantTexts(t, readAnswers(t, r2), "yes")
 }
+
+// runStoreAnswers sources the mail lib with a stub `cloche` whose `mail check
+// --json` prints checkOut, and runs store_answers. No daemon is involved.
+func runStoreAnswers(t *testing.T, checkOut string, prep func(store string)) (store, stderr string, err error) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if e := os.MkdirAll(bin, 0o755); e != nil {
+		t.Fatal(e)
+	}
+	out := filepath.Join(dir, "check.out")
+	if e := os.WriteFile(out, []byte(checkOut), 0o644); e != nil {
+		t.Fatal(e)
+	}
+	stub := "#!/usr/bin/env bash\n[ \"$1 $2\" = \"mail check\" ] && exec cat " + out + "\nexit 1\n"
+	if e := os.WriteFile(filepath.Join(bin, "cloche"), []byte(stub), 0o755); e != nil {
+		t.Fatal(e)
+	}
+	proj := filepath.Join(dir, "proj")
+	store = filepath.Join(proj, ".cloche", "runs", "mail-answers", "task-1")
+	if e := os.MkdirAll(store, 0o755); e != nil {
+		t.Fatal(e)
+	}
+	if prep != nil {
+		prep(store)
+	}
+	lib, _ := filepath.Abs(filepath.Join("..", "..", ".cloche", "modules", "mail", "scripts", "lib.sh"))
+	cmd := exec.Command("bash", "-c", `source "$LIB"; store_answers`)
+	cmd.Env = append(os.Environ(), "LIB="+lib, "PATH="+bin+":"+os.Getenv("PATH"),
+		"CLOCHE_PROJECT_DIR="+proj, "CLOCHE_TASK_ID=task-1")
+	var eb strings.Builder
+	cmd.Stderr = &eb
+	err = cmd.Run()
+	return store, eb.String(), err
+}
+
+func answerBatch(ids ...string) string {
+	var msgs []map[string]any
+	var answers []map[string]any
+	for _, id := range ids {
+		answers = append(answers, map[string]any{"id": id, "prompt": "p", "selected": []string{}, "other": "", "text": "ans-" + id, "author": "a"})
+	}
+	msgs = append(msgs, map[string]any{"answers": answers})
+	b, _ := json.Marshal(msgs)
+	return string(b)
+}
+
+func storedText(t *testing.T, store, id string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(store, id+".json"))
+	if err != nil {
+		t.Fatalf("answer %s not stored: %v", id, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := m["text"].(string)
+	return s
+}
+
+func TestMailLib_StoreAnswersKeepsValidAnswersAroundBadID(t *testing.T) {
+	store, stderr, err := runStoreAnswers(t, answerBatch("q1", "../x", "q2"), nil)
+	if err == nil {
+		t.Error("want non-zero exit after storing the valid answers")
+	}
+	if !strings.Contains(stderr, "../x") {
+		t.Errorf("stderr does not name the bad id: %q", stderr)
+	}
+	if got := storedText(t, store, "q1"); got != "ans-q1" {
+		t.Errorf("q1 = %q", got)
+	}
+	if got := storedText(t, store, "q2"); got != "ans-q2" {
+		t.Errorf("q2 = %q", got)
+	}
+	if _, e := os.Stat(filepath.Join(store, "..", "x.json")); e == nil {
+		t.Error("a file was written for the bad id")
+	}
+}
+
+func TestMailLib_StoreAnswersWriteFailureKeepsOthers(t *testing.T) {
+	store, stderr, err := runStoreAnswers(t, answerBatch("q1", "q2", "q3"), func(store string) {
+		if e := os.MkdirAll(filepath.Join(store, "q2.json", "sub"), 0o755); e != nil {
+			t.Fatal(e)
+		}
+	})
+	if err == nil {
+		t.Error("want non-zero exit when a write fails")
+	}
+	if !strings.Contains(stderr, "q2") {
+		t.Errorf("stderr does not name q2: %q", stderr)
+	}
+	storedText(t, store, "q1")
+	storedText(t, store, "q3")
+}
+
+func TestMailLib_StoreAnswersMalformedCheckOutputFails(t *testing.T) {
+	store, stderr, err := runStoreAnswers(t, "not json{", nil)
+	if err == nil {
+		t.Error("want non-zero exit for malformed check output")
+	}
+	if !strings.Contains(stderr, "cannot parse") {
+		t.Errorf("stderr is not a clear error: %q", stderr)
+	}
+	if ents, _ := os.ReadDir(store); len(ents) != 0 {
+		t.Errorf("store not empty: %v", ents)
+	}
+}
