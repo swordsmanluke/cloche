@@ -148,6 +148,140 @@ capabilities. The container starts as root only to fix ownership, then drops pri
 containers with `--privileged` or add capabilities like `NET_ADMIN` unless you have a
 specific, justified need.
 
+## Network sidecars
+
+Two features put a small extra container between an agent and the network: the
+**allow-list** (`network_allow`, above) and **domain recording** (a project
+switch that records the names its containers look up). This section is for
+the reader who is right to be suspicious of that. It says what the sidecar is,
+when it exists, what it can and cannot see, where its data lives, how to
+inspect it, and how to check by hand that what runs is what the source says.
+
+### What it is, and when it exists
+
+The sidecar is one container running one statically linked program from an
+image that contains nothing else (`FROM scratch`: no shell, no package manager).
+Your project's image is never used for it.
+
+**Nothing by default.** A run whose workflow does not set `network_allow` and whose
+project has not turned recording on gets no sidecar, no extra Docker network, no
+proxy environment variable and no resolver setting. Its container is created
+with exactly the arguments it always had; a test pins that. The sidecar and its
+network are created when such a run starts, and removed when it ends.
+
+Turning recording on is a per-project setting and takes effect for everyone who
+runs the project: there is no per-person acknowledgement, so in a shared
+repository the team decides together. Cloche tells you whenever it is on: `cloche
+validate` and the first run after any change print a notice, `cloche status`, the
+run page and the project page carry a marker, and the run page's Network panel lists
+everything below.
+
+### What it can see, and what it records
+
+- **Allow-list sidecar.** It relays HTTPS as an opaque `CONNECT` tunnel. It sees
+  the destination host and port the container asked for, and encrypted bytes that it
+  copies without reading. It does not terminate TLS, hold a certificate for any site
+  or look at a URL, header or body.
+  It records exactly four fields per request: **host, port, allowed or refused, and
+  the time.** No client address, no byte count, no content.
+- **DNS recording.** It records only the **name looked up** and the time. No client
+  address and no answer.
+- A test pins those field lists, so adding one fails the build.
+
+Each decision is also written to the run's own log (`.cloche/logs/.../full.log`).
+
+### Where the data lives, and that nothing is sent
+
+The sidecar writes to its standard output; the daemon copies it into files on this
+machine, under the project: `.cloche/logs/network/<run>/` holds `sidecar.json` (the
+image, arguments, checksums and customisations), `decisions.jsonl` and `sidecar.log`.
+The sidecar has no code that sends anything anywhere: its only outbound traffic is
+the tunnels the container asked for. Cloche sends nothing to Anthropic or anyone
+else on its behalf.
+
+### How to inspect it
+
+- `cloche network show <run-or-attempt-id>` prints the domains requested, allowed
+  and blocked with counts and times, the log, the disclosures in force, the image id,
+  arguments, checksums and the result of the check, and each customisation with the
+  config file it came from. The run page's Network panel and the project page's
+  summary show the same data. A run with no sidecar says so in one line.
+- While a run is live: `docker ps --filter label=cloche.kind=network-sidecar` and
+  `docker network ls --filter label=cloche.kind=network-sidecar-net`. Both carry
+  `cloche.run=<run id>` labels. `docker logs <name>` shows the sidecar's log, and
+  `docker inspect <name>` its image and arguments.
+- `cloche doctor` lists each sidecar file and its checksum and says `MISMATCH` (and
+  exits non-zero) if one differs.
+
+### How it is verified, and how to check by hand
+
+The sidecar's Dockerfile and every input it copies are in the cloche source tree:
+
+- `internal/sidecar/image/Dockerfile`
+- `internal/sidecar/image/main.go`
+- `internal/adapters/egress/egress.go`
+- `internal/adapters/egress/record.go`
+
+The daemon has the SHA-256 of each of these compiled in
+(`internal/sidecar/sums_gen.go`). It writes them to `~/.config/cloche/sidecar/<id>/`
+(the files are laid out as the Dockerfile `COPY`s them; the Dockerfile is there too)
+where you can read them, and **before it builds or starts a sidecar it checks every
+file there against those checksums.** It also checks that the image it is about to
+start carries a label with each checksum and has the image id it recorded when it built
+it. If a single byte differs, the sidecar is not built or started and the run fails with
+an error naming the file and both checksums. There is no flag, option or setting
+that skips this check.
+
+To check by hand:
+
+```
+cd ~/.config/cloche/sidecar/*/          # the directory `cloche doctor` names
+sha256sum Dockerfile main.go internal/adapters/egress/egress.go internal/adapters/egress/record.go
+```
+
+Compare with `internal/sidecar/sums_gen.go` in the source you built cloche from (or
+with `cloche doctor`), and with the image's labels:
+`docker image inspect cloche-sidecar:<id> --format '{{json .Config.Labels}}'`.
+The only image the Dockerfile pulls is the Go toolchain image used to compile the
+program, pinned by digest. The image is built locally by `make install` or on first
+use (`cloche network build`).
+
+### Certificate authorities
+
+Cloche never adds a CA to anything. If you need your own (for example behind a company
+proxy), name a directory of PEM certificates, or one PEM bundle, in the **daemon's own
+config**, `~/.config/cloche/config`:
+
+```toml
+[sidecar]
+ca_path = "/etc/ssl/corp-ca"
+```
+
+That file is outside every repository and is never mounted into a container. The
+setting cannot be given by a project's `.cloche/` directory, a workflow, an environment
+variable of a run, or anything else a step can write; `cloche validate` warns if a
+project's config tries. The path is mounted **read-only** into the sidecar only, never
+into the agent's container. When it is set, the notice, status marker and Network panel
+list it as a customisation of the sidecar, with the config file it came from.
+
+In plain words, what a configured CA makes possible: the sidecar can be told to trust
+certificates signed by it. The sidecar does not decrypt the tunnels, so it does not use
+the CA to read your traffic; it logs how many certificates it found and nothing else.
+What a CA *would* make possible, wherever it is trusted, is that whoever holds its key
+can make a TLS connection to any site look genuine to a program that trusts it and read
+that traffic. That is why cloche does not add one itself, does not put one in the agent's
+container, and refuses to take one from anywhere an agent can write.
+
+### Turning it off, and clearing what was recorded
+
+- Remove `network_allow` from the workflow (or set it to `["*"]`), and turn off the
+  project's recording. The next run has no sidecar at all.
+- Remove `[sidecar] ca_path` from `~/.config/cloche/config` to drop the CA.
+- To clear what was recorded, delete `.cloche/logs/network/` in the project (or one
+  run's directory under it). Lines already written to a run's own log go with that
+  run's logs. To remove the sidecar image: `docker rmi cloche-sidecar:<id>`; cloche
+  rebuilds it from the checked files the next time it is needed.
+
 ## Filesystem Isolation
 
 Cloche containers get a *copy* of your project, not a bind mount of it. (The one

@@ -1,0 +1,42 @@
+{{/* The network panel of the Run page and the project page's summary. */}}
+{{define "network-panel"}}
+<section aria-labelledby="net-title" id="network-panel">
+    <h2 id="net-title" class="sec-title">Network</h2>
+    {{if not .Present}}<p class="net-none">{{.NoneLine}}</p>{{else}}
+    <p class="net-marker"><span class="pill p-warn">{{.Marker}}</span> <span class="mono">{{.Anchor}}</span></p>
+    <h3>Domains</h3>
+    <p class="net-totals">{{.Requested}} requested, {{.Allowed}} allowed, {{.Blocked}} blocked</p>
+    <div class="panel" role="region" aria-label="Domains" tabindex="0">
+        <div class="row" role="presentation"><span>Destination</span><span class="num">Requested</span><span class="num">Allowed</span><span class="num">Blocked</span><span>First</span><span>Last</span></div>
+        {{range .Rows}}<div class="row net-row"><span class="mono">{{.Host}}:{{.Port}}</span><span class="num">{{.Requested}}</span><span class="num">{{.Allowed}}</span><span class="num">{{.Block}}</span><span class="mono">{{.First}}</span><span class="mono">{{.Last}}</span></div>
+        {{else}}<div class="row"><span>No destinations were requested.</span></div>{{end}}
+    </div>
+    <h3>Disclosures in force</h3>
+    <ul class="net-disclosures">{{range .Disclosures}}<li>{{.}}</li>{{end}}</ul>
+    <h3>Sidecar</h3>
+    <dl class="task-facts">
+        <div><dt>Image</dt><dd class="mono">{{.ImageTag}}</dd></div>
+        <div><dt>Image id</dt><dd class="mono">{{.ImageID}}</dd></div>
+        <div><dt>Arguments</dt><dd class="mono">{{.Args}}</dd></div>
+        <div><dt>Check</dt><dd>{{.Check}}</dd></div>
+    </dl>
+    <h3>Checksums (SHA-256)</h3>
+    <ul class="net-sums mono">{{range .Checksums}}<li>{{.Sum}}  {{.Path}}</li>{{end}}</ul>
+    <h3>Customisations</h3>
+    <ul class="net-customs">{{range .Customs}}<li><b>{{.Kind}}</b>: <span class="mono">{{.Detail}}</span> (from <span class="mono">{{.Source}}</span>)</li>{{else}}<li>None.</li>{{end}}</ul>
+    <h3>Sidecar log</h3>
+    <pre class="net-log mono">{{range .Log}}{{.}}
+{{else}}(empty){{end}}</pre>
+    {{end}}
+</section>
+{{end}}
+
+{{define "network-summary"}}
+{{if .Present}}
+<section class="pp-network" id="network-summary" aria-label="Network sidecar">
+    <p><span class="pill p-warn">{{.Marker}}</span> {{.Runs}} run(s) used a sidecar: {{.Requested}} requested, {{.Allowed}} allowed, {{.Blocked}} blocked. <span class="mono">{{.Anchor}}</span></p>
+    <ul>{{range .Disclosures}}<li>{{.}}</li>{{end}}</ul>
+    {{range .Customs}}<p class="net-custom">Customisation <b>{{.Kind}}</b>: <span class="mono">{{.Detail}}</span> (from <span class="mono">{{.Source}}</span>)</p>{{end}}
+</section>
+{{end}}
+{{end}}

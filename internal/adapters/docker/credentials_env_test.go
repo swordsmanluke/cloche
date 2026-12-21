@@ -117,6 +117,7 @@ func TestRuntimeStart_PassesCredentialsByEnvFileNotValues(t *testing.T) {
 	repo, tip := seedRepo(t)
 	writeCred(t, filepath.Join(repo, ".cloche", "credentials"), "foo.env", "FOO_KEY=bar-secret\n")
 	t.Setenv("CLOCHE_EXTRA_ENV", "EXTRA_VAR=1")
+	useFakeSidecar(t)
 
 	cases := map[string]struct {
 		mutate    func(*ports.ContainerConfig, *fakedocker.Fake)

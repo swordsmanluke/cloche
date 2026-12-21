@@ -17,7 +17,7 @@ import (
 var completionSubcommands = []string{
 	"activity", "complete", "console", "debug", "delete", "doctor", "extract", "failure-summary",
 	"get", "health", "help", "init", "init-workflow", "list", "logs", "loop", "mail", "module",
-	"poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
+	"network", "poll", "project", "resume", "run", "set", "shutdown", "signals", "status", "stop", "tasks",
 	"validate", "version", "workflow",
 }
 

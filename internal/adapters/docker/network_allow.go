@@ -4,29 +4,60 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/swordsmanluke/cloche/internal/adapters/egress"
 	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/disclosure"
+	"github.com/swordsmanluke/cloche/internal/netinfo"
 	"github.com/swordsmanluke/cloche/internal/ports"
+	"github.com/swordsmanluke/cloche/internal/sidecar"
 )
 
 // Network allowlist (`container { network_allow = [...] }`). A container with a
 // network_allow list joins a Docker --internal network whose only member
-// besides itself is an egress sidecar (`cloche-agent egress`), which relays
-// only the allowed destinations and the daemon's ports.
+// besides itself is the network sidecar, which relays only the allowed
+// destinations and the daemon's ports. The sidecar runs from its own image
+// (internal/sidecar), never the project's, and only after its files and image
+// have been checked against the checksums compiled into the daemon.
 
 const (
 	egressProxyPort = "3128"
 	labelEgressNet  = "cloche.egress-network"
 	egressPrefix    = "cloche-egress-"
 	sidecarSuffix   = "-sidecar"
+
+	// Labels on the sidecar's container and network: what they are and which
+	// run they belong to.
+	labelKind      = "cloche.kind"
+	labelRun       = "cloche.run"
+	kindSidecar    = "network-sidecar"
+	kindSidecarNet = "network-sidecar-net"
+	// caMount is where a configured CA directory or bundle appears in the
+	// sidecar, read-only. It is never mounted anywhere else.
+	caMount = "/etc/cloche/ca"
 )
+
+// sidecarDeps are the sidecar's outside dependencies, replaceable in tests.
+var sidecarDeps = struct {
+	docker   sidecar.Docker
+	root     func() string
+	expected func() map[string]string
+	caConfig func() (config.SidecarConfig, error)
+}{
+	docker:   func(ctx context.Context, args ...string) (string, error) { return dockerRun(ctx, args...) },
+	root:     sidecar.DefaultRoot,
+	expected: sidecar.Expected,
+	caConfig: config.LoadSidecarConfig,
+}
 
 // egressConfig builds the egress setup for a workflow's network_allow
 // list. The daemon is always forwarded, on both its gRPC port (CLOCHE_ADDR) and
@@ -64,12 +95,13 @@ func egressNames(containerName string) (network, sidecar string) {
 }
 
 // egressCmd builds the sidecar's argv.
-func egressCmd(lc *ports.EgressConfig) ([]string, error) {
+func egressCmd(lc *ports.EgressConfig, ca string) ([]string, error) {
 	rules, err := egress.ParseRules(strings.Join(lc.AllowHosts, ","))
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{"cloche-agent", "egress", "--listen", ":" + egressProxyPort}
+	// The image's entrypoint is the sidecar binary; these are its arguments.
+	argv := []string{"--listen", ":" + egressProxyPort}
 	for _, r := range rules {
 		argv = append(argv, "--allow", r.Host+":"+r.Port)
 	}
@@ -79,6 +111,9 @@ func egressCmd(lc *ports.EgressConfig) ([]string, error) {
 			return nil, fmt.Errorf("invalid forward %q: %w", f, err)
 		}
 		argv = append(argv, "--forward", ":"+port+"="+f)
+	}
+	if ca != "" {
+		argv = append(argv, "--ca-dir", caMount)
 	}
 	return argv, nil
 }
@@ -110,42 +145,133 @@ func dockerRun(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// startEgress creates the internal network and the sidecar and returns the
-// network name and the sidecar's IP on it. On error nothing is left behind.
-func startEgress(ctx context.Context, containerName, image string, lc *ports.EgressConfig) (network, ip string, err error) {
-	argv, err := egressCmd(lc)
+// startEgress verifies the sidecar's image, then creates the internal network
+// and the sidecar and returns the network name and the sidecar's IP on it. If
+// the files or image differ from the checksums compiled into the daemon it
+// fails before any docker network or container is created. On error nothing is
+// left behind.
+func startEgress(ctx context.Context, cfg ports.ContainerConfig, containerName string) (network, ip string, err error) {
+	run := sidecarDeps.docker
+	ca, err := sidecarDeps.caConfig()
 	if err != nil {
 		return "", "", err
 	}
-	network, sidecar := egressNames(containerName)
-	if _, err = dockerRun(ctx, "network", "create", "--internal", network); err != nil {
+	argv, err := egressCmd(cfg.Egress, ca.CAPath)
+	if err != nil {
+		return "", "", err
+	}
+	img, err := sidecar.Ensure(ctx, sidecarDeps.docker, sidecarDeps.root(), sidecarDeps.expected())
+	if err != nil {
+		return "", "", err
+	}
+	runID := cfg.RunID
+	if runID == "" {
+		runID = containerName
+	}
+	network, sidecarName := egressNames(containerName)
+	if _, err = run(ctx, "network", "create", "--internal",
+		"--label", labelKind+"="+kindSidecarNet, "--label", labelRun+"="+runID, network); err != nil {
 		return "", "", err
 	}
 	cleanup := func() { teardownEgress(context.Background(), network) }
-	args := append([]string{"create", "--name", sidecar,
+	args := []string{"create", "--name", sidecarName,
+		"--label", labelKind + "=" + kindSidecar, "--label", labelRun + "=" + runID,
 		"--add-host=host.docker.internal:host-gateway",
-		"--security-opt", "no-new-privileges", "--read-only",
-		"--user", "agent", image}, argv...)
-	if _, err = dockerRun(ctx, args...); err != nil {
+		"--security-opt", "no-new-privileges", "--read-only", "--cap-drop", "ALL"}
+	if ca.CAPath != "" {
+		args = append(args, "-v", ca.CAPath+":"+caMount+":ro")
+	}
+	args = append(args, img.Tag)
+	args = append(args, argv...)
+	if _, err = run(ctx, args...); err != nil {
 		cleanup()
 		return "", "", err
 	}
-	if _, err = dockerRun(ctx, "network", "connect", network, sidecar); err != nil {
+	if _, err = run(ctx, "network", "connect", network, sidecarName); err != nil {
 		cleanup()
 		return "", "", err
 	}
-	if _, err = dockerRun(ctx, "start", sidecar); err != nil {
+	if _, err = run(ctx, "start", sidecarName); err != nil {
 		cleanup()
 		return "", "", err
 	}
-	ip, err = dockerRun(ctx, "inspect", "-f",
-		fmt.Sprintf(`{{(index .NetworkSettings.Networks %q).IPAddress}}`, network), sidecar)
+	ip, err = run(ctx, "inspect", "-f",
+		fmt.Sprintf(`{{(index .NetworkSettings.Networks %q).IPAddress}}`, network), sidecarName)
 	if err != nil || ip == "" {
 		cleanup()
 		return "", "", fmt.Errorf("egress sidecar has no address on %s: %v", network, err)
 	}
-	log.Printf("runtime.Start: egress sidecar %s on %s at %s", sidecar, network, ip)
+	log.Printf("runtime.Start: egress sidecar %s on %s at %s (image %s)", sidecarName, network, ip, img.Tag)
+	recordSidecar(cfg, runID, sidecarName, network, argv, img, ca)
 	return network, ip, nil
+}
+
+// sidecarState is what is disclosed for a run's container.
+func sidecarState(cfg ports.ContainerConfig, ca config.SidecarConfig) disclosure.State {
+	st := disclosure.State{CAPath: ca.CAPath, CASource: ca.Source}
+	if cfg.Egress != nil {
+		st.NetworkAllow = cfg.Egress.AllowHosts
+	}
+	return st
+}
+
+var noticeStore = func() disclosure.NoticeStore {
+	return &disclosure.FileStore{Path: filepath.Join(config.StateDir(), "sidecar-notices.json")}
+}
+
+// recordSidecar writes what the web UI and `cloche network show` read, the
+// first-run-after-a-change notice to the run's log, and starts copying each of
+// the sidecar's decisions into the run's own log. All best effort: a failure
+// here never fails the run, the sidecar itself has already been verified.
+func recordSidecar(cfg ports.ContainerConfig, runID, sidecarName, network string, argv []string, img *sidecar.Image, ca config.SidecarConfig) {
+	st := sidecarState(cfg, ca)
+	rl := runLogFunc(cfg.RunLogDir)
+	if cfg.ProjectDir != "" {
+		rec := &netinfo.Sidecar{Run: runID, Attempt: cfg.AttemptID, Marker: disclosure.Marker(st), Container: sidecarName, Network: network, ImageTag: img.Tag, ImageID: img.ID,
+			Args: argv, Checksums: img.Sums, Check: "ok: files and image match the checksums compiled into the daemon",
+			Disclosures: disclosure.Disclosures(st), Started: time.Now().UTC()}
+		if ca.CAPath != "" {
+			rec.Customisations = append(rec.Customisations, netinfo.Customisation{
+				Kind: "ca", Detail: ca.CAPath + " mounted read-only at " + caMount, Source: ca.Source})
+		}
+		if err := netinfo.SaveSidecar(cfg.ProjectDir, runID, rec); err != nil {
+			log.Printf("runtime.Start: recording sidecar for %s: %v", runID, err)
+		}
+	}
+	if notice, ok := disclosure.NoticeOnce(noticeStore(), cfg.ProjectDir, st); ok {
+		for _, l := range strings.Split(strings.TrimSpace(notice), "\n") {
+			rl(l)
+		}
+	}
+	rl(disclosure.Marker(st))
+	go relaySidecarLog(sidecarName, cfg.ProjectDir, runID, rl)
+}
+
+// relaySidecarLog follows the sidecar's output until the sidecar is removed,
+// keeping each decision in the run's record and writing it to the run's own
+// log: host, port, allowed or refused, and the time.
+func relaySidecarLog(sidecarName, projectDir, runID string, runLog func(string)) {
+	cmd := exec.Command("docker", "logs", "-f", sidecarName)
+	pr, pw := io.Pipe()
+	cmd.Stdout, cmd.Stderr = pw, pw
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	go func() { _ = cmd.Wait(); pw.Close() }() // docker logs' exit status carries nothing we act on
+	_ = egress.Relay(pr, func(d egress.Decision) {
+		if projectDir != "" {
+			if err := netinfo.AppendDecision(projectDir, runID, d); err != nil {
+				log.Printf("sidecar relay %s: recording decision: %v", runID, err)
+			}
+		}
+		runLog(fmt.Sprintf("network: %s %s:%s at %s", d.Decision, d.Host, d.Port, d.Time.Format(time.RFC3339)))
+	}, func(line string) {
+		if projectDir != "" {
+			if err := netinfo.AppendLog(projectDir, runID, line); err != nil {
+				log.Printf("sidecar relay %s: recording log line: %v", runID, err)
+			}
+		}
+	})
 }
 
 // teardownEgress removes the sidecar and internal network for a network name.

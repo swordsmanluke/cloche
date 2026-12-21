@@ -154,6 +154,13 @@ func main() {
 		}
 		cmdValidate(os.Args[2:])
 		return
+	case "network":
+		if hasHelpFlag(os.Args[2:]) {
+			printSubcommandHelp("network")
+			return
+		}
+		cmdNetwork(os.Args[2:])
+		return
 	case "doctor":
 		if hasHelpFlag(os.Args[2:]) {
 			printSubcommandHelp("doctor")
@@ -529,6 +536,8 @@ func cmdStatusTaskLatest(ctx context.Context, client pb.ClocheServiceClient, tas
 	if latest.EndedAt != "" && latest.EndedAt != "0001-01-01 00:00:00 +0000 UTC" {
 		fmt.Printf("Ended:   %s\n", latest.EndedAt)
 	}
+
+	printNetworkMarker(os.Stdout, resp.ProjectDir, latest.AttemptId)
 
 	// If the task is waiting at a poll step, surface the step name, elapsed
 	// time since last poll, and poll count from the run's status.

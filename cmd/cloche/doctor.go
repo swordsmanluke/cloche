@@ -1,9 +1,13 @@
 package main
 
 import (
+	"io/fs"
+	"testing/fstest"
+
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/sidecar"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,8 +41,9 @@ const (
 type checkResult struct {
 	label       string
 	status      checkStatus
-	detail      string // extra info shown in verbose mode or on failure
-	remediation string // actionable guidance shown on failure
+	detail      string   // extra info shown in verbose mode or on failure
+	remediation string   // actionable guidance shown on failure
+	lines       []string // always printed under the result (e.g. the sidecar checksums)
 }
 
 func (r checkResult) statusString() string {
@@ -106,6 +111,7 @@ func cmdDoctor(args []string) {
 
 	results := []checkResult{
 		dr.checkDocker(),
+		dr.checkSidecarFiles(),
 		dr.checkBaseImage(),
 		dr.checkDaemon(),
 		dr.checkSSHKey(),
@@ -169,6 +175,9 @@ func (dr *doctorRunner) printResults(results []checkResult) {
 			statusStr = fmt.Sprintf("ok (%s)", r.detail)
 		}
 		fmt.Printf("%s%s%s\n", label, strings.Repeat(" ", padding), statusStr)
+		for _, l := range r.lines {
+			fmt.Printf("  %s\n", l)
+		}
 		if r.status != checkOK {
 			if r.status == checkFail {
 				anyFail = true
@@ -853,4 +862,53 @@ func (dr *doctorRunner) checkEgress() checkResult {
 		return checkResult{label: label, status: checkOK, detail: "unrestricted (no workflow sets network_allow)"}
 	}
 	return checkResult{label: label, status: checkOK, detail: strings.Join(lines, "; ")}
+}
+
+// checkSidecarFiles reports the checksums of the network sidecar's Dockerfile
+// and fixed inputs and whether the files on disk match the ones compiled into
+// the daemon. It reads the daemon's on-disk copy when there is one (that is the
+// copy a person may have edited); before the first sidecar run it checks the
+// files built into this binary.
+func (dr *doctorRunner) checkSidecarFiles() checkResult {
+	var fsys fs.FS
+	where := "built into this binary"
+	if dir := sidecar.Dir(sidecar.DefaultRoot()); dirExists(dir) {
+		fsys, where = os.DirFS(dir), dir
+	} else {
+		mem := fstest.MapFS{}
+		for p, data := range sidecar.Files() {
+			mem[p] = &fstest.MapFile{Data: data}
+		}
+		fsys = mem
+	}
+	return sidecarCheck(sidecar.Check(fsys, sidecar.Expected()), where)
+}
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// sidecarCheck turns the per-file reports into a doctor result: one line per
+// file with its checksum and ok, or MISMATCH with both checksums. Any mismatch
+// is a failure.
+func sidecarCheck(reports []sidecar.Report, where string) checkResult {
+	res := checkResult{label: "Checking network sidecar files", status: checkOK, detail: where}
+	res.lines = append(res.lines, "files: "+where)
+	for _, r := range reports {
+		if r.OK {
+			res.lines = append(res.lines, fmt.Sprintf("ok        sha256 %s  %s", r.Want, r.Path))
+			continue
+		}
+		res.status = checkFail
+		found := r.Got
+		if found == "" {
+			found = "(missing)"
+		}
+		res.lines = append(res.lines, fmt.Sprintf("MISMATCH  %s: expected sha256 %s, found %s", r.Path, r.Want, found))
+	}
+	if res.status == checkFail {
+		res.remediation = "The daemon will refuse to start the network sidecar until these files match.\nRestore them by deleting " + where + " (the daemon writes a fresh copy), or reinstall cloche."
+	}
+	return res
 }

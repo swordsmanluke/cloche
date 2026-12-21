@@ -21,6 +21,7 @@
             {{range .Facts}}<div><dt>{{.Label}}</dt><dd{{if .Mono}} class="mono"{{end}}>{{.Value}}</dd></div>
             {{end}}
         </dl>
+        {{template "network-panel" .Network}}
         <section aria-labelledby="att-title">
             <div class="task-sec-head">
                 <h2 id="att-title" class="sec-title">Attempts <span class="sec-count">{{len .Attempts}}</span></h2>

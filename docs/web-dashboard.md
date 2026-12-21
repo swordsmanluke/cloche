@@ -474,6 +474,22 @@ request; video and audio are served with their own type (`video/mp4`, `video/web
 `WithMailAnswerer` (mark read, mark unread, answer), separate from the read-only `WithMailSource`, and opens
 files through `WithMailFiles`. General mailboxes are not served by this page (404) until their own page lands.
 
+### Run page: Network panel
+
+A run whose containers ran behind a network sidecar (its workflow sets `network_allow`,
+or its project records domains) has a **Network** panel above the Attempts table; the
+project page shows a summary of the same, under the project's path. A run with no
+sidecar shows one line saying so.
+
+The panel shows the plain marker (for example `network sidecar: allow-list of 2 host(s)`),
+the domains requested, allowed and blocked with counts and first and last times, the
+disclosures in force (what is set up, what is and is not recorded, and the
+`SAFETY.md#network-sidecars` anchor), the sidecar's image id, arguments, the SHA-256
+checksum of each of its files and the result of the check, every customisation attached
+to it (such as a mounted CA directory) with the config file it came from, and the
+sidecar's log. The data is read from `.cloche/logs/network/<run>/`; `cloche network show`
+prints the same. See [SAFETY.md](SAFETY.md#network-sidecars).
+
 ### Run page step output
 
 The Run page (`/{project}/tasks/{task}/runs/{run}`) shows each step's output in the step detail's

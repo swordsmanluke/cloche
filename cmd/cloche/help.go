@@ -181,6 +181,30 @@ Examples:
   cloche doctor --timeout 2m
 `,
 
+	"network": `cloche network — Inspect the network sidecar of a run
+
+A run has a network sidecar only when its workflow sets container.network_allow
+or its project records domains. Nothing is set up otherwise. See
+SAFETY.md#network-sidecars.
+
+Usage:
+  cloche network show <run-or-attempt-id> [--project <dir>]
+  cloche network build
+
+show prints the domains requested, allowed and blocked, the sidecar's log, the
+disclosures in force, its image id, arguments and checksums with the result of
+the check, and every customisation attached to it (such as a mounted CA
+directory and the config file it came from). For a run with no sidecar it says
+so in one line.
+
+build checks the sidecar's files against the checksums compiled into cloche and
+builds its image if it is not there yet. It never skips the check.
+
+Examples:
+  cloche network show 20261221-1
+  cloche network build
+`,
+
 	"health": `cloche health — Show project health summary
 
 Queries the daemon's HTTP API for a summary of registered projects and
@@ -1121,7 +1145,8 @@ Usage:
 Project Setup:
   init       Initialize a Cloche project (.cloche/ directory and templates)
   init-workflow  Build the initial workflow from existing agent prompts
-  doctor     Diagnose infrastructure (Docker, base image, daemon)
+  doctor     Diagnose infrastructure (Docker, base image, daemon, agent auth)
+  network    Inspect a run's network sidecar (domains, log, checksums)
   health     Show project health summary (pass/fail counts)
   project    Show project info, config, loop state, and workflows
   signals    Show or rotate the token for the signal-intake endpoint
