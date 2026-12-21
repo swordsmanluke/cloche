@@ -254,3 +254,59 @@ func TestMailNew_UsesOnlySharedStyle(t *testing.T) {
 		}
 	}
 }
+
+type fakeTasks struct {
+	tasks []domain.MailTask
+}
+
+func (f fakeTasks) ResolveMailTask(_ context.Context, in string) (domain.MailTask, bool, error) {
+	return domain.ResolveMailTask(in, f.tasks)
+}
+
+func newTaskMailHandler(t *testing.T, snd MailSender) *Handler {
+	h := newMailHandler(t, snd)
+	WithMailTaskResolver(fakeTasks{[]domain.MailTask{
+		{Address: "0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d", ProjectDir: "/p1", TaskID: "t-1", LatestAttempt: "6gom"},
+		{Address: "ffffffff-4e5f-4a1b-8c2d-3e4f5a6b7c8d", ProjectDir: "/p2", TaskID: "t-2", LatestAttempt: "abcd"},
+		{Address: "11111111-4e5f-4a1b-8c2d-3e4f5a6b7c8d", ProjectDir: "/p3", TaskID: "t-2", LatestAttempt: "wxyz"},
+	}})(h)
+	return h
+}
+
+func TestMailNew_AddressATaskByAliasOrTaskID(t *testing.T) {
+	for _, in := range []string{"@t-1 (6gom)", "t-1"} {
+		snd := &fakeSender{}
+		h := newTaskMailHandler(t, snd)
+		rec := postMailNewForm(t, h, map[string]string{"task": in, "subject": "s", "body": "b"})
+		require.Equal(t, http.StatusSeeOther, rec.Code, in+": "+rec.Body.String())
+		require.Len(t, snd.sent, 1)
+		assert.Equal(t, "0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d", snd.sent[0].Address)
+		assert.Equal(t, "", snd.sent[0].Sender.Address)
+	}
+}
+
+func TestMailNew_AmbiguousTaskIsRefusedWithCandidates(t *testing.T) {
+	snd := &fakeSender{}
+	h := newTaskMailHandler(t, snd)
+	rec := postMailNewForm(t, h, map[string]string{"task": "t-2", "subject": "s", "body": "b"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "@t-2 (abcd)")
+	assert.Contains(t, rec.Body.String(), "@t-2 (wxyz)")
+	assert.Contains(t, rec.Body.String(), `value="t-2"`) // the form is kept
+	assert.Empty(t, snd.sent)
+}
+
+func TestMailNew_UnknownTaskAndAgentsMailboxAreRefused(t *testing.T) {
+	snd := &fakeSender{}
+	h := newTaskMailHandler(t, snd)
+	rec := postMailNewForm(t, h, map[string]string{"task": "nope", "subject": "s", "body": "b"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "No task matches")
+	// agents is never a choice: the page writes to a task, not to that mailbox
+	WithMailSource(&fakeMail{boxes: []domain.Mailbox{{Name: "agents", Type: domain.MailboxGeneral}}})(h)
+	_, body := getPage(t, h, "/mail/new")
+	assert.NotContains(t, body, `value="agents"`)
+	rec = postMailNewForm(t, h, map[string]string{"mailbox": "agents", "subject": "s", "body": "b"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Empty(t, snd.sent)
+}

@@ -9,10 +9,13 @@
         {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
         <form class="mail-form" method="post" action="/mail/new" enctype="multipart/form-data">
             <label>To
-                <select class="attn-input" name="mailbox" required>
+                <select class="attn-input" name="mailbox">
                     <option value="">Choose a mailbox</option>
                     {{range .Options}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Label}} — {{.Label}}{{end}}</option>{{end}}
                 </select>
+            </label>
+            <label>Or a task
+                <input class="attn-input" type="text" name="task" value="{{.Task}}" placeholder="task id, or @task-1 (6gom)">
             </label>
             <label>Subject
                 <input class="attn-input" type="text" name="subject" value="{{.Subject}}" required>

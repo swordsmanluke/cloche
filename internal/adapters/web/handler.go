@@ -289,6 +289,7 @@ type Handler struct {
 	mail                MailSource              // Mail page and header count; nil = none
 	mailboxes           MailboxCreator          // New mailbox page; nil = creating refused
 	mailSender          MailSender              // New mail page; nil = sending unavailable
+	mailTasks           MailTaskResolver        // New mail page: address a task by alias or id; nil = unavailable
 	mailReaders         MailReaders             // New mail picker labels; nil = none
 	mailAttachDir       string                  // the daemon's attachment store; "" = no downloads
 	mailWrite           MailAnswerer            // mailbox page writes; nil = read-only

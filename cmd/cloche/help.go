@@ -802,7 +802,7 @@ Usage:
   cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
   cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
   cloche mail answer ID --answers FILE
-  cloche mail check MAILBOX
+  cloche mail check [MAILBOX]
   cloche mail search WORDS... [--mailbox MAILBOX]
   cloche mail reply ID [--subject S] [--body B] [--expects-reply]
   cloche mail unread ID

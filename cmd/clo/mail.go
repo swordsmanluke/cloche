@@ -21,6 +21,7 @@ type mailClient interface {
 	SendMail(ctx context.Context, in *pb.SendMailRequest, opts ...grpc.CallOption) (*pb.MailMessageInfo, error)
 	ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, opts ...grpc.CallOption) (*pb.ReadMailboxResponse, error)
 	SearchMail(ctx context.Context, in *pb.SearchMailRequest, opts ...grpc.CallOption) (*pb.SearchMailResponse, error)
+	ReplyToMail(ctx context.Context, in *pb.ReplyToMailRequest, opts ...grpc.CallOption) (*pb.MailMessageInfo, error)
 }
 
 // mailEnv is the step identity clo mail sends. The daemon resolves the
@@ -48,7 +49,7 @@ func cmdMail(args []string) {
 	}
 }
 
-const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...\n       clo mail check [MAILBOX]\n       clo mail search WORDS... [--mailbox MAILBOX]"
+const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...\n       clo mail reply ID [--subject S] [--body B] [--expects-reply]\n       clo mail check [MAILBOX]\n       clo mail search WORDS... [--mailbox MAILBOX]"
 
 // mailCommand runs "clo mail send|check". The daemon enforces the workflow's
 // mail block and answers a refusal with an error naming it.
@@ -60,6 +61,8 @@ func mailCommand(ctx context.Context, client mailClient, args []string, in io.Re
 	switch args[0] {
 	case "send":
 		return mailSend(ctx, client, args[1:], in, w, env.RunID)
+	case "reply":
+		return mailReply(ctx, client, args[1:], in, w)
 	case "check":
 		return mailCheck(ctx, client, args[1:], w)
 	case "search":
@@ -155,7 +158,8 @@ func mailSend(ctx context.Context, client mailClient, args []string, in io.Reade
 }
 
 // mailCheck prints a mailbox's unread mail and marks it read. With no
-// mailbox it checks the project's own, which needs no listing.
+// mailbox it checks the step's own task address (which needs no mail block)
+// and the project's own mailbox.
 func mailCheck(ctx context.Context, client mailClient, args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("clo mail check", flag.ContinueOnError)
 	box := fs.String("mailbox", "", "")
@@ -178,7 +182,7 @@ func mailCheck(ctx context.Context, client mailClient, args []string, w io.Write
 		if i > 0 {
 			fmt.Fprintln(w, "\n----------------------------------------")
 		}
-		fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nTo:      %s\nSubject: %s\n", m.Id, formatSender(m.Sender), m.Address, m.Subject)
+		fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nTo:      %s\nSubject: %s\n", m.Id, formatSender(m.Sender), shownAddress(m), m.Subject)
 		if m.ExpectsReply && m.AnsweredAt == "" {
 			fmt.Fprintln(w, "Expects: a reply")
 		}
@@ -187,12 +191,24 @@ func mailCheck(ctx context.Context, client mailClient, args []string, w io.Write
 	return nil
 }
 
+// shownAddress is where a message was delivered, as a person sees it: the
+// task alias for a task address, never the UUID.
+func shownAddress(m *pb.MailMessageInfo) string {
+	if m.AddressAlias != "" {
+		return m.AddressAlias
+	}
+	return m.Address
+}
+
 func formatSender(s *pb.MailSender) string {
 	if s == nil {
 		return "unknown"
 	}
 	if s.Human != "" {
 		return s.Human
+	}
+	if s.Alias != "" {
+		return s.Alias
 	}
 	parts := []string{s.Project}
 	if s.Task != "" {
@@ -258,4 +274,33 @@ func writeSearchMessage(w io.Writer, m *pb.MailMessageInfo) {
 			}
 		}
 	}
+}
+
+// mailReply sends a reply to a message the step received. The daemon decides
+// whether the step may reply and delivers the reply to the original sender's
+// address; the sender is the run, never what is written here.
+func mailReply(ctx context.Context, client mailClient, args []string, in io.Reader, w io.Writer) error {
+	fs := flag.NewFlagSet("clo mail reply", flag.ContinueOnError)
+	subject := fs.String("subject", "", "")
+	var body string
+	bodySet := false
+	fs.Func("body", "", func(v string) error { body, bodySet = v, true; return nil })
+	expects := fs.Bool("expects-reply", false, "")
+	pos, err := parseInterleaved(fs, args)
+	if err != nil || len(pos) != 1 {
+		return fmt.Errorf("%s", mailUsage)
+	}
+	if !bodySet {
+		b, err := io.ReadAll(in)
+		if err != nil {
+			return fmt.Errorf("reading body from stdin: %w", err)
+		}
+		body = string(b)
+	}
+	m, err := client.ReplyToMail(ctx, &pb.ReplyToMailRequest{ToId: pos[0], Subject: *subject, Body: body, ExpectsReply: *expects})
+	if err != nil {
+		return rpcMessage(err)
+	}
+	fmt.Fprintf(w, "sent %s as a reply to %s\n", m.Id, pos[0])
+	return nil
 }

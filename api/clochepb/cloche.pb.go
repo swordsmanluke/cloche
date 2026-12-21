@@ -5984,6 +5984,8 @@ type MailSender struct {
 	Task          string                 `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
 	Run           string                 `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
 	Step          string                 `protobuf:"bytes,5,opt,name=step,proto3" json:"step,omitempty"`
+	Address       string                 `protobuf:"bytes,6,opt,name=address,proto3" json:"address,omitempty"`
+	Alias         string                 `protobuf:"bytes,7,opt,name=alias,proto3" json:"alias,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6053,6 +6055,20 @@ func (x *MailSender) GetStep() string {
 	return ""
 }
 
+func (x *MailSender) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *MailSender) GetAlias() string {
+	if x != nil {
+		return x.Alias
+	}
+	return ""
+}
+
 type MailMessageInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -6069,6 +6085,7 @@ type MailMessageInfo struct {
 	Answers       []*MailAnswer          `protobuf:"bytes,12,rep,name=answers,proto3" json:"answers,omitempty"`
 	AnsweredAt    string                 `protobuf:"bytes,13,opt,name=answered_at,json=answeredAt,proto3" json:"answered_at,omitempty"`
 	Attachments   []*MailAttachment      `protobuf:"bytes,14,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	AddressAlias  string                 `protobuf:"bytes,15,opt,name=address_alias,json=addressAlias,proto3" json:"address_alias,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6199,6 +6216,13 @@ func (x *MailMessageInfo) GetAttachments() []*MailAttachment {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *MailMessageInfo) GetAddressAlias() string {
+	if x != nil {
+		return x.AddressAlias
+	}
+	return ""
 }
 
 type MailQuestionOption struct {
@@ -8080,14 +8104,16 @@ const file_cloche_proto_rawDesc = "" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x1c\n" +
 	"\taddresses\x18\x03 \x03(\tR\taddresses\"5\n" +
 	"\x19ResolveMailAddressRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"v\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xa6\x01\n" +
 	"\n" +
 	"MailSender\x12\x14\n" +
 	"\x05human\x18\x01 \x01(\tR\x05human\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
 	"\x04task\x18\x03 \x01(\tR\x04task\x12\x10\n" +
 	"\x03run\x18\x04 \x01(\tR\x03run\x12\x12\n" +
-	"\x04step\x18\x05 \x01(\tR\x04step\"\xed\x03\n" +
+	"\x04step\x18\x05 \x01(\tR\x04step\x12\x18\n" +
+	"\aaddress\x18\x06 \x01(\tR\aaddress\x12\x14\n" +
+	"\x05alias\x18\a \x01(\tR\x05alias\"\x92\x04\n" +
 	"\x0fMailMessageInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06thread\x18\x02 \x01(\tR\x06thread\x12\x18\n" +
@@ -8104,7 +8130,8 @@ const file_cloche_proto_rawDesc = "" +
 	"\aanswers\x18\f \x03(\v2\x15.cloche.v1.MailAnswerR\aanswers\x12\x1f\n" +
 	"\vanswered_at\x18\r \x01(\tR\n" +
 	"answeredAt\x12;\n" +
-	"\vattachments\x18\x0e \x03(\v2\x19.cloche.v1.MailAttachmentR\vattachments\"n\n" +
+	"\vattachments\x18\x0e \x03(\v2\x19.cloche.v1.MailAttachmentR\vattachments\x12#\n" +
+	"\raddress_alias\x18\x0f \x01(\tR\faddressAlias\"n\n" +
 	"\x12MailQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12 \n" +

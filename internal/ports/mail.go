@@ -87,6 +87,15 @@ type MailStore interface {
 	// a reply and has none, read or unread, ordered by mailbox name then
 	// oldest first. It loads no bodies and changes no state.
 	ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyRequest, error)
+	// TaskAddress returns the address of a task, minting it on first use (a
+	// random UUID, stored with the project directory and task id). Every run
+	// of the task shares it. Messages delivered to it live in the agents
+	// mailbox; ListMessages and ReadMailbox also accept a task address in place
+	// of a mailbox name, and then cover only that task's mail.
+	TaskAddress(ctx context.Context, projectDir, taskID string) (domain.TaskAddress, error)
+	// ListTaskAddresses returns every task address with its project directory
+	// and task id (LatestAttempt is left empty).
+	ListTaskAddresses(ctx context.Context) ([]domain.MailTask, error)
 	// UnreadCounts returns the number of unread messages per mailbox name.
 	// Mailboxes with none are absent. It does not mark anything read.
 	UnreadCounts(ctx context.Context) (map[string]int, error)

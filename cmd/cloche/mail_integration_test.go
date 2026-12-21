@@ -206,8 +206,12 @@ func TestMailAgainstDaemon_StepAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs, _ := store.ListMessages(context.Background(), "x")
-	if len(msgs) != 1 || msgs[0].Sender != (domain.Sender{Project: "proj", Task: "task-1", Run: "run-1", Step: "build"}) {
+	// the sender carries the task's daemon-minted address
+	if len(msgs) != 1 || !domain.IsTaskAddress(msgs[0].Sender.Address) {
 		t.Fatalf("stored = %+v", msgs)
+	}
+	if want := (domain.Sender{Project: "proj", Task: "task-1", Run: "run-1", Step: "build", Address: msgs[0].Sender.Address}); msgs[0].Sender != want {
+		t.Fatalf("stored sender = %+v, want %+v", msgs[0].Sender, want)
 	}
 	_, err = stepMail("send", "@y", "--subject", "s", "--body", "b")
 	if err == nil || !strings.Contains(err.Error(), "mail block") {

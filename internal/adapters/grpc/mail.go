@@ -94,6 +94,10 @@ type mailCaller struct {
 	// Only callerFromContext sets it, after checking the human proof.
 	human          bool
 	sender         domain.Sender
+	// taskAddr is the daemon-minted address of the run's task; the sender
+	// address of everything the step sends, and the one agents-mailbox address
+	// it may read.
+	taskAddr       domain.TaskAddress
 	workflow       string
 	cfg            domain.MailConfig
 	projectMailbox string
@@ -158,8 +162,20 @@ func (s *ClocheServer) callerFromContext(ctx context.Context) (*mailCaller, erro
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "mail: reading the mail block of workflow %q: %v", run.WorkflowName, err)
 	}
+	// One address per task (D25). A run with no task is its own task.
+	var taskAddr domain.TaskAddress
+	if s.mail != nil {
+		taskKey := run.TaskID
+		if taskKey == "" {
+			taskKey = run.ID
+		}
+		if taskAddr, err = s.mail.TaskAddress(ctx, run.ProjectDir, taskKey); err != nil {
+			return nil, status.Errorf(codes.Internal, "mail: task address: %v", err)
+		}
+	}
 	return &mailCaller{
-		sender:         domain.Sender{Project: filepath.Base(run.ProjectDir), Task: run.TaskID, Run: run.ID, Step: step},
+		sender:         domain.Sender{Project: filepath.Base(run.ProjectDir), Task: run.TaskID, Run: run.ID, Step: step, Address: string(taskAddr)},
+		taskAddr:       taskAddr,
 		workflow:       run.WorkflowName,
 		cfg:            cfg,
 		projectMailbox: projectBox(run.ProjectDir),
@@ -187,6 +203,49 @@ func (c *mailCaller) authorize(action domain.MailAction, target string) error {
 		return status.Error(codes.PermissionDenied, err.Error())
 	}
 	return nil
+}
+
+// readTarget is the one place a step's list, check and search are confined: the
+// agents mailbox and the step's own address both become its own address, any
+// other task's address is refused, and any other mailbox goes through the
+// mail block. A mail block listing agents grants nothing more. A human's
+// target is used as given.
+func (c *mailCaller) readTarget(target string) (string, error) {
+	if c == nil {
+		return "", status.Error(codes.Unauthenticated, "mail: caller not identified")
+	}
+	if c.human {
+		return target, nil
+	}
+	t, err := domain.NarrowAgentsTarget(target, c.taskAddr)
+	if err != nil {
+		return "", status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: %v", c.workflow, err))
+	}
+	if t == string(c.taskAddr) && c.taskAddr != "" {
+		return t, nil
+	}
+	if err := c.authorize(domain.MailRead, t); err != nil {
+		return "", err
+	}
+	return t, nil
+}
+
+// canReadMessage reports whether the caller may read m: a human always; a step
+// when m was delivered to its own task address, or sits in a mailbox its
+// workflow may read. A message in agents is never readable through the mail
+// block: only through the address it was delivered to.
+func (s *ClocheServer) canReadMessage(ctx context.Context, ms ports.MailStore, c *mailCaller, m domain.MailMessage) error {
+	if c.human || (c.taskAddr != "" && domain.TaskAddress(m.Address) == c.taskAddr) {
+		return nil
+	}
+	mb, err := ms.ResolveAddress(ctx, m.Address)
+	if err != nil {
+		return mailErr(err)
+	}
+	if domain.IsAgentsMailbox(mb.Name) {
+		return status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may read only mail delivered to its own task address", c.workflow))
+	}
+	return c.authorize(domain.MailRead, mb.Name)
 }
 
 // humanOnly refuses a step: steps may only send and check mail.
@@ -236,14 +295,14 @@ func mailSender(s *pb.MailSender) domain.Sender {
 	if s == nil {
 		return domain.Sender{}
 	}
-	return domain.Sender{Human: s.Human, Project: s.Project, Task: s.Task, Run: s.Run, Step: s.Step}
+	return domain.Sender{Human: s.Human, Project: s.Project, Task: s.Task, Run: s.Run, Step: s.Step} // the request's address is ignored
 }
 
 func mailMessageInfo(m domain.MailMessage) *pb.MailMessageInfo {
 	info := &pb.MailMessageInfo{
 		Id: m.ID, Thread: m.Thread, Address: m.Address,
 		Sender: &pb.MailSender{Human: m.Sender.Human, Project: m.Sender.Project, Task: m.Sender.Task,
-			Run: m.Sender.Run, Step: m.Sender.Step},
+			Run: m.Sender.Run, Step: m.Sender.Step, Address: m.Sender.Address},
 		Subject: m.Subject, Body: m.Body, ExpectsReply: m.ExpectsReply,
 		SentAt: m.SentAt.Format(time.RFC3339Nano), ReplyId: m.ReplyID,
 	}
@@ -261,6 +320,86 @@ func mailMessageInfo(m domain.MailMessage) *pb.MailMessageInfo {
 	}
 	if m.Answered() {
 		info.AnsweredAt = m.AnsweredAt.Format(time.RFC3339Nano)
+	}
+	return info
+}
+
+// mailAliases turns task addresses into display aliases (D26): the task and
+// the attempt of its latest run. It reads the runs lazily and once per task.
+type mailAliases struct {
+	ctx    context.Context
+	s      *ClocheServer
+	tasks  map[string]domain.MailTask
+	cached map[string]string
+}
+
+func (s *ClocheServer) newMailAliases(ctx context.Context, ms ports.MailStore) *mailAliases {
+	a := &mailAliases{ctx: ctx, s: s, tasks: map[string]domain.MailTask{}, cached: map[string]string{}}
+	if tasks, err := ms.ListTaskAddresses(ctx); err == nil {
+		for _, t := range tasks {
+			a.tasks[string(t.Address)] = t
+		}
+	}
+	return a
+}
+
+// latestAttempt is the attempt id of the task's most recent run, or "".
+func (s *ClocheServer) latestAttempt(ctx context.Context, projectDir, taskID string) string {
+	runs, err := s.store.ListRunsFiltered(ctx, domain.RunListFilter{ProjectDir: projectDir, TaskID: taskID})
+	if err != nil {
+		return ""
+	}
+	var latest *domain.Run
+	for _, r := range runs {
+		if latest == nil || r.StartedAt.After(latest.StartedAt) {
+			latest = r
+		}
+	}
+	if latest == nil {
+		return ""
+	}
+	return latest.AttemptID
+}
+
+// alias returns the alias of a task address, or "" when addr is not one.
+func (a *mailAliases) alias(addr string) string {
+	if v, ok := a.cached[addr]; ok {
+		return v
+	}
+	t, ok := a.tasks[strings.ToLower(domain.MailName(addr))]
+	v := ""
+	if ok {
+		t.LatestAttempt = a.s.latestAttempt(a.ctx, t.ProjectDir, t.TaskID)
+		v = t.Alias()
+	}
+	a.cached[addr] = v
+	return v
+}
+
+// all returns every task with its latest attempt filled in.
+func (a *mailAliases) all() []domain.MailTask {
+	var out []domain.MailTask
+	for _, t := range a.tasks {
+		t.LatestAttempt = a.s.latestAttempt(a.ctx, t.ProjectDir, t.TaskID)
+		out = append(out, t)
+	}
+	return out
+}
+
+// view builds the wire form of a message for a caller. People get the aliases
+// and the UUIDs (for show --json); a step gets aliases, and no other task's
+// address.
+func (a *mailAliases) view(c *mailCaller, m domain.MailMessage) *pb.MailMessageInfo {
+	info := mailMessageInfo(m)
+	info.AddressAlias = a.alias(m.Address)
+	if m.Sender.Address != "" {
+		info.Sender.Alias = a.alias(m.Sender.Address)
+		if c != nil && !c.human && domain.TaskAddress(m.Sender.Address) != c.taskAddr {
+			info.Sender.Address = ""
+		}
+	}
+	if c != nil && !c.human && domain.TaskAddress(m.Address) != c.taskAddr && info.AddressAlias != "" {
+		info.Address = ""
 	}
 	return info
 }
@@ -310,7 +449,7 @@ func (s *ClocheServer) AnswerMail(ctx context.Context, req *pb.AnswerMailRequest
 	if err != nil {
 		return nil, mailErr(err)
 	}
-	return mailMessageInfo(m), nil
+	return s.newMailAliases(ctx, ms).view(&mailCaller{human: true}, m), nil
 }
 
 func (s *ClocheServer) CreateMailbox(ctx context.Context, req *pb.CreateMailboxRequest) (*pb.MailboxInfo, error) {
@@ -347,11 +486,52 @@ func (s *ClocheServer) ResolveMailAddress(ctx context.Context, req *pb.ResolveMa
 	if err != nil {
 		return nil, err
 	}
-	mb, err := ms.ResolveAddress(ctx, req.GetAddress())
+	addr, err := s.resolveHumanTarget(ctx, ms, req.GetAddress())
+	if err != nil {
+		return nil, err
+	}
+	mb, err := ms.ResolveAddress(ctx, addr)
 	if err != nil {
 		return nil, mailErr(err)
 	}
 	return mailboxInfo(mb), nil
+}
+
+// resolveHumanTarget turns what a person typed into an address the store
+// knows. A mailbox address, or a task address, is used as it is. Otherwise a
+// task's alias ("@task (6gom)") or task id is resolved to that task's address;
+// an alias matching more than one task is refused with the candidates.
+func (s *ClocheServer) resolveHumanTarget(ctx context.Context, ms ports.MailStore, input string) (string, error) {
+	if domain.IsTaskAddress(input) {
+		return string(mustParseTaskAddress(input)), nil
+	}
+	if _, err := ms.ResolveAddress(ctx, input); !errors.Is(err, ports.ErrMailNotFound) {
+		return input, nil // found, or a failure the caller will meet again
+	}
+	t, ok, err := s.ResolveMailTask(ctx, input)
+	switch {
+	case err != nil:
+		return "", status.Error(codes.InvalidArgument, err.Error())
+	case ok:
+		return string(t.Address), nil
+	}
+	return input, nil
+}
+
+// ResolveMailTask finds the task a person means by an alias or task id. More
+// than one match is an error listing the candidates.
+func (s *ClocheServer) ResolveMailTask(ctx context.Context, input string) (domain.MailTask, bool, error) {
+	ms, err := s.mailStore()
+	if err != nil {
+		return domain.MailTask{}, false, err
+	}
+	t, ok, err := domain.ResolveMailTask(input, s.newMailAliases(ctx, ms).all())
+	return t, ok, err
+}
+
+func mustParseTaskAddress(s string) domain.TaskAddress {
+	a, _ := domain.ParseTaskAddress(s)
+	return a
 }
 
 func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*pb.MailMessageInfo, error) {
@@ -369,6 +549,12 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 			return nil, err
 		}
 		sender = caller.sender
+	}
+	address := req.GetAddress()
+	if caller.human {
+		if address, err = s.resolveHumanTarget(ctx, ms, address); err != nil {
+			return nil, err
+		}
 	}
 	if err := sender.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -393,12 +579,12 @@ func (s *ClocheServer) SendMail(ctx context.Context, req *pb.SendMailRequest) (*
 			return nil, status.Error(codes.Internal, "attachment: "+err.Error())
 		}
 	}
-	m, err := ms.SendMessage(ctx, req.GetAddress(), sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply(), batchFromProto(req.GetQuestions()), atts...)
+	m, err := ms.SendMessage(ctx, address, sender, req.GetSubject(), req.GetBody(), req.GetExpectsReply(), batchFromProto(req.GetQuestions()), atts...)
 	if err != nil {
 		mailfiles.Remove(s.mailAttachDir, atts)
 		return nil, mailErr(err)
 	}
-	return mailMessageInfo(m), nil
+	return s.newMailAliases(ctx, ms).view(caller, m), nil
 }
 
 func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxRequest) (*pb.ReadMailboxResponse, error) {
@@ -410,20 +596,33 @@ func (s *ClocheServer) ReadMailbox(ctx context.Context, req *pb.ReadMailboxReque
 	if err != nil {
 		return nil, err
 	}
-	mailbox := req.GetMailbox()
-	if !caller.human && mailbox == "" {
-		mailbox = caller.projectMailbox
+	// A step that names no mailbox checks its own task address, and its
+	// project mailbox when that exists.
+	if caller.human && req.GetMailbox() == "" {
+		return nil, status.Error(codes.InvalidArgument, "mail: name a mailbox to check")
 	}
-	if err := caller.authorize(domain.MailRead, mailbox); err != nil {
-		return nil, err
-	}
-	msgs, err := ms.ReadMailbox(ctx, mailbox)
-	if err != nil {
-		return nil, mailErr(err)
+	targets := []string{req.GetMailbox()}
+	implicit := !caller.human && req.GetMailbox() == ""
+	if implicit {
+		targets = []string{caller.projectMailbox, string(caller.taskAddr)}
 	}
 	resp := &pb.ReadMailboxResponse{}
-	for _, m := range msgs {
-		resp.Messages = append(resp.Messages, mailMessageInfo(m))
+	al := s.newMailAliases(ctx, ms)
+	for _, target := range targets {
+		t, err := caller.readTarget(target)
+		if err != nil {
+			return nil, err
+		}
+		msgs, err := ms.ReadMailbox(ctx, t)
+		if err != nil {
+			if implicit && errors.Is(err, ports.ErrMailNotFound) {
+				continue // the project has no mailbox yet
+			}
+			return nil, mailErr(err)
+		}
+		for _, m := range msgs {
+			resp.Messages = append(resp.Messages, al.view(caller, m))
+		}
 	}
 	return resp, nil
 }
@@ -440,7 +639,7 @@ func (s *ClocheServer) GetMailMessage(ctx context.Context, req *pb.GetMailMessag
 	if err != nil {
 		return nil, mailErr(err)
 	}
-	return mailMessageInfo(m), nil
+	return s.newMailAliases(ctx, ms).view(&mailCaller{human: true}, m), nil
 }
 
 func (s *ClocheServer) MarkMailUnread(ctx context.Context, req *pb.MarkMailUnreadRequest) (*pb.MarkMailUnreadResponse, error) {
@@ -458,14 +657,28 @@ func (s *ClocheServer) MarkMailUnread(ctx context.Context, req *pb.MarkMailUnrea
 }
 
 func (s *ClocheServer) ReplyToMail(ctx context.Context, req *pb.ReplyToMailRequest) (*pb.MailMessageInfo, error) {
-	if err := s.humanOnly(ctx, "replying"); err != nil {
-		return nil, err
-	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
 	}
+	caller, err := s.callerFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sender := mailSender(req.GetSender())
+	if !caller.human {
+		// A step may reply to mail it received: delivered to its own task
+		// address, or in a mailbox it may read. A message it cannot read is
+		// refused the same way as one that does not exist.
+		orig, err := ms.GetMessage(ctx, req.GetToId())
+		if err == nil {
+			err = s.canReadMessage(ctx, ms, caller, orig)
+		}
+		if err != nil {
+			return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may reply only to a message delivered to its task address or in a mailbox it may read", caller.workflow))
+		}
+		sender = caller.sender
+	}
 	if err := sender.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -473,7 +686,7 @@ func (s *ClocheServer) ReplyToMail(ctx context.Context, req *pb.ReplyToMailReque
 	if err != nil {
 		return nil, mailErr(err)
 	}
-	return mailMessageInfo(m), nil
+	return s.newMailAliases(ctx, ms).view(caller, m), nil
 }
 
 func (s *ClocheServer) DeleteMailMessage(ctx context.Context, req *pb.DeleteMailMessageRequest) (*pb.DeleteMailMessageResponse, error) {
@@ -553,16 +766,18 @@ func (s *ClocheServer) ListMailMessages(ctx context.Context, req *pb.ListMailMes
 	if err != nil {
 		return nil, err
 	}
-	if err := caller.authorize(domain.MailRead, req.GetMailbox()); err != nil {
+	target, err := caller.readTarget(req.GetMailbox())
+	if err != nil {
 		return nil, err
 	}
-	msgs, err := ms.ListMessages(ctx, req.GetMailbox())
+	msgs, err := ms.ListMessages(ctx, target)
 	if err != nil {
 		return nil, mailErr(err)
 	}
 	resp := &pb.ListMailMessagesResponse{}
+	al := s.newMailAliases(ctx, ms)
 	for _, m := range msgs {
-		resp.Messages = append(resp.Messages, mailMessageInfo(m))
+		resp.Messages = append(resp.Messages, al.view(caller, m))
 	}
 	return resp, nil
 }
@@ -586,12 +801,24 @@ func (s *ClocheServer) SearchMail(ctx context.Context, req *pb.SearchMailRequest
 	implicit := req.GetMailbox() == ""
 	switch {
 	case !implicit:
-		if err := caller.authorize(domain.MailRead, req.GetMailbox()); err != nil {
+		t, err := caller.readTarget(req.GetMailbox())
+		if err != nil {
 			return nil, err
 		}
-		boxes = []string{req.GetMailbox()}
+		boxes = []string{t}
 	case !caller.human:
 		boxes = domain.ReadableMailboxes(caller.cfg, caller.projectMailbox)
+		// agents is only ever read through the step's own address
+		kept := boxes[:0:0]
+		for _, b := range boxes {
+			if !domain.IsAgentsMailbox(b) {
+				kept = append(kept, b)
+			}
+		}
+		boxes = kept
+		if caller.taskAddr != "" {
+			boxes = append(boxes, string(caller.taskAddr))
+		}
 	default:
 		all, err := ms.ListMailboxes(ctx)
 		if err != nil {
@@ -602,6 +829,7 @@ func (s *ClocheServer) SearchMail(ctx context.Context, req *pb.SearchMailRequest
 		}
 	}
 	resp := &pb.SearchMailResponse{}
+	al := s.newMailAliases(ctx, ms)
 	for _, name := range boxes {
 		msgs, err := ms.ListMessages(ctx, name)
 		if err != nil {
@@ -612,9 +840,13 @@ func (s *ClocheServer) SearchMail(ctx context.Context, req *pb.SearchMailRequest
 			return nil, mailErr(err)
 		}
 		for _, h := range domain.SearchMail(msgs, req.GetQuery()) {
-			hit := &pb.SearchMailHit{Mailbox: name, Message: mailMessageInfo(h.Message)}
+			shown := name
+			if domain.IsTaskAddress(name) {
+				shown = domain.AgentsMailbox
+			}
+			hit := &pb.SearchMailHit{Mailbox: shown, Message: al.view(caller, h.Message)}
 			for _, r := range h.Replies {
-				hit.Replies = append(hit.Replies, mailMessageInfo(r))
+				hit.Replies = append(hit.Replies, al.view(caller, r))
 			}
 			resp.Hits = append(resp.Hits, hit)
 		}
@@ -657,14 +889,8 @@ func (s *ClocheServer) GetMailAttachment(req *pb.GetMailAttachmentRequest, strea
 		}
 		return mailErr(err)
 	}
-	if !caller.human {
-		mb, err := ms.ResolveAddress(ctx, m.Address)
-		if err != nil {
-			return mailErr(err)
-		}
-		if err := caller.authorize(domain.MailRead, mb.Name); err != nil {
-			return err
-		}
+	if err := s.canReadMessage(ctx, ms, caller, m); err != nil {
+		return err
 	}
 	for _, a := range m.Attachments {
 		if a.Name != req.GetName() {
