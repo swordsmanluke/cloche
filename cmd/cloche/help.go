@@ -1145,7 +1145,7 @@ Usage:
 Project Setup:
   init       Initialize a Cloche project (.cloche/ directory and templates)
   init-workflow  Build the initial workflow from existing agent prompts
-  doctor     Diagnose infrastructure (Docker, base image, daemon, agent auth)
+  doctor     Diagnose infrastructure (Docker, base image, daemon)
   network    Inspect a run's network sidecar (domains, log, checksums)
   health     Show project health summary (pass/fail counts)
   project    Show project info, config, loop state, and workflows
