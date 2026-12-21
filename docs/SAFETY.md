@@ -276,7 +276,7 @@ Python and curl (only `NODE_EXTRA_CA_CERTS` is additive), so `ca_path` must be a
 bundle or directory that **includes the public roots** as well as your CA; a CA-only path
 breaks verification of public sites such as GitHub and package registries. A directory
 also needs OpenSSL hashed names (`c_rehash`) for clients other than Go. A run without an allowlist gets no CA at all (and never reads this setting, so a bad
-`ca_path` cannot stop it); the CA is only ever mounted where it is disclosed. When a sidecar is set up, the notice, status marker and Network panel list the CA as
+`ca_path` cannot stop it), including a run that only records the domains it contacts, whose notice, marker and sidecar record list no CA; the CA is only ever mounted where it is disclosed. When a sidecar is set up, the notice, status marker and Network panel list the CA as
 a customisation, with the config file it came from.
 
 In plain words, what a configured CA makes possible: programs in the agent's container

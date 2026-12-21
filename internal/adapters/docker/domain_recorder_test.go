@@ -2,7 +2,13 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/swordsmanluke/cloche/internal/config"
+	"github.com/swordsmanluke/cloche/internal/netinfo"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -158,4 +164,38 @@ func TestStart_RecordingOnReplacesTheDefaultResolvers(t *testing.T) {
 	got := createLine(t, callsOf(t, log), proj)
 	assert.Contains(t, got, "--dns 172.17.0.9")
 	assert.NotContains(t, got, "8.8.8.8")
+}
+
+// A recording-only run has no allowlist, so neither the forwarder nor the
+// agent container gets the CA: the saved record, notice and marker name none.
+func TestStartDNSRecorder_ConfiguredCAIsNotDisclosed(t *testing.T) {
+	fakeDockerCalls(t)
+	f := useFakeSidecar(t)
+	f.ca = config.SidecarConfig{CAPath: "/etc/corp-ca", Source: "/home/u/.config/cloche/config"}
+	proj, logDir := t.TempDir(), t.TempDir()
+	cfg := ports.ContainerConfig{RecordDomains: true, RunID: "r-ca", ProjectDir: proj, RunLogDir: logDir}
+	_, _, err := startDNSRecorder(context.Background(), cfg, "r-ca")
+	require.NoError(t, err)
+
+	info, err := netinfo.Load(proj, "r-ca")
+	require.NoError(t, err)
+	require.NotNil(t, info.Sidecar)
+	assert.Empty(t, info.Sidecar.Customisations)
+	disclosed, err := json.Marshal(info.Sidecar)
+	require.NoError(t, err)
+	logged := ""
+	require.NoError(t, filepath.WalkDir(logDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		logged += string(b)
+		return err
+	}))
+	for _, text := range []string{string(disclosed), logged} {
+		assert.NotContains(t, text, "/etc/corp-ca")
+		assert.NotContains(t, text, "CA ")
+		assert.NotContains(t, text, "certificate")
+	}
+	assert.NotEmpty(t, logged, "the run log has the marker")
 }
