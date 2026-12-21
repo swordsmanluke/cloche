@@ -86,7 +86,7 @@
 ### Features
 
 - `facb2cc` Add user-specific override files under `~/.config/cloche/<project>/` (config merge, workflows, prompts, scripts) with `cloche validate` support.
-- `e758124` Add a `description` documentation string to workflow, step and module blocks in the DSL, shown by `cloche workflow list`/`show` and the web UI.
+- `e758124` Add a `description` documentation string to workflow, step and module blocks in the DSL, shown by `cloche workflow`, `cloche workflow <name>` and the web UI.
 - `5822fda` Discover agent resume commands from OSC 7577 sequences written to stdout and use them when resuming a prompt step.
 
 ### Fixes
@@ -142,7 +142,7 @@
 - `38db2a8` The System page Host panel reports real host readings instead of fixed sample figures.
 - `1ba410f` System page "Delete all for <project>" no longer fails with "Could not reach the daemon to delete".
 - `728fe75` A container removed at the delete deadline keeps its kept flag.
-- `4470be0` Retained-container deletion runs on an unbounded context that survives shutdown.
+- `4470be0` Retained-container deletion no longer ends with the browser's request; it stops at daemon shutdown or after 30 minutes.
 - `3aef56f` A shared host probe gives the history sampler and pages consistent CPU figures.
 - `32b2d05` The System Host panel CPU uses the shared sampler baseline and agrees with Status.
 - `8217726` The Host panel no longer walks all project run logs on every `/system` request.

@@ -233,8 +233,8 @@ workflow develop {
 
 A workflow and each of its steps may carry a `description = "..."` documentation string
 (quoted string, at most once per block; a non-string or duplicate is a parse error). It is
-not passed to the step runner. `cloche workflow list` shows the first line after each
-workflow name, `cloche workflow show` prints the full text under the workflow and step
+not passed to the step runner. `cloche workflow` shows the first line after each
+workflow name, `cloche workflow <name>` prints the full text under the workflow and step
 headings, and the web Workflows tab shows it in the step panel (the workflow's text when no
 step is selected). A `module` block in `project.cloche` takes one too; see
 [modules](modules.md#loaded-and-ignored-modules).

@@ -28,7 +28,7 @@
 ### Features
 
 - Per-user settings had to be committed to the shared `.cloche/` directory, affecting every teammate. A project can now be overridden per user from `~/.config/cloche/<project>/`, which mirrors `.cloche/`: its `config.toml` is merged over the project's (repositories and components merge by `name`), and its workflows, prompts and scripts replace or extend the project's at validate time and at run time. `cloche validate` checks the user `config.toml` and warns when a project workflow calls a workflow that exists only in the user directory. ([usage](docs/USAGE.md#user-specific-overrides))
-- Workflows and steps had no place for human-readable documentation. Workflow and step blocks (and `module` blocks in `project.cloche`) now accept a `description = "..."` string that is not passed to the step runner; `cloche workflow list` shows its first line, `cloche workflow show` prints it in full, and the web Workflows tab shows it in the step panel. ([workflows reference](docs/workflows.md#descriptions))
+- Workflows and steps had no place for human-readable documentation. Workflow and step blocks (and `module` blocks in `project.cloche`) now accept a `description = "..."` string that is not passed to the step runner; `cloche workflow` shows its first line, `cloche workflow <name>` prints it in full, and the web Workflows tab shows it in the step panel. ([workflows reference](docs/workflows.md#descriptions))
 - Resuming an agent conversation required configuring `resume_args` per agent. If a prompt step's agent writes an OSC 7577 sequence (`ESC ] 7577 ; <command line> BEL`) to stdout, Cloche now remembers that command line and reuses its arguments when the step resumes; an explicit `resume_args` or `continue_args` still takes precedence. ([usage](docs/USAGE.md))
 
 ### Notable fixes
@@ -58,7 +58,7 @@
 
 - The System page Host panel showed fixed sample figures instead of real host readings. It now reports the host's actual readings, and its CPU figure is computed from the same shared sampler as the Status page and history, so the pages no longer disagree or jump around.
 - On the System page, "Delete all for <project>" failed with "Could not reach the daemon to delete" and removed nothing. The deletion now works.
-- A retained container removed at its delete deadline lost its kept flag, and the delete itself could be cut short by a request or daemon shutdown. The kept flag is preserved, and deletion runs on an unbounded context that survives shutdown.
+- A retained container removed at its delete deadline lost its kept flag, and a delete started from the dashboard was cut short when the browser's request ended. The kept flag is preserved, and a delete now runs on after the request ends; it stops when the daemon shuts down or after 30 minutes.
 - The Projects page "Runs succeeded" count included cancelled runs. Cancelled runs are no longer counted as succeeded.
 - Every `/system` request walked all projects' run logs to fill the Host panel, making the page slow with many projects. The result is now cached, and the cache no longer holds its lock during the walk.
 - `cloche doctor` still said the Claude token is baked into the image and told you to rebuild it after changes. The messages now say the token is read from `.cloche/credentials/claude.env` at each container start.
