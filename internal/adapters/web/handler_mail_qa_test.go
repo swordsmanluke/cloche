@@ -687,4 +687,26 @@ func TestStyleCSS_QAFrameHeightAndNarrowBar(t *testing.T) {
 	assert.Contains(t, rule, "height: 360px")
 	assert.Contains(t, rule, "max-height: 50vh")
 	assert.Contains(t, css, ".rd .qa-prog { flex: 1 1 100%; }")
+	j := strings.Index(css, ".rd .qa-frame-box.is-scaled {")
+	require.True(t, j >= 0, "scaled mode is keyed on a class the script adds")
+	box := css[j : j+strings.Index(css[j:], "}")]
+	assert.Contains(t, box, "height: 360px")
+	assert.Contains(t, box, "max-height: 50vh")
+}
+
+func TestMailMedia_HTMLFrameHasScaleHookOnEveryPage(t *testing.T) {
+	hook := `<div class="qa-frame-box"><iframe class="qa-frame" sandbox="" src="/mail-files/`
+	script := `<script src="/static/mail-frame-scale.js"></script>`
+	m, _ := qaMediaMsg(false)
+	h, _ := qaSetup(t, m)
+	_, body := getPage(t, h, qaBox+"/m-1")
+	assert.Contains(t, body, hook+"m-1/page.html", "batch-level file")
+	h1, _ := qaSetup(t, qaBatchMsg())
+	_, qbody := getPage(t, h1, qaBox+"/m-1")
+	assert.Contains(t, qbody, hook+"m-1/mock.html", "question attachment")
+	assert.Contains(t, body, script)
+	assert.NotContains(t, body, "is-scaled", "scaled mode is switched on by the script only")
+	code, js := get(h, "/static/mail-frame-scale.js")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, js, "is-scaled")
 }

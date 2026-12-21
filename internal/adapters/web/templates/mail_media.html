@@ -1,5 +1,5 @@
 {{define "mail-media"}}<figure class="mail-media mail-media-{{if .IsImage}}image{{else if .IsVideo}}video{{else if .IsAudio}}audio{{else if .IsHTML}}html{{else}}file{{end}}">
-{{if .IsHTML}}<iframe class="qa-frame" sandbox="" src="{{.URL}}" title="{{.Name}}" loading="lazy"></iframe>
+{{if .IsHTML}}<div class="qa-frame-box"><iframe class="qa-frame" sandbox="" src="{{.URL}}" title="{{.Name}}" loading="lazy"></iframe></div>
 <figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span> <a class="lnk" href="{{.URL}}" target="_blank" rel="noopener">Open full size</a></figcaption>
 {{else if .IsImage}}<img class="mail-img" src="{{.URL}}" alt="{{.Name}}">
 <figcaption class="mail-media-cap"><span>{{.Name}} · {{.Size}}</span></figcaption>

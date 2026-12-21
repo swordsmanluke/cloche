@@ -457,7 +457,8 @@ func TestMailbox_AttachmentsRenderByKind(t *testing.T) {
 	assert.Contains(t, body, `<img class="mail-img" src="/mail-files/m1/shot.png"`)
 	assert.Contains(t, body, `<video class="mail-video" controls preload="metadata" src="/mail-files/m1/clip.mp4">`)
 	assert.Contains(t, body, `<audio class="mail-audio" controls preload="metadata" src="/mail-files/m1/talk.mp3">`)
-	assert.Contains(t, body, `<iframe class="qa-frame" sandbox="" src="/mail-files/m1/page.html"`)
+	assert.Contains(t, body, `<div class="qa-frame-box"><iframe class="qa-frame" sandbox="" src="/mail-files/m1/page.html"`)
+	assert.Contains(t, body, `<script src="/static/mail-frame-scale.js"></script>`)
 	assert.NotContains(t, body, "allow-scripts")
 	assert.Contains(t, body, `<a class="btn" href="/mail/alerts/m1/attachments/4" download>out.txt · 2 KB</a>`)
 }

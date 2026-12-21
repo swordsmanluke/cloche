@@ -39,6 +39,17 @@ for (const width of [375, 400, 600, 1024, 1400, 1440]) {
                     const panel = await page.locator('section.qa-card').first().boundingBox();
                     assert.ok(frame.height >= 300 && frame.height <= 400, `the frame is moderate: ${frame.height}`);
                     assert.ok(frame.width >= 0.5 * panel.width - 40, 'the frame is the wide column');
+                    const sc = await page.evaluate(() => {
+                        const f = document.querySelector('iframe.qa-frame'), b = f.parentElement;
+                        const fr = f.getBoundingClientRect(), br = b.getBoundingClientRect();
+                        return { layout: f.offsetWidth, boxW: br.width, boxRight: br.right, frRight: fr.right, frW: fr.width, boxSW: b.scrollWidth, boxCW: b.clientWidth, scaled: b.classList.contains('is-scaled') };
+                    });
+                    assert.ok(sc.scaled, 'the script scaled the frame');
+                    assert.ok(sc.layout >= 900 || sc.layout >= sc.boxW, `laid out wide: ${sc.layout}`);
+                    assert.ok(Math.abs(sc.frW - sc.boxW) <= 1, `scaled frame fills the column: ${sc.frW} vs ${sc.boxW}`);
+                    assert.ok(sc.frRight <= sc.boxRight + 1, 'the frame is not cut off on the right');
+                    assert.ok(sc.boxSW <= sc.boxCW + 1, 'no sideways scroll in the frame box');
+                    assert.ok(frame.height <= 0.5 * 800 + 1, 'no taller than half the window');
                     const resize = await page.locator('textarea.qa-other').first().evaluate((e) => getComputedStyle(e).resize);
                     assert.equal(resize, 'vertical');
                     const g = await page.evaluate(() => {
