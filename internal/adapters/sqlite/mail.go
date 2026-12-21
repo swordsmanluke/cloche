@@ -462,6 +462,20 @@ func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.A
 		return domain.MailMessage{}, err
 	}
 	m.Answers, m.AnsweredAt = ordered, at
+	// A question sent by a step: deliver the answers to its task address, in the
+	// same thread. The delivered message carries them in structured form; the
+	// question keeps the one recorded copy that search finds (D19).
+	if m.Sender.Address != "" {
+		subject, body := domain.AnswerDelivery(m)
+		d := domain.MailMessage{ID: s.mailID(), Thread: m.Thread, Address: m.Sender.Address,
+			Sender: domain.Sender{Human: answerAuthor(ordered)}, Subject: subject, Body: body, SentAt: at}
+		if err := s.insertMail(ctx, tx, d, ""); err != nil {
+			return domain.MailMessage{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE mail_messages SET answers = ? WHERE id = ?`, string(raw), d.ID); err != nil {
+			return domain.MailMessage{}, err
+		}
+	}
 	return m, tx.Commit()
 }
 
@@ -512,6 +526,15 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 			return domain.MailMessage{}, fmt.Errorf("message %q: %w", toID, ports.ErrMailAlreadyReplied)
 		}
 		return domain.MailMessage{}, err
+	}
+	// A human's reply to a step's message is also delivered to that step's task
+	// address, in the same thread. (A step's reply was routed there above.)
+	if sender.Human != "" && orig.Sender.Address != "" {
+		d := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: orig.Sender.Address, Sender: sender,
+			Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: m.SentAt}
+		if err := s.insertMail(ctx, tx, d, ""); err != nil {
+			return domain.MailMessage{}, err
+		}
 	}
 	return m, tx.Commit()
 }
@@ -846,4 +869,15 @@ func (s *Store) ListTaskAddresses(ctx context.Context) ([]domain.MailTask, error
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// answerAuthor names the human who answered: the author of the first answer
+// that has one.
+func answerAuthor(as []domain.Answer) string {
+	for _, a := range as {
+		if a.Author != "" {
+			return a.Author
+		}
+	}
+	return "human"
 }

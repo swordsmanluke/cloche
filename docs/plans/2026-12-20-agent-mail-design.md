@@ -238,7 +238,10 @@ question message in the Q&A mailbox, where the asking run cannot read.
   daemon from the authenticated run.
 - A human's reply to an agent's message, and the answers to an agent's question batch, are
   delivered to the sender's task address in the same thread (D28). The `mail` module waits
-  with a check of its own address.
+  with a check of its own address. Delivery is a second message at that address (the reply
+  or an answer message carrying the answers in the answers-file format, stored structured
+  so `check --json` prints them); answers stay recorded once on the question, which is
+  what search finds. A message sent by a human delivers nothing extra.
 - A step may reply to a message it received. It may not send to a task address any other
   way; a human may, by the task's alias.
 - People see an alias such as `@wrapped_cloche-bzyq (6gom)`, not the UUID (D26).

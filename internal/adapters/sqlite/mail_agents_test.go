@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/swordsmanluke/cloche/internal/domain"
@@ -180,5 +181,114 @@ func TestTaskAddress_SurvivesReopenAndFinishedRuns(t *testing.T) {
 	tasks, _ := s.ListTaskAddresses(ctx)
 	if len(tasks) != 1 || tasks[0].TaskID != "t-1" || tasks[0].ProjectDir != "/p" {
 		t.Errorf("tasks = %+v", tasks)
+	}
+}
+
+func deliveryFixture(t *testing.T) (*Store, domain.Sender, string, domain.Sender, string) {
+	t.Helper()
+	s := qaStore(t)
+	ctx := context.Background()
+	a, _ := s.TaskAddress(ctx, "/p", "t-1")
+	b, _ := s.TaskAddress(ctx, "/p", "t-2")
+	from := domain.Sender{Project: "p", Task: "t-1", Run: "r1", Step: "s", Address: string(a)}
+	other := domain.Sender{Project: "p", Task: "t-2", Run: "r2", Step: "s", Address: string(b)}
+	return s, from, string(a), other, string(b)
+}
+
+func TestHumanReply_DeliveredToSendersTaskAddressOnce(t *testing.T) {
+	s, from, a, _, b := deliveryFixture(t)
+	ctx := context.Background()
+	m, err := s.SendMessage(ctx, "@gen", from, "q", "b", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.ReplyToMessage(ctx, m.ID, domain.Sender{Human: "lucas"}, "", "do it", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orig, _ := s.GetMessage(ctx, m.ID); orig.ReplyID != r.ID {
+		t.Errorf("original reply id = %q, want %q", orig.ReplyID, r.ID)
+	}
+	got, err := s.ReadMailbox(ctx, a)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("read own address = %+v, %v", got, err)
+	}
+	if got[0].Thread != m.Thread || got[0].Body != "do it" || got[0].Sender.Human != "lucas" || got[0].Address != a {
+		t.Errorf("delivered = %+v", got[0])
+	}
+	if again, _ := s.ReadMailbox(ctx, a); len(again) != 0 {
+		t.Errorf("second read = %+v, want none", again)
+	}
+	if other, _ := s.ReadMailbox(ctx, b); len(other) != 0 {
+		t.Errorf("another task saw %+v", other)
+	}
+}
+
+func TestHumanAnswer_DeliveredToSendersTaskAddressWithAnswers(t *testing.T) {
+	s, from, a, _, b := deliveryFixture(t)
+	ctx := context.Background()
+	q, err := s.SendMessage(ctx, "@qa", from, "ask", "", true, qaBatch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := []domain.Answer{
+		{ID: q.Questions.Questions[0].ID, Prompt: "A?", Selected: []string{"x"}, Other: "or this", Text: "because zebra", Author: "lucas"},
+		{ID: q.Questions.Questions[1].ID, Prompt: "B?", Selected: []string{}, Text: "plain", Author: "lucas"},
+	}
+	done, err := s.AnswerMessage(ctx, q.ID, answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ReadMailbox(ctx, a)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("read own address = %+v, %v", got, err)
+	}
+	if got[0].Thread != q.Thread || !reflect.DeepEqual(got[0].Answers, done.Answers) || got[0].Sender.Human != "lucas" {
+		t.Errorf("delivered = %+v, want answers %+v", got[0], done.Answers)
+	}
+	if again, _ := s.ReadMailbox(ctx, a); len(again) != 0 {
+		t.Errorf("second read = %+v", again)
+	}
+	if other, _ := s.ReadMailbox(ctx, b); len(other) != 0 {
+		t.Errorf("another task saw %+v", other)
+	}
+	// answering is still the reply; the answers are recorded once, on the question
+	reqs, _ := s.ListUnansweredRequests(ctx)
+	for _, r := range reqs {
+		if r.ID == q.ID {
+			t.Error("answered question still awaits a reply")
+		}
+	}
+	for _, box := range []string{"qa", domain.AgentsMailbox} {
+		msgs, _ := s.ListMessages(ctx, box)
+		n := 0
+		for _, h := range domain.SearchMail(msgs, "zebra") {
+			if len(h.Message.Answers) > 0 {
+				n++
+			}
+		}
+		if box == "qa" && n != 1 {
+			t.Errorf("search in qa found %d hits, want 1", n)
+		}
+	}
+}
+
+func TestReplyAndAnswer_ToHumanSentMessageDeliverNothingExtra(t *testing.T) {
+	s := qaStore(t)
+	ctx := context.Background()
+	h := domain.Sender{Human: "lucas"}
+	g, _ := s.SendMessage(ctx, "@gen", h, "hi", "b", true, nil)
+	if _, err := s.ReplyToMessage(ctx, g.ID, domain.Sender{Human: "sam"}, "", "re", false); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := s.SendMessage(ctx, "@qa", h, "ask", "", true, qaBatch())
+	if _, err := s.AnswerMessage(ctx, q.ID, []domain.Answer{
+		{ID: q.Questions.Questions[0].ID, Prompt: "A?", Text: "t"}, {ID: q.Questions.Questions[1].ID, Prompt: "B?", Text: "u"}}); err != nil {
+		t.Fatal(err)
+	}
+	for box, want := range map[string]int{domain.AgentsMailbox: 0, "gen": 2, "qa": 1} {
+		if msgs, _ := s.ListMessages(ctx, box); len(msgs) != want {
+			t.Errorf("%s holds %d messages, want %d", box, len(msgs), want)
+		}
 	}
 }
