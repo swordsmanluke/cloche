@@ -118,11 +118,17 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 		writeMessage(w, m)
 		return nil
 	case "check":
-		pos, _, err := parseMailArgs("check", rest, nil, 1, "MAILBOX")
-		if err != nil {
-			return err
+		// A step may name no mailbox: the daemon then reads the step's own task
+		// address. A person must name one (the daemon refuses an empty name).
+		box := ""
+		if len(rest) > 0 {
+			pos, _, err := parseMailArgs("check", rest, nil, 1, "[MAILBOX]")
+			if err != nil {
+				return err
+			}
+			box = pos[0]
 		}
-		resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: pos[0]})
+		resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: box})
 		if err != nil {
 			return mailRPCError(err)
 		}
@@ -417,6 +423,9 @@ func formatMailSender(s *pb.MailSender) string {
 	if s.Human != "" {
 		return s.Human
 	}
+	if s.Alias != "" {
+		return s.Alias // a task, as people know it; never its address
+	}
 	parts := []string{s.Project}
 	if s.Task != "" {
 		parts = append(parts, s.Task)
@@ -470,10 +479,17 @@ func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
 		Text     string   `json:"text"`
 		Author   string   `json:"author"`
 	}
+	// address and sender_address are the task addresses (UUIDs): the only
+	// place they are printed.
 	doc := struct {
-		ID      string   `json:"id"`
-		Answers []answer `json:"answers"`
-	}{ID: m.Id, Answers: []answer{}}
+		ID            string   `json:"id"`
+		Address       string   `json:"address,omitempty"`
+		SenderAddress string   `json:"sender_address,omitempty"`
+		Answers       []answer `json:"answers"`
+	}{ID: m.Id, Address: m.Address, Answers: []answer{}}
+	if m.Sender != nil {
+		doc.SenderAddress = m.Sender.Address
+	}
 	for _, a := range m.Answers {
 		sel := a.Selected
 		if sel == nil {
@@ -492,7 +508,11 @@ func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
 func writeMessage(w io.Writer, m *pb.MailMessageInfo) {
 	fmt.Fprintf(w, "ID:      %s\n", m.Id)
 	fmt.Fprintf(w, "From:    %s\n", formatMailSender(m.Sender))
-	fmt.Fprintf(w, "To:      %s\n", m.Address)
+	to := m.Address
+	if m.AddressAlias != "" {
+		to = m.AddressAlias
+	}
+	fmt.Fprintf(w, "To:      %s\n", to)
 	fmt.Fprintf(w, "Subject: %s\n", m.Subject)
 	fmt.Fprintf(w, "Sent:    %s\n", m.SentAt)
 	fmt.Fprintf(w, "Thread:  %s\n", m.Thread)

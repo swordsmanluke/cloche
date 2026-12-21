@@ -32,6 +32,7 @@ type fakeMailClient struct {
 	boxMsgs int32
 	boxErr  error
 	search  *pb.SearchMailRequest
+	read    *pb.ReadMailboxRequest
 	hits    []*pb.SearchMailHit
 
 	boxes    []*pb.MailboxInfo
@@ -52,8 +53,8 @@ func (f *fakeMailClient) ListMailMessages(context.Context, *pb.ListMailMessagesR
 	f.calls = append(f.calls, "ListMailMessages")
 	return &pb.ListMailMessagesResponse{Messages: f.messages}, f.err
 }
-func (f *fakeMailClient) ReadMailbox(context.Context, *pb.ReadMailboxRequest, ...grpc.CallOption) (*pb.ReadMailboxResponse, error) {
-	f.calls = append(f.calls, "ReadMailbox")
+func (f *fakeMailClient) ReadMailbox(_ context.Context, in *pb.ReadMailboxRequest, _ ...grpc.CallOption) (*pb.ReadMailboxResponse, error) {
+	f.calls, f.read = append(f.calls, "ReadMailbox"), in
 	return &pb.ReadMailboxResponse{Messages: f.messages}, f.err
 }
 func (f *fakeMailClient) GetMailMessage(context.Context, *pb.GetMailMessageRequest, ...grpc.CallOption) (*pb.MailMessageInfo, error) {
@@ -127,7 +128,6 @@ func TestMailCreateUsageErrorsMakeNoRPC(t *testing.T) {
 		{"delete"},
 		{"delete-mailbox"},
 		{"delete-mailbox", "a", "b"},
-		{"check"},
 		{"list"},
 	} {
 		f := &fakeMailClient{}
@@ -656,5 +656,68 @@ func TestMailShow_ExpectsReplyClearedByAnswer(t *testing.T) {
 		if got := strings.Contains(out, "Expects: a reply"); got != tc.want {
 			t.Errorf("answered=%q: Expects line = %v, want %v\n%s", tc.answered, got, tc.want, out)
 		}
+	}
+}
+
+const testUUID = "0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d"
+
+func agentMessage() *pb.MailMessageInfo {
+	return &pb.MailMessageInfo{
+		Id: "m-1", Thread: "t-1", Address: testUUID, AddressAlias: "@task-1 (6gom)",
+		Sender:  &pb.MailSender{Project: "p", Task: "task-2", Run: "r", Step: "s", Address: "ffffffff-4e5f-4a1b-8c2d-3e4f5a6b7c8d", Alias: "@task-2 (abcd)"},
+		Subject: "hello", Body: "text",
+	}
+}
+
+func TestMail_TaskAddressesAreShownAsAliasesNotUUIDs(t *testing.T) {
+	f := &fakeMailClient{msg: agentMessage(), messages: []*pb.MailMessageInfo{agentMessage()}}
+	for _, args := range [][]string{{"show", "m-1"}, {"list", "agents"}, {"check", "agents"}} {
+		out, err := runMail(f, "", args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "@task-2 (abcd)") {
+			t.Errorf("%v: no sender alias:\n%s", args, out)
+		}
+		if strings.Contains(out, testUUID) || strings.Contains(out, "ffffffff-") {
+			t.Errorf("%v prints a UUID:\n%s", args, out)
+		}
+	}
+	out, _ := runMail(f, "", "show", "m-1")
+	if !strings.Contains(out, "@task-1 (6gom)") {
+		t.Errorf("show does not name the delivered-to alias:\n%s", out)
+	}
+	f.hits = []*pb.SearchMailHit{{Mailbox: "agents", Message: agentMessage()}}
+	out, err := runMail(f, "", "search", "hello")
+	if err != nil || strings.Contains(out, testUUID) {
+		t.Errorf("search: %v\n%s", err, out)
+	}
+}
+
+func TestMailShowJSON_CarriesTheAddresses(t *testing.T) {
+	f := &fakeMailClient{msg: agentMessage()}
+	out, err := runMail(f, "", "show", "m-1", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["address"] != testUUID || doc["sender_address"] != "ffffffff-4e5f-4a1b-8c2d-3e4f5a6b7c8d" {
+		t.Errorf("json = %s", out)
+	}
+}
+
+func TestMailCheck_NoMailboxSendsNone(t *testing.T) {
+	f := &fakeMailClient{}
+	if _, err := runMail(f, "", "check"); err != nil {
+		t.Fatal(err)
+	}
+	if f.read == nil || f.read.Mailbox != "" {
+		t.Errorf("request = %+v: want an empty mailbox (the daemon reads the step's own address)", f.read)
+	}
+	if _, err := runMail(f, "", "check", "a", "b"); err == nil {
+		t.Error("two mailboxes: want a usage error")
 	}
 }

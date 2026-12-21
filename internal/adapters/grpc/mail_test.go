@@ -197,7 +197,8 @@ func TestMailGRPC_ListDoesNotMarkRead(t *testing.T) {
 	m, _ := srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "s"})
 
 	boxes, err := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
-	if err != nil || len(boxes.Mailboxes) != 2 || boxes.Mailboxes[0].Name != "ask" || boxes.Mailboxes[1].Type != "general" {
+	// agents, the reserved mailbox, sorts first
+	if err != nil || len(boxes.Mailboxes) != 3 || boxes.Mailboxes[0].Name != "agents" || boxes.Mailboxes[1].Name != "ask" || boxes.Mailboxes[2].Type != "general" {
 		t.Fatalf("ListMailboxes = %+v, %v", boxes, err)
 	}
 	list, err := srv.ListMailMessages(ctx, &pb.ListMailMessagesRequest{Mailbox: "ops"})
@@ -439,10 +440,10 @@ func TestMailGRPC_ListMailboxesReportsUnread(t *testing.T) {
 	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "a"})
 	srv.SendMail(ctx, &pb.SendMailRequest{Address: "@ops", Sender: rpcHuman, Subject: "b"})
 	boxes, err := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
-	if err != nil || len(boxes.Mailboxes) != 2 {
+	if err != nil || len(boxes.Mailboxes) != 3 {
 		t.Fatalf("ListMailboxes = %+v, %v", boxes, err)
 	}
-	if boxes.Mailboxes[0].Name != "ask" || boxes.Mailboxes[0].Unread != 0 || boxes.Mailboxes[1].Unread != 2 {
+	if boxes.Mailboxes[1].Name != "ask" || boxes.Mailboxes[1].Unread != 0 || boxes.Mailboxes[2].Unread != 2 {
 		t.Errorf("unread = %+v", boxes.Mailboxes)
 	}
 }
@@ -490,7 +491,7 @@ func TestMailGRPC_DeleteMailbox(t *testing.T) {
 		t.Errorf("attachment files left: %v", entries)
 	}
 	boxes, _ := srv.ListMailboxes(ctx, &pb.ListMailboxesRequest{})
-	if len(boxes.Mailboxes) != 0 {
+	if len(boxes.Mailboxes) != 1 { // only the reserved agents mailbox
 		t.Errorf("mailboxes left: %v", boxes.Mailboxes)
 	}
 }

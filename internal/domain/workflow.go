@@ -312,6 +312,17 @@ func (w *Workflow) Validate() error {
 		return fmt.Errorf("workflow %q: entry step %q not found", w.Name, w.EntryStep)
 	}
 
+	for _, e := range w.Mail.Send {
+		if IsTaskAddress(e) {
+			return fmt.Errorf("workflow %q: mail send entry %q is a task address; a step may reply to a message it received but may not send to a task address", w.Name, e)
+		}
+	}
+	for _, e := range w.Mail.Read {
+		if IsTaskAddress(e) {
+			return fmt.Errorf("workflow %q: mail read entry %q is a task address; a step always reads its own, and no other", w.Name, e)
+		}
+	}
+
 	wired := make(map[string]map[string]bool)
 	reachable := map[string]bool{w.EntryStep: true}
 	for _, wire := range w.Wiring {

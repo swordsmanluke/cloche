@@ -384,4 +384,22 @@ func TestNewAttempt_SupersedesBudgetParkedRunOfSameTask(t *testing.T) {
 	n, err = store.CountParkedRunsByProject(ctx, dir)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, n)
+
+	// The host runs started above are asynchronous; let them finish before the
+	// store closes and the temp dir is removed.
+	require.Eventually(t, func() bool {
+		for _, task := range []string{"task-a", "task-a2"} {
+			runs, err := store.ListRunsFiltered(ctx, domain.RunListFilter{ProjectDir: dir, TaskID: task})
+			if err != nil {
+				return false
+			}
+			for _, r := range runs {
+				if r.State == domain.RunStateRunning || r.State == domain.RunStatePending {
+					return false
+				}
+			}
+		}
+		return true
+	}, 10*time.Second, 20*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 }

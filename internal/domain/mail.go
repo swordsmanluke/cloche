@@ -34,7 +34,8 @@ type Mailbox struct {
 
 // reservedMailboxNames are the names of the /mail/new and /mail/new-mailbox
 // pages, so a mailbox called either could not be opened at /mail/{name}.
-var reservedMailboxNames = map[string]bool{"new": true, "new-mailbox": true}
+// "agents" is the reserved mailbox of task addresses (D26).
+var reservedMailboxNames = map[string]bool{"new": true, "new-mailbox": true, AgentsMailbox: true}
 
 // Validate checks the fields a mailbox needs at creation.
 func (m Mailbox) Validate() error {
@@ -43,6 +44,9 @@ func (m Mailbox) Validate() error {
 	}
 	if reservedMailboxNames[m.Name] {
 		return fmt.Errorf("mailbox name %q is reserved (it is a /mail page); choose another name", m.Name)
+	}
+	if IsTaskAddress(m.Name) {
+		return fmt.Errorf("mailbox name %q is in the reserved task-address form", m.Name)
 	}
 	if _, err := ParseMailboxType(string(m.Type)); err != nil {
 		return err
@@ -53,6 +57,9 @@ func (m Mailbox) Validate() error {
 	for _, a := range m.Addresses {
 		if a == "" {
 			return fmt.Errorf("mailbox %q has an empty address", m.Name)
+		}
+		if IsTaskAddress(a) {
+			return fmt.Errorf("address %q is in the reserved task-address form: only the daemon mints those", a)
 		}
 	}
 	return nil
@@ -66,6 +73,9 @@ type Sender struct {
 	Task    string
 	Run     string
 	Step    string
+	// Address is the task address of the run's task, set by the daemon from the
+	// authenticated run; empty for a human.
+	Address string
 }
 
 func (s Sender) isRun() bool {
@@ -75,7 +85,7 @@ func (s Sender) isRun() bool {
 // Validate refuses a sender that is neither form, or both.
 func (s Sender) Validate() error {
 	switch {
-	case s.Human != "" && s.isRun():
+	case s.Human != "" && (s.isRun() || s.Address != ""):
 		return fmt.Errorf("sender is both a human and a run")
 	case s.Human != "":
 		return nil
@@ -176,6 +186,9 @@ func MailAccess(workflow string, cfg MailConfig, projectMailbox string, action M
 		}
 		return fmt.Errorf("workflow %q may not read mailbox %q: list it under read in the workflow's mail block (it may read its project mailbox %q without listing it)", workflow, target, projectMailbox)
 	case MailSend:
+		if IsTaskAddress(target) {
+			return fmt.Errorf("workflow %q may not send to a task address: a step may only reply to a message it received", workflow)
+		}
 		if contains(cfg.Send, target) {
 			return nil
 		}

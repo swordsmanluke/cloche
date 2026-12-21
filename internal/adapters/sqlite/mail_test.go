@@ -447,15 +447,17 @@ func TestMail_SurvivesReopen(t *testing.T) {
 func TestListMailboxes(t *testing.T) {
 	s := newMailStore(t)
 	ctx := context.Background()
-	if got, err := s.ListMailboxes(ctx); err != nil || len(got) != 0 {
+	// a fresh store holds only the reserved agents mailbox
+	if got, err := s.ListMailboxes(ctx); err != nil || len(got) != 1 || got[0].Name != domain.AgentsMailbox {
 		t.Fatalf("empty = %v, %v", got, err)
 	}
 	mustMailbox(t, s, "ops", domain.MailboxGeneral, "@oncall", "@ops")
 	mustMailbox(t, s, "ask", domain.MailboxQA, "@ask")
 	got, err := s.ListMailboxes(ctx)
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != 3 {
 		t.Fatalf("ListMailboxes = %v, %v", got, err)
 	}
+	got = got[1:] // agents sorts first
 	if got[0].Name != "ask" || got[0].Type != domain.MailboxQA || len(got[0].Addresses) != 1 {
 		t.Errorf("got[0] = %+v", got[0])
 	}
@@ -923,7 +925,7 @@ func TestDeleteMailbox_EmptyFreesNameAndAddresses(t *testing.T) {
 	if res.Messages != 0 {
 		t.Errorf("messages = %d", res.Messages)
 	}
-	if l, _ := s.ListMailboxes(ctx); len(l) != 0 {
+	if l, _ := s.ListMailboxes(ctx); len(l) != 1 {
 		t.Errorf("mailboxes left: %+v", l)
 	}
 	if _, err := s.ResolveAddress(ctx, "@proj"); !errors.Is(err, ports.ErrMailNotFound) {

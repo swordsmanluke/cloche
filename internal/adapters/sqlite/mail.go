@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -60,6 +61,17 @@ func migrateMail(db *sql.DB) error {
 			ref        TEXT NOT NULL,
 			PRIMARY KEY (message_id, pos)
 		)`,
+		// A task's address (D24, D25): one per (project, task), minted by the
+		// daemon. The address is also a row of mailbox_addresses pointing at the
+		// agents mailbox, so every query by mailbox covers it.
+		`CREATE TABLE IF NOT EXISTS mail_task_addresses (
+			address     TEXT PRIMARY KEY,
+			project_dir TEXT NOT NULL,
+			task_id     TEXT NOT NULL,
+			UNIQUE (project_dir, task_id)
+		)`,
+		// The reserved mailbox of task addresses; the daemon creates it when missing.
+		`INSERT OR IGNORE INTO mailboxes (name, type) VALUES ('` + domain.AgentsMailbox + `', 'general')`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_address ON mail_messages (address, read_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_mail_messages_thread ON mail_messages (thread)`,
 		// A message has at most one reply.
@@ -72,7 +84,7 @@ func migrateMail(db *sql.DB) error {
 	}
 	// Question columns came later: a message from before them reads as a
 	// plain message with no answers.
-	for _, col := range []string{"questions", "answers", "answered_at"} {
+	for _, col := range []string{"questions", "answers", "answered_at", "sender_address"} {
 		_, err := db.Exec(`ALTER TABLE mail_messages ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`)
 		if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("mail migration: %w", err)
@@ -157,6 +169,9 @@ func (s *Store) loadMailbox(ctx context.Context, q interface {
 		if err := rows.Scan(&a); err != nil {
 			return domain.Mailbox{}, err
 		}
+		if domain.IsTaskAddress(a) {
+			continue // D26: task addresses are not listed
+		}
 		mb.Addresses = append(mb.Addresses, a)
 	}
 	return mb, rows.Err()
@@ -197,14 +212,34 @@ func (s *Store) ListMailboxes(ctx context.Context) ([]domain.Mailbox, error) {
 	return out, nil
 }
 
+// mailScope turns a mailbox name, or a task address, into the WHERE clause
+// that selects its messages. A task address selects only that task's mail. An
+// unknown target wraps ErrMailNotFound.
+func (s *Store) mailScope(ctx context.Context, q mailQuerier, target string) (where string, arg string, err error) {
+	if a, ok := domain.ParseTaskAddress(target); ok {
+		var n int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM mail_task_addresses WHERE address = ?`, string(a)).Scan(&n); err != nil {
+			return "", "", err
+		}
+		if n == 0 {
+			return "", "", fmt.Errorf("address %q: %w", target, ports.ErrMailNotFound)
+		}
+		return `address = ?`, string(a), nil
+	}
+	if _, err := s.loadMailbox(ctx, q, target); err != nil {
+		return "", "", err
+	}
+	return `address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)`, target, nil
+}
+
 // ListMessages implements ports.MailStore.
 func (s *Store) ListMessages(ctx context.Context, mailbox string) ([]domain.MailMessage, error) {
-	if _, err := s.loadMailbox(ctx, s.read, mailbox); err != nil {
+	where, arg, err := s.mailScope(ctx, s.read, mailbox)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := s.read.QueryContext(ctx, `SELECT `+mailCols+` FROM mail_messages m
-		WHERE m.address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)
-		ORDER BY m.seq`, mailbox)
+		WHERE `+where+` ORDER BY m.seq`, arg)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +277,7 @@ func (s *Store) ResolveAddress(ctx context.Context, address string) (domain.Mail
 	return s.loadMailbox(ctx, s.read, name)
 }
 
-const mailCols = `m.id, m.thread, m.address, m.human, m.project, m.task, m.run, m.step,
+const mailCols = `m.id, m.thread, m.address, m.human, m.project, m.task, m.run, m.step, m.sender_address,
 	m.subject, m.body, m.expects_reply, m.sent_at, m.read_at,
 	m.questions, m.answers, m.answered_at,
 	COALESCE((SELECT r.id FROM mail_messages r WHERE r.reply_to = m.id), '')`
@@ -254,7 +289,7 @@ func scanMail(r rowScanner) (domain.MailMessage, error) {
 	var sent, read, questions, answers, answered string
 	var expects int
 	if err := r.Scan(&m.ID, &m.Thread, &m.Address, &m.Sender.Human, &m.Sender.Project, &m.Sender.Task,
-		&m.Sender.Run, &m.Sender.Step, &m.Subject, &m.Body, &expects, &sent, &read, &questions, &answers, &answered, &m.ReplyID); err != nil {
+		&m.Sender.Run, &m.Sender.Step, &m.Sender.Address, &m.Subject, &m.Body, &expects, &sent, &read, &questions, &answers, &answered, &m.ReplyID); err != nil {
 		return m, err
 	}
 	m.ExpectsReply = expects != 0
@@ -339,9 +374,9 @@ func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage
 		questions = string(raw)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO mail_messages
-		(id, thread, address, human, project, task, run, step, subject, body, expects_reply, sent_at, read_at, reply_to, questions)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
-		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step,
+		(id, thread, address, human, project, task, run, step, sender_address, subject, body, expects_reply, sent_at, read_at, reply_to, questions)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
+		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step, m.Sender.Address,
 		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo, questions)
 	if err != nil {
 		return err
@@ -464,7 +499,13 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 			subject = "Re: " + subject
 		}
 	}
-	m := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: orig.Address, Sender: sender,
+	// A step's reply goes to the original sender's task address (D28), when
+	// the sender has one; otherwise it stays at the address it answers.
+	to := orig.Address
+	if sender.Address != "" && orig.Sender.Address != "" {
+		to = orig.Sender.Address
+	}
+	m := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: to, Sender: sender,
 		Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: s.mailTime()}
 	if err := s.insertMail(ctx, tx, m, toID); err != nil {
 		if isUnique(err) {
@@ -484,16 +525,13 @@ func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailM
 		return nil, err
 	}
 	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailboxes WHERE name = ?`, mailbox).Scan(&n); err != nil {
+	where, arg, err := s.mailScope(ctx, tx, mailbox)
+	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, fmt.Errorf("mailbox %q: %w", mailbox, ports.ErrMailNotFound)
-	}
 	rows, err := tx.QueryContext(ctx, `UPDATE mail_messages SET read_at = ?
-		WHERE read_at = '' AND address IN (SELECT address FROM mailbox_addresses WHERE mailbox = ?)
-		RETURNING seq, id`, s.mailTime().Format(mailTimeFmt), mailbox)
+		WHERE read_at = '' AND `+where+`
+		RETURNING seq, id`, s.mailTime().Format(mailTimeFmt), arg)
 	if err != nil {
 		return nil, err
 	}
@@ -601,6 +639,9 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 // DeleteMailbox implements ports.MailStore.
 func (s *Store) DeleteMailbox(ctx context.Context, name string, force bool) (ports.DeletedMailbox, error) {
 	var out ports.DeletedMailbox
+	if domain.IsAgentsMailbox(name) {
+		return out, fmt.Errorf("mailbox %q is reserved and cannot be deleted: %w", name, ports.ErrMailInvalid)
+	}
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
@@ -738,6 +779,71 @@ func (s *Store) MailboxSummaries(ctx context.Context) ([]ports.MailboxSummary, e
 			return nil, err
 		}
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// TaskAddress implements ports.MailStore: the task's address, minted on first
+// use from the store's entropy source (crypto/rand) and the same ever after.
+func (s *Store) TaskAddress(ctx context.Context, projectDir, taskID string) (domain.TaskAddress, error) {
+	if projectDir == "" || taskID == "" {
+		return "", fmt.Errorf("a task address needs a project directory and a task id: %w", ports.ErrMailInvalid)
+	}
+	var got string
+	err := s.read.QueryRowContext(ctx, `SELECT address FROM mail_task_addresses WHERE project_dir = ? AND task_id = ?`, projectDir, taskID).Scan(&got)
+	if err == nil {
+		return domain.TaskAddress(got), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	// Another caller may have minted it since the read above.
+	err = tx.QueryRowContext(ctx, `SELECT address FROM mail_task_addresses WHERE project_dir = ? AND task_id = ?`, projectDir, taskID).Scan(&got)
+	if err == nil {
+		return domain.TaskAddress(got), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var r io.Reader = rand.Reader
+	if s.mailRand != nil {
+		r = s.mailRand
+	}
+	addr, err := domain.NewTaskAddress(r)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mail_task_addresses (address, project_dir, task_id) VALUES (?,?,?)`, string(addr), projectDir, taskID); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mailbox_addresses (address, mailbox) VALUES (?,?)`, string(addr), domain.AgentsMailbox); err != nil {
+		return "", err
+	}
+	return addr, tx.Commit()
+}
+
+// ListTaskAddresses implements ports.MailStore. The latest attempt is not
+// known here; the caller fills it in from the runs.
+func (s *Store) ListTaskAddresses(ctx context.Context) ([]domain.MailTask, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT address, project_dir, task_id FROM mail_task_addresses ORDER BY project_dir, task_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.MailTask
+	for rows.Next() {
+		var t domain.MailTask
+		var a string
+		if err := rows.Scan(&a, &t.ProjectDir, &t.TaskID); err != nil {
+			return nil, err
+		}
+		t.Address = domain.TaskAddress(a)
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }

@@ -1769,7 +1769,7 @@ cloche mail show ID --attachment NAME --out PATH
 cloche mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
 cloche mail send ADDRESS --subject S --questions FILE [--expects-reply]
 cloche mail answer ID --answers FILE
-cloche mail check MAILBOX
+cloche mail check [MAILBOX]
 cloche mail search WORDS... [--mailbox MAILBOX]
 cloche mail reply ID [--subject S] [--body B] [--expects-reply]
 cloche mail unread ID
@@ -1783,14 +1783,14 @@ an address points at exactly one mailbox. A human may use every mailbox. Humans 
 
 | Subcommand | What it does |
 |------------|--------------|
-| `cloche mail create` | Create a mailbox. `--type` defaults to `general`. `new` and `new-mailbox` are reserved names and are refused. With no `--address`, the address is `@NAME`. `--address` may repeat. |
-| `cloche mail boxes` | List mailboxes with their type and addresses. |
+| `cloche mail create` | Create a mailbox. `--type` defaults to `general`. `new`, `new-mailbox` and `agents` are reserved names and are refused, as is any name or address in the form of a task address (a UUID). With no `--address`, the address is `@NAME`. `--address` may repeat. |
+| `cloche mail boxes` | List mailboxes with their type and addresses. The reserved `agents` mailbox, which the daemon creates and nobody can delete, holds the mail of every task address and lists no addresses. |
 | `cloche mail list` | List a mailbox's messages (id, state, sender, subject), read and unread, oldest first. A question shows `, answered` once answered. Does not change read state. |
-| `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. `--json` prints the id and the answers as one JSON object instead (what the mail qa module reads). With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
+| `cloche mail show` | Print one message: sender, address, subject, thread, reply id, body and its attachments. `--json` prints the id, the answers and, for agent mail, the task addresses (`address`, `sender_address`: UUIDs) as one JSON object instead (what the mail qa module reads). Text output shows a task address only as its alias. With `--attachment NAME --out PATH` it writes that attachment to a new file instead (an existing path is never overwritten). |
 | `cloche mail send` | Send to an address. `--subject` is required. The body is `--body`, or stdin when piped; with neither (stdin is a terminal) or with an empty stdin it is an error; an explicit `--body ""` is allowed. The sender is recorded as your OS user. `--expects-reply` flags that an answer is wanted; on a question message in a qa mailbox, answering it (`cloche mail answer` or the web UI) counts as the reply, so it stops being listed as awaiting one. `--attach FILE` (repeatable) attaches a file: the daemon copies it into its own store (`mail-attachments`, beside its database) at send time, so it outlives the run. Only regular files are accepted, never symlinks; any refused file rejects the whole message with an error naming it. No size or count limit. A host user may name any host path; a step's `clo mail send --attach` is limited to its own run directory. |
 | `cloche mail send --questions` | Send a question batch (the question-file format of `docs/modules.md`) to a `qa` mailbox. A `qa` mailbox refuses a message with no batch, and a `general` mailbox refuses one. `show` prints the batch and its answers. |
 | `cloche mail answer` | Record the answers in an answers file (a list of `{id, prompt, selected, other, text, author}`) on a question message, once. Answered is separate from read: `check` and `show` never answer a question. |
-| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. |
+| `cloche mail check` | Print the mailbox's unread messages and mark them read in the same operation. Running it twice in a row returns the messages once; the second run prints `no new mail`. A person names a mailbox; from a step the mailbox is optional (see [Task addresses](#task-addresses)). |
 | `cloche mail search` | Find earlier messages, read or unread, whose subject, body, question text or answer text contain every word given (case-insensitive), across all mailboxes or only `--mailbox`. Each result shows its replies and answers. Attachment contents are not searched. Does not change read state; prints `no results` when nothing matches. |
 | `cloche mail reply` | Reply to a message, in its thread. `--subject` defaults to `Re: <original subject>`. The body comes from `--body` or piped stdin, as for `send` (empty stdin without `--body` is an error). A message has at most one reply; a second reply is refused. A message in a `qa` mailbox cannot be replied to (it takes only question batches); use `cloche mail answer`. |
 | `cloche mail unread` | Mark a message unread, so the next `check` returns it again. |
@@ -1802,6 +1802,23 @@ When `--body` is absent, `send` and `reply` read the body from standard input.
 Run from a workflow step (`CLOCHE_RUN_ID` is set, as it is for host agent and script steps), `cloche mail`
 is an agent's command, not a human's: it follows the same [access rules as `clo mail`](#clo-in-container-kv-cli),
 and the sender recorded is the step's project, task, run and step.
+
+#### Task addresses
+
+Every task that uses mail has an address the daemon minted for it: a random UUID, kept only in the daemon's
+store with the project directory and task id it belongs to. It is per task, not per run, so every run and
+attempt of the task shares it. It is not derived from the task or run id, and nobody can create, claim, add
+or remove one. All task addresses resolve to the reserved `agents` mailbox; each message records the address
+it was delivered to, and every message a step sends records the sender's task address, set by the daemon from
+the authenticated run.
+
+People never see the UUID as a name. Wherever a task address is printed (`list`, `show`, `check`, `search`, the
+web UI) it is an alias built from the task and its latest run's attempt, such as `@wrapped_cloche-bzyq (6gom)`;
+only `show --json` carries the UUID. A person addresses a task by alias or by task id (`cloche mail send
+'@wrapped_cloche-bzyq (6gom)' ...`, `cloche mail send wrapped_cloche-bzyq ...`, or the task field of the
+web New mail page); an alias that matches more than one task (the same task id in two projects) is refused,
+with the candidates listed. A person may also send to a task address itself. Nothing is deleted
+automatically: a finished task's mail stays in `agents`.
 
 ### `cloche workflow`
 
@@ -2023,7 +2040,10 @@ clo set <key> -f <file>    Set a key from file contents
 clo keys                   List all keys in the current run namespace
 clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...
                            Send mail to an address the workflow's mail block lists
-clo mail check [MAILBOX]   Print unread mail and mark it read; the project mailbox by default
+clo mail check [MAILBOX]   Print unread mail and mark it read; with no MAILBOX, the step's own task
+                           address and the project mailbox
+clo mail reply ID [--subject S] [--body B] [--expects-reply]
+                           Reply to a message the step received; delivered to its sender's address
 clo mail search WORDS... [--mailbox MAILBOX]
                            Find earlier mail (with replies and answers) in the mailboxes the
                            workflow may read; does not change read state
@@ -2036,7 +2056,12 @@ listing it, plus the mailboxes under `read`; it may send only to the addresses u
 else is refused with an error naming the workflow's `mail` block, and nothing is sent or marked read.
 The daemon works out the project, task, workflow and step from `CLOCHE_RUN_ID`, so the sender recorded on
 a message is that run's project, task, run and step and cannot be chosen by the step. When a run has
-several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step cannot show, reply to,
+several steps active at once, set `CLOCHE_STEP` to say which one is acting. A step always reads mail delivered to its own task address, with no `mail` block: `clo mail check` with no
+mailbox reads it (and the project mailbox), and naming `agents` or its own address in `check` or `search` is the
+same. A step cannot read, list or search another task's mail in `agents`, by any command, and listing `agents`
+under `read` grants nothing more. A step may not send to a task address (a `mail` block entry in that form is
+reported by `cloche validate`); it may only `reply` to a message it received, either delivered to its own
+address or in a mailbox it may read, and the reply goes to the original sender's address. A step cannot show,
 mark or delete a message by id, or list or create mailboxes. If `body` is absent, `send` reads it from
 standard input. `--attach FILE` (repeatable) attaches a file from the run's own directory, the one mounted in the
 container at `/workspace/.cloche/runs/$CLOCHE_RUN_ID/` (`.cloche/runs/<run-id>/` on the host). `clo`

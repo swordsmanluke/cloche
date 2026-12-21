@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,8 @@ type Store struct {
 	// nil means time.Now and random ids. Tests may set them.
 	mailNow   func() time.Time
 	mailNewID func() string
+	// mailRand is the entropy source of task addresses; nil means crypto/rand.
+	mailRand io.Reader
 }
 
 // inFlightUsageKey identifies a single running step's streaming usage entry.

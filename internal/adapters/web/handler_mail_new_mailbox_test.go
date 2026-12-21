@@ -235,7 +235,7 @@ func (m *memMail) DeleteMailbox(context.Context, string, bool) (ports.DeletedMai
 func (m *memMail) DeleteMessage(context.Context, string) error { return nil }
 
 func TestNewMailbox_ReservedNameIs400_KeepsForm(t *testing.T) {
-	for _, name := range []string{"new", "new-mailbox"} {
+	for _, name := range []string{"new", "new-mailbox", "agents"} {
 		h, m := newMailboxHandler(t)
 		w := postForm(h, "/mail/new-mailbox", url.Values{"name": {name}, "type": {"qa"}, "address": {"@keep"}})
 		require.Equal(t, http.StatusBadRequest, w.Code, name)

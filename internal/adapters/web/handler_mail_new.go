@@ -42,6 +42,18 @@ func WithMailSender(s MailSender) HandlerOption {
 	return func(h *Handler) { h.mailSender = s }
 }
 
+// MailTaskResolver finds the task a person means by an alias ("@task (6gom)")
+// or a task id. An alias matching more than one task is an error that lists
+// the candidates; found is false when it names no task.
+type MailTaskResolver interface {
+	ResolveMailTask(ctx context.Context, input string) (task domain.MailTask, found bool, err error)
+}
+
+// WithMailTaskResolver lets the New mail page address a task.
+func WithMailTaskResolver(r MailTaskResolver) HandlerOption {
+	return func(h *Handler) { h.mailTasks = r }
+}
+
 // MailReaders says which projects' agents read each mailbox: mailbox name to
 // project names.
 type MailReaders interface {
@@ -74,7 +86,8 @@ func humanMailSender(name string) domain.Sender {
 func choosableMailboxes(boxes []domain.Mailbox) []domain.Mailbox {
 	var out []domain.Mailbox
 	for _, mb := range boxes {
-		if mb.Type == domain.MailboxGeneral {
+		// agents holds task mail: it is written to by naming a task, not a mailbox.
+		if mb.Type == domain.MailboxGeneral && !domain.IsAgentsMailbox(mb.Name) {
 			out = append(out, mb)
 		}
 	}
@@ -101,6 +114,7 @@ type mailNewPage struct {
 	HeaderPickers bool
 	Options       []mailOption
 	Subject, Body string
+	Task          string // an alias or task id; sends to that task instead of a mailbox
 	Error         string
 }
 
@@ -184,6 +198,7 @@ func (h *Handler) handleMailNewSend(w http.ResponseWriter, r *http.Request) {
 	mailbox := r.FormValue("mailbox")
 	data, boxes := h.mailNewData(r.Context(), mailbox)
 	data.Subject, data.Body = r.FormValue("subject"), r.FormValue("body")
+	data.Task = strings.TrimSpace(r.FormValue("task"))
 
 	fail := func(status int, msg string) {
 		data.Error = msg
@@ -196,9 +211,28 @@ func (h *Handler) handleMailNewSend(w http.ResponseWriter, r *http.Request) {
 			target = &mb
 		}
 	}
+	taskAddress := ""
+	if data.Task != "" {
+		if h.mailTasks == nil {
+			fail(http.StatusServiceUnavailable, "Addressing a task is not available on this daemon. Use `cloche mail send` instead.")
+			return
+		}
+		t, found, err := h.mailTasks.ResolveMailTask(r.Context(), data.Task)
+		switch {
+		case err != nil:
+			fail(http.StatusBadRequest, err.Error())
+			return
+		case !found:
+			fail(http.StatusBadRequest, fmt.Sprintf("No task matches %q. Write a task id, or an alias such as @task-1 (6gom).", data.Task))
+			return
+		}
+		taskAddress = string(t.Address)
+	}
 	switch {
+	case taskAddress != "":
+		// the task chosen above stands in for the mailbox
 	case mailbox == "":
-		fail(http.StatusBadRequest, "Choose a mailbox to send to.")
+		fail(http.StatusBadRequest, "Choose a mailbox, or name a task, to send to.")
 		return
 	case target == nil:
 		fail(http.StatusBadRequest, fmt.Sprintf("%q is not a mailbox you can write to. Choose one of the general mailboxes in the list.", mailbox))
@@ -218,13 +252,20 @@ func (h *Handler) handleMailNewSend(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "A file could not be read ("+err.Error()+"). Choose it again and send.")
 		return
 	}
-	address := "@" + target.Name
-	if len(target.Addresses) > 0 {
-		address = target.Addresses[0]
+	address := taskAddress
+	if address == "" {
+		address = "@" + target.Name
+		if len(target.Addresses) > 0 {
+			address = target.Addresses[0]
+		}
 	}
 	if _, err := h.mailSender.SendMail(r.Context(), address, humanMailSender(webHumanName()), data.Subject, data.Body, files); err != nil {
 		log.Printf("web: send mail: %v", err)
 		fail(http.StatusInternalServerError, "The mail was not sent: "+err.Error()+". Your subject and message are kept below. Send again, or check that the daemon is running; attach the files again too.")
+		return
+	}
+	if taskAddress != "" {
+		http.Redirect(w, r, "/mail", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, mailboxHref(target.Name), http.StatusSeeOther)

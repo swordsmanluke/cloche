@@ -264,6 +264,7 @@ func main() {
 			web.WithMailSource(store),
 			web.WithMailboxCreator(store),
 			web.WithMailSender(web.StoreMailSender{Store: store, AttachDir: filepath.Join(filepath.Dir(dbPath), "mail-attachments")}),
+			web.WithMailTaskResolver(srv),
 			web.WithMailReaders(web.ProjectMailReaders{Projects: store.ListProjects}),
 			web.WithMailAttachmentDir(filepath.Join(filepath.Dir(dbPath), "mail-attachments")),
 			web.WithMailAnswerer(store),

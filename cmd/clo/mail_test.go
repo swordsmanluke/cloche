@@ -23,6 +23,7 @@ type fakeMail struct {
 	msgs    []*pb.MailMessageInfo
 	search  *pb.SearchMailRequest
 	hits    []*pb.SearchMailHit
+	reply   *pb.ReplyToMailRequest
 }
 
 func (f *fakeMail) SendMail(ctx context.Context, in *pb.SendMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
@@ -41,6 +42,12 @@ func (f *fakeMail) ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, _
 		return nil, f.sendErr
 	}
 	return &pb.ReadMailboxResponse{Messages: f.msgs}, nil
+}
+
+func (f *fakeMail) ReplyToMail(ctx context.Context, in *pb.ReplyToMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
+	f.md, _ = metadata.FromOutgoingContext(ctx)
+	f.reply = in
+	return &pb.MailMessageInfo{Id: "msg-2"}, f.sendErr
 }
 
 var env = mailEnv{RunID: "run-7", Step: "build", Secret: "sec-7"}
@@ -258,5 +265,41 @@ func TestMailCheck_ExpectsReplyClearedByAnswer(t *testing.T) {
 		if got := strings.Contains(out.String(), "Expects: a reply"); got != tc.want {
 			t.Errorf("answered=%q: Expects line = %v, want %v\n%s", tc.answered, got, tc.want, out.String())
 		}
+	}
+}
+
+func TestMailReply_SendsOnlyTheIdBodyAndRunIdentity(t *testing.T) {
+	f := &fakeMail{}
+	var out bytes.Buffer
+	err := mailCommand(context.Background(), f, []string{"reply", "msg-9", "--body", "pong", "--subject", "re"}, strings.NewReader(""), &out, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.reply.ToId != "msg-9" || f.reply.Body != "pong" || f.reply.Subject != "re" || f.reply.Sender != nil {
+		t.Fatalf("request = %+v", f.reply)
+	}
+	if f.md.Get(mailid.RunKey)[0] != "run-7" || f.md.Get(mailid.SecretKey)[0] != "sec-7" {
+		t.Fatalf("metadata = %v", f.md)
+	}
+	if !strings.Contains(out.String(), "msg-2") {
+		t.Errorf("output = %q", out.String())
+	}
+	if err := mailCommand(context.Background(), f, []string{"reply"}, strings.NewReader(""), &out, env); err == nil {
+		t.Error("reply without an id: want usage")
+	}
+}
+
+func TestMailCheck_NoMailboxChecksTheStepsOwnAddress(t *testing.T) {
+	f := &fakeMail{msgs: []*pb.MailMessageInfo{{Id: "m-1", Subject: "hi", Address: "0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d", AddressAlias: "@task-1 (6gom)",
+		Sender: &pb.MailSender{Human: "lucas"}}}}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"check"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.read.Mailbox != "" {
+		t.Errorf("mailbox = %q, want none", f.read.Mailbox)
+	}
+	if !strings.Contains(out.String(), "@task-1 (6gom)") || strings.Contains(out.String(), "0a1b2c3d") {
+		t.Errorf("output = %q: want the alias and no UUID", out.String())
 	}
 }

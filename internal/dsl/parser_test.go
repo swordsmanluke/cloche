@@ -1592,3 +1592,20 @@ func TestParse_MailBlockErrors(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want, name)
 	}
 }
+
+// A task address is minted by the daemon and never written in a workflow:
+// validation (which `cloche validate` runs) reports one in the mail block.
+func TestParse_MailBlockTaskAddressFailsValidation(t *testing.T) {
+	wf, err := dsl.Parse(`workflow dev {
+  mail { send = ["alerts", "@0a1b2c3d-4e5f-4a1b-8c2d-3e4f5a6b7c8d"] }
+  step a {
+    run = "true"
+    results = [done]
+  }
+  a:done -> done
+}`)
+	require.NoError(t, err)
+	err = wf.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "task address")
+}
