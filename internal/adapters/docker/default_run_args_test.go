@@ -155,6 +155,8 @@ func TestStart_NoEgress_CAConfigErrorDoesNotFailStart(t *testing.T) {
 	cfg := ports.ContainerConfig{Image: "proj:latest", RunID: "run-badca", ProjectDir: proj,
 		SeedPush: &ports.PushSeed{RepoDir: proj, BaseSHA: "unused"}}
 	_, err := (&Runtime{}).Start(context.Background(), cfg)
+	// The fake docker never reports the container running, so Start may fail
+	// for that; NoError cannot be asserted here. It must not be the CA error.
 	if err != nil {
 		assert.NotContains(t, err.Error(), "bad ca_path")
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/netinfo"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,8 +123,17 @@ func TestStart_CAMountedReadOnlyIntoSidecarAndAgent(t *testing.T) {
 	log := fakeDockerCalls(t)
 	f := useFakeSidecar(t)
 	f.ca = config.SidecarConfig{CAPath: "/etc/corp-ca", Source: "/home/u/.config/cloche/config"}
-	cfg, _ := egressStartCfg(t)
+	cfg, proj := egressStartCfg(t)
 	_, _ = (&Runtime{}).Start(context.Background(), cfg)
+
+	info, err := netinfo.Load(proj, "run-eg")
+	require.NoError(t, err)
+	require.NotNil(t, info.Sidecar)
+	var kinds []string
+	for _, c := range info.Sidecar.Customisations {
+		kinds = append(kinds, c.Kind)
+	}
+	assert.Contains(t, kinds, "ca", "the egress path still records the CA")
 
 	calls := callsOf(t, log)
 	sidecarCreate := lineWith(calls, "create --name cloche-egress-run-eg-sidecar")

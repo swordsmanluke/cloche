@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"fmt"
+	"github.com/swordsmanluke/cloche/internal/config"
 	"log"
 	"os/exec"
 	"strings"
@@ -63,10 +64,6 @@ func dnsSidecarName(containerName string) string { return dnsPrefix + containerN
 // default bridge) and returns its name and address.
 func startDNSRecorder(ctx context.Context, cfg ports.ContainerConfig, containerName string) (string, string, error) {
 	run := sidecarDeps.docker
-	ca, err := sidecarDeps.caConfig()
-	if err != nil {
-		return "", "", err
-	}
 	img, err := sidecar.Ensure(ctx, run, sidecarDeps.root(), sidecarDeps.expected())
 	if err != nil {
 		return "", "", err
@@ -108,7 +105,9 @@ func startDNSRecorder(ctx context.Context, cfg ports.ContainerConfig, containerN
 		network = "bridge"
 	}
 	log.Printf("runtime.Start: DNS forwarder %s at %s (image %s)", name, ip, img.Tag)
-	recordSidecar(cfg, runID, name, network, argv, img, ca)
+	// The forwarder is created without the CA, and the agent container only gets
+	// it with an allowlist, so the record must not claim one.
+	recordSidecar(cfg, runID, name, network, argv, img, config.SidecarConfig{})
 	return name, ip, nil
 }
 
