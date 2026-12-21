@@ -287,14 +287,13 @@ func TestHumanAnswer_DeliveredToSendersTaskAddressWithAnswers(t *testing.T) {
 	}
 	for _, box := range []string{"qa", domain.AgentsMailbox} {
 		msgs, _ := s.ListMessages(ctx, box)
-		n := 0
-		for _, h := range domain.SearchMail(msgs, "zebra") {
-			if len(h.Message.Answers) > 0 {
-				n++
-			}
+		n := len(domain.SearchMail(msgs, "zebra"))
+		want := 0
+		if box == "qa" {
+			want = 1
 		}
-		if box == "qa" && n != 1 {
-			t.Errorf("search in qa found %d hits, want 1", n)
+		if n != want {
+			t.Errorf("search in %s found %d hits, want %d", box, n, want)
 		}
 	}
 }
@@ -316,5 +315,28 @@ func TestReplyAndAnswer_ToHumanSentMessageDeliverNothingExtra(t *testing.T) {
 		if msgs, _ := s.ListMessages(ctx, box); len(msgs) != want {
 			t.Errorf("%s holds %d messages, want %d", box, len(msgs), want)
 		}
+	}
+}
+
+func TestHumanReply_ExpectsReply_ListedOnce(t *testing.T) {
+	s, from, a, _, _ := deliveryFixture(t)
+	ctx := context.Background()
+	m, err := s.SendMessage(ctx, "@gen", from, "q", "b", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplyToMessage(ctx, m.ID, domain.Sender{Human: "lucas"}, "", "and you?", true); err != nil {
+		t.Fatal(err)
+	}
+	reqs, err := s.ListUnansweredRequests(ctx)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("unanswered = %+v, %v; want exactly one", reqs, err)
+	}
+	got, err := s.ReadMailbox(ctx, a)
+	if err != nil || len(got) != 1 || !got[0].ExpectsReply {
+		t.Fatalf("step read = %+v, %v; want the copy still expecting a reply", got, err)
+	}
+	if reqs[0].ID != got[0].ID {
+		t.Errorf("listed %q, want the delivered copy %q the step can answer", reqs[0].ID, got[0].ID)
 	}
 }

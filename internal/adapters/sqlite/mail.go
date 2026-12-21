@@ -84,7 +84,7 @@ func migrateMail(db *sql.DB) error {
 	}
 	// Question columns came later: a message from before them reads as a
 	// plain message with no answers.
-	for _, col := range []string{"questions", "answers", "answered_at", "sender_address"} {
+	for _, col := range []string{"questions", "answers", "answered_at", "sender_address", "copy_of"} {
 		_, err := db.Exec(`ALTER TABLE mail_messages ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`)
 		if err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("mail migration: %w", err)
@@ -280,7 +280,7 @@ func (s *Store) ResolveAddress(ctx context.Context, address string) (domain.Mail
 const mailCols = `m.id, m.thread, m.address, m.human, m.project, m.task, m.run, m.step, m.sender_address,
 	m.subject, m.body, m.expects_reply, m.sent_at, m.read_at,
 	m.questions, m.answers, m.answered_at,
-	COALESCE((SELECT r.id FROM mail_messages r WHERE r.reply_to = m.id), '')`
+	COALESCE((SELECT r.id FROM mail_messages r WHERE r.reply_to = m.id), ''), m.copy_of`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -289,7 +289,7 @@ func scanMail(r rowScanner) (domain.MailMessage, error) {
 	var sent, read, questions, answers, answered string
 	var expects int
 	if err := r.Scan(&m.ID, &m.Thread, &m.Address, &m.Sender.Human, &m.Sender.Project, &m.Sender.Task,
-		&m.Sender.Run, &m.Sender.Step, &m.Sender.Address, &m.Subject, &m.Body, &expects, &sent, &read, &questions, &answers, &answered, &m.ReplyID); err != nil {
+		&m.Sender.Run, &m.Sender.Step, &m.Sender.Address, &m.Subject, &m.Body, &expects, &sent, &read, &questions, &answers, &answered, &m.ReplyID, &m.CopyOf); err != nil {
 		return m, err
 	}
 	m.ExpectsReply = expects != 0
@@ -374,10 +374,10 @@ func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage
 		questions = string(raw)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO mail_messages
-		(id, thread, address, human, project, task, run, step, sender_address, subject, body, expects_reply, sent_at, read_at, reply_to, questions)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
+		(id, thread, address, human, project, task, run, step, sender_address, subject, body, expects_reply, sent_at, read_at, reply_to, questions, copy_of)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?,?)`,
 		m.ID, m.Thread, m.Address, m.Sender.Human, m.Sender.Project, m.Sender.Task, m.Sender.Run, m.Sender.Step, m.Sender.Address,
-		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo, questions)
+		m.Subject, m.Body, exp, m.SentAt.Format(mailTimeFmt), replyTo, questions, m.CopyOf)
 	if err != nil {
 		return err
 	}
@@ -468,7 +468,7 @@ func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.A
 	if m.Sender.Address != "" {
 		subject, body := domain.AnswerDelivery(m)
 		d := domain.MailMessage{ID: s.mailID(), Thread: m.Thread, Address: m.Sender.Address,
-			Sender: domain.Sender{Human: answerAuthor(ordered)}, Subject: subject, Body: body, SentAt: at}
+			Sender: domain.Sender{Human: answerAuthor(ordered)}, Subject: subject, Body: body, SentAt: at, CopyOf: m.ID}
 		if err := s.insertMail(ctx, tx, d, ""); err != nil {
 			return domain.MailMessage{}, err
 		}
@@ -536,7 +536,7 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 	// address, in the same thread. (A step's reply was routed there above.)
 	if sender.Human != "" && orig.Sender.Address != "" {
 		d := domain.MailMessage{ID: s.mailID(), Thread: orig.Thread, Address: orig.Sender.Address, Sender: sender,
-			Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: m.SentAt}
+			Subject: subject, Body: body, ExpectsReply: expectsReply, SentAt: m.SentAt, CopyOf: m.ID}
 		if err := s.insertMail(ctx, tx, d, ""); err != nil {
 			return domain.MailMessage{}, err
 		}
@@ -737,6 +737,7 @@ func (s *Store) ListUnansweredRequests(ctx context.Context) ([]domain.MailReplyR
 		WHERE m.expects_reply = 1
 		  AND NOT EXISTS (SELECT 1 FROM mail_messages r WHERE r.reply_to = m.id)
 		  AND NOT (m.questions != '' AND m.answered_at != '')
+		  AND NOT EXISTS (SELECT 1 FROM mail_messages c WHERE c.copy_of = m.id AND c.expects_reply = 1)
 		ORDER BY a.mailbox, m.seq`)
 	if err != nil {
 		return nil, err
