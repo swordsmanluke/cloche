@@ -311,7 +311,8 @@ seen, last seen, a count and, for a restricted container, allowed or refused. Ne
 URL, path, query string, address resolved or payload. Nothing leaves the machine.
 
 The switch is read from `.cloche/config.toml`, merged with the user's own
-`~/.config/cloche/<project>/config.toml`, so one person can turn it on for themselves
+`~/.config/cloche/<basename>-<hash>/config.toml`
+([user-specific overrides](USAGE.md#user-specific-overrides)), so one person can turn it on for themselves
 without committing it for the team. It takes effect as soon as it is set and applies to
 every run of the project; there is no per-person acknowledgement, so in a shared
 repository the team decides together.

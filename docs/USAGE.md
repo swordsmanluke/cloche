@@ -2503,7 +2503,8 @@ works as before.
 
 Off by default; with it off nothing is recorded and containers start exactly as without the
 feature. Because `.cloche/config.toml` is merged with your own
-`~/.config/cloche/<project>/config.toml`, you can turn it on for yourself without committing
+`~/.config/cloche/<basename>-<hash>/config.toml` ([user override](#user-specific-overrides)),
+you can turn it on for yourself without committing
 it for the team. It takes effect at once for every run of the project. View the list with
 `cloche network domains` or the project page's "Domains requested"; it is for building a
 `network_allow`, not for enforcement. It records lookups, so it misses bare IP addresses and
