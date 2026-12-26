@@ -181,8 +181,8 @@ answered_entries() {
 }
 
 # answer_store — the directory that keeps the answers this task has read, and
-# prints it. A step may not read a message by id, and a check consumes what it
-# returns, so every answer read is kept here, one file per question id: a later
+# prints it. A step cannot read the question message in the qa mailbox, and a check
+# consumes what it returns, so every answer read is kept here, one file per question id: a later
 # poll, the collect step and a later attempt of the same task (a new run, the
 # same task id) still find it. It is keyed by the task, or by the run when the
 # run has no task.

@@ -248,14 +248,15 @@ func (s *ClocheServer) canReadMessage(ctx context.Context, ms ports.MailStore, c
 	return c.authorize(domain.MailRead, mb.Name)
 }
 
-// humanOnly refuses a step: steps may only send and check mail.
+// humanOnly refuses a step: steps may only send, check, search, show and
+// reply to mail.
 func (s *ClocheServer) humanOnly(ctx context.Context, what string) error {
 	c, err := s.callerFromContext(ctx)
 	if err != nil {
 		return err
 	}
 	if !c.human {
-		return status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may only send and check mail (not %s); see the workflow's mail block", c.workflow, what))
+		return status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: a step may only send, check, search, show and reply to mail (not %s); see the workflow's mail block", c.workflow, what))
 	}
 	return nil
 }
@@ -697,19 +698,34 @@ func (s *ClocheServer) taskTarget(ctx context.Context, ms ports.MailStore, c *ma
 	return t, nil
 }
 
+// GetMailMessage returns one message by id. A human may read any; a step may
+// read one delivered to its own task address or sitting in a mailbox it may
+// read (canReadMessage), and sees it as a step does: no other task's address.
+// Reading by id never changes read state.
 func (s *ClocheServer) GetMailMessage(ctx context.Context, req *pb.GetMailMessageRequest) (*pb.MailMessageInfo, error) {
-	if err := s.humanOnly(ctx, "reading a message by id"); err != nil {
-		return nil, err
-	}
 	ms, err := s.mailStore()
 	if err != nil {
 		return nil, err
 	}
-	m, err := ms.GetMessage(ctx, req.GetId())
+	caller, err := s.callerFromContext(ctx)
 	if err != nil {
-		return nil, mailErr(err)
+		return nil, err
 	}
-	return s.newMailAliases(ctx, ms).view(&mailCaller{human: true}, m), nil
+	m, err := ms.GetMessage(ctx, req.GetId())
+	if err == nil {
+		err = s.canReadMessage(ctx, ms, caller, m)
+	} else {
+		err = mailErr(err)
+	}
+	if err != nil {
+		if c := status.Code(err); !caller.human && (c == codes.NotFound || c == codes.PermissionDenied) {
+			// A step gets the same answer for a missing id as for a message
+			// it may not read, so ids cannot be probed.
+			return nil, status.Error(codes.PermissionDenied, fmt.Sprintf("workflow %q: no message with that id that this step may read (a step reads mail delivered to its own task address, its project mailbox, and the mailboxes under read in the workflow's mail block)", caller.workflow))
+		}
+		return nil, err
+	}
+	return s.newMailAliases(ctx, ms).view(caller, m), nil
 }
 
 func (s *ClocheServer) MarkMailUnread(ctx context.Context, req *pb.MarkMailUnreadRequest) (*pb.MarkMailUnreadResponse, error) {

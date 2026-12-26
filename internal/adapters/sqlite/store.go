@@ -52,6 +52,11 @@ type Store struct {
 	mailNewID func() string
 	// mailRand is the entropy source of task addresses; nil means crypto/rand.
 	mailRand io.Reader
+
+	// mailSubMu guards mailSubs, the subscribers told when mail state
+	// changes (SubscribeMail).
+	mailSubMu sync.Mutex
+	mailSubs  map[chan struct{}]struct{}
 }
 
 // inFlightUsageKey identifies a single running step's streaming usage entry.

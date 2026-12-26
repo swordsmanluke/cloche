@@ -171,8 +171,13 @@ func TestMailAgents_StepCannotReachAnotherTasksMail(t *testing.T) {
 	if msgs, _ := srv.mail.ListMessages(context.Background(), other); msgs[0].Read() {
 		t.Error("another task's mail was marked read")
 	}
-	// by-id reads stay human-only
-	_, err = srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: r.Messages[0].Id})
+	// by id, the step reads its own message and not the other task's
+	got, err := srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: r.Messages[0].Id})
+	if err != nil || got.Address != mine {
+		t.Errorf("show of own message = %+v, %v", got, err)
+	}
+	theirs, _ := srv.mail.ListMessages(context.Background(), other)
+	_, err = srv.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: theirs[0].ID})
 	wantCode(t, err, codes.PermissionDenied)
 	// and no UUID of another task is shown to a step
 	for _, m := range r.Messages {

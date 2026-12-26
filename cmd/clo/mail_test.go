@@ -24,6 +24,67 @@ type fakeMail struct {
 	search  *pb.SearchMailRequest
 	hits    []*pb.SearchMailHit
 	reply   *pb.ReplyToMailRequest
+	get     *pb.GetMailMessageRequest
+}
+
+func (f *fakeMail) GetMailMessage(ctx context.Context, in *pb.GetMailMessageRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
+	f.md, _ = metadata.FromOutgoingContext(ctx)
+	f.get = in
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return f.msgs[0], nil
+}
+
+func TestMailShow_PrintsOneMessageByIDWithRunIdentity(t *testing.T) {
+	f := &fakeMail{msgs: []*pb.MailMessageInfo{{
+		Id: "msg-9", Subject: "which db", Body: "line one\nline two", Address: "uuid-mine", AddressAlias: "@task (a1)",
+		Sender: &pb.MailSender{Human: "ann"}, Thread: "msg-9", SentAt: "2026-12-20T10:00:00Z",
+		Answers:     []*pb.MailAnswer{{Id: "msg-9.1", Prompt: "Which db?", Text: "two\nlines", Author: "ann"}},
+		Attachments: []*pb.MailAttachment{{Name: "notes.txt", Size: 12}},
+	}}}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"show", "msg-9"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.get.GetId() != "msg-9" || f.read != nil {
+		t.Errorf("show sent %+v and read %+v; it must fetch by id and never check", f.get, f.read)
+	}
+	if got := f.md.Get(mailid.RunKey); len(got) != 1 || got[0] != "run-7" {
+		t.Errorf("run identity = %v", got)
+	}
+	for _, want := range []string{"msg-9", "ann", "@task (a1)", "which db", "line one\nline two", "Which db?", "notes.txt"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("show output missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "uuid-mine") {
+		t.Errorf("text output shows the task address, not its alias:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := mailCommand(context.Background(), f, []string{"show", "--json", "msg-9"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"id":"msg-9"`, `"address":"uuid-mine"`, `"sender":{"human":"ann"}`, `"subject":"which db"`, `"body":"line one\nline two"`,
+		`"attachments":[{"name":"notes.txt","size":12}]`, `"text":"two\nlines"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("show --json missing %s:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestMailShow_UsageAndRefusal(t *testing.T) {
+	for _, args := range [][]string{{"show"}, {"show", "a", "b"}} {
+		if err := mailCommand(context.Background(), &fakeMail{}, args, strings.NewReader(""), &bytes.Buffer{}, env); err == nil || !strings.Contains(err.Error(), "clo mail show ID") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+	f := &fakeMail{sendErr: status.Error(codes.PermissionDenied, "no message with that id")}
+	err := mailCommand(context.Background(), f, []string{"show", "msg-1"}, strings.NewReader(""), &bytes.Buffer{}, env)
+	if err == nil || err.Error() != "no message with that id" {
+		t.Errorf("err = %v", err)
+	}
 }
 
 func (f *fakeMail) SendMail(ctx context.Context, in *pb.SendMailRequest, _ ...grpc.CallOption) (*pb.MailMessageInfo, error) {
@@ -301,5 +362,36 @@ func TestMailCheck_NoMailboxChecksTheStepsOwnAddress(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "@task-1 (6gom)") || strings.Contains(out.String(), "0a1b2c3d") {
 		t.Errorf("output = %q: want the alias and no UUID", out.String())
+	}
+}
+
+func TestMailCheck_JSON(t *testing.T) {
+	f := &fakeMail{msgs: []*pb.MailMessageInfo{
+		{Id: "msg-1", Address: "uuid-mine", Answers: []*pb.MailAnswer{{Id: "msg-0.1", Prompt: "Which db?", Selected: []string{"sqlite"}, Text: "two\nlines", Author: "ann"}}},
+		{Id: "msg-2", Subject: "plain", Body: "do not list me"},
+	}}
+	var out bytes.Buffer
+	if err := mailCommand(context.Background(), f, []string{"check", "--json", "notes"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if f.read.GetMailbox() != "notes" {
+		t.Errorf("mailbox = %q", f.read.GetMailbox())
+	}
+	for _, want := range []string{`"id":"msg-1"`, `"address":"uuid-mine"`, `"selected":["sqlite"]`, `"text":"two\nlines"`, `"id":"msg-2"`, `"subject":"plain"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("check --json missing %s:\n%s", want, out.String())
+		}
+	}
+	// a list carries metadata only: bodies are read one at a time with show
+	if strings.Contains(out.String(), `"body"`) || strings.Contains(out.String(), "do not list me") {
+		t.Errorf("check --json carries a body:\n%s", out.String())
+	}
+	// no new mail is an empty list, not prose
+	out.Reset()
+	if err := mailCommand(context.Background(), &fakeMail{}, []string{"check", "--json"}, strings.NewReader(""), &out, env); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "[]\n" {
+		t.Errorf("empty check --json = %q", out.String())
 	}
 }

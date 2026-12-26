@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +17,7 @@ import (
 	"github.com/swordsmanluke/cloche/internal/config"
 	"github.com/swordsmanluke/cloche/internal/domain"
 	"github.com/swordsmanluke/cloche/internal/mailid"
+	"github.com/swordsmanluke/cloche/internal/mailjson"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -116,7 +116,7 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 			return mailRPCError(err)
 		}
 		if asJSON {
-			return writeMessageJSON(w, m)
+			return mailjson.WriteOne(w, m)
 		}
 		writeMessage(w, m)
 		return nil
@@ -143,7 +143,7 @@ func mailCommand(ctx context.Context, client pb.ClocheServiceClient, args []stri
 			return mailRPCError(err)
 		}
 		if asJSON {
-			return writeMessagesJSON(w, resp.Messages)
+			return mailjson.WriteList(w, resp.Messages)
 		}
 		writeCheck(w, resp.Messages)
 		return nil
@@ -484,66 +484,6 @@ func writeMessageList(w io.Writer, msgs []*pb.MailMessageInfo) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Id, state, formatMailSender(m.Sender), m.Subject)
 	}
 	tw.Flush()
-}
-
-// writeMessageJSON prints the parts of a message a script reads back: its id
-// and its answers, with every value exact (the text form is for people, and
-// cannot tell a multi-line answer from the lines around it).
-func writeMessageJSON(w io.Writer, m *pb.MailMessageInfo) error {
-	data, err := json.Marshal(messageDoc(m))
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(w, "%s\n", data)
-	return err
-}
-
-// writeMessagesJSON prints a JSON list with one entry per message, each in
-// the shape of `show --json`; `check --json` uses it.
-func writeMessagesJSON(w io.Writer, ms []*pb.MailMessageInfo) error {
-	docs := make([]mailJSONDoc, 0, len(ms))
-	for _, m := range ms {
-		docs = append(docs, messageDoc(m))
-	}
-	data, err := json.Marshal(docs)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(w, "%s\n", data)
-	return err
-}
-
-type mailJSONAnswer struct {
-	ID       string   `json:"id"`
-	Prompt   string   `json:"prompt"`
-	Selected []string `json:"selected"`
-	Other    string   `json:"other"`
-	Text     string   `json:"text"`
-	Author   string   `json:"author"`
-}
-
-// address and sender_address are the task addresses (UUIDs): the only place
-// they are printed.
-type mailJSONDoc struct {
-	ID            string           `json:"id"`
-	Address       string           `json:"address,omitempty"`
-	SenderAddress string           `json:"sender_address,omitempty"`
-	Answers       []mailJSONAnswer `json:"answers"`
-}
-
-func messageDoc(m *pb.MailMessageInfo) mailJSONDoc {
-	doc := mailJSONDoc{ID: m.Id, Address: m.Address, Answers: []mailJSONAnswer{}}
-	if m.Sender != nil {
-		doc.SenderAddress = m.Sender.Address
-	}
-	for _, a := range m.Answers {
-		sel := a.Selected
-		if sel == nil {
-			sel = []string{}
-		}
-		doc.Answers = append(doc.Answers, mailJSONAnswer{a.Id, a.Prompt, sel, a.Other, a.Text, a.Author})
-	}
-	return doc
 }
 
 func writeMessage(w io.Writer, m *pb.MailMessageInfo) {

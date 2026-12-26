@@ -180,7 +180,7 @@ func TestMailbox_OpenBatchShownWhole(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(body, "Submit answers"))
 	assert.Equal(t, 4, strings.Count(body, `type="radio"`))
 	assert.Contains(t, body, `name="sel-m-1.1"`)
-	assert.Equal(t, []string{"m-1"}, f.reads, "opening marks it read once")
+	assert.Empty(t, f.reads, "an unanswered batch stays unread when opened")
 }
 
 func TestMailbox_BatchBreadcrumbHeaderAndBar(t *testing.T) {
@@ -203,7 +203,7 @@ func TestMailbox_BatchBreadcrumbHeaderAndBar(t *testing.T) {
 	assert.Contains(t, bar, `<span id="qa-count" aria-live="polite">0 of 2 answered</span>`)
 	assert.Contains(t, bar, `<span id="qa-open">questions 1 and 2 are open</span>`)
 	assert.Contains(t, bar, `<progress id="qa-progress" class="qa-track" max="2" value="0">`)
-	assert.Contains(t, bar, "Mark unread")
+	assert.NotContains(t, bar, "Mark unread", "an unanswered batch is unread already")
 	assert.Contains(t, bar, "Submit answers")
 	assert.Contains(t, body, `<script src="/static/mail-qa-progress.js">`)
 }
@@ -213,8 +213,7 @@ func TestMailbox_FormSubmitsWithoutScripts(t *testing.T) {
 	_, body := getPage(t, h, qaBox+"/m-1")
 	assert.Contains(t, body, `<form id="qa-form" class="qa-form" method="post" action="`+qaBox+`/m-1/answer">`)
 	assert.Contains(t, body, `<button class="btn btn-primary" type="submit">Submit answers</button>`)
-	assert.Contains(t, body, `<form id="qa-unread" method="post" action="`+qaBox+`/m-1/unread"></form>`)
-	assert.Contains(t, body, `<button class="btn" type="submit" form="qa-unread">Mark unread</button>`)
+	assert.NotContains(t, body, "Mark unread")
 	assert.NotContains(t, body, "required")
 	assert.NotContains(t, body, "disabled")
 }
@@ -452,13 +451,14 @@ func TestMailbox_AnswersRoundTripThroughTheRealStore(t *testing.T) {
 	code, _ := getPage(t, h, "/mail/qa/"+sent.ID)
 	require.Equal(t, 200, code)
 	m, _ := store.GetMessage(ctx, sent.ID)
-	assert.True(t, m.Read(), "opening marked it read")
+	assert.False(t, m.Read(), "an unanswered batch stays unread when opened")
 
 	w := post(h, "/mail/qa/"+sent.ID+"/answer", url.Values{"sel-" + sent.ID + ".1": {"b"}, "other-" + sent.ID + ".2": {"free"}})
 	require.Equal(t, http.StatusSeeOther, w.Code, w.Body.String())
 	m, err = store.GetMessage(ctx, sent.ID)
 	require.NoError(t, err)
 	require.True(t, m.Answered())
+	assert.True(t, m.Read(), "answering reads it")
 	data, _ := json.Marshal(m.Answers)
 	assert.JSONEq(t, `[{"id":"`+sent.ID+`.1","prompt":"One?","selected":["b"],"other":"","text":"","author":"human"},
 		{"id":"`+sent.ID+`.2","prompt":"Two?","selected":[],"other":"free","text":"","author":"human"}]`, string(data))
@@ -482,7 +482,7 @@ func (f *qaFake) MailboxSummaries(context.Context) ([]MailboxSummary, error) {
 		s := MailboxSummary{Mailbox: mb.Name}
 		var newest *domain.MailMessage
 		for i := range f.msgs {
-			if !f.msgs[i].Read() {
+			if m := f.msgs[i]; !m.Read() || (m.Questions != nil && !m.Answered()) {
 				s.Unread++
 			}
 			if newest == nil || !f.msgs[i].SentAt.Before(newest.SentAt) {
@@ -736,13 +736,13 @@ func TestMailbox_AnsweredBatchMarkUnreadInTitleRow(t *testing.T) {
 	assert.Contains(t, sub, `id="qa-pill"`)
 	assert.Contains(t, sub, "from")
 
-	// Unanswered: no button in the header; the bar keeps it; same meta line shape.
+	// Unanswered: no button at all (it is unread until answered); same meta line shape.
 	open := qaBatchMsg()
 	h2, _ := qaSetup(t, open)
 	_, body2 := getPage(t, h2, qaBox+"/m-1")
 	row2, sub2 := qaHeadParts(t, body2)
 	assert.NotContains(t, row2, "Mark unread")
-	assert.Contains(t, body2[strings.Index(body2, `id="qa-bar"`):], "Mark unread")
+	assert.NotContains(t, body2, "Mark unread")
 	tags := regexp.MustCompile(`<(span|a|form|button)\b`)
 	assert.Equal(t, tags.FindAllString(sub2, -1), tags.FindAllString(sub, -1), "meta line has the same elements either way")
 }
@@ -768,4 +768,43 @@ func TestStyle_QATitleRowKeepsButtonRight(t *testing.T) {
 	assert.Contains(t, rule(".qa-unread-form"), "flex: none")
 	assert.Contains(t, rule(".qa-unread-form"), "margin: -8px 0 0")
 	assert.NotRegexp(t, `margin: [1-9]\d*px`, rule(".qa-unread-form"))
+}
+
+func TestMailbox_UnansweredBatchesStayUnreadAndSortFirst(t *testing.T) {
+	now := time.Now()
+	mk := func(id string, age time.Duration, read, answered bool) domain.MailMessage {
+		m := qaBatchMsg()
+		m.ID, m.Subject, m.SentAt = id, "batch "+id, now.Add(-age)
+		if read {
+			m.ReadAt = now
+		}
+		if answered {
+			m.AnsweredAt = now
+		}
+		return m
+	}
+	// Newest is answered; the two unanswered ones are older, one already read.
+	msgs := []domain.MailMessage{
+		mk("old-open", 3*time.Hour, true, false),
+		mk("new-done", time.Minute, true, true),
+		mk("mid-open", time.Hour, false, false),
+		mk("mid-done", 2*time.Hour, false, true),
+	}
+	rows := buildQARows("qa", msgs, "", now)
+	var order []string
+	for _, r := range rows {
+		order = append(order, r.Title)
+	}
+	assert.Equal(t, []string{"batch mid-open", "batch old-open", "batch new-done", "batch mid-done"}, order,
+		"unanswered first, newest first within each group")
+	assert.True(t, rows[0].Unread)
+	assert.True(t, rows[1].Unread, "read but unanswered still shows as unread")
+	assert.False(t, rows[2].Unread)
+	assert.True(t, rows[3].Unread, "answered elsewhere and never opened")
+
+	// Opening an answered, unread batch does mark it read.
+	h, f := qaSetup(t, mk("m-1", time.Hour, false, true))
+	code, _ := getPage(t, h, qaBox+"/m-1")
+	require.Equal(t, 200, code)
+	assert.Equal(t, []string{"m-1"}, f.reads)
 }

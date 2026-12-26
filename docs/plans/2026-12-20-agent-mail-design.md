@@ -59,7 +59,7 @@ run, and that controls who may read.
 | D27 | No ownership concept for read state. In the web UI, messages in `agents` are opened in peek mode (never marked read); opening a message in any other mailbox marks it read, as in D14. On the CLI a person asks explicitly with a flag to read without marking read. (2026-12-21) |
 | D28 | A human's reply or answers to an agent's message are delivered to the sender's address. Answering a Q&A message counts as its reply everywhere. (2026-12-21) |
 | D29 | Agent-to-agent mail is not blocked (this lifts the limit in D3). It is a supported channel: a step may reply to mail it received and send to addresses in its workflow's `send` list. Monitoring for misuse is designed separately in `docs/plans/2026-12-21-agent-mail-monitoring.md` and is not part of this phase. (2026-12-21) |
-| D30 | By-id reads stay human-only. A step reads only its project mailbox, the mailboxes its workflow lists, and its own task address. (Follows from D24 and D28; proposed by the assistant, accepted with the address design.) |
+| D30 | By-id reads stay human-only. A step reads only its project mailbox, the mailboxes its workflow lists, and its own task address. (Follows from D24 and D28; proposed by the assistant, accepted with the address design.) Revised 2026-12-23: a step may read by id (`clo mail show`, `cloche mail show`) a message it could already check, one delivered to its own task address or in a mailbox it may read; the mailboxes a step reads are unchanged, and a message it may not read is refused the same way as a missing id. Reading everything with `check --json` to find one message was the only alternative, and reply and attachment download already applied this per-message check. |
 
 ## 1. Model
 

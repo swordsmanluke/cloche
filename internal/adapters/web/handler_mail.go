@@ -86,6 +86,9 @@ func buildMailCards(ctx context.Context, src MailSource) ([]mailCard, error) {
 	cards := make([]mailCard, 0, len(boxes))
 	for _, mb := range boxes {
 		sum := byName[mb.Name]
+		if agentMail(mb.Name) {
+			sum.Unread = 0
+		}
 		cards = append(cards, mailCard{
 			Name: mb.Name, Href: mailboxHref(mb.Name),
 			Addresses: strings.Join(mb.Addresses, ", "), Type: mailTypeLabel(mb.Type),
@@ -95,7 +98,8 @@ func buildMailCards(ctx context.Context, src MailSource) ([]mailCard, error) {
 	return cards, nil
 }
 
-// mailUnread is the header's count; zero when there is no source or it fails.
+// mailUnread is the header's count: the unread mail addressed to people, so
+// not the agents mailbox. Zero when there is no source or it fails.
 // It only needs the summaries, not the mailboxes or any message.
 func (h *Handler) mailUnread(ctx context.Context) int {
 	if h.mail == nil {
@@ -108,10 +112,20 @@ func (h *Handler) mailUnread(ctx context.Context) int {
 	}
 	n := 0
 	for _, s := range sums {
-		n += s.Unread
+		if !agentMail(s.Mailbox) {
+			n += s.Unread
+		}
 	}
 	return n
 }
+
+// agentMail reports whether a mailbox holds mail for agents, not for the
+// person at the dashboard: the reserved agents mailbox, where every task
+// address delivers. Its read state belongs to the steps that check it. The
+// dashboard shows that mail but never as unread (no count on the card or in
+// the header, no unread mark on a row), and opening a message there leaves it
+// unread, so that looking at it does not take it from the step it is for.
+func agentMail(mailbox string) bool { return domain.IsAgentsMailbox(mailbox) }
 
 // pageTemplate is one page's template set, pooled so that a request does not
 // clone it. Each pooled clone has its own mailUnread bound to a context slot
@@ -263,7 +277,8 @@ func (h *Handler) handleMail(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The fragments below are what the Mail pages poll (static/mail-live.js).
+// The fragments below are what the Mail pages fetch when mail changes
+// (static/mail-live.js, told by /mail-live/events; polled without it).
 // They live under /mail-live/, apart from /mail/{name}, so that no mailbox
 // name can shadow them. Each renders the same template block as the full
 // page and reads only: fetching a fragment never opens a message (D14).
@@ -291,6 +306,56 @@ func (h *Handler) handleMailNavCount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.page(r, "mail").ExecuteTemplate(w, "mail_nav_count", nil); err != nil {
 		log.Printf("web: mail nav count: %v", err)
+	}
+}
+
+// MailWatcher is the optional part of a MailSource that tells when mail state
+// changes. Each value on the channel means "read again"; the function ends
+// the subscription. Without it the Mail pages poll.
+type MailWatcher interface {
+	SubscribeMail() (<-chan struct{}, func())
+}
+
+// mailEventsHeartbeat is how often an idle event stream sends a comment, so a
+// proxy or the browser does not drop it and a dead client is noticed.
+var mailEventsHeartbeat = 25 * time.Second
+
+// handleMailEvents is the push side of the live Mail pages: a server-sent
+// event stream with one "mail" event after every change of mail state. An
+// event carries no data: the page answers it by fetching its fragments, which
+// stay the one place mail is rendered. "ready" is sent once the subscription
+// exists, so a page that fetches on "ready" misses nothing sent before it
+// connected or while it was reconnecting. The stream reads nothing and opens
+// no message. Without a watcher it answers 501 and the page polls.
+func (h *Handler) handleMailEvents(w http.ResponseWriter, r *http.Request) {
+	watcher, ok := h.mail.(MailWatcher)
+	flusher, canFlush := w.(http.Flusher)
+	if !ok || !canFlush {
+		http.Error(w, "mail events are not available", http.StatusNotImplemented)
+		return
+	}
+	changes, cancel := watcher.SubscribeMail()
+	defer cancel()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	io.WriteString(w, "retry: 2000\nevent: ready\ndata:\n\n")
+	flusher.Flush()
+
+	beat := time.NewTicker(mailEventsHeartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changes:
+			io.WriteString(w, "event: mail\ndata:\n\n")
+		case <-beat.C:
+			io.WriteString(w, ": keep-alive\n\n")
+		}
+		flusher.Flush()
 	}
 }
 

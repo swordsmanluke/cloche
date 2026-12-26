@@ -879,7 +879,7 @@ another project's.
 
 - `send` — the addresses `clo mail send` (and `cloche mail send` in a host step) may send to. Sending to
   anything else, including the project's own mailbox, is refused.
-- `read` — mailboxes `clo mail check` and `clo mail search` may read, in addition to the project's own mailbox, which is always
+- `read` — mailboxes `clo mail check`, `clo mail show` and `clo mail search` may read, in addition to the project's own mailbox, which is always
   readable without being listed. Reading any other mailbox is refused.
 
 A step also always reads mail delivered to its own [task address](USAGE.md#task-addresses) (the reserved `agents` mailbox, narrowed to that one address), with no `mail` block; listing `agents` under `read` grants nothing more, and another task's mail is never readable. A task address is never a valid `send` or `read` entry: a step may only reply to a message it received, and `cloche validate` reports an entry in the form of a task address (a UUID).
