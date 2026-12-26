@@ -117,12 +117,10 @@
                         <progress id="qa-progress" class="qa-track" max="{{.Total}}" value="{{.DoneCount}}"></progress>
                     </div>
                     {{if $.CanWrite}}
-                    <button class="btn" type="submit" form="qa-unread">Mark unread</button>
                     <button class="btn btn-primary" type="submit">Submit answers</button>
                     {{else}}<span class="mail-empty">Answering is not available.</span>{{end}}
                 </div>
             </form>
-            <form id="qa-unread" method="post" action="{{.UnreadAction}}"></form>
             {{end}}
         </article>
         {{else}}

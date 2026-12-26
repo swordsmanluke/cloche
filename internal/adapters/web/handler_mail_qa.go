@@ -294,10 +294,17 @@ func qaCount(n int, one string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-// buildQARows is the list of batches, newest first.
+// buildQARows is the list of batches: the unanswered ones first, and newest
+// first within each group. A batch is unread until it is answered, whatever
+// its stored read state, so the ones still waiting stand out.
 func buildQARows(mailbox string, msgs []domain.MailMessage, current string, now time.Time) []qaBatchRow {
 	sorted := append([]domain.MailMessage(nil), msgs...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].SentAt.After(sorted[j].SentAt) })
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if a, b := sorted[i].Answered(), sorted[j].Answered(); a != b {
+			return b
+		}
+		return sorted[i].SentAt.After(sorted[j].SentAt)
+	})
 	rows := make([]qaBatchRow, 0, len(sorted))
 	for _, m := range sorted {
 		if m.Questions == nil {
@@ -308,7 +315,7 @@ func buildQARows(mailbox string, msgs []domain.MailMessage, current string, now 
 		rows = append(rows, qaBatchRow{
 			Href: mailboxHref(mailbox) + "/" + url.PathEscape(m.ID), Title: m.Subject,
 			Meta: who + " · " + state, Age: qaMailAge(now, m.SentAt),
-			Unread: !m.Read(), Answered: m.Answered(), Current: m.ID == current,
+			Unread: !m.Read() || !m.Answered(), Answered: m.Answered(), Current: m.ID == current,
 		})
 	}
 	return rows
@@ -517,7 +524,8 @@ func (h *Handler) batchOf(w http.ResponseWriter, r *http.Request, mb domain.Mail
 	return domain.MailMessage{}, false
 }
 
-// handleQABatch shows one batch whole and marks it read.
+// handleQABatch shows one batch whole. Only an answered batch is marked read:
+// an unanswered one stays unread until its answers are stored.
 func (h *Handler) handleQABatch(w http.ResponseWriter, r *http.Request) {
 	mb, ok := h.qaMailbox(w, r)
 	if !ok {
@@ -527,7 +535,7 @@ func (h *Handler) handleQABatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.mailWrite != nil && !m.Read() {
+	if h.mailWrite != nil && m.Answered() && !m.Read() {
 		if err := h.mailWrite.MarkRead(r.Context(), m.ID); err != nil {
 			log.Printf("web: mark read %s: %v", m.ID, err)
 		} else {
@@ -585,6 +593,10 @@ func (h *Handler) handleQAAnswer(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusInternalServerError, "Could not store the answers.", readQAForm(*m.Questions, r.PostForm))
 		}
 		return
+	}
+	// Answering is what reads a batch: it stayed unread until now.
+	if err := h.mailWrite.MarkRead(r.Context(), m.ID); err != nil {
+		log.Printf("web: mark read %s: %v", m.ID, err)
 	}
 	http.Redirect(w, r, mailboxHref(mb.Name)+"/"+url.PathEscape(m.ID), http.StatusSeeOther)
 }

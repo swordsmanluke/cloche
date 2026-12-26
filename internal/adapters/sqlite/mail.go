@@ -827,14 +827,14 @@ func (s *Store) UnreadCounts(ctx context.Context) (map[string]int, error) {
 }
 
 // MailboxSummaries returns, for every mailbox that has mail, its unread count
-// and the subject of its newest message (latest sent_at; a tie goes to the
+// (an unanswered question batch counts as unread even after it was read) and the subject of its newest message (latest sent_at; a tie goes to the
 // later one), in one query that reads no body or attachment. sent_at is
 // RFC3339Nano text with trailing zeros trimmed, so it is not ordered as text:
 // seconds first, then the fraction padded to 9 digits.
 func (s *Store) MailboxSummaries(ctx context.Context) ([]ports.MailboxSummary, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT mailbox, unread, subject FROM (
 			SELECT a.mailbox AS mailbox,
-				SUM(m.read_at = '') OVER (PARTITION BY a.mailbox) AS unread,
+				SUM(m.read_at = '' OR (m.questions != '' AND m.answered_at = '')) OVER (PARTITION BY a.mailbox) AS unread,
 				m.subject AS subject,
 				ROW_NUMBER() OVER (PARTITION BY a.mailbox ORDER BY substr(m.sent_at, 1, 19) DESC,
 					substr(replace(substr(m.sent_at, 21), 'Z', '') || '000000000', 1, 9) DESC,

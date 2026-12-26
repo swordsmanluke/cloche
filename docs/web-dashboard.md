@@ -476,10 +476,13 @@ The page is tested by `handler_mailbox_test.go` and, in a browser, `mailbox-page
 ### Q&A mailbox page
 
 `GET /mail/{mailbox}` for a Q&A mailbox (CLOCHE-A476; mockup `docs/design/mockups/agent-mail/qa-batch-layout-c.html`)
-is the **list of batches only** (newest first: unread dot, title, sender and "N questions", an unread or
-answered pill, age), refreshed by `mail-live.js` as before. Listing opens nothing. `GET /mail/{mailbox}/{id}`
-opens a batch on its own full-width page and marks it read; it has no list beside it and no live refresh, so a
-partly filled form is never disturbed. A breadcrumb (Mail / mailbox name together at the left, then type pill and addresses) leads back.
+is the **list of batches only** (unanswered batches first, newest first within each group: unread dot, title,
+sender and "N questions", an unread or answered pill, age), refreshed by `mail-live.js` as before. Listing opens
+nothing. `GET /mail/{mailbox}/{id}` opens a batch on its own full-width page; it has no list beside it and no
+live refresh, so a partly filled form is never disturbed. **An unanswered batch stays unread**: opening it does
+not mark it read, it shows the unread dot and pill and counts in the mailbox card and the header whatever its
+stored read state (so one read with `cloche mail check` still stands out), and storing its answers is what marks
+it read. Opening an answered batch marks it read. A breadcrumb (Mail / mailbox name together at the left, then type pill and addresses) leads back.
 The header has the title as the page heading, sender link (to the sending run's page), age ("just now" inside a minute, else "<age> ago"), question count and
 an "N of M answered" pill, then the context as prose (about 70 characters wide), docs and the batch's other
 attachments. Each question is a card: a round number badge (a green tick once it has a selected option or a
@@ -489,8 +492,8 @@ options and notes on the right; below 720px they stack, attachment first; withou
 one column. Options are stacked full-width rows (radio, label, **recommended** pill, description; the selected
 row has the accent border), followed by a labelled "Other answer or notes" textarea on every question (line
 breaks are kept in the stored answer and shown in the answered view). While unanswered, a bar is fixed to the
-bottom: "N of M answered · questions 2 and 4 are open", a progress track, **Mark unread** and **Submit
-answers**. `static/mail-qa-progress.js` keeps the badges, pill, bar and selected row current as the person
+bottom: "N of M answered · questions 2 and 4 are open", a progress track and **Submit
+answers** (no Mark unread: the batch is unread until answered). `static/mail-qa-progress.js` keeps the badges, pill, bar and selected row current as the person
 selects and types (same rule as the server's `qaQuestionDone`); without scripts the form submits as a plain
 post. Below the stacking breakpoint the progress text and track sit on their own row above the buttons. An answered batch shows the same cards read-only, with the chosen option highlighted, and only Mark unread, a secondary button at the top right of the title row, which stays there when the title wraps at narrow widths and lines up with the title when it is one line (the meta line under the title holds no button, so it is the same height as on an unanswered batch); the ticks and the count come from each question's stored answer, so a skipped question shows no tick and is not counted.
 Prose uses `--font-sans`; ids, file names and addresses stay monospace. Details, descriptions and
@@ -505,7 +508,7 @@ interface defines (`{id, prompt, selected, other, text, author}` in id order, au
 `domain.ValidateAnswers`, so a waiting `ask` step continues and `read-answer` returns them. Every question must be
 answered (an option or other text), as `ask` waits for all of them; an unknown option or a batch already answered is refused and the page is redrawn
 with the error and what was typed. An answered batch shows each question with its answer, read-only.
-**Mark unread** (`POST .../unread`) puts a batch back and returns to the mailbox.
+**Mark unread** (`POST .../unread`, offered on an answered batch) puts a batch back and returns to the mailbox.
 
 Attachments are served from `/mail-files/{id}/{name}` out of the daemon's own copy. Html is served with
 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox; form-action 'none'; frame-ancestors 'self'` and

@@ -1053,3 +1053,38 @@ func TestMail_ListUnansweredRequests_QAAnswered(t *testing.T) {
 		t.Fatalf("after answering the qa message: %v", got)
 	}
 }
+
+// An unanswered question batch counts as unread in the summary even after it
+// was read, and stops counting once it is answered and read.
+func TestMail_MailboxSummaries_UnansweredBatchCountsAsUnread(t *testing.T) {
+	s := newMailStore(t)
+	ctx := context.Background()
+	if err := s.CreateMailbox(ctx, domain.Mailbox{Name: "qa", Type: domain.MailboxQA, Addresses: []string{"@qa"}}); err != nil {
+		t.Fatal(err)
+	}
+	batch := domain.QuestionBatch{Title: "T", Questions: []domain.Question{{Prompt: "One?"}}}
+	m, err := s.SendMessage(ctx, "@qa", domain.Sender{Human: "ann"}, "T", "", false, &batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread := func() int {
+		t.Helper()
+		got, err := s.MailboxSummaries(ctx)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("MailboxSummaries = %v, %v", got, err)
+		}
+		return got[0].Unread
+	}
+	if err := s.MarkRead(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := unread(); n != 1 {
+		t.Fatalf("read but unanswered: unread = %d, want 1", n)
+	}
+	if _, err := s.AnswerMessage(ctx, m.ID, []domain.Answer{{ID: m.ID + ".1", Other: "yes", Author: "human"}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := unread(); n != 0 {
+		t.Fatalf("answered and read: unread = %d, want 0", n)
+	}
+}
