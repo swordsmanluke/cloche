@@ -354,25 +354,65 @@ Each result row shows the subject, the mailbox's addresses, the sender and the a
 to `/mail/{mailbox}/{id}`. Only the read-only methods are called, so searching never marks mail
 read. A query with no match shows "No mail matches “query”" (escaped) and a Clear search link.
 
-### Live updates (Mail pages)
+### Live updates (Mail pages and the header count)
 
-The Mail pages refresh themselves like the Projects page (`static/mail-live.js`, plain script, no
-build step): every 5 seconds it fetches a list fragment and replaces the matching container, and a
-failed poll keeps what is on screen and tries again. The fragments are served under `/mail-live/`,
+The Mail pages, and the header's Mail count on every page, update as soon as mail changes
+(`static/mail-live.js`, plain script, no build step, loaded by the layout on every page). The daemon
+pushes: the page holds one server-sent event stream and, on each event, fetches its fragments and
+replaces the matching containers.
+
+- `GET /mail-live/events`: the event stream. It sends `ready` when it connects and `mail` after every
+  change of mail state: a message sent, replied to, answered, read (opened in the dashboard or taken
+  by `cloche mail check` / `clo mail check`), marked unread or deleted, and a mailbox created or
+  deleted, whether the change came from the dashboard, the CLI or a step. A check that finds nothing
+  unread sends nothing. Events carry no data, and the stream reads nothing. An idle stream sends a
+  comment every 25 seconds.
+
+The page fetches on `ready` as well as on `mail`, so nothing sent while the stream was down (the
+browser reconnects it by itself) is missed. Changes that arrive during a fetch cause one more fetch
+afterwards, not one each. The stream is closed while the tab is hidden and reopened, with a fetch,
+when it is shown again, so a background tab holds no connection. A browser without `EventSource`, or
+a daemon that refuses the stream (501), falls back to fetching every 5 seconds on the pages that have
+a list; a page with only the header count then does not refresh it. A failed fetch keeps what is on
+screen.
+
+The fragments are served under `/mail-live/`,
 apart from `/mail/{name}`, so no mailbox name can shadow them, and they use the same template blocks
 as the full pages:
 
 - `GET /mail-live/cards`: the `#mail-cards` container of `/mail` (unread and awaiting counts, new
-  and deleted mailboxes). Not polled while a search is shown.
+  and deleted mailboxes). Not refreshed while a search is shown.
 - `GET /mail-live/{name}/list?open={id}`: the `#mailbox-list` message list of a general mailbox, or
   the `#qa-list` batch list of a Q&A mailbox, with read state and replies. `open` is the message or
   batch on screen, so the list keeps marking it current; an unknown mailbox is 404.
 - `GET /mail-live/nav`: the header's `#mail-nav-count` (the unread total, empty at zero). It is
-  refreshed on the pages that have a list.
+  refreshed on every page.
+- `GET /mail-live/{name}/thread/{id}`: the `#mail-thread` container of an open message of a general
+  mailbox: the thread's messages, without the actions or the reply box. `{id}` is any message of the
+  thread; an unknown mailbox or message is 404. The container carries `data-rev` (the thread's message
+  ids and whether it awaits a reply), and the page replaces it only when the fetched `data-rev`
+  differs, so an unchanged thread keeps its scroll position and playing media. When a reply arrives,
+  the reply box's target moves to the thread's new last message and its "expects a reply" pill follows;
+  the box and the text in it are not touched. A message that arrives this way stays unread until it is
+  opened.
+- `GET /mail-live/{name}/state/{id}`: the `#qa-live-state` line of an open, unanswered batch of a Q&A
+  mailbox. It is empty while the batch is unanswered and becomes a notice with a link to the answers
+  once the batch has been answered somewhere else. The answer form is not replaced, so what is typed
+  in it stays.
 
-Only these containers are replaced: the open message or batch, a reply box, an answer form and the
-New mail and New mailbox pages (which do not poll at all) keep their content and focus. The list's
-scroll position and a focused row are restored. A fragment is a read: it never marks mail read (D14).
+Only these containers are replaced: a reply box, an answer form and the New mail and New mailbox forms
+keep their content and focus. The list's scroll position and a focused row are restored. A fragment is
+a read: it never marks mail read (D14).
+
+### Agent mail in the dashboard
+
+Mail in the reserved `agents` mailbox (everything delivered to a task address) is for steps, not for
+the person at the dashboard, and its read state says whether the step has taken it with `check`. The
+dashboard therefore never shows it as unread: the `agents` card carries no unread count, the header
+count leaves it out, and its rows have no unread dot. Opening a message there does not mark it read,
+there is no Mark unread button, and a reply written in the dashboard is left unread, so looking at an
+agent's mail never takes it from the step it is for. `cloche mail unread ID` still puts a message back
+for a step.
 
 ### New mailbox page
 

@@ -13,6 +13,7 @@
                 <p class="mail-empty">No question batches yet.</p>
                 {{end}}
             </nav>{{end}}
+{{define "qa_state"}}<p id="qa-live-state" data-live="{{.StateLive}}" data-rev="{{if .Answered}}answered{{else}}open{{end}}"{{if .Answered}} class="qa-error" role="status"{{else}} hidden{{end}}>{{if .Answered}}This batch has been answered since you opened it. <a class="lnk" href="{{.Href}}">Show the answers</a>{{end}}</p>{{end}}
 {{define "content"}}
 <div class="rd">
     {{template "header" .}}
@@ -48,6 +49,7 @@
                 {{end}}
             </header>
             {{if .Error}}<p class="qa-error" role="alert">{{.Error}}</p>{{end}}
+            {{if not .Answered}}{{template "qa_state" .}}{{end}}
             {{if .Answered}}
             <div class="qa-cards">
                 {{range .Questions}}
@@ -138,4 +140,4 @@
 {{define "qa-detail"}}{{if .Detail}}<div class="qa-detail md">{{.Detail}}</div>{{end}}{{if .Docs}}<p class="qa-docs">Docs: {{range $i, $d := .Docs}}{{if $i}}, {{end}}<code>{{$d}}</code>{{end}}</p>{{end}}{{end}}
 
 {{define "qa-file"}}{{template "mail-media" .}}{{end}}
-{{define "scripts"}}<script src="/static/mail-live.js"></script><script src="/static/mail-frame-scale.js"></script>{{if .Batch}}{{if not .Batch.Answered}}<script src="/static/mail-qa-progress.js"></script>{{end}}{{end}}{{end}}
+{{define "scripts"}}<script src="/static/mail-frame-scale.js"></script>{{if .Batch}}{{if not .Batch.Answered}}<script src="/static/mail-qa-progress.js"></script>{{end}}{{end}}{{end}}

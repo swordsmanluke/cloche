@@ -484,7 +484,7 @@ send is therefore limited by its workflow, not by the step:
   claimed to intercept a task's mail, and no person or step can create, claim, add or remove an address in that
   form. All task addresses resolve to the reserved `agents` mailbox. A step always reads mail delivered to its own address, and list, check and search on
   `agents` are narrowed to that address for a step, whatever its `mail` block lists; the address of another task is refused. A step may send to a task address only by
-  replying to a message it received; people see an alias (`@task (6gom)`), and the UUID appears only in `cloche mail show --json`. A step is shown no other task's UUID.
+  replying to a message it received; people see an alias (`@task (6gom)`), and the UUID appears only in `cloche mail show --json`. A step is shown no other task's UUID. A step may show a message by id only when it could check it (its own address, its project mailbox, a mailbox under `read`); a message it may not read and an id that does not exist are refused identically, so ids cannot be probed.
 - **Sender.** For a request that carries a run id and its secret, the daemon records the project, task, run and step from the run
   itself, ignoring any sender the client supplies.
 - **Step name is a hint.** When a run has several active steps, the `x-cloche-step` header (`CLOCHE_STEP`) says which

@@ -193,7 +193,10 @@ type qaBatchView struct {
 	Answered                                bool
 	Error                                   string
 	Action, UnreadAction                    string
-	Files                                   []qaAttachment
+	// Href is the batch's page and StateLive its state fragment: the page of
+	// an open batch asks there whether it has been answered meanwhile.
+	Href, StateLive string
+	Files           []qaAttachment
 }
 
 // DoneCount is how many questions are answered.
@@ -340,6 +343,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 	v.Context = renderMarkdown(b.Context, resolve)
 	v.Docs = b.Docs
 	base := mailboxHref(mailbox) + "/" + url.PathEscape(m.ID)
+	v.Href, v.StateLive = base, mailLiveStateHref(mailbox, m.ID)
 	v.Action, v.UnreadAction = base+"/answer", base+"/unread"
 	given := map[string]domain.Answer{}
 	for _, a := range m.Answers {
@@ -653,6 +657,31 @@ func (h *Handler) byMailboxType(general, qa http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		general(w, r)
+	}
+}
+
+// mailLiveStateHref is where an open batch's state fragment is served.
+func mailLiveStateHref(name, id string) string {
+	return "/mail-live/" + url.PathEscape(name) + "/state/" + url.PathEscape(id)
+}
+
+// handleQAState serves the state line of an open batch: empty while the batch
+// is unanswered, and a notice with a link once it has been answered somewhere
+// else. The answer form on screen is never replaced, so what is typed in it
+// stays. It reads only.
+func (h *Handler) handleQAState(w http.ResponseWriter, r *http.Request) {
+	mb, ok := h.qaMailbox(w, r)
+	if !ok {
+		return
+	}
+	m, ok := h.batchOf(w, r, mb)
+	if !ok {
+		return
+	}
+	v := buildBatchView(mb.Name, m, nil, h.now())
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mail_qa").ExecuteTemplate(w, "qa_state", v); err != nil {
+		log.Printf("web: qa state: %v", err)
 	}
 }
 

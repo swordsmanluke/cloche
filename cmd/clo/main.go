@@ -10,7 +10,8 @@
 //	clo set <key> -f <file>    Set a key from file contents
 //	clo keys                   List all keys in the current attempt namespace
 //	clo mail send ADDRESS --subject S [--body B] [--expects-reply]
-//	clo mail check [MAILBOX]   Unread mail; the project mailbox by default
+//	clo mail check [MAILBOX] [--json]   Unread mail; the project mailbox by default
+//	clo mail show ID [--json]  One message the step may read, by id
 //	clo -v / clo --version     Print version
 package main
 
@@ -62,7 +63,8 @@ func printUsage() {
 	fmt.Fprintf(os.Stderr, "  set <key> -f <file>    Set a key from file contents\n")
 	fmt.Fprintf(os.Stderr, "  keys                   List all keys\n")
 	fmt.Fprintf(os.Stderr, "  mail send ADDRESS --subject S [--body B]   Send mail to an address the workflow lists\n")
-	fmt.Fprintf(os.Stderr, "  mail check [MAILBOX]   Unread mail of the project mailbox or a listed one\n")
+	fmt.Fprintf(os.Stderr, "  mail check [MAILBOX] [--json]   Unread mail of the project mailbox or a listed one\n")
+	fmt.Fprintf(os.Stderr, "  mail show ID [--json]  One message the step may read, by id\n")
 	fmt.Fprintf(os.Stderr, "  -v / --version         Print version\n")
 }
 

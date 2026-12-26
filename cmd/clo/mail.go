@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
 	"github.com/swordsmanluke/cloche/internal/mailid"
+	"github.com/swordsmanluke/cloche/internal/mailjson"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
 )
@@ -22,6 +23,7 @@ type mailClient interface {
 	ReadMailbox(ctx context.Context, in *pb.ReadMailboxRequest, opts ...grpc.CallOption) (*pb.ReadMailboxResponse, error)
 	SearchMail(ctx context.Context, in *pb.SearchMailRequest, opts ...grpc.CallOption) (*pb.SearchMailResponse, error)
 	ReplyToMail(ctx context.Context, in *pb.ReplyToMailRequest, opts ...grpc.CallOption) (*pb.MailMessageInfo, error)
+	GetMailMessage(ctx context.Context, in *pb.GetMailMessageRequest, opts ...grpc.CallOption) (*pb.MailMessageInfo, error)
 }
 
 // mailEnv is the step identity clo mail sends. The daemon resolves the
@@ -49,9 +51,9 @@ func cmdMail(args []string) {
 	}
 }
 
-const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...\n       clo mail reply ID [--subject S] [--body B] [--expects-reply]\n       clo mail check [MAILBOX]\n       clo mail search WORDS... [--mailbox MAILBOX]"
+const mailUsage = "usage: clo mail send ADDRESS --subject S [--body B] [--expects-reply] [--attach FILE]...\n       clo mail reply ID [--subject S] [--body B] [--expects-reply]\n       clo mail check [MAILBOX] [--json]\n       clo mail show ID [--json]\n       clo mail search WORDS... [--mailbox MAILBOX]"
 
-// mailCommand runs "clo mail send|check". The daemon enforces the workflow's
+// mailCommand runs "clo mail send|reply|check|show|search". The daemon enforces the workflow's
 // mail block and answers a refusal with an error naming it.
 func mailCommand(ctx context.Context, client mailClient, args []string, in io.Reader, w io.Writer, env mailEnv) error {
 	if len(args) == 0 {
@@ -65,6 +67,8 @@ func mailCommand(ctx context.Context, client mailClient, args []string, in io.Re
 		return mailReply(ctx, client, args[1:], in, w)
 	case "check":
 		return mailCheck(ctx, client, args[1:], w)
+	case "show":
+		return mailShow(ctx, client, args[1:], w)
 	case "search":
 		return mailSearch(ctx, client, args[1:], w)
 	}
@@ -159,10 +163,13 @@ func mailSend(ctx context.Context, client mailClient, args []string, in io.Reade
 
 // mailCheck prints a mailbox's unread mail and marks it read. With no
 // mailbox it checks the step's own task address (which needs no mail block)
-// and the project's own mailbox.
+// and the project's own mailbox. --json prints a JSON list instead, one entry
+// per message with its metadata and answers but no body ("[]" when there is
+// no new mail); show ID prints a body.
 func mailCheck(ctx context.Context, client mailClient, args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("clo mail check", flag.ContinueOnError)
 	box := fs.String("mailbox", "", "")
+	asJSON := fs.Bool("json", false, "")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil || len(pos) > 1 || (len(pos) == 1 && *box != "") {
 		return fmt.Errorf("%s", mailUsage)
@@ -173,6 +180,9 @@ func mailCheck(ctx context.Context, client mailClient, args []string, w io.Write
 	resp, err := client.ReadMailbox(ctx, &pb.ReadMailboxRequest{Mailbox: *box})
 	if err != nil {
 		return rpcMessage(err)
+	}
+	if *asJSON {
+		return mailjson.WriteList(w, resp.Messages)
 	}
 	if len(resp.Messages) == 0 {
 		fmt.Fprintln(w, "no new mail")
@@ -187,6 +197,43 @@ func mailCheck(ctx context.Context, client mailClient, args []string, w io.Write
 			fmt.Fprintln(w, "Expects: a reply")
 		}
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
+	}
+	return nil
+}
+
+// mailShow prints one message the step may read, by id, without changing its
+// read state. --json prints it as one JSON object, body included, in the
+// shape of cloche mail show --json.
+func mailShow(ctx context.Context, client mailClient, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("clo mail show", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	pos, err := parseInterleaved(fs, args)
+	if err != nil || len(pos) != 1 {
+		return fmt.Errorf("%s", mailUsage)
+	}
+	m, err := client.GetMailMessage(ctx, &pb.GetMailMessageRequest{Id: pos[0]})
+	if err != nil {
+		return rpcMessage(err)
+	}
+	if *asJSON {
+		return mailjson.WriteOne(w, m)
+	}
+	fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nTo:      %s\nSubject: %s\nSent:    %s\nThread:  %s\n", m.Id, formatSender(m.Sender), shownAddress(m), m.Subject, m.SentAt, m.Thread)
+	if m.ExpectsReply && m.AnsweredAt == "" {
+		fmt.Fprintln(w, "Expects: a reply")
+	}
+	if m.ReplyId != "" {
+		fmt.Fprintf(w, "Reply:   %s\n", m.ReplyId)
+	}
+	if m.AnsweredAt != "" {
+		fmt.Fprintf(w, "Answered: %s\n", m.AnsweredAt)
+	}
+	writeMessageContent(w, m)
+	if len(m.Attachments) > 0 {
+		fmt.Fprintln(w, "\nAttachments:")
+		for _, a := range m.Attachments {
+			fmt.Fprintf(w, "  %s (%d bytes)\n", a.Name, a.Size)
+		}
 	}
 	return nil
 }
@@ -250,6 +297,11 @@ func mailSearch(ctx context.Context, client mailClient, args []string, w io.Writ
 
 func writeSearchMessage(w io.Writer, m *pb.MailMessageInfo) {
 	fmt.Fprintf(w, "ID:      %s\nFrom:    %s\nSubject: %s\n", m.Id, formatSender(m.Sender), m.Subject)
+	writeMessageContent(w, m)
+}
+
+// writeMessageContent prints a message's body, questions and answers.
+func writeMessageContent(w io.Writer, m *pb.MailMessageInfo) {
 	if strings.TrimSpace(m.Body) != "" {
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(m.Body, "\n"))
 	}

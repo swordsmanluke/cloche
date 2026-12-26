@@ -857,7 +857,8 @@ absent the body is read from stdin. A qa mailbox takes a question batch
 (--answers, the answers-file format); reading never answers. delete-mailbox
 removes a mailbox and its addresses; one that holds messages is refused, with
 the count, unless --with-messages deletes them too. It is not on clo. A human may use
-every mailbox.
+every mailbox. In a workflow step, show prints only a message the step could
+check: one delivered to its own task address or in a mailbox it may read.
 
 Environment:
   CLOCHE_ADDR    Daemon gRPC address (default: 0.0.0.0:50051)

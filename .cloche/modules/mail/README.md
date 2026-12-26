@@ -24,9 +24,10 @@ list mailboxes); `cloche validate` reports the same.
 
 ## How answers are read
 
-A step may not read a message by id. When a human answers, the daemon delivers one message
+A step cannot read the question message, which sits in the `qa` mailbox. When a human answers, the daemon delivers one message
 carrying every answer to the asking task's own address, and the scripts read it with
 `cloche mail check --json` (no mailbox). A check consumes what it returns, so each answer
 is kept in `.cloche/runs/mail-answers/<task id>/<question id>.json` (per run when there is no
 task). A later poll, the collect step and a later attempt of the same task read from there.
-No script calls `cloche mail show`, which only a person may.
+No script calls `cloche mail show`: a step may show only mail it could check, and the
+question message is not that.

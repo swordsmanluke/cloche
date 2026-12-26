@@ -179,6 +179,13 @@ type mailItem struct {
 }
 
 type mailDetail struct {
+	// Live is the thread fragment's URL and Rev names what the thread holds
+	// (its message ids and whether it awaits a reply): the page swaps the
+	// thread in only when Rev differs from the one on screen, so playing
+	// media and scroll position are left alone when nothing changed.
+	Live         string
+	Rev          string
+	AgentMail    bool
 	HeadID       string
 	TailID       string
 	Subject      string
@@ -216,7 +223,13 @@ func attachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
+// mailLiveThreadHref is where an open thread's fragment is served.
+func mailLiveThreadHref(name, id string) string {
+	return "/mail-live/" + url.PathEscape(name) + "/thread/" + url.PathEscape(id)
+}
+
 func buildMailRows(name string, th mailThreads, now time.Time, current string) []mailRow {
+	agent := agentMail(name)
 	var rows []mailRow
 	for i := len(th.heads) - 1; i >= 0; i-- { // newest first
 		head := th.byID[th.heads[i]]
@@ -230,7 +243,7 @@ func buildMailRows(name string, th mailThreads, now time.Time, current string) [
 			if m.ID == current {
 				row.Current = true
 			}
-			if !m.Read() {
+			if !m.Read() && !agent {
 				row.Unread = true
 			}
 		}
@@ -248,7 +261,14 @@ func buildMailDetail(name string, chain []domain.MailMessage, now time.Time) *ma
 		DeleteAction: base + url.PathEscape(head.ID) + "/delete",
 		ReplyAction:  base + url.PathEscape(tail.ID) + "/reply",
 		Confirm:      deleteConfirm(head.Subject),
+		Live:         mailLiveThreadHref(name, head.ID),
+		AgentMail:    agentMail(name),
 	}
+	rev := make([]string, 0, len(chain)+1)
+	for _, m := range chain {
+		rev = append(rev, m.ID)
+	}
+	d.Rev = strings.Join(append(rev, strconv.FormatBool(d.Expects)), " ")
 	for _, m := range chain {
 		it := mailItem{ID: m.ID, Subject: m.Subject, Sender: buildSenderView(m.Sender), Age: mailAge(now, m.SentAt), Body: m.Body}
 		for i, a := range m.Attachments {
@@ -314,7 +334,7 @@ func (h *Handler) renderMailbox(w http.ResponseWriter, r *http.Request, name str
 			case !ok:
 				data.Error, code = "No such message.", http.StatusNotFound
 			default:
-				if v.mark {
+				if v.mark && !agentMail(name) {
 					for _, m := range chain {
 						if m.Read() {
 							continue
@@ -351,7 +371,8 @@ func (h *Handler) handleMailbox(w http.ResponseWriter, r *http.Request) {
 	h.renderMailbox(w, r, r.PathValue("name"), mailView{open: r.URL.Query().Get("show")})
 }
 
-// handleMailOpen opens a message and marks it read (D14).
+// handleMailOpen opens a message and marks it read (D14), except in the
+// agents mailbox, whose read state belongs to the steps (agentMail).
 func (h *Handler) handleMailOpen(w http.ResponseWriter, r *http.Request) {
 	h.renderMailbox(w, r, r.PathValue("name"), mailView{open: r.PathValue("id"), mark: true})
 }
@@ -445,9 +466,12 @@ func (h *Handler) handleMailReply(w http.ResponseWriter, r *http.Request) {
 		h.renderMailbox(w, r, name, v)
 		return
 	}
-	// The human wrote it, so it is not new mail to them.
-	if err := h.mail.MarkRead(r.Context(), reply.ID); err != nil {
-		log.Printf("web: mark own reply %q read: %v", reply.ID, err)
+	// The human wrote it, so it is not new mail to them. In the agents
+	// mailbox it is new mail to the step it is addressed to: left unread.
+	if !agentMail(name) {
+		if err := h.mail.MarkRead(r.Context(), reply.ID); err != nil {
+			log.Printf("web: mark own reply %q read: %v", reply.ID, err)
+		}
 	}
 	http.Redirect(w, r, showHref(name, id), http.StatusSeeOther)
 }
@@ -552,6 +576,28 @@ func (h *Handler) handleDeleteMailbox(w http.ResponseWriter, r *http.Request) {
 
 // handleMailboxList serves a general mailbox's message list alone. ?open=
 // names the message to mark as current; nothing is marked read.
+// handleMailThread serves the open thread of a general mailbox alone: its
+// messages, without the reply box or the actions, so a reply that arrives
+// while the thread is on screen shows without a reload. {id} is any message
+// of the thread. It reads only: nothing is marked read (D14).
+func (h *Handler) handleMailThread(w http.ResponseWriter, r *http.Request) {
+	name, id := r.PathValue("name"), r.PathValue("id")
+	_, msgs, status := h.findMailbox(r.Context(), name)
+	if status != http.StatusOK {
+		http.Error(w, "no such mailbox", status)
+		return
+	}
+	chain, ok := newMailThreads(msgs).chain(id)
+	if !ok {
+		http.Error(w, "no such message", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := h.page(r, "mailbox").ExecuteTemplate(w, "mail_thread", buildMailDetail(name, chain, h.trendsNow())); err != nil {
+		log.Printf("web: mail thread: %v", err)
+	}
+}
+
 func (h *Handler) handleMailboxList(w http.ResponseWriter, r *http.Request) {
 	name, open := r.PathValue("name"), r.URL.Query().Get("open")
 	_, msgs, status := h.findMailbox(r.Context(), name)

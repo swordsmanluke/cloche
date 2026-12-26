@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	pb "github.com/swordsmanluke/cloche/api/clochepb"
+	"github.com/swordsmanluke/cloche/internal/mailjson"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -593,7 +594,7 @@ func TestWriteMessageJSONKeepsAnswerTextExactly(t *testing.T) {
 		{Id: "m1.2", Prompt: "q"},
 	}}
 	var buf bytes.Buffer
-	if err := writeMessageJSON(&buf, m); err != nil {
+	if err := mailjson.WriteOne(&buf, m); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {

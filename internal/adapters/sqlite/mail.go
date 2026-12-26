@@ -119,7 +119,12 @@ func isUnique(err error) bool {
 
 // CreateMailbox implements ports.MailStore. The mailbox and all its addresses
 // are written in one transaction.
-func (s *Store) CreateMailbox(ctx context.Context, mb domain.Mailbox) error {
+func (s *Store) CreateMailbox(ctx context.Context, mb domain.Mailbox) (err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	if err := mb.Validate(); err != nil {
 		return err
 	}
@@ -391,7 +396,12 @@ func (s *Store) insertMail(ctx context.Context, tx *sql.Tx, m domain.MailMessage
 }
 
 // SendMessage implements ports.MailStore.
-func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch, attachments ...domain.MailAttachment) (domain.MailMessage, error) {
+func (s *Store) SendMessage(ctx context.Context, address string, sender domain.Sender, subject, body string, expectsReply bool, questions *domain.QuestionBatch, attachments ...domain.MailAttachment) (_ domain.MailMessage, err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	if err := sender.Validate(); err != nil {
 		return domain.MailMessage{}, err
 	}
@@ -432,7 +442,12 @@ func (s *Store) SendMessage(ctx context.Context, address string, sender domain.S
 }
 
 // AnswerMessage implements ports.MailStore. Read state is left alone.
-func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.Answer) (domain.MailMessage, error) {
+func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.Answer) (_ domain.MailMessage, err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.MailMessage{}, err
@@ -480,7 +495,12 @@ func (s *Store) AnswerMessage(ctx context.Context, id string, answers []domain.A
 }
 
 // ReplyToMessage implements ports.MailStore.
-func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (domain.MailMessage, error) {
+func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.Sender, subject, body string, expectsReply bool) (_ domain.MailMessage, err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	if err := sender.Validate(); err != nil {
 		return domain.MailMessage{}, err
 	}
@@ -547,7 +567,13 @@ func (s *Store) ReplyToMessage(ctx context.Context, toID string, sender domain.S
 // ReadMailbox implements ports.MailStore. The mark and the fetch of unread
 // messages is one UPDATE ... RETURNING inside a transaction on the single
 // write connection, so two readers can never receive the same message.
-func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailMessage, error) {
+func (s *Store) ReadMailbox(ctx context.Context, mailbox string) (out []domain.MailMessage, err error) {
+	// A check that finds nothing unread changes nothing: no notification.
+	defer func() {
+		if err == nil && len(out) > 0 {
+			s.mailChanged()
+		}
+	}()
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -583,7 +609,6 @@ func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailM
 	rows.Close()
 
 	sort.Slice(got, func(i, j int) bool { return got[i].seq < got[j].seq })
-	var out []domain.MailMessage
 	for _, mk := range got {
 		m, err := getMail(ctx, tx, mk.id)
 		if err != nil {
@@ -598,7 +623,12 @@ func (s *Store) ReadMailbox(ctx context.Context, mailbox string) ([]domain.MailM
 }
 
 // MarkRead implements ports.MailStore.
-func (s *Store) MarkRead(ctx context.Context, id string) error {
+func (s *Store) MarkRead(ctx context.Context, id string) (err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	res, err := s.write.ExecContext(ctx, `UPDATE mail_messages SET read_at = ? WHERE id = ? AND read_at = ''`,
 		s.mailTime().Format(mailTimeFmt), id)
 	if err != nil {
@@ -620,7 +650,12 @@ func (s *Store) MarkRead(ctx context.Context, id string) error {
 }
 
 // MarkUnread implements ports.MailStore.
-func (s *Store) MarkUnread(ctx context.Context, id string) error {
+func (s *Store) MarkUnread(ctx context.Context, id string) (err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	res, err := s.write.ExecContext(ctx, `UPDATE mail_messages SET read_at = '' WHERE id = ?`, id)
 	if err != nil {
 		return err
@@ -638,7 +673,12 @@ func (s *Store) MarkUnread(ctx context.Context, id string) error {
 // DeleteMessage implements ports.MailStore. A reply to the deleted message
 // stays in its thread with no link back; deleting a reply leaves its original
 // with no reply.
-func (s *Store) DeleteMessage(ctx context.Context, id string) error {
+func (s *Store) DeleteMessage(ctx context.Context, id string) (err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -665,7 +705,12 @@ func (s *Store) DeleteMessage(ctx context.Context, id string) error {
 }
 
 // DeleteMailbox implements ports.MailStore.
-func (s *Store) DeleteMailbox(ctx context.Context, name string, force bool) (ports.DeletedMailbox, error) {
+func (s *Store) DeleteMailbox(ctx context.Context, name string, force bool) (_ ports.DeletedMailbox, err error) {
+	defer func() {
+		if err == nil {
+			s.mailChanged()
+		}
+	}()
 	var out ports.DeletedMailbox
 	if domain.IsAgentsMailbox(name) {
 		return out, fmt.Errorf("mailbox %q is reserved and cannot be deleted: %w", name, ports.ErrMailInvalid)

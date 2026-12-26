@@ -151,6 +151,46 @@ func TestMailAgent_OtherRPCsAreHumanOnly(t *testing.T) {
 	wantCode(t, err, codes.PermissionDenied)
 }
 
+// A step shows by id exactly the messages it could check: its project
+// mailbox and the mailboxes under read. A message elsewhere and a missing id
+// get the same refusal, and showing never marks a message read.
+func TestMailAgent_ShowByID(t *testing.T) {
+	srv := newAgentMailServer(t)
+	ids := map[string]string{}
+	for _, mb := range []string{"proj", "notes", "secret", "alerts"} {
+		m, err := srv.SendMail(humanCtx(), &pb.SendMailRequest{Address: "@" + mb, Sender: rpcHuman, Subject: "to " + mb, Body: "body " + mb})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[mb] = m.Id
+	}
+	c := agentCtx("run-1")
+	for _, mb := range []string{"proj", "notes"} {
+		got, err := srv.GetMailMessage(c, &pb.GetMailMessageRequest{Id: ids[mb]})
+		if err != nil || got.Body != "body "+mb {
+			t.Fatalf("show in %s = %+v, %v", mb, got, err)
+		}
+		if msgs, _ := srv.mail.ListMessages(context.Background(), mb); msgs[0].Read() {
+			t.Errorf("show marked the message in %s read", mb)
+		}
+	}
+	_, missing := srv.GetMailMessage(c, &pb.GetMailMessageRequest{Id: "msg-nope"})
+	wantCode(t, missing, codes.PermissionDenied)
+	for _, mb := range []string{"secret", "alerts"} { // unlisted, and send-only
+		_, err := srv.GetMailMessage(c, &pb.GetMailMessageRequest{Id: ids[mb]})
+		wantCode(t, err, codes.PermissionDenied)
+		if err.Error() != missing.Error() {
+			t.Errorf("%s: refusal differs from a missing id, so ids can be probed:\n%v\n%v", mb, err, missing)
+		}
+	}
+	// a human still gets NotFound for a missing id
+	_, err := srv.GetMailMessage(humanCtx(), &pb.GetMailMessageRequest{Id: "msg-nope"})
+	wantCode(t, err, codes.NotFound)
+	// no credential, no message
+	_, err = srv.GetMailMessage(context.Background(), &pb.GetMailMessageRequest{Id: ids["proj"]})
+	wantCode(t, err, codes.Unauthenticated)
+}
+
 func TestMailAgent_RunIdentity(t *testing.T) {
 	srv := newAgentMailServer(t)
 	_, err := srv.SendMail(agentCtx("nope"), &pb.SendMailRequest{Address: "@alerts"})
