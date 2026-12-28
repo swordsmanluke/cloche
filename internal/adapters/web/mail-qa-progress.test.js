@@ -80,3 +80,30 @@ test('all answered turns the pill green; prefilled state is read on load', () =>
     assert.ok(pill.classList.contains('p-ok') && !pill.classList.contains('p-warn'));
     assert.equal(text(w, 'qa-open'), 'all answered');
 });
+
+test('Other is a choice, not an answer: it unselects the option, moves to the note and ticks once the note is written', () => {
+    const w = load(PAGE.replace('<textarea name="other-1">',
+        '<label class="qa-option"><input type="radio" name="sel-1" value="" data-qa-other></label><textarea name="other-1">'));
+    const d = w.document;
+    const option = d.querySelector('input[name="sel-1"][value="a"]');
+    const other = d.querySelector('input[name="sel-1"][data-qa-other]');
+    const note = d.querySelector('textarea[name="other-1"]');
+    const badge = d.querySelector('.qa-num');
+    option.checked = true;
+    fire(w, option, 'change');
+    assert.equal(badge.textContent, '\u2713');
+
+    other.checked = true; // same radio group, so the option is no longer checked
+    fire(w, other, 'change');
+    assert.equal(option.checked, false);
+    assert.equal(badge.textContent, '1', 'Other with an empty note is still open');
+    assert.ok(other.closest('.qa-option').classList.contains('is-selected'));
+    assert.ok(!option.closest('.qa-option').classList.contains('is-selected'));
+    assert.equal(d.activeElement, note, 'picking Other moves to the note');
+    assert.equal(text(w, 'qa-count'), '0 of 3 answered');
+
+    note.value = 'something else';
+    fire(w, note, 'input');
+    assert.equal(badge.textContent, '\u2713');
+    assert.equal(text(w, 'qa-count'), '1 of 3 answered');
+});

@@ -178,7 +178,7 @@ func TestMailbox_OpenBatchShownWhole(t *testing.T) {
 	assert.NotContains(t, body, "qa-layout")
 	assert.NotContains(t, body, `<input class="qa-other"`)
 	assert.Equal(t, 1, strings.Count(body, "Submit answers"))
-	assert.Equal(t, 4, strings.Count(body, `type="radio"`))
+	assert.Equal(t, 6, strings.Count(body, `type="radio"`), "two options and Other for each question")
 	assert.Contains(t, body, `name="sel-m-1.1"`)
 	assert.Empty(t, f.reads, "an unanswered batch stays unread when opened")
 }
@@ -830,4 +830,45 @@ func TestMailbox_QAQuestionShowsEveryAttachmentItNames(t *testing.T) {
 		assert.Less(t, strings.Index(body, "notes.pdf"), strings.Index(body, `<section class="qa-card`))
 		assert.NotContains(t, cards[0], "talk.mp3")
 	}
+}
+
+func TestMailbox_OtherIsASelectableChoice(t *testing.T) {
+	h, _ := qaSetup(t, qaBatchMsg())
+	_, body := getPage(t, h, qaBox+"/m-1")
+	// One Other radio per question with options, in the same group, last.
+	assert.Equal(t, 2, strings.Count(body, `data-qa-other`))
+	assert.Contains(t, body, `<input type="radio" name="sel-m-1.1" value="" data-qa-other>`)
+	assert.Less(t, strings.Index(body, `value="Two fields"`), strings.Index(body, `name="sel-m-1.1" value="" data-qa-other`))
+	assert.NotContains(t, body, `data-qa-other checked`)
+
+	b := *qaBatchMsg().Questions
+	// Other with text: no option is selected, the text is the answer.
+	as, err := parseAnswers(b, url.Values{
+		"sel-m-1.1": {""}, "other-m-1.1": {"neither, use a table"},
+		"sel-m-1.2": {"JSON"},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, as[0].Selected)
+	assert.Equal(t, "neither, use a table", as[0].Other)
+	assert.Equal(t, []string{"JSON"}, as[1].Selected)
+
+	// Other without text is refused, and the form comes back with Other still picked.
+	_, err = parseAnswers(b, url.Values{"sel-m-1.1": {""}, "sel-m-1.2": {"JSON"}})
+	require.ErrorContains(t, err, "Other is selected")
+	w := post(h, qaBox+"/m-1/answer", url.Values{"sel-m-1.1": {""}, "sel-m-1.2": {"JSON"}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	again := w.Body.String()
+	assert.Contains(t, again, "Other is selected")
+	assert.Contains(t, again, `<input type="radio" name="sel-m-1.1" value="" data-qa-other checked>`)
+	assert.Contains(t, again, `<input type="radio" name="sel-m-1.2" value="JSON" checked>`)
+	assert.Contains(t, again, `1 of 2 answered`, "Other without text does not count as answered")
+}
+
+func TestMailbox_QuestionWithoutOptionsHasNoOtherChoice(t *testing.T) {
+	m := qaBatchMsg()
+	m.Questions.Questions = []domain.Question{{ID: "m-1.1", Prompt: "Free text?"}}
+	h, _ := qaSetup(t, m)
+	_, body := getPage(t, h, qaBox+"/m-1")
+	assert.NotContains(t, body, "data-qa-other")
+	assert.Contains(t, body, `name="other-m-1.1"`)
 }

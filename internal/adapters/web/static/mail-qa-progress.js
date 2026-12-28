@@ -2,7 +2,9 @@
 // bottom bar in step with the form as the person selects options and types
 // notes. Progressive enhancement only: the form submits without it. The rule
 // is the server's (handler_mail_qa.go qaQuestionDone): a question is answered
-// when an option is selected or its note is not blank.
+// when an option is selected or its note is not blank. The "Other" choice
+// (the radio with an empty value) is not an option: with it, the question is
+// answered once the note is written. Picking it moves to the note.
 (function (root) {
     'use strict';
 
@@ -27,7 +29,7 @@
     function read(card) {
         var picked = card.querySelector('input[type=radio]:checked');
         var note = card.querySelector('textarea');
-        return { selected: !!picked, note: note ? note.value : '' };
+        return { selected: !!picked && picked.value !== '', note: note ? note.value : '' };
     }
 
     function bind(doc) {
@@ -60,7 +62,15 @@
         }
         var form = doc.getElementById('qa-form') || doc;
         form.addEventListener('input', update);
-        form.addEventListener('change', update);
+        form.addEventListener('change', function (e) {
+            var t = e.target;
+            if (t && t.type === 'radio' && t.checked && t.value === '') {
+                var card = t.closest ? t.closest('[data-qa-card]') : null;
+                var note = card && card.querySelector('textarea');
+                if (note) note.focus();
+            }
+            update();
+        });
         update();
     }
 

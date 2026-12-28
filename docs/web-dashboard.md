@@ -491,7 +491,9 @@ its attachments (each with caption, and **Open full size** for html) stacked on 
 in the order the question names them, and the
 options and notes on the right; below 720px they stack, attachments first; without an attachment the card is
 one column. Options are stacked full-width rows (radio, label, **recommended** pill, description; the selected
-row has the accent border), followed by a labelled "Other answer or notes" textarea on every question (line
+row has the accent border), then, on a question with options, an **Other** row in the same radio group (it selects no option, so the
+stored answer is the text alone; it is how a picked option is taken back, and submitting it with an empty box
+is refused), followed by a labelled "Other answer or notes" textarea on every question (line
 breaks are kept in the stored answer and shown in the answered view). While unanswered, a bar is fixed to the
 bottom: "N of M answered · questions 2 and 4 are open", a progress track and **Submit
 answers** (no Mark unread: the batch is unread until answered). `static/mail-qa-progress.js` keeps the badges, pill, bar and selected row current as the person

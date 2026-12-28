@@ -101,6 +101,13 @@
                                             </span>
                                         </label>
                                         {{end}}
+                                        <label class="qa-option qa-option-other{{if .OtherPicked}} is-selected{{end}}">
+                                            <input type="radio" name="sel-{{$id}}" value="" data-qa-other{{if .OtherPicked}} checked{{end}}>
+                                            <span class="qa-option-body">
+                                                <span class="qa-option-label">Other</span>
+                                                <span class="qa-option-desc">None of these. Write your answer in the box below.</span>
+                                            </span>
+                                        </label>
                                     </div>
                                     {{end}}
                                     <label class="qa-lab" for="other-{{.ID}}">Other answer or notes</label>

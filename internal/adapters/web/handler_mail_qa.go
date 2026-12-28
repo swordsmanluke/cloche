@@ -144,18 +144,21 @@ func newMediaView(msgID string, a domain.MailAttachment) mediaView {
 type qaAttachment = mediaView
 
 type qaQuestion struct {
-	N        int
-	ID       string
-	Prompt   string
-	Detail   template.HTML
-	Options  []qaOption
-	Docs     []string
-	Attach   []qaAttachment // the question's files, in the order it names them
-	Other    string
-	Answered bool
-	Done     bool   // has a selected option or a non-blank note
-	Chosen   string // the selected labels, for the read-only view
-	Note     string // the Other text, line breaks kept
+	N       int
+	ID      string
+	Prompt  string
+	Detail  template.HTML
+	Options []qaOption
+	Docs    []string
+	Attach  []qaAttachment // the question's files, in the order it names them
+	Other   string
+	// OtherPicked marks the Other choice as selected when a refused form is
+	// drawn again.
+	OtherPicked bool
+	Answered    bool
+	Done        bool   // has a selected option or a non-blank note
+	Chosen      string // the selected labels, for the read-only view
+	Note        string // the Other text, line breaks kept
 }
 
 // HasMedia is true when the question has at least one attachment and so gets
@@ -163,7 +166,8 @@ type qaQuestion struct {
 func (q qaQuestion) HasMedia() bool { return len(q.Attach) > 0 }
 
 // qaQuestionDone is the one rule for "answered" while a form is filled: an
-// option is selected, or the note is not blank. static/mail-qa-progress.js
+// option is selected, or the note is not blank. The Other choice is not an
+// option: with it, the question is answered once the note is written. static/mail-qa-progress.js
 // applies the same rule.
 func qaQuestionDone(selected []string, note string) bool {
 	return len(selected) > 0 || strings.TrimSpace(note) != ""
@@ -367,6 +371,7 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 			qv.Chosen, qv.Note = strings.Join(sel, "; "), a.Other
 		} else if form != nil {
 			sel, qv.Other = form.selected[q.ID], form.other[q.ID]
+			qv.OtherPicked = form.otherPicked[q.ID] && len(sel) == 0
 		}
 		qv.Done = qaQuestionDone(sel, qv.Other)
 		for _, o := range q.Options {
@@ -400,9 +405,15 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 // qaForm is what a person submitted: the labels chosen and the "other" text
 // per question id.
 type qaForm struct {
-	selected map[string][]string
-	other    map[string]string
+	selected    map[string][]string // the option labels picked, without the Other choice
+	other       map[string]string
+	otherPicked map[string]bool // the Other choice (qaOtherValue) was picked
 }
+
+// qaOtherValue is the form value of the "Other" choice offered after a
+// question's options. It selects no option: the answer is the text. No option
+// can have it, as an option needs a label.
+const qaOtherValue = ""
 
 // normalizeNote keeps a note's inner line breaks, as \n, and trims its ends.
 func normalizeNote(s string) string {
@@ -412,9 +423,15 @@ func normalizeNote(s string) string {
 }
 
 func readQAForm(b domain.QuestionBatch, vals url.Values) *qaForm {
-	f := &qaForm{selected: map[string][]string{}, other: map[string]string{}}
+	f := &qaForm{selected: map[string][]string{}, other: map[string]string{}, otherPicked: map[string]bool{}}
 	for _, q := range b.Questions {
-		f.selected[q.ID] = vals["sel-"+q.ID]
+		for _, s := range vals["sel-"+q.ID] {
+			if s == qaOtherValue {
+				f.otherPicked[q.ID] = true
+			} else {
+				f.selected[q.ID] = append(f.selected[q.ID], s)
+			}
+		}
 		f.other[q.ID] = normalizeNote(vals.Get("other-" + q.ID))
 	}
 	return f
@@ -423,7 +440,8 @@ func readQAForm(b domain.QuestionBatch, vals url.Values) *qaForm {
 // parseAnswers turns the form into answers in the answers-file shape, checked
 // by the same domain code `ask` and `read-answer` use. Every question needs an
 // answer (a selection or other text): the qa interface has `ask` wait until
-// every question is answered.
+// every question is answered. The Other choice selects no option, so its
+// answer is the text alone, which must then be written.
 // A selection must name one of the question's options.
 func parseAnswers(b domain.QuestionBatch, vals url.Values) ([]domain.Answer, error) {
 	f := readQAForm(b, vals)
@@ -439,6 +457,9 @@ func parseAnswers(b domain.QuestionBatch, vals url.Values) ([]domain.Answer, err
 				return nil, fmt.Errorf("question %q: %q is not one of its options", q.Prompt, s)
 			}
 			sel = append(sel, s)
+		}
+		if len(sel) == 0 && f.other[q.ID] == "" && f.otherPicked[q.ID] {
+			return nil, fmt.Errorf("question %q: Other is selected, so write your answer in its box", q.Prompt)
 		}
 		if len(sel) == 0 && f.other[q.ID] == "" {
 			return nil, fmt.Errorf("question %q is not answered: pick an option or write an answer", q.Prompt)
