@@ -427,7 +427,7 @@ func batchFromProto(b *pb.MailQuestionBatch) *domain.QuestionBatch {
 	}
 	out := &domain.QuestionBatch{Title: b.GetTitle(), Context: b.GetContext(), Docs: b.GetDocs()}
 	for _, q := range b.GetQuestions() {
-		dq := domain.Question{ID: q.GetId(), Prompt: q.GetPrompt(), Detail: q.GetDetail(), Docs: q.GetDocs(), Attach: q.GetAttach()}
+		dq := domain.Question{ID: q.GetId(), Prompt: q.GetPrompt(), Detail: q.GetDetail(), Docs: q.GetDocs(), Attach: domain.QuestionAttachments(q.GetAttach())}
 		for _, o := range q.GetOptions() {
 			dq.Options = append(dq.Options, domain.QuestionOption{Label: o.GetLabel(), Description: o.GetDescription(), Recommended: o.GetRecommended()})
 		}

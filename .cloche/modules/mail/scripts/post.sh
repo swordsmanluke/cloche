@@ -27,7 +27,7 @@ args=()
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   args+=(--attach "$CLOCHE_PROJECT_DIR/$path")
-done < <(jq -r '[.questions[] | .attach // empty] | unique | .[]' "$batch")
+done < <(jq -r '[.questions[] | .attach | strings, arrays[]] | unique | .[]' "$batch")
 
 out="$(cloche mail send "$address" --subject "$title" --questions "$batch" ${args[@]+"${args[@]}"})" || {
   echo "error: cloche mail send failed" >&2

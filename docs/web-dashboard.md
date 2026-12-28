@@ -486,9 +486,10 @@ it read. Opening an answered batch marks it read. A breadcrumb (Mail / mailbox n
 The header has the title as the page heading, sender link (to the sending run's page), age ("just now" inside a minute, else "<age> ago"), question count and
 an "N of M answered" pill, then the context as prose (about 70 characters wide), docs and the batch's other
 attachments. Each question is a card: a round number badge (a green tick once it has a selected option or a
-non-blank note), the prompt as the heading, the detail as prose. A question with an attachment is two columns,
-the attachment (with caption, and **Open full size** for html) on the left at about three fifths and the
-options and notes on the right; below 720px they stack, attachment first; without an attachment the card is
+non-blank note), the prompt as the heading, the detail as prose. A question with attachments is two columns,
+its attachments (each with caption, and **Open full size** for html) stacked on the left at about three fifths,
+in the order the question names them, and the
+options and notes on the right; below 720px they stack, attachments first; without an attachment the card is
 one column. Options are stacked full-width rows (radio, label, **recommended** pill, description; the selected
 row has the accent border), followed by a labelled "Other answer or notes" textarea on every question (line
 breaks are kept in the stored answer and shown in the answered view). While unanswered, a bar is fixed to the
@@ -498,7 +499,7 @@ selects and types (same rule as the server's `qaQuestionDone`); without scripts 
 post. Below the stacking breakpoint the progress text and track sit on their own row above the buttons. An answered batch shows the same cards read-only, with the chosen option highlighted, and only Mark unread, a secondary button at the top right of the title row, which stays there when the title wraps at narrow widths and lines up with the title when it is one line (the meta line under the title holds no button, so it is the same height as on an unanswered batch); the ticks and the count come from each question's stored answer, so a skipped question shows no tick and is not counted.
 Prose uses `--font-sans`; ids, file names and addresses stay monospace. Details, descriptions and
 context are markdown, escaped (raw HTML never passes through); `![alt](name)` shows an image attachment and a
-question's `attach` is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
+question's `attach` (one file or several) is shown by file kind (from the extension): images inline at panel width, mp4/webm in a
 video player and mp3/wav in an audio player (both with controls), html in a sandboxed frame 360px high (at most 50vh) with an **Open full size** link (`static/mail-frame-scale.js` lays the frame out at least 900px wide, or the column's width when larger, and scales it down to fit the column, so it is shown whole and never scrolls sideways (it rescales on window resize and, where `ResizeObserver` exists, whenever the column width changes, e.g. a scrollbar appearing or web fonts loading); without the script the frame is plain full width), anything else as a download link with name and size. The
 same rendering is used for attachments of a message in a general mailbox. `/mail-files/{id}/{name}` is served
 with `http.ServeContent`, so players can seek (range requests), plus `nosniff` and a no-script CSP.

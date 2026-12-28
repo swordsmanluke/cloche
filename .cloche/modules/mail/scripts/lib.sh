@@ -67,9 +67,9 @@ copy_question_file() {
 
 # validate_question_file <file> — the checks a question file must pass before
 # anything is posted: one JSON object {title, context, questions: [{prompt,
-# detail, options: [{label, description, recommended}]}], backend} with no other
-# keys, a title, at least one question, a prompt in each and a label on every
-# option.
+# detail, options: [{label, description, recommended}], docs, attach}], docs,
+# backend} with no other keys, a title, at least one question, a prompt in each
+# and a label on every option. "attach" is one path or a list of paths.
 validate_question_file() {
   local docs problem
   docs="$(jq -s length "$1" 2>/dev/null)" || { echo "error: question file is not valid JSON" >&2; return 1; }
@@ -95,11 +95,16 @@ validate_question_file() {
       if . == null then empty
       elif type != "array" or any(.[]; type != "string") then "\($what) must be a list of strings"
       else empty end;
+    def attach($what):
+      if . == null or type == "string" then empty
+      elif type != "array" or any(.[]; type != "string") then "\($what) must be a string or a list of strings"
+      elif any(.[]; . == "") then "\($what) has an empty entry"
+      else empty end;
     def question($where):
       if type != "object" then "\($where) is missing a prompt"
       else only(["prompt", "detail", "options", "docs", "attach"]; "\($where): "),
         (.docs | strings("\($where) docs")),
-        (.attach | want("string"; "\($where) attach")),
+        (.attach | attach("\($where) attach")),
         (if .prompt | blank then "\($where) is missing a prompt" else empty end),
         (.detail | want("string"; "\($where) detail")),
         (.options | want("array"; "\($where) options")),
@@ -118,13 +123,19 @@ validate_question_file() {
       end;
     first(problems)' "$1")" || { echo "error: cannot check the question file" >&2; return 1; }
   [ -z "$problem" ] || { echo "error: question file: $problem" >&2; return 1; }
+  # Attachments are stored and shown by file name, so two different files with
+  # one name could not be told apart.
+  problem="$(jq -r '[.questions[] | .attach | strings, arrays[]] | unique
+    | group_by(split("/") | last) | map(select(length > 1)) | first // empty
+    | "attachments \(join(" and ")) have the same file name"' "$1")" || { echo "error: cannot check the question file" >&2; return 1; }
+  [ -z "$problem" ] || { echo "error: question file: $problem" >&2; return 1; }
   validate_question_paths "$1"
 }
 
 # question_paths <file> — every doc and attach path of a question file, one
 # JSON string per line.
 question_paths() {
-  jq -r '[(.docs // [])[], (.questions[] | (.docs // [])[], (.attach // empty))] | .[] | @json' "$1"
+  jq -r '[(.docs // [])[], (.questions[] | (.docs // [])[], (.attach | strings, arrays[]))] | .[] | @json' "$1"
 }
 
 # validate_question_paths <file> — every "docs" and "attach" path in the (already

@@ -45,7 +45,7 @@ func TestMailQAFixtureServer(t *testing.T) {
 		// An image question, an options-only question (no attachment) and a free-text one.
 		m.Questions.Questions[1].Prompt = "Options and no attachment?"
 		m.Questions.Questions = append(m.Questions.Questions,
-			domain.Question{ID: "m-1.3", Prompt: "Image question?", Attach: "pic.png", Options: []domain.QuestionOption{{Label: "Yes"}, {Label: "No", Description: "It is cropped."}}},
+			domain.Question{ID: "m-1.3", Prompt: "Image question?", Attach: domain.QuestionAttachments{"pic.png"}, Options: []domain.QuestionOption{{Label: "Yes"}, {Label: "No", Description: "It is cropped."}}},
 			domain.Question{ID: "m-1.4", Prompt: "Free text?"})
 		m.Attachments = append(m.Attachments, domain.MailAttachment{Name: "pic.png", Ref: "a/pic.png"})
 		files["a/pic.png"] = files["a/shot.png"]

@@ -566,8 +566,8 @@ func writeQuestions(w io.Writer, b *pb.MailQuestionBatch) {
 		for _, d := range q.Docs {
 			fmt.Fprintf(w, "    doc: %s\n", d)
 		}
-		if q.Attach != "" {
-			fmt.Fprintf(w, "    attach: %s\n", q.Attach)
+		for _, a := range q.Attach {
+			fmt.Fprintf(w, "    attach: %s\n", a)
 		}
 	}
 }

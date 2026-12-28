@@ -349,6 +349,42 @@ func TestMailModule_PostsAttachmentsNamedInTheQuestionFile(t *testing.T) {
 	assert.NotContains(t, posted, "backend")
 }
 
+func TestMailModule_PostsEveryAttachmentOfAQuestion(t *testing.T) {
+	b := newMailBackend(t)
+	for _, f := range []string{"attach/a.txt", "attach/b.txt", "attach/c.txt"} {
+		write(t, filepath.Join(b.ProjectDir, f), "content")
+	}
+	body := `{"title":"T","questions":[{"prompt":"1","attach":["attach/a.txt","attach/b.txt"]},{"prompt":"2","attach":"attach/c.txt"},{"prompt":"3","attach":["attach/a.txt"]},{"prompt":"4","attach":[]}]}`
+	_, out, err := b.post(body)
+	require.NoError(t, err, out)
+	log := b.log()
+	for _, f := range []string{"attach/a.txt", "attach/b.txt", "attach/c.txt"} {
+		assert.Equal(t, 1, strings.Count(log, "--attach "+filepath.Join(b.ProjectDir, f)), f)
+	}
+}
+
+func TestMailModule_BadAttachListsPostNothing(t *testing.T) {
+	for name, attach := range map[string]string{
+		"a number":            `3`,
+		"an object":           `{"a":1}`,
+		"a list with numbers": `["attach/a.txt",3]`,
+		"an empty entry":      `["attach/a.txt",""]`,
+		"a missing file":      `["attach/a.txt","attach/gone.txt"]`,
+		"one that escapes":    `["attach/a.txt","../outside.txt"]`,
+		"two with one name":   `["attach/a.txt","other/a.txt"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newMailBackend(t)
+			write(t, filepath.Join(b.ProjectDir, "attach/a.txt"), "content")
+			write(t, filepath.Join(b.ProjectDir, "other/a.txt"), "different")
+			write(t, filepath.Join(b.dir, "outside.txt"), "x")
+			_, out, err := b.post(`{"title":"T","questions":[{"prompt":"p","attach":` + attach + `}]}`)
+			require.Error(t, err, out)
+			assert.NotContains(t, b.log(), "send", "nothing may be posted")
+		})
+	}
+}
+
 func TestMailModule_UnsafeAttachmentsPostNothing(t *testing.T) {
 	cases := map[string]func(b *mailBackend) string{
 		"missing": func(b *mailBackend) string { return "attach/gone.txt" },

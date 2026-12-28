@@ -58,7 +58,7 @@
                     <div class="qa-card-body">
                         {{template "qa-detail" .}}
                         <div class="qa-cols{{if .HasMedia}} has-media{{end}}">
-                            {{with .Attach}}<div class="qa-media">{{template "qa-file" .}}</div>{{end}}
+                            {{if .Attach}}<div class="qa-media">{{range .Attach}}{{template "qa-file" .}}{{end}}</div>{{end}}
                             <div class="qa-answer">
                                 {{if .Options}}<div class="qa-options">
                                     {{range .Options}}
@@ -87,7 +87,7 @@
                         <div class="qa-card-body">
                             {{template "qa-detail" .}}
                             <div class="qa-cols{{if .HasMedia}} has-media{{end}}">
-                                {{with .Attach}}<div class="qa-media">{{template "qa-file" .}}</div>{{end}}
+                                {{if .Attach}}<div class="qa-media">{{range .Attach}}{{template "qa-file" .}}{{end}}</div>{{end}}
                                 <div class="qa-answer">
                                     {{if .Options}}
                                     <div class="qa-options">

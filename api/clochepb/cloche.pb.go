@@ -6398,7 +6398,7 @@ type MailQuestion struct {
 	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	Options       []*MailQuestionOption  `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"`
 	Docs          []string               `protobuf:"bytes,5,rep,name=docs,proto3" json:"docs,omitempty"`
-	Attach        string                 `protobuf:"bytes,6,opt,name=attach,proto3" json:"attach,omitempty"`
+	Attach        []string               `protobuf:"bytes,6,rep,name=attach,proto3" json:"attach,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6468,11 +6468,11 @@ func (x *MailQuestion) GetDocs() []string {
 	return nil
 }
 
-func (x *MailQuestion) GetAttach() string {
+func (x *MailQuestion) GetAttach() []string {
 	if x != nil {
 		return x.Attach
 	}
-	return ""
+	return nil
 }
 
 type MailQuestionBatch struct {
@@ -8548,7 +8548,7 @@ const file_cloche_proto_rawDesc = "" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x127\n" +
 	"\aoptions\x18\x04 \x03(\v2\x1d.cloche.v1.MailQuestionOptionR\aoptions\x12\x12\n" +
 	"\x04docs\x18\x05 \x03(\tR\x04docs\x12\x16\n" +
-	"\x06attach\x18\x06 \x01(\tR\x06attach\"\x8e\x01\n" +
+	"\x06attach\x18\x06 \x03(\tR\x06attach\"\x8e\x01\n" +
 	"\x11MailQuestionBatch\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x18\n" +
 	"\acontext\x18\x02 \x01(\tR\acontext\x12\x12\n" +

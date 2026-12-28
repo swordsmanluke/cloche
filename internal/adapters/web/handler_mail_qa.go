@@ -150,7 +150,7 @@ type qaQuestion struct {
 	Detail   template.HTML
 	Options  []qaOption
 	Docs     []string
-	Attach   *qaAttachment
+	Attach   []qaAttachment // the question's files, in the order it names them
 	Other    string
 	Answered bool
 	Done     bool   // has a selected option or a non-blank note
@@ -158,9 +158,9 @@ type qaQuestion struct {
 	Note     string // the Other text, line breaks kept
 }
 
-// HasMedia is true when the question has an attachment and so gets two
-// columns.
-func (q qaQuestion) HasMedia() bool { return q.Attach != nil }
+// HasMedia is true when the question has at least one attachment and so gets
+// two columns.
+func (q qaQuestion) HasMedia() bool { return len(q.Attach) > 0 }
 
 // qaQuestionDone is the one rule for "answered" while a form is filled: an
 // option is selected, or the note is not blank. static/mail-qa-progress.js
@@ -378,11 +378,11 @@ func buildBatchView(mailbox string, m domain.MailMessage, form *qaForm, now time
 			}
 			qv.Options = append(qv.Options, ov)
 		}
-		if q.Attach != "" {
-			if a, ok := attachmentFor(m, q.Attach); ok {
-				used[a.Name] = true
-				mv := newMediaView(m.ID, a)
-				qv.Attach = &mv
+		shown := map[string]bool{} // a file named twice by one question is shown once
+		for _, name := range q.Attach {
+			if a, ok := attachmentFor(m, name); ok && !shown[a.Name] {
+				used[a.Name], shown[a.Name] = true, true
+				qv.Attach = append(qv.Attach, newMediaView(m.ID, a))
 			}
 		}
 		v.Questions = append(v.Questions, qv)

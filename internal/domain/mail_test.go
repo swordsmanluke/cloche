@@ -50,7 +50,7 @@ func fullBatch() QuestionBatch {
 	return QuestionBatch{
 		Title: "T", Context: "ctx", Docs: []string{"d1"},
 		Questions: []Question{
-			{ID: "m.1", Prompt: "A?", Detail: "det", Options: []QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: "f.txt"},
+			{ID: "m.1", Prompt: "A?", Detail: "det", Options: []QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: QuestionAttachments{"f.txt"}},
 			{ID: "m.2", Prompt: "B?"},
 		},
 	}
@@ -85,7 +85,7 @@ func TestQuestionBatch_ValidateAndRoundTrip(t *testing.T) {
 func TestParseQuestionBatch(t *testing.T) {
 	good := `{"title":"T","backend":{"x":1},"questions":[{"prompt":"p","options":[{"label":"a"}],"attach":"f"}]}`
 	b, err := ParseQuestionBatch([]byte(good))
-	if err != nil || b.Title != "T" || len(b.Questions) != 1 || b.Questions[0].Attach != "f" {
+	if err != nil || b.Title != "T" || len(b.Questions) != 1 || len(b.Questions[0].Attach) != 1 || b.Questions[0].Attach[0] != "f" {
 		t.Fatalf("got %+v, %v", b, err)
 	}
 	for _, bad := range []string{
@@ -219,7 +219,7 @@ func TestSearchMailIgnoresAttachmentContents(t *testing.T) {
 	// Attach names a file; only the prompt is text. The file's contents are not
 	// available to the matcher, and the file name is not searched either.
 	msgs := []MailMessage{{ID: "a", Subject: "s", Questions: &QuestionBatch{Title: "t",
-		Questions: []Question{{ID: "q1", Prompt: "which?", Attach: "diagram.png"}}}}}
+		Questions: []Question{{ID: "q1", Prompt: "which?", Attach: QuestionAttachments{"diagram.png"}}}}}}
 	if hits := SearchMail(msgs, "diagram"); len(hits) != 0 {
 		t.Fatalf("attachment matched: %+v", hits)
 	}
@@ -301,6 +301,44 @@ func TestMailMessage_AwaitingReply(t *testing.T) {
 	for _, tc := range tests {
 		if got := tc.m.AwaitingReply(); got != tc.want {
 			t.Errorf("%s: AwaitingReply = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A question's "attach" is one string or a list of strings; one file is
+// written back as a string, so a batch stored before lists existed reads and
+// writes unchanged.
+func TestQuestionAttachmentsJSON(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"prompt":"p","attach":"a.png"}`:           `{"prompt":"p","attach":"a.png"}`,
+		`{"prompt":"p","attach":["a.png"]}`:         `{"prompt":"p","attach":"a.png"}`,
+		`{"prompt":"p","attach":["a.png","b.mp4"]}`: `{"prompt":"p","attach":["a.png","b.mp4"]}`,
+		`{"prompt":"p","attach":[]}`:                `{"prompt":"p"}`,
+		`{"prompt":"p","attach":""}`:                `{"prompt":"p"}`,
+		`{"prompt":"p","attach":null}`:              `{"prompt":"p"}`,
+		`{"prompt":"p"}`:                            `{"prompt":"p"}`,
+	} {
+		var q Question
+		if err := json.Unmarshal([]byte(in), &q); err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		out, err := json.Marshal(q)
+		if err != nil || string(out) != want {
+			t.Errorf("%s: wrote %s, %v; want %s", in, out, err, want)
+		}
+	}
+	b, err := ParseQuestionBatch([]byte(`{"title":"T","questions":[{"prompt":"p","attach":["a.png","b.mp4"]}]}`))
+	if err != nil || len(b.Questions[0].Attach) != 2 || b.Questions[0].Attach[1] != "b.mp4" {
+		t.Fatalf("got %+v, %v", b, err)
+	}
+	for _, bad := range []string{
+		`{"title":"T","questions":[{"prompt":"p","attach":3}]}`,
+		`{"title":"T","questions":[{"prompt":"p","attach":["a",3]}]}`,
+		`{"title":"T","questions":[{"prompt":"p","attach":{"a":1}}]}`,
+		`{"title":"T","questions":[{"prompt":"p","attach":["a",""]}]}`,
+	} {
+		if _, err := ParseQuestionBatch([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
 		}
 	}
 }

@@ -76,7 +76,7 @@ func qaBatchMsg() domain.MailMessage {
 		Title: "Agent mail 4: mail block syntax", Context: "The design leaves the *syntax* to this ticket.",
 		Docs: []string{"docs/plans/design.md"},
 		Questions: []domain.Question{
-			{Prompt: "How is the block written?", Detail: "See the **design**.\n\n- one\n- two\n\n![shot](shot.png)", Attach: "mock.html", Options: []domain.QuestionOption{
+			{Prompt: "How is the block written?", Detail: "See the **design**.\n\n- one\n- two\n\n![shot](shot.png)", Attach: domain.QuestionAttachments{"mock.html"}, Options: []domain.QuestionOption{
 				{Label: "A block", Description: "mail { send = [..] }", Recommended: true},
 				{Label: "Two fields", Description: "mail_send and mail_read"},
 			}},
@@ -522,7 +522,7 @@ func TestAttachmentKindOf(t *testing.T) {
 // qaMediaMsg is a batch whose question 1 and batch-level files cover every kind.
 func qaMediaMsg(answered bool) (domain.MailMessage, map[string]string) {
 	m := qaBatchMsg()
-	m.Questions.Questions[0].Attach = "clip.mp4"
+	m.Questions.Questions[0].Attach = domain.QuestionAttachments{"clip.mp4"}
 	m.Questions.Questions = append(m.Questions.Questions, domain.Question{ID: "m-1.3", Prompt: "Anything else?"})
 	m.Attachments = []domain.MailAttachment{
 		{Name: "clip.mp4", Ref: "c", Size: 5}, {Name: "pic.jpg", Ref: "p", Size: 5}, {Name: "talk.mp3", Ref: "t", Size: 5},
@@ -807,4 +807,27 @@ func TestMailbox_UnansweredBatchesStayUnreadAndSortFirst(t *testing.T) {
 	code, _ := getPage(t, h, qaBox+"/m-1")
 	require.Equal(t, 200, code)
 	assert.Equal(t, []string{"m-1"}, f.reads)
+}
+
+func TestMailbox_QAQuestionShowsEveryAttachmentItNames(t *testing.T) {
+	for _, answered := range []bool{false, true} {
+		m, _ := qaMediaMsg(answered)
+		// Question 1 names three files, one of them twice; question 2 names one.
+		m.Questions.Questions[0].Attach = domain.QuestionAttachments{"shots/pic.jpg", "clip.mp4", "pic.jpg", "page.html"}
+		m.Questions.Questions[1].Attach = domain.QuestionAttachments{"talk.mp3"}
+		h, _ := qaSetup(t, m)
+		_, body := getPage(t, h, qaBox+"/m-1")
+		cards := strings.Split(body, `<section class="qa-card`)
+		require.Len(t, cards, 4, answered)
+		one, two := cards[1], cards[2]
+		assert.Equal(t, 1, strings.Count(one, `class="qa-media"`), "one media column holds them all")
+		pic, clip, page := strings.Index(one, "/mail-files/m-1/pic.jpg"), strings.Index(one, `src="/mail-files/m-1/clip.mp4"`), strings.Index(one, `src="/mail-files/m-1/page.html"`)
+		assert.True(t, pic >= 0 && clip > pic && page > clip, "in the order the question names them")
+		assert.Equal(t, 1, strings.Count(one, `<img class="mail-img" src="/mail-files/m-1/pic.jpg"`), "a file named twice is shown once")
+		assert.Contains(t, two, `src="/mail-files/m-1/talk.mp3"`)
+		assert.NotContains(t, two, "clip.mp4")
+		// Only the files no question names are left for the context panel.
+		assert.Less(t, strings.Index(body, "notes.pdf"), strings.Index(body, `<section class="qa-card`))
+		assert.NotContains(t, cards[0], "talk.mp3")
+	}
 }

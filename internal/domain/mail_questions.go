@@ -16,15 +16,50 @@ type QuestionOption struct {
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
+// QuestionAttachments is the files a question attaches, in order. In JSON it
+// is one string or a list of strings: one file is written as a string, as it
+// was when a question took a single attachment, and several as a list.
+type QuestionAttachments []string
+
+// MarshalJSON writes one file as a string and several as a list.
+func (a QuestionAttachments) MarshalJSON() ([]byte, error) {
+	if len(a) == 1 {
+		return json.Marshal(a[0])
+	}
+	return json.Marshal([]string(a))
+}
+
+// UnmarshalJSON reads a string or a list of strings.
+func (a *QuestionAttachments) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		*a = nil
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(data, &one); err == nil {
+		*a = nil
+		if one != "" {
+			*a = QuestionAttachments{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return fmt.Errorf("attach must be a string or a list of strings")
+	}
+	*a = many
+	return nil
+}
+
 // Question is one question of a batch. ID is empty in a question file and is
 // assigned when the batch is stored.
 type Question struct {
-	ID      string           `json:"id,omitempty"`
-	Prompt  string           `json:"prompt"`
-	Detail  string           `json:"detail,omitempty"`
-	Options []QuestionOption `json:"options,omitempty"`
-	Docs    []string         `json:"docs,omitempty"`
-	Attach  string           `json:"attach,omitempty"`
+	ID      string              `json:"id,omitempty"`
+	Prompt  string              `json:"prompt"`
+	Detail  string              `json:"detail,omitempty"`
+	Options []QuestionOption    `json:"options,omitempty"`
+	Docs    []string            `json:"docs,omitempty"`
+	Attach  QuestionAttachments `json:"attach,omitempty"`
 }
 
 // QuestionBatch is the batch the qa interface defines (docs/modules.md,
@@ -56,7 +91,8 @@ func (a Answer) MarshalJSON() ([]byte, error) {
 }
 
 // Validate checks the batch is one a backend would accept: a title, at least
-// one question, a prompt in each and a label on every option.
+// one question, a prompt in each, a label on every option and no empty
+// attachment name.
 func (b QuestionBatch) Validate() error {
 	if b.Title == "" {
 		return fmt.Errorf("question batch needs a title")
@@ -71,6 +107,11 @@ func (b QuestionBatch) Validate() error {
 		for j, o := range q.Options {
 			if o.Label == "" {
 				return fmt.Errorf("question %d option %d needs a label", i+1, j+1)
+			}
+		}
+		for _, a := range q.Attach {
+			if a == "" {
+				return fmt.Errorf("question %d has an empty attach entry", i+1)
 			}
 		}
 	}

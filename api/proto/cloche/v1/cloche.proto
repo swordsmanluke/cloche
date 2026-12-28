@@ -863,7 +863,7 @@ message MailQuestion {
   string detail = 3;
   repeated MailQuestionOption options = 4;
   repeated string docs = 5;
-  string attach = 6;
+  repeated string attach = 6;
 }
 
 message MailQuestionBatch {

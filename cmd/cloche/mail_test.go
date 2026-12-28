@@ -372,16 +372,16 @@ func TestMailShowQuestionBatch(t *testing.T) {
 
 func TestMailSendQuestions(t *testing.T) {
 	f := &fakeMailClient{}
-	file := writeTemp(t, `{"title":"T","context":"c","questions":[{"prompt":"p","detail":"d","options":[{"label":"a","description":"da"}],"docs":["x"],"attach":"f"}]}`)
+	file := writeTemp(t, `{"title":"T","context":"c","questions":[{"prompt":"p","detail":"d","options":[{"label":"a","description":"da"}],"docs":["x"],"attach":"f"},{"prompt":"p2","attach":["g","h"]}]}`)
 	if _, err := runMail(f, "", "send", "@qa", "--subject", "s", "--questions", file); err != nil {
 		t.Fatal(err)
 	}
 	b := f.send.GetQuestions()
-	if b == nil || b.Title != "T" || b.Context != "c" || len(b.Questions) != 1 {
+	if b == nil || b.Title != "T" || b.Context != "c" || len(b.Questions) != 2 {
 		t.Fatalf("batch = %+v", b)
 	}
 	q := b.Questions[0]
-	if q.Prompt != "p" || q.Detail != "d" || q.Attach != "f" || len(q.Docs) != 1 || q.Options[0].Label != "a" || q.Options[0].Description != "da" {
+	if q.Prompt != "p" || q.Detail != "d" || strings.Join(q.Attach, ",") != "f" || strings.Join(b.Questions[1].Attach, ",") != "g,h" || len(q.Docs) != 1 || q.Options[0].Label != "a" || q.Options[0].Description != "da" {
 		t.Errorf("question = %+v", q)
 	}
 

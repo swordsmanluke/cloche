@@ -523,7 +523,7 @@ func qaBatch() *domain.QuestionBatch {
 	return &domain.QuestionBatch{
 		Title: "T", Context: "ctx", Docs: []string{"d"},
 		Questions: []domain.Question{
-			{Prompt: "A?", Detail: "det", Options: []domain.QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: "f"},
+			{Prompt: "A?", Detail: "det", Options: []domain.QuestionOption{{Label: "x", Description: "dx", Recommended: true}}, Docs: []string{"qd"}, Attach: domain.QuestionAttachments{"f", "g"}},
 			{Prompt: "B?"},
 		},
 	}

@@ -17,6 +17,13 @@ the value, so `bind qa = saga` and `bind qa = mail` are interchangeable.
 | `await-answer` | `question_ids` | `questions_open` | One non-blocking check; open = no answer yet. |
 | `read-answer` | `question_ids` | `answers_path` | Writes the same answers file as `ask`. Fails when any id is unanswered. |
 
+A question's `attach` is one path or a list of paths (`"attach": ["docs/a.png", "docs/b.mp4"]`),
+relative to the project; every file is sent with the message and shown beside that
+question, in the order given. A file named by several questions is sent once. Two
+different files with the same file name are refused, as attachments are stored by name.
+The saga module takes one string only, so a question file meant for either backend
+attaches at most one file per question.
+
 There is no judge: a workflow that wants one adds an agent step before `ask`.
 `ask` and `ask-async` fail, posting nothing, when `QA_MAILBOX` is unset or names a
 mailbox that is missing or not a `qa` one (the daemon refuses the send; a step may not

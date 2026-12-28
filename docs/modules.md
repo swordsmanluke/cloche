@@ -329,9 +329,12 @@ step ask {
   (`backend` is opaque to cloche), directly inside the calling run's `temp_file_dir`. One
   question is created per entry; `question_ids` is one id per line, in order. A backend
   refuses a bad file before posting anything: it needs a `title`, at least one question, a
-  `prompt` in each, a `label` on every option, and no other keys. The saga module also accepts `docs`
-  (list of strings, on the batch or a question) and `attach` (one string, on a question):
-  existing regular files (no symlinks), as paths relative to the project.
+  `prompt` in each, a `label` on every option, and no other keys. Both modules also accept `docs`
+  (list of strings, on the batch or a question) and `attach` (on a question):
+  existing regular files (no symlinks), as paths relative to the project. In the saga
+  module `attach` is one string. In the mail module it is one string or a list of
+  strings, so a question can carry several files; they must have distinct file names. A
+  question file that should work with either backend keeps to one string.
 - **Answers file:** `answers-<first id>.json` in `temp_file_dir`, a list in id order of
   `{id, prompt, selected, other, text, author}`. `selected` lists the chosen option labels
   (`[]` when unused), `other` and `text` are `""` when unused, and `author` is the
@@ -403,7 +406,7 @@ cloche mail create questions --type qa
 
 | Slot | Behavior |
 |---|---|
-| `ask` | Posts the question file as one message (with each file its questions `attach`), then checks every 60s for up to 72h until every question is answered, and writes the answers file. |
+| `ask` | Posts the question file as one message (with every file its questions `attach`; a question may attach one file or a list of them), then checks every 60s for up to 72h until every question is answered, and writes the answers file. |
 | `ask-async` | Posts and returns without waiting. |
 | `await-answer` | One non-blocking check; open means no answer yet. |
 | `read-answer` | Writes the same answers file as `ask`; ends `fail` when any id is unanswered. |
