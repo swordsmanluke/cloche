@@ -1,5 +1,87 @@
 # Cloche Detailed Changelog
 
+## v4.2.23 — 2026-12-28
+
+### Breaking
+
+- `a9b4d1f` `network_allow` is now enforced for ordinary containers through the egress sidecar, not only for locked ones; `cloche doctor` gains a Container egress check. Migration: list every needed host (including `api.anthropic.com` for prompt steps) or remove `network_allow`.
+- `eb7d24a` Locked containers are removed entirely; the `locked` container key is no longer read and the `api.anthropic.com` default list is gone. Migration: remove `locked` from workflows and list hosts in `network_allow`. (uncertain — please review whether `cloche validate` rejects a leftover `locked`.)
+
+### Features
+
+- `7048e4d` Network sidecars are disclosed, started only on opt-in (`network_allow` or recorded domains), and inspectable and verifiable via new `cloche network show` and `cloche network build`, with a run-page Network panel and `[sidecar] ca_path`.
+- `8bd97bf` Project containers' requested domains can be recorded (`[network] record_domains = true`) and turned into a `network_allow` with `cloche network domains` and `cloche network allow`.
+- `170fdd3` Every task gets a daemon-minted mail address in a reserved `agents` mailbox.
+- `fb415ea` A human's reply or Q&A answers are delivered to the sending task's address.
+- `49e6083` The mail module waits for answers at its own task address instead of using `mail show`.
+- `cf38d57` `cloche mail check --peek` reads without marking read, and `--task` narrows check/list of the agents mailbox to one task.
+- `a960e0c` Steps can read their own mail by id (`clo mail show ID [--json]`, `clo mail check --json`), and dashboard mail pages update by server-sent events.
+- `450e4b9` A Q&A question's `attach` in the mail module can name several files.
+- `d87c5be` On an answered Q&A batch, Mark unread moves out of the header line. (uncertain — please review; could be UI/UX)
+
+### Fixes
+
+- `bf7a99e` The daemon CA is mounted in the main container only for starts with an allow-list, and configuration errors no longer block every start.
+- `5edfc64` The daemon-configured CA is mounted in the agent container, not only in the sidecar.
+- `3c6a90b` DNS-recorder runs no longer record a CA as mounted in the agent container when it is not.
+- `d5d487d` Orphaned `cloche-dns-*` forwarder sidecars are swept after a daemon restart.
+- `7740ca2` `sidecar.Ensure` is serialised so concurrent first runs do not refuse the sidecar.
+- `12f5421` Sidecar tests compile for Windows.
+- `7c91852` The sidecar flock lives in a unix-only file so the Windows vet passes.
+- `76731ab` Fixes a flaky DNS forwarder test.
+- `d97ff82` An implicit `check` by a step returns mail already read when the task-address read fails, instead of marking mail read and failing.
+- `44eff71` A step's reply to a human's message at its own task address is refused.
+- `3668f7a` The mail module's `store_answers` keeps every valid answer of a consumed batch on partial failure.
+- `9daed07` Delivered copies in the agents mailbox no longer duplicate search hits and expects-reply listings.
+- `b3bfacf` Unanswered Q&A batches stay unread and sort first.
+- `9c8a52d` The mail frame scale is recomputed when the column width changes without a window resize.
+- `b2e27ae` An HTML attachment wider than its frame is no longer cut off at narrow widths.
+- `6ca4a19` Mark unread on an answered Q&A batch stays top-right when the title wraps.
+- `feca271` The Mark unread button centres against a one-line title.
+
+### UI/UX
+
+- `7ec49d1` `cloche doctor` drops the Claude-specific agent auth check.
+- `07cf2a5` Top-level help no longer says doctor checks agent auth.
+
+### Internal
+
+- `fa8887f` Docs: changelog and workflows reference corrected to match the implemented commands and the 30-minute retained-container delete limit.
+- `40b2c14` Docs: corrects the `NODE_EXTRA_CA_CERTS` statement for a directory `ca_path`.
+- `df0f306` Docs: `SSL_CERT_DIR` and `SSL_CERT_FILE` replace the default trust store for the agent container CA.
+- `3809d7a` Docs: USAGE.md no longer shows step-level `network_allow` as enforced.
+- `889a6fd` Docs: `record_domains` names the qualified user override directory, not the shared fallback.
+- `2151616` Docs: agent mail design for task addresses and notes on monitoring.
+- `56b4807` Merge commit (mail-show-json-live).
+- `eb030c1` Merge commit (task/wrapped_cloche-9ywc).
+- `a2ca0ac` Merge commit ('task/wrapped_cloche-ojor' into release-candidate).
+- `0b30703` Merge commit (task/wrapped_cloche-ccg3).
+- `d88986e` Merge commit (task/wrapped_cloche-z7x5).
+- `de303b3` Merge commit (task/wrapped_cloche-0555).
+- `a99447d` Merge commit (task/wrapped_cloche-sdbv).
+- `f2736ef` Merge commit (task/wrapped_cloche-ggx8).
+- `691b4bf` Merge commit ('task/wrapped_cloche-lik6' into release-candidate).
+- `f00e388` Merge commit (task/wrapped_cloche-lvqv).
+- `61e01d6` Merge commit (task/wrapped_cloche-nr79).
+- `8d07be6` Merge commit ('task/wrapped_cloche-odyc' into release-candidate).
+- `13d5406` Merge commit (task/wrapped_cloche-zcc7).
+- `0161fb9` Merge commit (task/wrapped_cloche-is8b).
+- `4dfac5e` Merge commit (task/wrapped_cloche-0d7f).
+- `f4120bd` Merge commit (task/wrapped_cloche-p3b9).
+- `0ffeae1` Merge commit (task/wrapped_cloche-0tgk).
+- `a6362f9` Merge commit ('task/wrapped_cloche-gnvz' into release-candidate).
+- `a43f2ba` Merge commit ('task/wrapped_cloche-tv2e' into release-candidate).
+- `fd75731` Merge commit ('task/wrapped_cloche-8bf9' into release-candidate).
+- `495483a` Merge commit (task/wrapped_cloche-tb75).
+- `752477d` Merge commit (task/wrapped_cloche-1gpw).
+- `7248526` Merge commit (task/wrapped_cloche-nl7y).
+- `f439a23` Merge commit (task/wrapped_cloche-p5dd).
+- `c2cc862` Merge commit (task/wrapped_cloche-bv4j).
+- `da140a1` Merge commit (task/wrapped_cloche-42b6).
+- `ebba642` Merge commit (task/wrapped_cloche-lxss).
+- `07524f9` Merge commit (task/wrapped_cloche-6mr0).
+- `d149d0f` Merge commit (task/wrapped_cloche-vt6y).
+
 ## v4.1.55 — 2026-12-21
 
 ### Features

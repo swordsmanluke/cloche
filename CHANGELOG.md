@@ -1,5 +1,35 @@
 # Cloche Changelog
 
+## v4.2.23 — 2026-12-28
+
+### Breaking changes
+
+- A workflow that set `network_allow` without `locked = true` ran with unrestricted network access, so the list only documented intent. `network_allow` is now enforced for every container through the egress sidecar (HTTPS only; a workflow with a restricted network may not declare services). Migration: add every host the workflow needs to its `network_allow` list (`api.anthropic.com` included for prompt steps) or remove the key; `cloche doctor` has a new Container egress check that lists the restricted workflows.
+- Locked containers (`container { locked = true }`, a read-only project plus an implied `api.anthropic.com` allow-list) are removed entirely. The `locked` key is no longer read, and an empty `network_allow` no longer defaults to `api.anthropic.com`. Migration: delete `locked` from your `.cloche/*.cloche` files and list the hosts you need explicitly in `network_allow`. (uncertain — please review whether `cloche validate` still rejects a leftover `locked` key.)
+
+### Features
+
+- Network sidecars were set up without telling the user and could not be inspected. A sidecar is now started only when a workflow sets `container.network_allow` or the project records domains, and `cloche network show <run-or-attempt-id>` prints the domains requested, allowed and blocked, the sidecar log, its image id and its file checksums. `cloche network build` checks the sidecar files against the checksums compiled into cloche and builds the image; `cloche validate` and the first run after a change print a notice, and the run page gets a Network panel. A CA directory is set only through `[sidecar] ca_path` in `~/.config/cloche/config`. ([safety](docs/SAFETY.md#network-sidecars), [usage](docs/USAGE.md))
+- Writing a `network_allow` list meant guessing which hosts a workflow needs. With `[network] record_domains = true` in `.cloche/config.toml`, cloche records the host names a project's containers request. `cloche network domains` lists them (`domains clear` empties the list), and `cloche network allow [<workflow>]` prints a `network_allow = [...]` line to paste into the workflow. It misses bare IP addresses and DNS over HTTPS. ([safety](docs/SAFETY.md#recording-domains), [usage](docs/USAGE.md))
+- A step could only learn about mail by checking its mailbox, and replies were not tied to the task that asked. Every task now gets a daemon-minted address in a reserved `agents` mailbox. A human's reply or answers go to the sending task's address, the `mail` module waits for answers at its own task address, and a step's reply to a human's message is refused at its own task address. `cloche mail check --task` narrows to one task. ([design](docs/plans/2026-12-20-agent-mail-design.md), [usage](docs/USAGE.md))
+- Reading mail from the CLI always marked it read. `cloche mail check --peek` now reads without marking read. ([usage](docs/USAGE.md))
+- Steps could not fetch a single message they were allowed to read. `clo mail show ID [--json]` and `clo mail check --json` are new, and both CLIs print one shared JSON shape. ([usage](docs/USAGE.md))
+- A Q&A question could attach only one file. In the mail module a question's `attach` may now be one path or a list; the module sends each file once, refuses two different files with the same name, and the dashboard stacks the files in order. A single string still works, so existing question files are unchanged. ([modules](docs/modules.md))
+- Mail pages polled for changes. They now follow the store by server-sent events, with polling as a fallback. An open thread picks up new replies without disturbing a draft, and the header Mail count updates on every page. ([dashboard guide](docs/web-dashboard.md))
+
+### Notable fixes
+
+- `cloche doctor` reported on a Claude-specific "agent auth" check that does not apply to every agent. The check is removed and the top-level help no longer mentions it.
+- The daemon-configured CA was mounted only in the sidecar, where nothing used it, so restricted containers could not trust it. It is now mounted in the agent container too, and only when a sidecar with an allow-list is set up. Runs that only record domains no longer record a CA that is not mounted, and configuration errors no longer block every start.
+- Two first runs started at once could make the second refuse the network sidecar. Building the sidecar is now serialised, and DNS-forwarder sidecars left behind by a daemon restart are swept up at startup.
+- An implicit `check` by a step could mark project mail read and then fail, losing the mail. It now returns the mail already read when the later read fails.
+- The mail module's `store_answers` lost answers already consumed when one entry in a batch failed. It now keeps every valid answer.
+- Mail delivered to a task address showed up twice in search results and `--expects-reply` listings. Each message now appears once.
+- Unanswered Q&A batches were marked read just by opening them and sorted among answered ones. They now stay unread until answered, sort first, and no longer offer Mark unread.
+- The `agents` mailbox was shown as unread, and opening or replying to its mail from the dashboard marked it read, taking it away from the step it was sent to. Neither happens now.
+- On the dashboard, an HTML attachment wider than its frame was cut off at narrow widths and the frame scale went stale when the column width changed without a window resize. Both are fixed, and Mark unread on an answered Q&A batch stays at the top right when the title wraps.
+- The documentation misstated how `SSL_CERT_DIR`, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` apply to a CA directory; it now says the first two replace the default trust store and corrects the third for a directory `ca_path`.
+
 ## v4.1.55 — 2026-12-21
 
 ### Features
