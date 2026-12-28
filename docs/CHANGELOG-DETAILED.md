@@ -1,5 +1,11 @@
 # Cloche Detailed Changelog
 
+## v4.2.24 — 2026-12-28
+
+### Fixes
+
+- `9d6ca15` Q&A questions with options on the dashboard now offer an **Other** choice, so a picked option can be taken back and the written text stored as the whole answer. Submitting Other with an empty box is refused, and it does not count as answered in the progress bar.
+
 ## v4.2.23 — 2026-12-28
 
 ### Breaking

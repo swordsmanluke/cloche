@@ -1,5 +1,11 @@
 # Cloche Changelog
 
+## v4.2.24 — 2026-12-28
+
+### Notable fixes
+
+- A picked option on a Q&A question could not be taken back, so giving a different answer meant typing it while the option stayed selected. On the dashboard, questions with options now end with an **Other** choice that selects no option and stores only the text you write; submitting it with an empty box is refused.
+
 ## v4.2.23 — 2026-12-28
 
 ### Breaking changes
