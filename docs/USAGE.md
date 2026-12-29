@@ -1826,7 +1826,7 @@ an address points at exactly one mailbox. A human may use every mailbox. Humans 
 When `--body` is absent, `send` and `reply` read the body from standard input.
 
 Run from a workflow step (`CLOCHE_RUN_ID` is set, as it is for host agent and script steps), `cloche mail`
-is an agent's command, not a human's: it follows the same [access rules as `clo mail`](#clo-in-container-kv-cli),
+is an agent's command, not a human's: it follows the same [access rules as `clo mail`](#clo-in-container-cli),
 and the sender recorded is the step's project, task, run and step.
 
 #### Task addresses
@@ -2053,10 +2053,10 @@ A run without a base branch may also have `run_base_branch` set to `main` (see
 
 All auto-seeded keys are fully writable — scripts can overwrite them with `cloche set`.
 
-### `clo` (In-Container KV CLI)
+### `clo` (In-Container CLI)
 
 `clo` is a lightweight binary available inside containers for reading and writing the
-daemon's KV store without needing the full `cloche` client.
+daemon's KV store, and for the mail its workflow allows, without needing the full `cloche` client.
 
 ```
 clo get <key>              Print value to stdout; exit 1 if not found

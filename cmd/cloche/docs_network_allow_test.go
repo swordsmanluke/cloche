@@ -61,14 +61,14 @@ func TestDocsStateTheLimitsOfDomainRecording(t *testing.T) {
 	for _, want := range []string{
 		"bare IP addresses", "DNS over HTTPS", "a lookup is not proof that a connection was made",
 		"the counts are lookups, not requests", "can bypass it", "not for enforcement",
-		"~/.config/cloche/<project>/config.toml", "### Recording domains", "never fails a run",
+		"~/.config/cloche/<basename>-<hash>/config.toml", "### Recording domains", "never fails a run",
 	} {
 		if !strings.Contains(safety, want) {
 			t.Errorf("SAFETY.md does not say %q", want)
 		}
 	}
 	usage := read("docs/USAGE.md")
-	for _, want := range []string{"record_domains", "~/.config/cloche/<project>/config.toml", "bare IP addresses", "cloche network domains clear", "not for enforcement"} {
+	for _, want := range []string{"record_domains", "~/.config/cloche/<basename>-<hash>/config.toml", "bare IP addresses", "cloche network domains clear", "not for enforcement"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("USAGE.md does not say %q", want)
 		}

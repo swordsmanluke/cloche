@@ -16,10 +16,10 @@ tasks, and validated code pipelines.
 
 Four binaries from one Go module:
 
-- **`cloche`** (CLI) — Short-lived client. Talks to daemon over gRPC. Subcommands: `run`, `resume`, `status`, `list`, `logs`, `stop`, `delete`, `poll`, `loop`, `shutdown`, `console`, `project`, `init`, `health`, `get`, `set`, `tasks`, `activity`, `workflow`, `validate`, `doctor`, `debug`, `extract`, `complete`, `module`, `mail`, `signals`, `version`.
+- **`cloche`** (CLI) — Short-lived client. Talks to daemon over gRPC. Subcommands: `run`, `resume`, `status`, `list`, `logs`, `stop`, `delete`, `poll`, `loop`, `shutdown`, `console`, `project`, `init`, `init-workflow`, `network`, `health`, `get`, `set`, `tasks`, `activity`, `workflow`, `validate`, `doctor`, `debug`, `extract`, `complete`, `module`, `mail`, `signals`, `version`.
 - **`cloched`** (Daemon) — Long-running. Manages container lifecycle, collects status, persists state. Executes host workflows (any workflow with a `host { }` block) step by step on the host machine, dispatching container workflow runs as needed.
 - **`cloche-agent`** (In-Container) — Long-lived step executor. Connects to daemon at `CLOCHE_ADDR`, opens a bidirectional `AgentSession` gRPC stream, sends `AgentReady`, then receives `ExecuteStep` commands. Dispatches to generic/prompt adapters, streams `StepLog` lines, and sends `StepResult` back over the stream. Exits on `Shutdown` or context cancellation.
-- **`clo`** (In-Container CLI) — Lightweight gRPC client baked into container images. Provides `get`/`set`/`keys` commands for reading and writing the daemon's KV store from within a container step.
+- **`clo`** (In-Container CLI) — Lightweight gRPC client baked into container images. Provides `get`/`set`/`keys` commands for reading and writing the daemon's KV store from within a container step, and `mail send`/`check`/`show` for the mail the step's workflow allows.
 
 Hexagonal architecture: domain logic is independent of infrastructure. Ports define
 interfaces (ContainerRuntime, RunStore, CaptureStore, AgentAdapter). Adapters implement
@@ -30,7 +30,7 @@ cmd/
   cloche/           # CLI client
   cloched/          # Daemon
   cloche-agent/     # In-container entrypoint
-  clo/              # In-container KV CLI
+  clo/              # In-container KV and mail CLI
 internal/
   domain/           # Core types (Workflow, Step, Result, Run)
   ports/            # Interfaces (store, container, agent, notifier)

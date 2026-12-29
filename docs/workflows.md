@@ -885,7 +885,7 @@ another project's.
 A step also always reads mail delivered to its own [task address](USAGE.md#task-addresses) (the reserved `agents` mailbox, narrowed to that one address), with no `mail` block; listing `agents` under `read` grants nothing more, and another task's mail is never readable. A task address is never a valid `send` or `read` entry: a step may only reply to a message it received, and `cloche validate` reports an entry in the form of a task address (a UUID).
 
 A refusal is an error naming the workflow's `mail` block. If the project's `.cloche` file holding the block cannot be read or parsed, the error is that read or parse error, with the file path, not a "not listed" refusal. Listing a mailbox in `send` does not let a step read it, nor
-the reverse. Callers are identified by a per-run secret or the human mail key, so a step cannot pass as a human or another run, but a host-workflow step runs as your user (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)). `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-kv-cli).
+the reverse. Callers are identified by a per-run secret or the human mail key, so a step cannot pass as a human or another run, but a host-workflow step runs as your user (see [Agent mail in SAFETY.md](SAFETY.md#agent-mail)). `cloche validate` warns about an entry that no mailbox has. See [`clo mail`](USAGE.md#clo-in-container-cli).
 
 ## Service Blocks
 
